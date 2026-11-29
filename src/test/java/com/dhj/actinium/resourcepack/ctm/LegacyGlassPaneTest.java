@@ -199,12 +199,35 @@ class LegacyGlassPaneTest {
         return tiles;
     }
 
+    @Test
+    void compactOverlayLeavesDefaultQuadrantsEmpty() {
+        var tiles = newTiles();
+        tiles[2] = null;
+        var processor = compactPaneProcessor(tiles, "overlay");
+        var world = new PaneWall();
+        var pos = new BlockPos(-1, 0, 0);
+        var state = world.getBlockState(pos);
+        var model = new LegacyGlassPane.Model(new LegacyGlassPane.Connections(false, false, false, true),
+                false, DefaultVertexFormats.BLOCK, GLASS, RIM);
+        var walls = new ArrayList<BakedQuad>();
+        model.addWall(walls, EnumFacing.NORTH);
+        var context = new ProcessingContextImpl();
+        assertEquals(QuadProcessor.ProcessingResult.STOP,
+                processor.processQuad(walls.getFirst(), GLASS, world, pos, state, state, 0, 0, context));
+        assertTrue(context.getExtraQuads().isEmpty());
+    }
+
     private static QuadProcessor compactPaneProcessor(TextureAtlasSprite[] tiles) {
+        return compactPaneProcessor(tiles, "-1");
+    }
+
+    private static QuadProcessor compactPaneProcessor(TextureAtlasSprite[] tiles, String renderPass) {
         ProcessingDataKeys.init();
         var values = new Properties();
         values.setProperty("matchBlocks", "glass_pane");
         values.setProperty("connect", "sides");
         values.setProperty("tiles", "0-4");
+        values.setProperty("renderPass", renderPass);
         var properties = new OrientedConnectingCtmProperties(values,
                 new ResourceLocation("mcpatcher/ctm/glass/glasspane.properties"), "Test pack", 0, null, "compact");
         properties.init();

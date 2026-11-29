@@ -86,7 +86,7 @@ public record TerrainPackGeometry(TerrainPackRules.Snapshot rules, AtlasEmissive
             mapped.add(sourceQuad);
             if (copy != null) {
                 mapped.add(new OutputQuad(copy, sourceQuad.layer(), true, sourceQuad.tintState(),
-                        sourceQuad.tintIndex(), new Light(15, 15)));
+                        sourceQuad.tintIndex(), new Light(15, 15), sourceQuad.renderPass(), sourceQuad.tinted()));
             }
         }
         return mapped == null ? output : mapped;
@@ -97,10 +97,11 @@ public record TerrainPackGeometry(TerrainPackRules.Snapshot rules, AtlasEmissive
     }
 
     private static OutputQuad applyShaderLayer(OutputQuad quad, BlockRenderLayer target) {
-        if (quad.appended() || quad.layer() == target || quad.layer().name().equals("BLOOM")) {
+        if (quad.appended() || quad.renderPass() != null || quad.layer() == target || quad.layer().name().equals("BLOOM")) {
             return quad;
         }
-        return new OutputQuad(quad.quad(), target, false, quad.tintState(), quad.tintIndex(), quad.light());
+        return new OutputQuad(quad.quad(), target, false, quad.tintState(), quad.tintIndex(), quad.light(),
+                quad.renderPass(), quad.tinted());
     }
 
     public static int applyMinimumLight(int packed, Light light) {

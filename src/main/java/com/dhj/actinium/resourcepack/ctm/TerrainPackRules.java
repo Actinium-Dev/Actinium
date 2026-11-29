@@ -12,6 +12,7 @@ import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.api.client.CachingPredicates;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
@@ -108,11 +109,12 @@ public final class TerrainPackRules {
             if (model == null) return null;
             var context = new ProcessingContextImpl();
             boolean legacyTile = false;
+            Pass basePass = snapshot.basePass(state);
             for (BakedQuad probe : model.probes()) {
                 TextureAtlasSprite sprite = probe.getSprite();
                 context.reset();
                 for (Rule rule : snapshot.rules) {
-                    if (!rule.matches(state, sprite, 0)) continue;
+                    if (!rule.matchesPass(basePass, sourceLayer) || !rule.matches(state, sprite, 0)) continue;
                     var generated = context.getExtraQuads();
                     generated.clear();
                     var action = rule.processor.processQuad(probe, sprite, world, pos, state, state, seed, 0, context);
@@ -140,6 +142,17 @@ public final class TerrainPackRules {
     public static boolean renderStainedPaneSeam(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
         return side.getAxis() == EnumFacing.Axis.Y && state.getBlock() == Blocks.STAINED_GLASS_PANE
                 && LegacyGlassPane.separatesDyes(state, world.getBlockState(pos.offset(side)));
+    }
+
+    /** Preserves the neighboring block face visible through a Better Glass overlay. */
+    public static boolean renderOverlaySeam(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+        Snapshot snapshot = snapshot();
+        return snapshot != null && !snapshot.overlays.isEmpty()
+                && renderOverlaySeam(snapshot, state, world.getBlockState(pos.offset(side)));
+    }
+
+    static boolean renderOverlaySeam(Snapshot snapshot, IBlockState state, IBlockState neighbor) {
+        return !snapshot.hasOverlay(state) && snapshot.hasOverlay(neighbor);
     }
 
     /** Block-local mesh shared by the general list and the culled face lists. */
@@ -175,7 +188,8 @@ public final class TerrainPackRules {
             boolean unchanged = true;
             for (int i = 0; i < output.size(); i++) {
                 OutputQuad result = output.get(i);
-                if (result.quad != quads.get(i) || result.layer != target || result.appended || result.light != null) {
+                if (result.quad != quads.get(i) || result.layer != target || result.appended || result.light != null
+                        || result.renderPass != null || !result.tinted) {
                     unchanged = false;
                     break;
                 }
@@ -189,9 +203,42 @@ public final class TerrainPackRules {
 
     private static void apply(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
             BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim) {
+        Pass basePass = snapshot.basePass(state);
+        int start = output.size();
+        applyBase(snapshot, input, state, world, pos, target, seed, context, output, paneRim, basePass);
+        if (basePass != null) {
+            for (int i = start; i < output.size(); i++) {
+                OutputQuad quad = output.get(i);
+                if (!quad.appended) {
+                    output.set(i, new OutputQuad(quad.quad, basePass.layer(), false, quad.tintState, quad.tintIndex,
+                            quad.light, basePass, quad.tinted));
+                }
+            }
+        }
+        for (Rule rule : snapshot.overlays) {
+            if (input.getSprite() == null || !rule.matches(state, input.getSprite(), 0) || paneRim && rule.legacyPane) continue;
+            context.reset();
+            var generated = context.getExtraQuads();
+            generated.clear();
+            var action = rule.processor.processQuad(input, input.getSprite(), world, pos, state, state, seed, 0, context);
+            if (action == QuadProcessor.ProcessingResult.DISCARD) break;
+            for (BakedQuad quad : generated) {
+                IBlockState tintState = quad instanceof OverlayBakedQuad overlay ? overlay.tintState() : null;
+                output.add(new OutputQuad(quad, Pass.OVERLAY.layer(), true, tintState, quad.getTintIndex(),
+                        snapshot.glass.lightmap() ? rule.light : new Light(15, 15), Pass.OVERLAY, snapshot.glass.colormap()));
+            }
+            if (action != QuadProcessor.ProcessingResult.NEXT_PROCESSOR) break;
+        }
+    }
+
+    private static void applyBase(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
+            BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim,
+            @Nullable Pass basePass) {
         BakedQuad current = input;
         List<OutputQuad> overlays = null;
         Set<Rule> used = null;
+        BlockRenderLayer sourceLayer = MinecraftForgeClient.getRenderLayer();
+        if (sourceLayer == null) sourceLayer = state.getBlock().getRenderLayer();
         for (int pass = 0; pass < MAX_PASSES; pass++) {
             TextureAtlasSprite sprite = current.getSprite();
             Rule modelRule = current instanceof CtmModelQuad modelQuad ? modelQuad.rule : null;
@@ -199,6 +246,7 @@ public final class TerrainPackRules {
             context.reset();
             for (int i = 0; i < snapshot.rules.size() + (modelRule == null ? 0 : 1); i++) {
                 Rule rule = i == snapshot.rules.size() ? modelRule : snapshot.rules.get(i);
+                if (!rule.matchesPass(basePass, sourceLayer)) continue;
                 if (modelRule != null && rule != modelRule && rule.processor instanceof CtmQuadProcessor) {
                     continue;
                 }
@@ -270,7 +318,12 @@ public final class TerrainPackRules {
 
     /** A generated quad and its submission parameters. A null tintState uses the source state. */
     public record OutputQuad(BakedQuad quad, BlockRenderLayer layer, boolean appended,
-            @Nullable IBlockState tintState, int tintIndex, @Nullable Light light) {
+            @Nullable IBlockState tintState, int tintIndex, @Nullable Light light,
+            @Nullable Pass renderPass, boolean tinted) {
+        public OutputQuad(BakedQuad quad, BlockRenderLayer layer, boolean appended,
+                @Nullable IBlockState tintState, int tintIndex, @Nullable Light light) {
+            this(quad, layer, appended, tintState, tintIndex, light, null, true);
+        }
     }
 
     /** Minimum block and sky light in vanilla's 0-15 range. */
@@ -285,6 +338,9 @@ public final class TerrainPackRules {
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
         private final boolean modelOverrides;
+        private final List<Rule> overlays;
+        private final List<Rule> basePassRules;
+        private final BetterGlass.Settings glass;
         final Map<String, CtmBakedModel.FaceOverride> itemRules;
         private final Map<IBakedModel, IBakedModel> itemModels = new MapMaker().weakKeys().weakValues().makeMap();
 
@@ -314,29 +370,68 @@ public final class TerrainPackRules {
         private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
                 @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides,
                 Map<String, CtmBakedModel.FaceOverride> itemRules) {
+            this(rules, layers, grass, natural, paneModelOverrides, modelOverrides, itemRules, BetterGlass.Settings.DEFAULT);
+        }
+
+        private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
+                @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides,
+                Map<String, CtmBakedModel.FaceOverride> itemRules, BetterGlass.Settings glass) {
             this.rules = List.copyOf(rules);
             this.layers = List.copyOf(layers);
             this.grass = grass;
             this.natural = natural;
             this.paneModelOverrides = paneModelOverrides;
-            this.hasLegacyPaneRules = rules.stream().anyMatch(Rule::legacyPane);
+            this.hasLegacyPaneRules = rules.stream().anyMatch(rule -> rule.legacyPane && rule.renderPass != Pass.OVERLAY);
+            this.overlays = rules.stream().filter(rule -> rule.renderPass == Pass.OVERLAY).toList();
+            this.basePassRules = rules.stream().filter(rule -> rule.renderPass != null && rule.renderPass != Pass.OVERLAY).toList();
+            this.glass = glass;
             this.modelOverrides = modelOverrides;
             this.itemRules = Map.copyOf(itemRules);
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {
             return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural,
-                    LegacyGlassPane.overriddenModels(index), modelOverrides, itemRules) : this;
+                    LegacyGlassPane.overriddenModels(index), modelOverrides, itemRules, glass) : this;
         }
 
         IBakedModel itemModel(IBakedModel model) {
             if (itemRules.isEmpty() || model.isBuiltInRenderer()) return model;
             return itemModels.computeIfAbsent(model, original -> CtmBakedModel.forItems(original, this));
         }
+
+        Snapshot withBetterGlass(BetterGlass.Settings settings) {
+            return new Snapshot(rules, layers, grass, natural, paneModelOverrides, modelOverrides, itemRules, settings);
+        }
+
+        public BetterGlass.Settings glass() {
+            return glass;
+        }
+
+        public boolean usesPass(Pass pass) {
+            return rules.stream().anyMatch(rule -> rule.renderPass == pass);
+        }
+
+        @Nullable
+        private Pass basePass(IBlockState state) {
+            for (Rule rule : basePassRules) {
+                if (rule.predicates.affectsBlockStates() && rule.predicates.affectsBlockState(state)) {
+                    return rule.renderPass;
+                }
+            }
+            return null;
+        }
+
+        private boolean hasOverlay(IBlockState state) {
+            return overlays.stream().anyMatch(rule -> rule.predicates.affectsBlockState(state));
+        }
     }
 
     record Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
-            @Nullable Light light, boolean emissiveFallback, boolean legacyPane) {
+            @Nullable Light light, boolean emissiveFallback, boolean legacyPane, @Nullable Pass renderPass) {
+        Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
+                @Nullable Light light, boolean emissiveFallback, boolean legacyPane) {
+            this(processor, predicates, layer, light, emissiveFallback, legacyPane, null);
+        }
         Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
                 @Nullable Light light, boolean emissiveFallback) {
             this(processor, predicates, layer, light, emissiveFallback, false);
@@ -345,6 +440,11 @@ public final class TerrainPackRules {
             return (pass == 0 || predicates.isValidForMultipass() && predicates.affectsSprites())
                     && (!predicates.affectsBlockStates() || predicates.affectsBlockState(state))
                     && (!predicates.affectsSprites() || predicates.affectsSprite(sprite));
+        }
+
+        boolean matchesPass(@Nullable Pass basePass, BlockRenderLayer sourceLayer) {
+            return renderPass == null ? basePass == null || basePass != Pass.BACKFACE && basePass.layer() == sourceLayer
+                    : renderPass == basePass;
         }
     }
 }

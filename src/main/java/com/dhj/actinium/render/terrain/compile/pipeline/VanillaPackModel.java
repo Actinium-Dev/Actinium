@@ -4,6 +4,7 @@ import com.dhj.actinium.render.terrain.compile.ChunkBufferBuilder;
 import com.dhj.actinium.render.terrain.compile.pipeline.TerrainPackGeometry.PaneGroups;
 import com.dhj.actinium.resourcepack.color.ResourcePackColors;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules.Light;
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -22,6 +23,7 @@ import net.minecraftforge.common.ForgeModContainer;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
@@ -30,6 +32,10 @@ import javax.annotation.Nullable;
 public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
     private final Map<EnumFacing, List<BakedQuad>> faces = new EnumMap<>(EnumFacing.class);
     private List<BakedQuad> general = List.of();
+    private boolean unlit;
+
+    private record Submission(BlockRenderLayer layer, @Nullable Pass pass) {
+    }
 
     private VanillaPackModel(IBakedModel original) {
         super(original);
@@ -53,7 +59,7 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
         long seed = MathHelper.getPositionRandom(pos);
         var pane = rules == null || !rules.needsPaneGroups(state) ? null
                 : rules.preparePane(state, world, pos, source, seed, side -> model.getQuads(state, side, seed));
-        Map<BlockRenderLayer, VanillaPackModel> layers = new EnumMap<>(BlockRenderLayer.class);
+        Map<Submission, VanillaPackModel> layers = new LinkedHashMap<>();
         for (EnumFacing side : EnumFacing.VALUES) {
             collect(rules, model, state, world, pos, source, target, shaderOverride, tintUntinted, seed, layers, side, pane);
         }
@@ -62,8 +68,9 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
         boolean drew = false;
         var context = original.getContext();
         for (var entry : layers.entrySet()) {
-            BlockRenderLayer layer = entry.getKey();
-            if (layer == input) {
+            Submission submission = entry.getKey();
+            BlockRenderLayer layer = submission.layer();
+            if (layer == input && submission.pass() == null) {
                 drew |= draw.render(entry.getValue(), original);
                 continue;
             }
@@ -71,14 +78,17 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
             boolean previous = buffer.isAllowRenderPassOptimization();
             buffer.setAllowRenderPassOptimization(false);
             try {
-                context.beginVanillaBlockRender(buffer, pos, state, layer);
+                var material = submission.pass() == null ? null
+                        : submission.pass().material(context.getRenderBuffers().getRenderPassConfiguration());
+                context.beginVanillaBlockRender(buffer, pos, state, layer, material);
                 try {
                     drew |= draw.render(entry.getValue(), buffer);
                 } finally {
-                    context.endVanillaRender(buffer);
+                    if (buffer != original) context.endVanillaRender(buffer);
                 }
             } finally {
                 buffer.setAllowRenderPassOptimization(previous);
+                if (buffer == original) context.beginVanillaBlockRender(original, pos, state, input);
             }
         }
         return drew;
@@ -86,14 +96,14 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
 
     private static void collect(@Nullable TerrainPackGeometry rules, IBakedModel model, IBlockState state, IBlockAccess world,
             BlockPos pos, BlockRenderLayer source, BlockRenderLayer target, boolean shaderOverride, boolean tintUntinted, long seed,
-            Map<BlockRenderLayer, VanillaPackModel> layers, @Nullable EnumFacing side, @Nullable PaneGroups pane) {
+            Map<Submission, VanillaPackModel> layers, @Nullable EnumFacing side, @Nullable PaneGroups pane) {
         List<BakedQuad> quads = pane == null ? model.getQuads(state, side, seed) : pane.quads(side);
         if (quads.isEmpty()) {
             return;
         }
         var output = rules == null ? null : rules.transform(state, world, pos, source, target, shaderOverride, side, seed, quads, pane);
         if (output == null) {
-            var face = layers.computeIfAbsent(target, ignored -> new VanillaPackModel(model)).face(side);
+            var face = layers.computeIfAbsent(new Submission(target, null), ignored -> new VanillaPackModel(model)).face(side);
             if (!tintUntinted) {
                 face.addAll(quads);
             } else {
@@ -103,8 +113,12 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
             }
         } else {
             for (var quad : output) {
-                layers.computeIfAbsent(quad.layer(), ignored -> new VanillaPackModel(model)).face(side)
-                        .add(applyMetadata(quad.quad(), quad.tintState(), quad.tintIndex(), quad.light(), tintUntinted, world, pos));
+                var outputModel = layers.computeIfAbsent(new Submission(quad.layer(), quad.renderPass()),
+                        ignored -> new VanillaPackModel(model));
+                outputModel.unlit |= quad.renderPass() == Pass.OVERLAY && quad.light() != null
+                        && quad.light().block() == 15 && quad.light().sky() == 15;
+                outputModel.face(side).add(applyMetadata(quad.quad(), quad.tinted() ? quad.tintState() : null,
+                        quad.tinted() ? quad.tintIndex() : -1, quad.light(), tintUntinted && quad.tinted(), world, pos));
             }
         }
     }
@@ -209,5 +223,15 @@ public final class VanillaPackModel extends BakedModelWrapper<IBakedModel> {
     @Override
     public List<BakedQuad> getQuads(IBlockState state, EnumFacing side, long seed) {
         return side == null ? general : faces.getOrDefault(side, List.of());
+    }
+
+    @Override
+    public boolean isAmbientOcclusion() {
+        return !unlit && originalModel.isAmbientOcclusion();
+    }
+
+    @Override
+    public boolean isAmbientOcclusion(IBlockState state) {
+        return !unlit && originalModel.isAmbientOcclusion(state);
     }
 }

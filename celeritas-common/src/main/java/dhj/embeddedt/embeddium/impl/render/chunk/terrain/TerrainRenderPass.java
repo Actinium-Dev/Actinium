@@ -216,6 +216,11 @@ public class TerrainRenderPass {
         return this.hasNoLightmap;
     }
 
+    /** Returns whether command assembly may omit face groups pointing away from the camera. */
+    public boolean allowsBlockFaceCulling() {
+        return this.pipelineState.allowsBlockFaceCulling();
+    }
+
     public void startDrawing() {
         this.previousDepthMaskEnabled = GLStateManager.getDepthState().isMaskEnabled();
         this.pipelineState.setup();
@@ -228,6 +233,16 @@ public class TerrainRenderPass {
         } finally {
             GLSMDepthStencilAlpha.glDepthMask(this.previousDepthMaskEnabled);
         }
+    }
+
+    /** Applies pass-specific state after the shader has selected its framebuffer and overrides. */
+    public void setupDrawingState() {
+        this.pipelineState.afterShaderSetup();
+    }
+
+    /** Releases resources owned by this pass when its renderer is destroyed. */
+    public void delete() {
+        this.pipelineState.delete();
     }
 
     public boolean supportsFragmentDiscard() {
@@ -268,8 +283,23 @@ public class TerrainRenderPass {
             }
         };
 
+        /** Captures caller state and binds resources needed by this pass. */
         void setup();
+        /** Restores caller state after the terrain shader has been released. */
         void clear();
+
+        /** Applies state that must take precedence over shader setup. */
+        default void afterShaderSetup() {
+        }
+
+        /** Releases resources owned by the render pass. */
+        default void delete() {
+        }
+
+        /** Keeps double-sided passes intact in both CPU and GPU command assembly. */
+        default boolean allowsBlockFaceCulling() {
+            return true;
+        }
     }
 
     public static final class TerrainRenderPassBuilder {

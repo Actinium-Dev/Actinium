@@ -24,6 +24,7 @@ import com.google.common.collect.Iterators;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
+import com.dhj.actinium.resourcepack.ctm.BetterGlass;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
 import net.minecraft.block.Block;
@@ -67,6 +68,8 @@ public class BaseCtmProperties implements CtmProperties {
 	protected int weight;
 
 	protected boolean valid = true;
+	@Nullable
+	protected BetterGlass.Pass renderPass;
 
 	public BaseCtmProperties(Properties properties, ResourceLocation resourceId, String pack, int packPriority, IResourceManager resourceManager, String method) {
 		this.properties = properties;
@@ -109,6 +112,7 @@ public class BaseCtmProperties implements CtmProperties {
 		parseMatchBlocks();
 		detectMatches();
 		validateMatches();
+		parseRenderPass();
 		parseTiles();
 		parseFaces();
 		parseBiomes();
@@ -118,6 +122,25 @@ public class BaseCtmProperties implements CtmProperties {
 		parsePrioritize();
 		parseWeight();
 		parseResourceCondition();
+	}
+
+	@Nullable
+	public BetterGlass.Pass getRenderPass() {
+		return renderPass;
+	}
+
+	protected void parseRenderPass() {
+		String value = properties.getProperty("renderPass");
+		if (value == null || value.isBlank() || value.trim().equals("-1")) return;
+		try {
+			renderPass = BetterGlass.Pass.parse(value);
+			if (matchBlocksPredicate == null || matchTilesSet != null) {
+				throw new IllegalArgumentException("renderPass requires block matching without matchTiles");
+			}
+		} catch (IllegalArgumentException exception) {
+			CtmRuleTypes.LOGGER.warn("Invalid renderPass '{}' in {} ({})", value, resourceId, packId, exception);
+			valid = false;
+		}
 	}
 
 	protected void parseMatchTiles() {

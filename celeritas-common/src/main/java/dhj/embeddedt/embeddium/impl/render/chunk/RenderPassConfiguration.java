@@ -15,7 +15,27 @@ public record RenderPassConfiguration<R>(Map<R, Material> chunkRenderTypeToMater
                                       Material defaultSolidMaterial,
                                       Material defaultCutoutMippedMaterial,
                                       Material defaultTranslucentMaterial,
-                                      Material defaultFluidMaterial) {
+                                      Material defaultFluidMaterial,
+                                      Map<String, Material> namedMaterials) {
+    public RenderPassConfiguration {
+        namedMaterials = Map.copyOf(namedMaterials);
+    }
+
+    public RenderPassConfiguration(Map<R, Material> chunkRenderTypeToMaterialMap,
+                                   Map<R, Collection<TerrainRenderPass>> vanillaRenderStages,
+                                   Material defaultSolidMaterial,
+                                   Material defaultCutoutMippedMaterial,
+                                   Material defaultTranslucentMaterial,
+                                   Material defaultFluidMaterial) {
+        this(chunkRenderTypeToMaterialMap, vanillaRenderStages, defaultSolidMaterial, defaultCutoutMippedMaterial,
+                defaultTranslucentMaterial, defaultFluidMaterial, Map.of());
+    }
+
+    /** Resolves an extra material scheduled alongside a vanilla render stage. */
+    public Material getNamedMaterial(String name) {
+        return Objects.requireNonNull(namedMaterials.get(name), "Unknown terrain material: " + name);
+    }
+
     public RenderPassConfiguration(Map<R, Material> chunkRenderTypeToMaterialMap,
                                    Map<R, Collection<TerrainRenderPass>> vanillaRenderStages,
                                    Material defaultSolidMaterial,
@@ -53,6 +73,7 @@ public record RenderPassConfiguration<R>(Map<R, Material> chunkRenderTypeToMater
     }
 
     public Stream<TerrainRenderPass> getAllKnownRenderPasses() {
-        return vanillaRenderStages().values().stream().flatMap(Collection::stream).distinct();
+        return Stream.concat(vanillaRenderStages().values().stream().flatMap(Collection::stream),
+                namedMaterials.values().stream().map(material -> material.pass)).distinct();
     }
 }

@@ -35,6 +35,7 @@ import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmQuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.processor.simple.CtmSpriteProvider;
 import com.dhj.actinium.resourcepack.ctm.client.processor.simple.SimpleQuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.properties.OrientedConnectingCtmProperties;
+import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.PropertiesParsingHelper;
 import com.dhj.actinium.resourcepack.ctm.client.resource.RedirectedTextureAtlasSprite;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
@@ -106,7 +107,8 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                 ctm ? loadMetadata(index, logics) : List.of(), connected ? loadLayers(index) : List.of(),
                 index.enabled("ctmConnectInside"), connected ? BetterGrass.prepare(index) : null,
                 index.enabled("naturalTextures") ? NaturalTextures.prepare(index) : Map.of(),
-                ctm ? new CtmModels(index, logics, index.enabled("ctmConnectInside")) : null);
+                ctm ? new CtmModels(index, logics, index.enabled("ctmConnectInside")) : null,
+                connected ? BetterGlass.load(index) : BetterGlass.Settings.DEFAULT);
     }
 
     static boolean isCtmProperties(ResourceLocation id) {
@@ -175,9 +177,10 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
         var grass = prepared.grass == null ? null : BetterGrass.bake(prepared.grass, atlas);
         var natural = NaturalTextures.bake(prepared.natural, atlas);
         boolean modelOverrides = prepared.models != null && prepared.models.hasOverrides();
-        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null && !modelOverrides ? null :
+        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null && !modelOverrides
+                && prepared.glass.equals(BetterGlass.Settings.DEFAULT) ? null :
                 new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural, modelOverrides, items)
-                        .withLegacyPaneModelOverrides(index);
+                        .withBetterGlass(prepared.glass).withLegacyPaneModelOverrides(index);
     }
 
     static TerrainPackRules.Rule bakeMetadata(CtmDefinition definition,
@@ -322,7 +325,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
 
     record Prepared(List<PropertyRule<?>> rules, Set<ResourceLocation> sprites, List<CtmDefinition> metadata,
             List<LayerRule> layers, boolean connectInside, @Nullable BetterGrass.Settings grass,
-            Map<ResourceLocation, NaturalTextures.Rule> natural, @Nullable CtmModels models) {
+            Map<ResourceLocation, NaturalTextures.Rule> natural, @Nullable CtmModels models, BetterGlass.Settings glass) {
     }
 
     record LayerRule(Predicate<IBlockState> matches, BlockRenderLayer layer) {
@@ -336,7 +339,8 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                             .createProcessor((OrientedConnectingCtmProperties) properties, expanded.sprites(sprites));
             return new TerrainPackRules.Rule(processor,
                     loader.getPredicatesFactory().createPredicates(properties, sprites), null, null, false,
-                    id.getPath().startsWith("mcpatcher/"));
+                    id.getPath().startsWith("mcpatcher/"),
+                    properties instanceof BaseCtmProperties base ? base.getRenderPass() : null);
         }
     }
 }

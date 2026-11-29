@@ -4,6 +4,12 @@ import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -18,6 +24,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.WorldRendererCompat;
 import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.DestroyBlockProgress;
@@ -51,6 +58,9 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
 
 import java.util.*;
 import java.util.function.Consumer;
@@ -253,6 +263,50 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
 
         GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    /** Draws the pack overlay after weather and translucent layer composition, before final shader composition. */
+    public static void drawPackOverlay(float partialTicks, Runnable setupFog) {
+        var renderer = instanceNullable();
+        if (renderer == null || renderer.renderSectionManager == null || renderer.currentViewport == null) return;
+        if (renderer.renderSectionManager.isInShadowPass()) return;
+        var material = renderer.renderSectionManager.getRenderPassConfiguration().namedMaterials().get(Pass.OVERLAY.key());
+        if (material == null || !renderer.renderSectionManager.getRenderLists().hasPass(material.pass)) return;
+        var client = Minecraft.getMinecraft();
+        Entity view = client.getRenderViewEntity();
+        if (view == null) return;
+        double x = renderer.portalCamera ? view.lastTickPosX + (view.posX - view.lastTickPosX) * partialTicks : Camera.INSTANCE.getPos().x;
+        double y = renderer.portalCamera ? view.lastTickPosY + (view.posY - view.lastTickPosY) * partialTicks : Camera.INSTANCE.getPos().y;
+        double z = renderer.portalCamera ? view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * partialTicks : Camera.INSTANCE.getPos().z;
+        var pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
+        var phase = pipeline == null ? null : pipeline.getPhase();
+        int drawFramebuffer = GLSMFramebuffer.getDrawFramebuffer();
+        int readFramebuffer = GLSMFramebuffer.getReadFramebuffer();
+        int program = GLSMPrograms.getActiveProgram();
+        ManagedCodeBoundary.enter();
+        GLSMAttribStack.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT
+                | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_TEXTURE_BIT | GL11.GL_VIEWPORT_BIT | GL11.GL_POLYGON_BIT
+                | GL11.GL_FOG_BIT | GL11.GL_LIGHTING_BIT);
+        try {
+            if (pipeline != null) pipeline.setPhase(WorldRenderingPhase.TERRAIN_TRANSLUCENT);
+            setupFog.run();
+            GLSMDepthStencilAlpha.enableDepthTest();
+            GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            GLSMCurrentAttribs.glColor4f(1, 1, 1, 1);
+            renderer.renderSectionManager.renderLayer(renderer.createChunkRenderMatrices(), material.pass,
+                    renderer.currentViewport.getTransform(), new CameraTransform(x, y, z));
+        } finally {
+            try {
+                if (pipeline != null) pipeline.setPhase(phase);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+                GLSMPrograms.glUseProgram(program);
+                GLSMAttribStack.glPopAttrib();
+            } finally {
+                ManagedCodeBoundary.exit();
+            }
+        }
     }
 
     public void setCurrentViewport(Viewport viewport) {

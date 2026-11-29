@@ -330,6 +330,10 @@ public class VintageBlockRenderer {
 
     private int[] getVertexColors(BlockPos pos, IBlockColor colorProvider, BakedQuadView quad) {
         final int[] vertexColors = this.quadColors;
+        if (this.packQuad != null && !this.packQuad.tinted()) {
+            Arrays.fill(vertexColors, 0xFFFFFFFF);
+            return vertexColors;
+        }
         var state = this.packQuad != null && this.packQuad.tintState() != null
                 ? this.packQuad.tintState() : this.currentState;
         if (state != this.currentState) {
@@ -358,7 +362,8 @@ public class VintageBlockRenderer {
             for (OutputQuad quad : quads) {
                 this.packQuad = quad;
                 this.currentRenderLayer = quad.layer();
-                var material = quad.layer() == previous ? baseMaterial : resolveRenderMaterial(buffers, this.currentState, quad.layer());
+                var material = quad.renderPass() != null ? quad.renderPass().material(buffers.getRenderPassConfiguration())
+                        : quad.layer() == previous ? baseMaterial : resolveRenderMaterial(buffers, this.currentState, quad.layer());
                 this.renderQuadList(buffers.get(material), buffers, material, pos, side, lighter, provider, offset,
                         List.of(quad.quad()));
             }
@@ -414,7 +419,7 @@ public class VintageBlockRenderer {
 
             ModelQuadOrientation orientation = ModelQuadOrientation.NORMAL;
 
-            var quadMaterial = isCurrentFluid() || material == config.defaultFluidMaterial()
+            var quadMaterial = isCurrentFluid() || material == config.defaultFluidMaterial() || !material.pass.allowsBlockFaceCulling()
                     ? material
                     : BakedQuadGroupAnalyzer.chooseOptimalMaterial(this.currentQuadRenderingFlags, material, config, BakedQuadView.of(quad));
             ChunkModelBuilder buffer = (quadMaterial == material) ? defaultBuffer : buffers.get(quadMaterial);

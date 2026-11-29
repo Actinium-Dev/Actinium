@@ -322,7 +322,7 @@ class CtmModelsTest {
             var module = new TerrainCtmModule();
             // FML initializes the installed-mod registry outside the unit-test runtime.
             var prepared = new TerrainCtmModule.Prepared(List.of(), Set.of(), List.of(), List.of(),
-                    false, null, Map.of(), new CtmModels(index, Map.of(), false));
+                    false, null, Map.of(), new CtmModels(index, Map.of(), false), BetterGlass.Settings.DEFAULT);
             var original = new TestModel(sourceModel());
             IModel model = module.modelLoad(prepared, MODEL, original);
             var sprites = sprites();
@@ -509,7 +509,7 @@ class CtmModelsTest {
                 new ResourceLocation("test:textures/blocks/source.png.mcmeta"), Map.of());
         assertNotNull(definition);
         var prepared = new TerrainCtmModule.Prepared(List.of(), Set.of(), List.of(definition), List.of(),
-                false, null, Map.of(), null);
+                false, null, Map.of(), null, BetterGlass.Settings.DEFAULT);
         var atlas = new TextureMap("textures") {
             @Override
             public TextureAtlasSprite getAtlasSprite(String name) {

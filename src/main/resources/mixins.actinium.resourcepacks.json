@@ -10,6 +10,7 @@
     "MixinCtmModelLoader",
     "MixinPackQuadBrightness",
     "MixinStainedPaneCulling",
+    "MixinBetterGlassCulling",
     "color.MixinActiniumCloudColors",
     "color.MixinArmorColors",
     "color.MixinBannerDyeColors",

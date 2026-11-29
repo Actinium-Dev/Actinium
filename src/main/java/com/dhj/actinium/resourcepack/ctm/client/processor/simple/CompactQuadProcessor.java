@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.ctm.client.processor.simple;
 import java.util.Arrays;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmSubmap;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.QuadClipper;
@@ -86,6 +87,7 @@ public final class CompactQuadProcessor implements QuadProcessor {
                 continue;
             }
             var tile = tiles[tileIndex(bits, i)];
+            if (tile == null && properties.getRenderPass() == Pass.OVERLAY) continue;
             context.getExtraQuads().add(tile == null ? parts[i] : QuadClipper.transformUVs(parts[i], sprite, tile, CtmSubmap.X1));
         }
         return ProcessingResult.STOP;
