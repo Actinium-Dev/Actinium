@@ -1,15 +1,25 @@
 package dhj.embeddedt.embeddium.impl.gui.frame.tab;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import dhj.embeddedt.embeddium.impl.gui.frame.AbstractFrame;
+import dhj.embeddedt.embeddium.impl.gui.frame.ScrollableFrame;
 import dhj.embeddedt.embeddium.impl.gui.framework.DrawContext;
 import dhj.embeddedt.embeddium.impl.gui.framework.InteractionContext;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.widgets.AbstractWidget;
 import dhj.embeddedt.embeddium.impl.gui.widgets.FlatButtonWidget;
 import dhj.embeddedt.embeddium.impl.util.Dim2i;
-import dhj.embeddedt.embeddium.impl.gui.frame.AbstractFrame;
-import dhj.embeddedt.embeddium.impl.gui.frame.ScrollableFrame;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -20,7 +30,7 @@ public class TabFrame extends AbstractFrame {
 
     private Dim2i tabSection;
     private final Dim2i frameSection;
-    private final Map<String, List<Tab<?>>> tabs;
+    private final Object2ObjectMap<String, List<Tab<?>>> tabs;
     private final Runnable onSetTab;
     private final AtomicReference<TextComponent> tabSectionSelectedTab;
     private final AtomicReference<Integer> tabSectionScrollBarOffset;
@@ -31,7 +41,8 @@ public class TabFrame extends AbstractFrame {
 
     public TabFrame(DrawContext drawContext, Dim2i dim, boolean renderOutline, Map<String, List<Tab<?>>> tabs, Runnable onSetTab, AtomicReference<TextComponent> tabSectionSelectedTab, AtomicReference<Integer> tabSectionScrollBarOffset) {
         super(dim, renderOutline);
-        this.tabs = Collections.unmodifiableMap(tabs.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> List.copyOf(e.getValue()), (a, b) -> a, LinkedHashMap::new)));
+        Object2ObjectMap<String, List<Tab<?>>> orderedTabs = tabs.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> List.copyOf(e.getValue()), (a, b) -> a, Object2ObjectLinkedOpenHashMap::new));
+        this.tabs = Object2ObjectMaps.unmodifiable(orderedTabs);
         int tabSectionY = ((int)tabStream().count() + this.tabs.size()) * 18;
         Optional<Integer> result = Stream.concat(
                 tabs.keySet().stream().map(id -> drawContext.getStringWidth(drawContext.getFriendlyModName(id)) + 10),
@@ -53,9 +64,7 @@ public class TabFrame extends AbstractFrame {
         this.buildFrame();
 
         // Let's build each frame, future note for anyone: do not move this line.
-        tabStream().filter(tab -> this.selectedTab != tab).forEach(tab -> {
-            tab.createFrame(this.frameSection);
-        });
+        tabStream().filter(tab -> this.selectedTab != tab).forEach(tab -> tab.createFrame(this.frameSection));
     }
 
     private Stream<Tab<?>> tabStream() {
@@ -73,6 +82,57 @@ public class TabFrame extends AbstractFrame {
             this.onSetTab.run();
         }
         this.buildFrame();
+    }
+
+    @Override
+    public void render(DrawContext drawContext, int mouseX, int mouseY, float delta) {
+        final var widgetCount = this.children.size();
+        final Object[] widgetArray = ((ObjectArrayList<AbstractWidget>) this.children).elements();
+        for (int i = 0; i < widgetCount; i++) {
+            AbstractWidget widget = (AbstractWidget) widgetArray[i];
+            if (widget != this.selectedFrame) {
+                widget.render(drawContext, mouseX, mouseY, delta);
+            }
+        }
+        if (this.selectedFrame != null) {
+            this.selectedFrame.render(drawContext, mouseX, mouseY, delta);
+        }
+    }
+
+    @Override
+    public void buildFrame() {
+        this.children.clear();
+        this.drawable.clear();
+        this.controlElements.clear();
+
+        if (this.selectedTab == null) {
+            if (!this.tabs.isEmpty()) {
+                // Just use the first tab for now
+                this.selectedTab = tabStream().findFirst().orElseThrow();
+            }
+        }
+
+        this.sidebarFrame = ScrollableFrame.createBuilder()
+                                           .setDimension(this.tabSection)
+                                           .setFrame(new TabSidebarFrame(this.tabSectionInner))
+                                           .setVerticalScrollBarOffset(this.tabSectionScrollBarOffset)
+                                           .build();
+
+        this.children.add(this.sidebarFrame);
+
+        this.rebuildTabFrame();
+
+        super.buildFrame();
+    }
+
+    private void rebuildTabFrame() {
+        if (this.selectedTab == null) return;
+        AbstractFrame frame = this.selectedTab.createFrame(this.frameSection);
+        if (frame != null) {
+            this.selectedFrame = frame;
+            frame.buildFrame();
+            this.children.add(frame);
+        }
     }
 
     class TabSidebarFrame extends AbstractFrame {
@@ -96,14 +156,18 @@ public class TabFrame extends AbstractFrame {
             int width = tabSection.width() - 4;
             int height = 18;
 
-            for (var modEntry : tabs.entrySet()) {
+            var entries = FastutilIterators.fastIterator(tabs);
+            while (entries.hasNext()) {
+                var modEntry = entries.next();
+                String modId = modEntry.getKey();
+                List<Tab<?>> modTabs = modEntry.getValue();
                 Dim2i modHeaderDim = new Dim2i(0, offsetY, width, height).withParentOffset(tabSection);
                 offsetY += height;
-                TabHeaderWidget headerButton = new TabHeaderWidget(modHeaderDim, modEntry.getKey());
+                TabHeaderWidget headerButton = new TabHeaderWidget(modHeaderDim, modId);
                 headerButton.setLeftAligned(true);
                 this.children.add(headerButton);
 
-                for (Tab<?> tab : modEntry.getValue()) {
+                for (Tab<?> tab : modTabs) {
                     Dim2i tabDim = new Dim2i(0, offsetY, width, height).withParentOffset(tabSection);
 
                     FlatButtonWidget button = new FlatButtonWidget(tabDim, tab.title(), () -> {
@@ -124,54 +188,6 @@ public class TabFrame extends AbstractFrame {
                     offsetY += height;
                 }
             }
-        }
-    }
-
-    @Override
-    public void buildFrame() {
-        this.children.clear();
-        this.drawable.clear();
-        this.controlElements.clear();
-
-        if (this.selectedTab == null) {
-            if (!this.tabs.isEmpty()) {
-                // Just use the first tab for now
-                this.selectedTab = tabStream().findFirst().orElseThrow();
-            }
-        }
-
-        this.sidebarFrame = ScrollableFrame.createBuilder()
-                .setDimension(this.tabSection)
-                .setFrame(new TabSidebarFrame(this.tabSectionInner))
-                .setVerticalScrollBarOffset(this.tabSectionScrollBarOffset)
-                .build();
-
-        this.children.add(this.sidebarFrame);
-
-        this.rebuildTabFrame();
-
-        super.buildFrame();
-    }
-
-    private void rebuildTabFrame() {
-        if (this.selectedTab == null) return;
-        AbstractFrame frame = this.selectedTab.createFrame(this.frameSection);
-        if (frame != null) {
-            this.selectedFrame = frame;
-            frame.buildFrame();
-            this.children.add(frame);
-        }
-    }
-
-    @Override
-    public void render(DrawContext drawContext, int mouseX, int mouseY, float delta) {
-        for (AbstractWidget widget : this.children) {
-            if (widget != this.selectedFrame) {
-                widget.render(drawContext, mouseX, mouseY, delta);
-            }
-        }
-        if(this.selectedFrame != null) {
-            this.selectedFrame.render(drawContext, mouseX, mouseY, delta);
         }
     }
 

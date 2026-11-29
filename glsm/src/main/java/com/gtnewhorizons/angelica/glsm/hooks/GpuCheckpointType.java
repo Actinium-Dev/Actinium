@@ -29,6 +29,11 @@ public enum GpuCheckpointType {
     /** Confirms that {@code glDeleteSync} returned to Java. */
     DELETE_CALL_RETURNED(12);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GpuCheckpointType[] VALUES = values();
+
     private final int code;
 
     GpuCheckpointType(int code) {
@@ -52,7 +57,7 @@ public enum GpuCheckpointType {
      * @throws IllegalArgumentException when the code is unknown
      */
     public static GpuCheckpointType fromCode(long code) {
-        for (GpuCheckpointType type : values()) {
+        for (GpuCheckpointType type : VALUES) {
             if (type.code == code) {
                 return type;
             }

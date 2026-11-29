@@ -1,18 +1,27 @@
 package net.coderbot.iris.block_rendering;
 
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.materialmap.PropertiesTokenizer;
 import net.minecraft.block.Block;
 import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTBase;
+import net.minecraft.nbt.NBTTagByte;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagDouble;
+import net.minecraft.nbt.NBTTagFloat;
+import net.minecraft.nbt.NBTTagInt;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagLong;
+import net.minecraft.nbt.NBTTagShort;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.util.ResourceLocation;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,16 +40,83 @@ public class NbtConditionalIdMap<K> {
 		}
 	}
 
-	private record NbtCondition(PropertyMatcher[] matchers, Set<Integer> metas, int shaderId) {
-	}
+    private final Map<K, ObjectArrayList<NbtCondition>> conditionsByKey = new Object2ObjectOpenHashMap<>();
 
-	private final Map<K, List<NbtCondition>> conditionsByKey = new HashMap<>();
+    private static boolean matchesNbtValue(NBTBase tag, PropertyMatcher matcher) {
+        return switch (tag.getId()) {
+            case 1 -> matcher.hasExpectedLong() && ((NBTTagByte) tag).getLong() == matcher.expectedLong();
+            case 2 -> matcher.hasExpectedLong() && ((NBTTagShort) tag).getLong() == matcher.expectedLong();
+            case 3 -> matcher.hasExpectedLong() && ((NBTTagInt) tag).getLong() == matcher.expectedLong();
+            case 4 -> matcher.hasExpectedLong() && ((NBTTagLong) tag).getLong() == matcher.expectedLong();
+            case 5 -> matcher.hasExpectedDouble() && ((NBTTagFloat) tag).getDouble() == matcher.expectedDouble();
+            case 6 -> matcher.hasExpectedDouble() && ((NBTTagDouble) tag).getDouble() == matcher.expectedDouble();
+            case 8 -> matchesStringValue((NBTTagString) tag, matcher);
+            default -> matcher.expectedValue() != null
+                && matcher.expectedValue().equals(PropertiesTokenizer.stripQuotes(tag.toString()));
+        };
+    }
+
+    private static boolean matchesPath(NBTBase tag, String[] path, int depth, PropertyMatcher matcher) {
+        if (depth == path.length) {
+            return matcher.isExistenceOnly() || matchesNbtValue(tag, matcher);
+        }
+
+        String segment = path[depth];
+        if (tag instanceof NBTTagCompound compound) {
+            if (!compound.hasKey(segment)) {
+                return false;
+            }
+
+            return matchesPath(compound.getTag(segment), path, depth + 1, matcher);
+        }
+
+        if (tag instanceof NBTTagList list) {
+            for (int i = 0; i < list.tagCount(); i++) {
+                NBTBase child = list.get(i);
+                if (matchesPath(child, path, depth, matcher)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
 	public void addCondition(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId) {
-		addCondition(key, nbtProperties, shaderId, Set.of());
+        addCondition(key, nbtProperties, shaderId, IntSets.emptySet());
 	}
 
-	public void addCondition(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId, Set<Integer> metas) {
+    /**
+     * Captures a private metadata snapshot while retaining the public JDK collection entry point.
+     */
+    public void addCondition(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId, Set<Integer> metas) {
+        if (metas instanceof IntSet primitiveMetas) {
+            addCondition(key, nbtProperties, shaderId, primitiveMetas);
+            return;
+        }
+        addConditionSnapshot(key, nbtProperties, shaderId, ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas)));
+    }
+
+    /**
+     * Copies primitive metadata without boxing its elements.
+     */
+    public void addCondition(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId, IntSet metas) {
+        addConditionSnapshot(key, nbtProperties, shaderId, ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas)));
+    }
+
+    public boolean hasConditions(K key) {
+        return conditionsByKey.containsKey(key);
+    }
+
+    public boolean isEmpty() {
+        return conditionsByKey.isEmpty();
+    }
+
+    public int resolve(K key, NBTTagCompound nbt) {
+        return resolve(key, nbt, null);
+    }
+
+    private void addConditionSnapshot(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId, IntSet metas) {
 		PropertyMatcher[] matchers = new PropertyMatcher[nbtProperties.size()];
 		int i = 0;
 
@@ -88,40 +164,10 @@ public class NbtConditionalIdMap<K> {
 			String[] path = nbtKey.contains(".") ? nbtKey.split("\\.") : null;
 			matchers[i++] = new PropertyMatcher(nbtKey, path, expectedValue, expectedLong, hasExpectedLong,
 				expectedDouble, hasExpectedDouble);
-		}
+        }
 
-		conditionsByKey.computeIfAbsent(key, ignored -> new ArrayList<>())
-			.add(new NbtCondition(matchers, Set.copyOf(metas), shaderId));
-	}
-
-	public boolean hasConditions(K key) {
-		return conditionsByKey.containsKey(key);
-	}
-
-	public boolean isEmpty() {
-		return conditionsByKey.isEmpty();
-	}
-
-	public int resolve(K key, NBTTagCompound nbt) {
-		return resolve(key, nbt, null);
-	}
-
-	public int resolve(K key, NBTTagCompound nbt, Integer metadata) {
-		List<NbtCondition> conditions = conditionsByKey.get(key);
-		if (conditions == null) {
-			return -1;
-		}
-
-		for (NbtCondition condition : conditions) {
-			if (metadata != null && !condition.metas().isEmpty() && !condition.metas().contains(metadata)) {
-				continue;
-			}
-			if (matchesNbt(nbt, condition.matchers())) {
-				return condition.shaderId();
-			}
-		}
-
-		return -1;
+        conditionsByKey.computeIfAbsent(key, ignored -> new ObjectArrayList<>())
+                       .add(new NbtCondition(matchers, metas, shaderId));
 	}
 
 	private static boolean matchesNbt(NBTTagCompound nbt, PropertyMatcher[] matchers) {
@@ -145,44 +191,28 @@ public class NbtConditionalIdMap<K> {
 		return true;
 	}
 
-	private static boolean matchesPath(NBTBase tag, String[] path, int depth, PropertyMatcher matcher) {
-		if (depth == path.length) {
-			return matcher.isExistenceOnly() || matchesNbtValue(tag, matcher);
-		}
+    public int resolve(K key, NBTTagCompound nbt, Integer metadata) {
+        ObjectArrayList<NbtCondition> conditions = conditionsByKey.get(key);
+        if (conditions == null) {
+            return -1;
+        }
 
-		String segment = path[depth];
-		if (tag instanceof NBTTagCompound compound) {
-			if (!compound.hasKey(segment)) {
-				return false;
-			}
-
-			return matchesPath(compound.getTag(segment), path, depth + 1, matcher);
-		}
-
-		if (tag instanceof NBTTagList list) {
-			for (int i = 0; i < list.tagCount(); i++) {
-				NBTBase child = list.get(i);
-				if (matchesPath(child, path, depth, matcher)) {
-					return true;
-				}
+        final var conditionsSize = conditions.size();
+        final Object[] conditionsArray = conditions.elements();
+        for (int conditionIndex = 0; conditionIndex < conditionsSize; conditionIndex++) {
+            NbtCondition condition = (NbtCondition) conditionsArray[conditionIndex];
+            if (metadata != null && !condition.metas().isEmpty() && !condition.metas().contains(metadata.intValue())) {
+                continue;
+            }
+            if (matchesNbt(nbt, condition.matchers())) {
+                return condition.shaderId();
 			}
 		}
 
-		return false;
+        return -1;
 	}
 
-	private static boolean matchesNbtValue(NBTBase tag, PropertyMatcher matcher) {
-		return switch (tag.getId()) {
-			case 1 -> matcher.hasExpectedLong() && ((net.minecraft.nbt.NBTTagByte) tag).getLong() == matcher.expectedLong();
-			case 2 -> matcher.hasExpectedLong() && ((net.minecraft.nbt.NBTTagShort) tag).getLong() == matcher.expectedLong();
-			case 3 -> matcher.hasExpectedLong() && ((net.minecraft.nbt.NBTTagInt) tag).getLong() == matcher.expectedLong();
-			case 4 -> matcher.hasExpectedLong() && ((net.minecraft.nbt.NBTTagLong) tag).getLong() == matcher.expectedLong();
-			case 5 -> matcher.hasExpectedDouble() && ((net.minecraft.nbt.NBTTagFloat) tag).getDouble() == matcher.expectedDouble();
-			case 6 -> matcher.hasExpectedDouble() && ((net.minecraft.nbt.NBTTagDouble) tag).getDouble() == matcher.expectedDouble();
-			case 8 -> matchesStringValue((NBTTagString) tag, matcher);
-			default -> matcher.expectedValue() != null
-				&& matcher.expectedValue().equals(PropertiesTokenizer.stripQuotes(tag.toString()));
-		};
+    private record NbtCondition(PropertyMatcher[] matchers, IntSet metas, int shaderId) {
 	}
 
 	private static boolean matchesStringValue(NBTTagString tag, PropertyMatcher matcher) {

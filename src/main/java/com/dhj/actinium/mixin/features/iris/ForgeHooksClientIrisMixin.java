@@ -3,7 +3,9 @@ package com.dhj.actinium.mixin.features.iris;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
+import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
 import com.gtnewhorizons.angelica.rendering.tesr.FlattenedItemLighting;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.RenderItem;
@@ -15,7 +17,6 @@ import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumFacing;
 import net.minecraftforge.client.ForgeHooksClient;
-import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -23,14 +24,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @Mixin(value = ForgeHooksClient.class, remap = false)
 public abstract class ForgeHooksClientIrisMixin {
     @Unique
     private static final ThreadLocal<List<BakedQuad>> actinium$fastLitItemQuads =
-            ThreadLocal.withInitial(ArrayList::new);
+        ThreadLocal.withInitial(ObjectArrayList::new);
 
     @Inject(
         method = "renderLitItem(Lnet/minecraft/client/renderer/RenderItem;Lnet/minecraft/client/renderer/block/model/IBakedModel;ILnet/minecraft/item/ItemStack;)V",
@@ -64,14 +64,7 @@ public abstract class ForgeHooksClientIrisMixin {
             return;
         }
 
-        // A registered mod is scaling item vertex alpha right now (NeverEnoughAnimation's GUI
-        // open/close fade, issue #145). Both shortcuts below assume the vertex colours are a pure
-        // function of the baked quad data: the raw append writes the quad bytes unchanged and drops
-        // the scaling, and the display list bakes the alpha of the compile frame into a cache that
-        // glCallList then replays, which left chest GUI items permanently transparent. Drawing the
-        // quads through renderQuads keeps the scaling visible without caching it; falling through to
-        // Forge's own renderLitItem instead would hand the frame's lightmap and lighting state to a
-        // renderer Actinium does not own, which darkened the GUI.
+        // Dynamic alpha must be applied by renderQuads on each draw.
         boolean vertexAlphaScaled = ItemVertexAlphaOverrides.isActive();
 
         try {

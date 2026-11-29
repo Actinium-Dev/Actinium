@@ -1,17 +1,15 @@
 package com.gtnewhorizons.angelica.glsm.debug;
 
-import java.util.ArrayList;
-import java.util.List;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.util.Objects;
 import java.util.function.Supplier;
 
 public final class GLSMPerfDebugHooks {
     /**
-     * Extra stats providers appended to the periodic perf report, concatenated in registration
-     * order. Registration and invocation are both expected on the render thread, so a plain
-     * ArrayList is used instead of a concurrent collection.
+     * Providers run in registration order on the render thread.
      */
-    private static final List<Supplier<String>> statsProviders = new ArrayList<>();
+    private static final ObjectArrayList<Supplier<String>> statsProviders = new ObjectArrayList<>();
     private static volatile Runnable enabledChangeListener = () -> { };
 
     private GLSMPerfDebugHooks() {
@@ -22,7 +20,10 @@ public final class GLSMPerfDebugHooks {
             return "";
         }
         final StringBuilder sb = new StringBuilder();
-        for (Supplier<String> provider : statsProviders) {
+        final var statsProvidersSize = statsProviders.size();
+        final Object[] statsProvidersArray = statsProviders.elements();
+        for (int providerIndex = 0; providerIndex < statsProvidersSize; providerIndex++) {
+            Supplier<String> provider = (Supplier<String>) statsProvidersArray[providerIndex];
             final String stats = provider.get();
             if (stats == null || stats.isEmpty()) {
                 continue;
@@ -64,7 +65,10 @@ public final class GLSMPerfDebugHooks {
 
     public static void setConfiguredEnabled(boolean enabled) {
         if (GLSMPerfDebug.setConfiguredEnabled(enabled)) {
-            for (Supplier<String> provider : statsProviders) {
+            final var statsProviders2Size = statsProviders.size();
+            final Object[] statsProviders2Array = statsProviders.elements();
+            for (int providerIndex = 0; providerIndex < statsProviders2Size; providerIndex++) {
+                Supplier<String> provider = (Supplier<String>) statsProviders2Array[providerIndex];
                 provider.get();
             }
             enabledChangeListener.run();

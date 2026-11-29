@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -28,7 +29,6 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -67,9 +67,9 @@ public final class DeferredEntityOverlay {
 
     private static final int INITIAL_CAPACITY = 4;
 
-    private static final List<LayerRule> LAYERS = new ArrayList<>(2);
-    private static final List<DeferredEntry> deferred = new ArrayList<>(INITIAL_CAPACITY);
-    private static final List<DeferredEntry> pool = new ArrayList<>(INITIAL_CAPACITY);
+    private static final ObjectArrayList<LayerRule> LAYERS = new ObjectArrayList<>(2);
+    private static final ObjectArrayList<DeferredEntry> deferred = new ObjectArrayList<>(INITIAL_CAPACITY);
+    private static final List<DeferredEntry> pool = new ObjectArrayList<>(INITIAL_CAPACITY);
 
     private static final FloatBuffer MATRIX_BUF = BufferUtils.createFloatBuffer(16);
     private static final Matrix4f REPLAY_MATRIX = new Matrix4f();
@@ -209,8 +209,9 @@ public final class DeferredEntityOverlay {
 
         final int count = deferred.size();
         try {
+            final Object[] deferredArray = deferred.elements();
             for (int i = 0; i < count; i++) {
-                replay(deferred.get(i));
+                replay((DeferredEntry) deferredArray[i]);
             }
         } finally {
             recycle();
@@ -336,8 +337,10 @@ public final class DeferredEntityOverlay {
     }
 
     private static LayerRule ruleFor(Class<?> layerType) {
-        for (int i = 0, n = LAYERS.size(); i < n; i++) {
-            final LayerRule rule = LAYERS.get(i);
+        final var layersSize = LAYERS.size();
+        final Object[] layersArray = LAYERS.elements();
+        for (int i = 0; i < layersSize; i++) {
+            final LayerRule rule = (LayerRule) layersArray[i];
             if (rule.layerType.isAssignableFrom(layerType)) {
                 return rule;
             }
@@ -386,8 +389,10 @@ public final class DeferredEntityOverlay {
     }
 
     private static void recycle() {
-        for (int i = 0, n = deferred.size(); i < n; i++) {
-            recycle(deferred.get(i));
+        final var deferredSize = deferred.size();
+        final Object[] deferredArray = deferred.elements();
+        for (int i = 0; i < deferredSize; i++) {
+            recycle((DeferredEntry) deferredArray[i]);
         }
         deferred.clear();
     }

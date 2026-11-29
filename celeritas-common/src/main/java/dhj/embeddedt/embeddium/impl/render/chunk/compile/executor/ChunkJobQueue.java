@@ -1,7 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
-import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.PriorityQueue;
@@ -92,7 +92,7 @@ class ChunkJobQueue {
     }
 
     public Collection<ChunkJob> shutdown() {
-        var list = new ArrayDeque<ChunkJob>();
+        var list = new ObjectArrayList<ChunkJob>();
 
         this.isRunning.set(false);
 

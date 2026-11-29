@@ -1,10 +1,12 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.api.tesr.ModelPartMeshBuilder;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
@@ -22,24 +24,26 @@ import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.glsm.StateSet;
-import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
-import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
-import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.PolygonState;
+import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
+import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import com.gtnewhorizons.angelica.mixins.interfaces.ModelBoxData;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.rendering.items.ItemGlint;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -57,10 +61,8 @@ import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.ModelBox;
 import net.minecraft.client.model.ModelRenderer;
-import net.minecraft.client.renderer.EntityRenderer;
-import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
-import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.entity.Entity;
@@ -85,7 +87,7 @@ public final class ModelPartBatcher {
 
     public static final ModelPartBatcher INSTANCE = new ModelPartBatcher();
 
-    public enum Mode { ENTITIES, BLOCK_ENTITIES }
+    private final Object2LongOpenHashMap<String> fireRejectCounts = new Object2LongOpenHashMap<>();
 
     public enum BailReason {
         INACTIVE("tesr.bail.inactive"),
@@ -148,8 +150,8 @@ public final class ModelPartBatcher {
     private String fireLastReject = "none";
     private String fireLastEntity = "unknown";
     private int fireLastVertexCount;
-    private final Object2ObjectOpenHashMap<String, Long> fireRejectCounts = new Object2ObjectOpenHashMap<>();
-    private final long[] nextProbeLogMs = new long[Mode.values().length * 2];
+    private final long[] nextProbeLogMs = new long[Mode.VALUES.length * 2];
+    private final String[] lastProbeLogKeys = new String[Mode.VALUES.length * 2];
     private Mode mode = Mode.BLOCK_ENTITIES;
     private boolean instancedThisCycle;
     private DeferredWorldRenderingPipeline shaderPipeline;
@@ -164,7 +166,46 @@ public final class ModelPartBatcher {
     private long armorBaseReuses, glintPassReuses, armorLoopSkips, armorSectionSkips;
     private final long[] bails = new long[BailReason.VALUES.length];
     private long lastParts, lastLiveFallbacks;
-    private final String[] lastProbeLogKeys = new String[Mode.values().length * 2];
+
+    private void logProbeStats() {
+        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) {
+            Arrays.fill(lastProbeLogKeys, null);
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        final int probeIndex = mode.ordinal() * 2 + (shadow ? 1 : 0);
+        if (now < nextProbeLogMs[probeIndex]) return;
+        nextProbeLogMs[probeIndex] = now + 10_000L;
+        final StringJoiner batchBails = new StringJoiner(",");
+        for (BailReason reason : BailReason.VALUES) {
+            batchBails.add(reason.name().toLowerCase() + ":" + statBail(reason));
+        }
+        final StringJoiner itemBails = new StringJoiner(",");
+        for (DroppedItemInstancer.BailReason reason : DroppedItemInstancer.BailReason.VALUES) {
+            itemBails.add(reason.name().toLowerCase() + ":" + DroppedItemInstancer.statBail(reason));
+        }
+        final StringJoiner fireRejects = new StringJoiner(",");
+        for (var iterator = FastutilIterators.fastIterator(this.fireRejectCounts); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            fireRejects.add(entry.getKey() + ":" + entry.getLongValue());
+        }
+        final Object[] values = {
+            mode, shadow, instancedThisCycle, shaderPipeline != null, GLSMDraws.drawCalls, statParts(),
+            statInstancedDraws(), statInstancedInstances(), statCubeInstances(), statRedrawnInstances(),
+            statLiveFallbacks(), statBail(BailReason.MATERIAL), statArmorBaseReuses(), statGlintPassReuses(),
+            statArmorLoopSkips(), statArmorSectionSkips(), statShadowQuads(), statShadowDraws(), fireAttempts,
+            fireAccepted, fireRejected, fireRejects, fireLastReject, fireLastEntity, fireLastVertexCount,
+            fireQuads, fireDraws, DroppedItemInstancer.statInstanced(), DroppedItemInstancer.statGlintInstanced(),
+            DroppedItemInstancer.statCaptured(), DroppedItemInstancer.statCached(),
+            EntityTextureAtlas.INSTANCE.debugResidentCount(), EntityTextureAtlas.INSTANCE.debugPageCount(),
+            batchBails, itemBails
+        };
+        final String key = Arrays.deepToString(values);
+        if (Objects.equals(lastProbeLogKeys[probeIndex], key)) return;
+        lastProbeLogKeys[probeIndex] = key;
+        LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] mode={} shadow={} instancedCapable={} shaderPipeline={} glDrawCalls={} parts={} draws={} instances={} cubes={} redrawn={} fallback={} materialFallback={} armorBaseReuse={} glintReuse={} armorLoopSkip={} armorSectionSkip={} shadowQuads={} shadowBatches={} fireAttempts={} fireAccepted={} fireRejected={} fireRejects=[{}] fireLastReject={} fireLastEntity={} fireLastVertices={} fireQuads={} fireDraws={} droppedItems={} itemGlint={} itemCaptured={} itemCached={} atlasResidents={} atlasPages={} bails=[{}] itemBails=[{}]",
+            values);
+    }
 
     public long statParts() { return parts; }
     public long statArmorBaseReuses() { return armorBaseReuses; }
@@ -435,43 +476,14 @@ public final class ModelPartBatcher {
         logProbeStats();
     }
 
-    private void logProbeStats() {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) {
-            Arrays.fill(lastProbeLogKeys, null);
-            return;
-        }
-        final long now = System.currentTimeMillis();
-        final int probeIndex = mode.ordinal() * 2 + (shadow ? 1 : 0);
-        if (now < nextProbeLogMs[probeIndex]) return;
-        nextProbeLogMs[probeIndex] = now + 10_000L;
-        final StringJoiner batchBails = new StringJoiner(",");
-        for (BailReason reason : BailReason.VALUES) {
-            batchBails.add(reason.name().toLowerCase() + ":" + statBail(reason));
-        }
-        final StringJoiner itemBails = new StringJoiner(",");
-        for (DroppedItemInstancer.BailReason reason : DroppedItemInstancer.BailReason.VALUES) {
-            itemBails.add(reason.name().toLowerCase() + ":" + DroppedItemInstancer.statBail(reason));
-        }
-        final StringJoiner fireRejects = new StringJoiner(",");
-        for (var entry : this.fireRejectCounts.object2ObjectEntrySet()) {
-            fireRejects.add(entry.getKey() + ":" + entry.getValue());
-        }
-        final Object[] values = {
-            mode, shadow, instancedThisCycle, shaderPipeline != null, GLSMDraws.drawCalls, statParts(),
-            statInstancedDraws(), statInstancedInstances(), statCubeInstances(), statRedrawnInstances(),
-            statLiveFallbacks(), statBail(BailReason.MATERIAL), statArmorBaseReuses(), statGlintPassReuses(),
-            statArmorLoopSkips(), statArmorSectionSkips(), statShadowQuads(), statShadowDraws(), fireAttempts,
-            fireAccepted, fireRejected, fireRejects, fireLastReject, fireLastEntity, fireLastVertexCount,
-            fireQuads, fireDraws, DroppedItemInstancer.statInstanced(), DroppedItemInstancer.statGlintInstanced(),
-            DroppedItemInstancer.statCaptured(), DroppedItemInstancer.statCached(),
-            EntityTextureAtlas.INSTANCE.debugResidentCount(), EntityTextureAtlas.INSTANCE.debugPageCount(),
-            batchBails, itemBails
-        };
-        final String key = Arrays.deepToString(values);
-        if (Objects.equals(lastProbeLogKeys[probeIndex], key)) return;
-        lastProbeLogKeys[probeIndex] = key;
-        LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] mode={} shadow={} instancedCapable={} shaderPipeline={} glDrawCalls={} parts={} draws={} instances={} cubes={} redrawn={} fallback={} materialFallback={} armorBaseReuse={} glintReuse={} armorLoopSkip={} armorSectionSkip={} shadowQuads={} shadowBatches={} fireAttempts={} fireAccepted={} fireRejected={} fireRejects=[{}] fireLastReject={} fireLastEntity={} fireLastVertices={} fireQuads={} fireDraws={} droppedItems={} itemGlint={} itemCaptured={} itemCached={} atlasResidents={} atlasPages={} bails=[{}] itemBails=[{}]",
-            values);
+    private void rejectEntityEffect(String reason, Entity entity, int vertexCount) {
+        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) return;
+        fireRejected++;
+        fireRejectCounts.addTo(reason, 1L);
+        fireLastReject = reason;
+        fireLastEntity = entity == null ? "unknown" : entity.getClass().getName() + "#" + entity.getEntityId()
+            + "@" + entity.posX + "," + entity.posY + "," + entity.posZ;
+        fireLastVertexCount = vertexCount;
     }
 
     private void drawBatches(boolean hold) {
@@ -1086,14 +1098,13 @@ public final class ModelPartBatcher {
         return false;
     }
 
-    private void rejectEntityEffect(String reason, Entity entity, int vertexCount) {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) return;
-        fireRejected++;
-        fireRejectCounts.put(reason, fireRejectCounts.getOrDefault(reason, 0L) + 1L);
-        fireLastReject = reason;
-        fireLastEntity = entity == null ? "unknown" : entity.getClass().getName() + "#" + entity.getEntityId()
-            + "@" + entity.posX + "," + entity.posY + "," + entity.posZ;
-        fireLastVertexCount = vertexCount;
+    public enum Mode {
+        ENTITIES, BLOCK_ENTITIES;
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Mode[] VALUES = values();
     }
 
     private boolean orderEntityEffect(RenderLayer layer) {

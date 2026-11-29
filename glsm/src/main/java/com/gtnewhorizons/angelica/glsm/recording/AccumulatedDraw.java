@@ -2,9 +2,9 @@ package com.gtnewhorizons.angelica.glsm.recording;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -23,7 +23,7 @@ public final class AccumulatedDraw {
     public AccumulatedDraw(DirectTessellator tessellator, int commandIndex, int stateGeneration, boolean copyLast) {
         this.format = tessellator.getVertexFormat();
         this.drawMode = tessellator.getDrawMode();
-        this.drawBuffers = new ArrayList<>();
+        this.drawBuffers = new ObjectArrayList<>();
         this.drawBuffers.add(tessellator.allocateBufferCopy());
         this.commandIndex = commandIndex;
         this.stateGeneration = stateGeneration;

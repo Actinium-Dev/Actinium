@@ -27,5 +27,10 @@ public enum TransparencyType {
 	 * Block outlines and other debug things that are overlaid on to the world.
 	 * Should be drawn last to avoid weirdness with entity shadows / banners.
 	 */
-	LINES
+    LINES;
+
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final TransparencyType[] VALUES = values();
 }

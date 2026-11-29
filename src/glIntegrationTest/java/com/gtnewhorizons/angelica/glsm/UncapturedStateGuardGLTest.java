@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
+import it.unimi.dsi.fastutil.booleans.BooleanList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,9 +12,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -100,14 +101,14 @@ class UncapturedStateGuardGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void layerBlendingDrainsTheBatchBeforeChangingTheOverride() {
-        final var layerModesAtFlush = new ArrayList<Boolean>();
+        final var layerModesAtFlush = new BooleanArrayList();
         final Runnable prior = BatchStateGuard.flush;
         BatchStateGuard.flush = () -> layerModesAtFlush.add(GLSMBlend.isLayerBlending());
         try {
             GLSMBlend.setLayerBlending(true);
             GLSMBlend.setLayerBlending(true);
             GLSMBlend.setLayerBlending(false);
-            assertEquals(List.of(false, true), layerModesAtFlush);
+            assertEquals(BooleanList.of(false, true), layerModesAtFlush);
         } finally {
             BatchStateGuard.flush = prior;
             GLSMBlend.setLayerBlending(false);
@@ -135,7 +136,7 @@ class UncapturedStateGuardGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void batchingPredicateIsHostSupplied() {
-        final java.util.function.BooleanSupplier previous = BatchStateGuard.batchingAllowed;
+        final BooleanSupplier previous = BatchStateGuard.batchingAllowed;
         assertFalse(BatchStateGuard.isBatching(), "no host installs a batching predicate in this test");
 
         BatchStateGuard.batchingAllowed = () -> true;

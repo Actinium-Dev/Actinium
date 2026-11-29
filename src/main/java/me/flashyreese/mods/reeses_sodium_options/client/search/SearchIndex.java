@@ -1,10 +1,12 @@
 package me.flashyreese.mods.reeses_sodium_options.client.search;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,8 +17,8 @@ public final class SearchIndex<T> implements SearchIndexContext<T> {
     private final List<T> items;
     private final List<String> normalizedTexts;
     private final List<Map<String, Integer>> documentTermCounts;
-    private final Map<String, IntArrayList> invertedIndex;
-    private final Map<String, Double> idfWeights;
+    private final Object2ObjectMap<String, IntArrayList> invertedIndex;
+    private final Object2ObjectMap<String, Double> idfWeights;
     private final SearchNormalizer normalizer;
     private final NgramGenerator ngramGenerator;
     private final int maxResults;
@@ -28,11 +30,11 @@ public final class SearchIndex<T> implements SearchIndexContext<T> {
     private SearchIndex(Builder<T> builder) {
         this.normalizer = new SearchNormalizer(builder.foldDiacritics);
         this.ngramGenerator = new NgramGenerator(2, 3, true);
-        this.items = new ArrayList<>(builder.items.size());
-        this.normalizedTexts = new ArrayList<>(builder.items.size());
-        this.documentTermCounts = new ArrayList<>(builder.items.size());
-        this.invertedIndex = new HashMap<>();
-        this.idfWeights = new HashMap<>();
+        this.items = new ObjectArrayList<>(builder.items.size());
+        this.normalizedTexts = new ObjectArrayList<>(builder.items.size());
+        this.documentTermCounts = new ObjectArrayList<>(builder.items.size());
+        this.invertedIndex = new Object2ObjectOpenHashMap<>();
+        this.idfWeights = new Object2ObjectOpenHashMap<>();
         this.maxResults = builder.maxResults;
         this.minScore = builder.minScore;
         this.rerankWithEditDistance = builder.rerankWithEditDistance;
@@ -113,17 +115,23 @@ public final class SearchIndex<T> implements SearchIndexContext<T> {
         return this.items.size();
     }
 
-    private void build(List<T> sourceItems, Function<T, String> extractSearchableText) {
-        for (T item : sourceItems) {
+    private void build(ObjectArrayList<T> sourceItems, Function<T, String> extractSearchableText) {
+        final var itemCount = sourceItems.size();
+        final Object[] itemArray = sourceItems.elements();
+        for (int i = 0; i < itemCount; i++) {
+            T item = (T) itemArray[i];
             String rawText = extractSearchableText.apply(item);
             String normalized = this.normalizer.normalize(rawText);
             this.items.add(item);
             this.normalizedTexts.add(normalized);
-            Map<String, Integer> termCounts = new HashMap<>();
+            Map<String, Integer> termCounts = new Object2ObjectOpenHashMap<>();
             if (!normalized.isEmpty()) {
                 List<String> grams = this.ngramGenerator.generate(normalized);
-                Set<String> unique = new HashSet<>(grams.size());
-                for (String gram : grams) {
+                Set<String> unique = new ObjectOpenHashSet<>(grams.size());
+                final var gramSize = grams.size();
+                final Object[] gramArray = grams instanceof ObjectArrayList<?> list ? list.elements() : null;
+                for (int gramIndex = 0; gramIndex < gramSize; gramIndex++) {
+                    String gram = gramArray == null ? grams.get(gramIndex) : (String) gramArray[gramIndex];
                     termCounts.merge(gram, 1, Integer::sum);
                     if (unique.add(gram)) {
                         this.invertedIndex.computeIfAbsent(gram, key -> new IntArrayList()).add(this.items.size() - 1);
@@ -136,7 +144,8 @@ public final class SearchIndex<T> implements SearchIndexContext<T> {
             this.documentTermCounts.add(termCounts);
         }
         int totalDocs = Math.max(1, this.items.size());
-        for (Map.Entry<String, Double> entry : this.idfWeights.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(this.idfWeights); iterator.hasNext(); ) {
+            var entry = iterator.next();
             double df = entry.getValue();
             double idf = Math.log((totalDocs + 1.0) / (df + 1.0)) + 1.0;
             entry.setValue(idf);
@@ -145,7 +154,7 @@ public final class SearchIndex<T> implements SearchIndexContext<T> {
 
     public static final class Builder<T> {
         private final Function<T, String> extractSearchableText;
-        private final List<T> items = new ArrayList<>();
+        private final ObjectArrayList<T> items = new ObjectArrayList<>();
         private boolean foldDiacritics;
         private int maxResults = 10;
         private double minScore = 0.15;

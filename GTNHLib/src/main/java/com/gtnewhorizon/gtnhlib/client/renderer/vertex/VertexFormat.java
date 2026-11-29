@@ -1,22 +1,24 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.vertex;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.*;
-import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.*;
+import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadView;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadViewMutable;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.Getter;
+import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-import org.joml.Matrix4fc;
-import org.joml.Vector3f;
-
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadView;
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadViewMutable;
-import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
-
-import lombok.Getter;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
+import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.BRIGHTNESS_BIT;
+import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.COLOR_BIT;
+import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.NORMAL_BIT;
+import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.TEXTURE_BIT;
 
 public class VertexFormat {
 
@@ -26,8 +28,8 @@ public class VertexFormat {
     protected final int vertexSize;
     protected final int[] offsets;
 
-    protected static final List<SetupBufferState> setupBufferStateOverrride = new ArrayList<>();
-    protected static final List<ClearBufferState> clearBufferStateOverrride = new ArrayList<>();
+    protected static final List<SetupBufferState> setupBufferStateOverrride = new ObjectArrayList<>();
+    protected static final List<ClearBufferState> clearBufferStateOverrride = new ObjectArrayList<>();
 
     protected final int vertexFlags;
 
@@ -63,9 +65,9 @@ public class VertexFormat {
     public void setupBufferState(long l) {
         SetupBufferState override;
         final int overrideSize = setupBufferStateOverrride.size();
-        // noinspection ForLoopReplaceableByForEach
+        final Object[] setupBufferStateOverrrideArray = ((ObjectArrayList<SetupBufferState>) setupBufferStateOverrride).elements();
         for (int i = 0; i < overrideSize; i++) {
-            override = setupBufferStateOverrride.get(i);
+            override = ((SetupBufferState) setupBufferStateOverrrideArray[i]);
             if (override.run(this, l)) {
                 return;
             }
@@ -83,9 +85,9 @@ public class VertexFormat {
     public void clearBufferState() {
         ClearBufferState override;
         final int overrideSize = clearBufferStateOverrride.size();
-        // noinspection ForLoopReplaceableByForEach
+        final Object[] clearBufferStateOverrrideArray = ((ObjectArrayList<ClearBufferState>) clearBufferStateOverrride).elements();
         for (int i = 0; i < overrideSize; i++) {
-            override = clearBufferStateOverrride.get(i);
+            override = ((ClearBufferState) clearBufferStateOverrrideArray[i]);
             if (override.run(this)) {
                 return;
             }
@@ -93,7 +95,6 @@ public class VertexFormat {
         final List<VertexFormatElement> list = this.getElements();
         final int listSize = list.size();
 
-        // noinspection ForLoopReplaceableByForEach
         for (int i = 0; i < listSize; ++i) {
             list.get(i).clearBufferState();
         }

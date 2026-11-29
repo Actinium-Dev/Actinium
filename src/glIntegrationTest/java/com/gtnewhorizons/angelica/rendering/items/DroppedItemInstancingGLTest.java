@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -8,7 +9,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
@@ -18,6 +18,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
@@ -26,14 +27,14 @@ import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformT
 import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.client.renderer.block.model.SimpleBakedModel;
 import net.minecraft.client.renderer.color.ItemColors;
-import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
-import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Enchantments;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.launchwrapper.Launch;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.pipeline.LightUtil;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -100,6 +102,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void bootstrapRegistries() {
+        if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
+        Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
+        Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
+        if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         Bootstrap.register();
     }
 
@@ -208,13 +214,15 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     void theGlintQueuesBothLayersAndLeavesTheStateTheSkippedBlockWould() {
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         final long glintPasses = ModelPartBatcher.INSTANCE.statGlintPassReuses();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        final long glintBefore = DroppedItemInstancer.statGlintInstanced();
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
 
         assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model),
             "an enchanted item is queued together with its glint");
         assertEquals(glintPasses + 1, ModelPartBatcher.INSTANCE.statGlintPassReuses());
-        assertEquals(1L, DroppedItemInstancer.statInstanced(), "one instance for the base geometry");
-        assertEquals(2L, DroppedItemInstancer.statGlintInstanced(), "one layer per glint pass");
+        assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced(), "one instance for the base geometry");
+        assertEquals(glintBefore + 2, DroppedItemInstancer.statGlintInstanced(), "one layer per glint pass");
 
         assertTrue(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled(), "the skipped block restores the depth mask");
         assertEquals(GL11.GL_LEQUAL, GLSMDepthStencilAlpha.getDepthState().getFunc());

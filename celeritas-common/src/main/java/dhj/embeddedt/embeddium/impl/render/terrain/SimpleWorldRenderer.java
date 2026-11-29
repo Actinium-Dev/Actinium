@@ -1,8 +1,5 @@
 package dhj.embeddedt.embeddium.impl.render.terrain;
 
-import dhj.embeddedt.embeddium.impl.util.PositionUtil;
-import it.unimi.dsi.fastutil.longs.LongCollection;
-import lombok.Getter;
 import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
@@ -19,11 +16,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
-import dhj.embeddedt.embeddium.impl.util.*;
+import dhj.embeddedt.embeddium.impl.util.PositionUtil;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.Getter;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
@@ -500,7 +503,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
     }
 
     public Collection<String> getDebugStrings() {
-        var debugStrings = new ArrayList<String>();
+        var debugStrings = new ObjectArrayList<String>();
         if (this.currentViewport != null) {
             var transform = this.currentViewport.getTransform();
             debugStrings.add("Viewport: %.02f %.02f %.02f".formatted(transform.x, transform.y, transform.z));

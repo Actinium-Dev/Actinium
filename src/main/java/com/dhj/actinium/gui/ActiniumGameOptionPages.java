@@ -1,33 +1,25 @@
 package com.dhj.actinium.gui;
 
-import com.google.common.collect.ImmutableList;
-import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
 import com.dhj.actinium.compat.scalingguis.ScalingGuiCompat;
+import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.render.fps.FpsReducer;
+import com.dhj.actinium.render.frame.FramePacer;
+import com.dhj.actinium.render.terrain.GpuCullingSettings;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
+import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.I18n;
-import net.minecraft.client.settings.GameSettings;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
-import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
-import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
-import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
-import com.dhj.actinium.render.frame.FramePacer;
-import com.dhj.actinium.render.fps.FpsReducer;
-import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
-import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
-import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
-import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
-import com.dhj.actinium.render.terrain.GpuCullingSettings;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionImpact;
@@ -35,14 +27,22 @@ import dhj.embeddedt.embeddium.api.options.structure.OptionImpl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
-import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
-import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
+import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
+import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
+import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.client.settings.GameSettings;
 
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
-
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 public class ActiniumGameOptionPages {
     private static final SodiumGameOptions sodiumOpts = ActiniumRuntime.options();
@@ -191,7 +191,7 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage general() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(GraphicsOptionPage.link(sodiumOpts));
         groups.add(OptionGroup.createBuilder()
@@ -297,7 +297,7 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage quality() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.DETAILS)
@@ -565,7 +565,7 @@ public class ActiniumGameOptionPages {
 
     static OptionPage advanced(SodiumGameOptions sodiumOpts, BooleanSupplier supportsIndirect,
                                BooleanSupplier cullingAvailable, BooleanSupplier supportsCulling) {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.CPU_SAVING)
@@ -816,7 +816,7 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage debug() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.ACTINIUM_DEBUG)
@@ -973,7 +973,7 @@ public class ActiniumGameOptionPages {
 
     private static MultiDrawMode[] allowedMultiDrawModes(boolean supportsIndirect) {
         return supportsIndirect
-                ? MultiDrawMode.values()
+            ? MultiDrawMode.VALUES
                 : new MultiDrawMode[] { MultiDrawMode.DIRECT, MultiDrawMode.INDIVIDUAL };
     }
 

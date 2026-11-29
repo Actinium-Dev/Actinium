@@ -16,6 +16,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
@@ -37,7 +38,6 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -53,7 +53,7 @@ public final class ItemLightDefinitions {
     }
 
     public static Map<Item, ItemLightSource> load(IResourceManager resources) {
-        Map<Item, ItemLightSource> definitions = new HashMap<>();
+        Map<Item, ItemLightSource> definitions = new Object2ObjectOpenHashMap<>();
         for (String name : BUILTIN_DEFINITIONS) {
             ResourceLocation id = new ResourceLocation(NAMESPACE, "dynamiclights/item/" + name);
             ResourceLocation path = new ResourceLocation(NAMESPACE, id.getPath() + ".json");

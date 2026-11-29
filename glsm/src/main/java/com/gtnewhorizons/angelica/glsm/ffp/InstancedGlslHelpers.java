@@ -2,7 +2,9 @@ package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+import java.util.List;
 
 /**
  * GLSL fragments shared by the instanced fixed-function vertex shaders.
@@ -121,7 +123,7 @@ public final class InstancedGlslHelpers {
     }
 
     public static String[] attributeDecls(String prefix, Instancing kind) {
-        final ArrayList<String> decls = new ArrayList<>(9);
+        final List<String> decls = new ObjectArrayList<>(9);
         switch (kind) {
             case NONE -> {}
             case TEMPLATE -> addHead(decls, prefix, "vec2", "InstLightmap");
@@ -148,7 +150,7 @@ public final class InstancedGlslHelpers {
         return decls.toArray(String[]::new);
     }
 
-    private static void addHead(ArrayList<String> decls, String prefix, String lightmapType, String lightmapName) {
+    private static void addHead(List<String> decls, String prefix, String lightmapType, String lightmapName) {
         decls.add(decl(InstancedAttribs.LOC_ROW0, "vec4", prefix + "InstRow0"));
         decls.add(decl(InstancedAttribs.LOC_ROW1, "vec4", prefix + "InstRow1"));
         decls.add(decl(InstancedAttribs.LOC_ROW2, "vec4", prefix + "InstRow2"));

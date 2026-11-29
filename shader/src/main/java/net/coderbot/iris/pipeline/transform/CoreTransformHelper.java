@@ -3,9 +3,9 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.taumc.glsl.Transformer;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -52,7 +52,7 @@ class CoreTransformHelper {
             transformer.injectVariable("invariant gl_Position;");
         }
 
-        final Map<String, String> renames = new HashMap<>();
+        final Map<String, String> renames = new Object2ObjectOpenHashMap<>();
         renames.put("gl_ModelViewMatrix", "iris_ModelViewMatrix");
         renames.put("gl_ModelViewMatrixInverse", "iris_ModelViewMatrixInverse");
         renames.put("gl_ProjectionMatrix", "iris_ProjectionMatrix");
@@ -60,7 +60,7 @@ class CoreTransformHelper {
         renames.put("gl_NormalMatrix", "iris_NormalMatrix");
         transformer.rename(renames);
 
-        final Map<String, String> replacements = new HashMap<>();
+        final Map<String, String> replacements = new Object2ObjectOpenHashMap<>();
         replacements.put("gl_ModelViewProjectionMatrix", "(iris_ProjectionMatrix * iris_ModelViewMatrix)");
         replacements.put("gl_TextureMatrix[0]", "iris_TextureMatrix");
         replacements.put("gl_TextureMatrix[1]", "iris_LightmapTextureMatrix");

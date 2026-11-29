@@ -1,8 +1,8 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -35,7 +35,7 @@ public record TagEntry(NamespacedId id, Map<String, String> propertyPredicates) 
 			id = new NamespacedId(splitStates[0], splitStates[1]);
 		}
 
-		Map<String, String> properties = new HashMap<>();
+        Map<String, String> properties = new Object2ObjectOpenHashMap<>();
 		for (int index = statesStart; index < splitStates.length; index++) {
 			String[] propertyParts = splitStates[index].split("=");
 			if (propertyParts.length != 2) {

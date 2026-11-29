@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.nio.ByteBuffer;
 import java.util.Collections;
@@ -86,7 +87,11 @@ public final class CompiledDisplayList {
 
         // Release shared (VAO, VBO, EBO) triples from IndexedDrawBatchBuilder.
         if (indexedBatches != null) {
-            for (IndexedDrawBatch batch : indexedBatches) {
+            final var size = indexedBatches.size();
+            final Object[] array = indexedBatches instanceof ObjectArrayList<IndexedDrawBatch> list
+                ? list.elements() : null;
+            for (int i = 0; i < size; i++) {
+                IndexedDrawBatch batch = array == null ? indexedBatches.get(i) : (IndexedDrawBatch) array[i];
                 batch.delete();
             }
         }

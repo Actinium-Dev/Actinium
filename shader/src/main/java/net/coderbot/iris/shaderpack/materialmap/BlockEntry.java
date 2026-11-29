@@ -40,7 +40,7 @@ public class BlockEntry {
 	}
 
 	/**
-	 * Parses a block ID entry. All tokenization is delegated to {@link PropertiesTokenizer}.
+     * Parses a block ID entry.
 	 *
 	 * @param entry The string representation of the entry. Must not be empty.
 	 */

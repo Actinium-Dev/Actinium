@@ -1,14 +1,14 @@
 package net.coderbot.batchedentityrendering.impl;
 
-import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
-import com.gtnewhorizons.angelica.rendering.tesr.BatchDrawDefaults;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.LightingSnapshot;
 import com.gtnewhorizons.angelica.glsm.StateSet;
+import com.gtnewhorizons.angelica.rendering.RenderFailures;
+import com.gtnewhorizons.angelica.rendering.tesr.BatchDrawDefaults;
 import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -22,7 +22,6 @@ import net.coderbot.iris.uniforms.CapturedRenderingState;
 import org.joml.Vector4fc;
 import org.lwjgl.opengl.GL13;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -43,11 +42,11 @@ public class AngelicaBufferSource implements Groupable {
     private final SimpleRenderOrderManager renderOrderManager = new SimpleRenderOrderManager();
     private final SegmentedBufferBuilder[] builders = new SegmentedBufferBuilder[NUM_BUFFERS];
     private final Object2IntLinkedOpenHashMap<RenderLayer> affinities = new Object2IntLinkedOpenHashMap<>(NUM_BUFFERS);
-    private final Map<RenderLayer, List<BufferSegment>> typeToSegment = new Object2ObjectOpenHashMap<>();
-    private final ObjectArrayList<List<BufferSegment>> segmentLists = new ObjectArrayList<>();
+    private final Map<RenderLayer, ObjectArrayList<BufferSegment>> typeToSegment = new Object2ObjectOpenHashMap<>();
+    private final ObjectArrayList<ObjectArrayList<BufferSegment>> segmentLists = new ObjectArrayList<>();
 
     private boolean prepared;
-    private final List<RenderLayer> order = new ArrayList<>();
+    private final ObjectArrayList<RenderLayer> order = new ObjectArrayList<>();
     private int drawStateDepth = -1;
     private boolean irisStateSaved;
     private GroupIdKind idKind = GroupIdKind.BLOCK_ENTITY;
@@ -104,12 +103,14 @@ public class AngelicaBufferSource implements Groupable {
         prepared = true;
         clearSegmentLists();
         for (SegmentedBufferBuilder builder : builders) {
-            final List<BufferSegment> builderSegments = builder.getSegments();
-            for (int i = 0, n = builderSegments.size(); i < n; i++) {
-                final BufferSegment segment = builderSegments.get(i);
-                List<BufferSegment> segments = typeToSegment.get(segment.getRenderType());
+            final ObjectArrayList<BufferSegment> builderSegments = (ObjectArrayList<BufferSegment>) builder.getSegments();
+            final var builderSegmentsSize = builderSegments.size();
+            final Object[] builderSegmentsArray = builderSegments.elements();
+            for (int i = 0, n = builderSegmentsSize; i < n; i++) {
+                final BufferSegment segment = (BufferSegment) builderSegmentsArray[i];
+                ObjectArrayList<BufferSegment> segments = typeToSegment.get(segment.getRenderType());
                 if (segments == null) {
-                    segments = new ArrayList<>();
+                    segments = new ObjectArrayList<>();
                     typeToSegment.put(segment.getRenderType(), segments);
                     segmentLists.add(segments);
                 }
@@ -117,15 +118,19 @@ public class AngelicaBufferSource implements Groupable {
             }
         }
         order.clear();
-        final List<RenderLayer> renderOrder = renderOrderManager.getRenderOrder();
-        for (int i = 0, n = renderOrder.size(); i < n; i++) {
-            order.add(renderOrder.get(i));
+        final ObjectArrayList<RenderLayer> renderOrder = (ObjectArrayList<RenderLayer>) renderOrderManager.getRenderOrder();
+        final var renderOrderSize = renderOrder.size();
+        final Object[] renderOrderArray = renderOrder.elements();
+        for (int i = 0, n = renderOrderSize; i < n; i++) {
+            order.add(((RenderLayer) renderOrderArray[i]));
         }
         renderOrderManager.reset();
-        for (int i = 0, n = order.size(); i < n; i++) {
-            final RenderLayer layer = order.get(i);
+        final var orderSize = order.size();
+        final Object[] orderArray = order.elements();
+        for (int i = 0, n = orderSize; i < n; i++) {
+            final RenderLayer layer = (RenderLayer) orderArray[i];
             if (getTransparencyType(layer) != TransparencyType.OPAQUE) continue;
-            final List<BufferSegment> segments = typeToSegment.get(layer);
+            final ObjectArrayList<BufferSegment> segments = typeToSegment.get(layer);
             if (segments != null) {
                 segments.sort(OPAQUE_ORDER);
             }
@@ -135,10 +140,10 @@ public class AngelicaBufferSource implements Groupable {
 
     List<RenderLayer> prepare() {
         ensurePrepared();
-        return new ArrayList<>(order);
+        return new ObjectArrayList<>(order);
     }
 
-    List<BufferSegment> segmentsFor(RenderLayer layer) {
+    ObjectArrayList<BufferSegment> segmentsFor(RenderLayer layer) {
         return typeToSegment.get(layer);
     }
 
@@ -146,8 +151,10 @@ public class AngelicaBufferSource implements Groupable {
         ensurePrepared();
         int keep = 0;
         try {
-            for (int i = 0, n = order.size(); i < n; i++) {
-                final RenderLayer layer = order.get(i);
+            final var orderSize2 = order.size();
+            final Object[] orderArray2 = order.elements();
+            for (int i = 0, n = orderSize2; i < n; i++) {
+                final RenderLayer layer = (RenderLayer) orderArray2[i];
                 if (getTransparencyType(layer) != type) {
                     order.set(keep++, layer);
                     continue;
@@ -158,8 +165,8 @@ public class AngelicaBufferSource implements Groupable {
             discardAfterFailure(t);
             throw t;
         }
-        for (int i = order.size() - 1; i >= keep; i--) {
-            order.remove(i);
+        if (order.size() > keep) {
+            order.subList(keep, order.size()).clear();
         }
     }
 
@@ -187,11 +194,15 @@ public class AngelicaBufferSource implements Groupable {
 
     private void drawOrder(LayerDrawHook hook) {
         int lastGlint = -1;
-        for (int i = 0, n = order.size(); i < n; i++) {
-            if (getTransparencyType(order.get(i)) == TransparencyType.DECAL) lastGlint = i;
+        final var orderSize3 = order.size();
+        final Object[] orderArray3 = order.elements();
+        for (int i = 0, n = orderSize3; i < n; i++) {
+            if (getTransparencyType(((RenderLayer) orderArray3[i])) == TransparencyType.DECAL) lastGlint = i;
         }
-        for (int i = 0, n = order.size(); i < n; i++) {
-            final RenderLayer layer = order.get(i);
+        final var orderSize4 = order.size();
+        final Object[] orderArray4 = order.elements();
+        for (int i = 0, n = orderSize4; i < n; i++) {
+            final RenderLayer layer = (RenderLayer) orderArray4[i];
             if (getTransparencyType(layer) != TransparencyType.AFTER_GLINT) drawLayer(layer, hook);
             if (i == lastGlint) drawAfterGlintLayers(hook);
         }
@@ -199,8 +210,10 @@ public class AngelicaBufferSource implements Groupable {
     }
 
     private void drawAfterGlintLayers(LayerDrawHook hook) {
-        for (int i = 0, n = order.size(); i < n; i++) {
-            final RenderLayer layer = order.get(i);
+        final var orderSize5 = order.size();
+        final Object[] orderArray5 = order.elements();
+        for (int i = 0, n = orderSize5; i < n; i++) {
+            final RenderLayer layer = (RenderLayer) orderArray5[i];
             if (getTransparencyType(layer) == TransparencyType.AFTER_GLINT) drawLayer(layer, hook);
         }
     }
@@ -248,7 +261,7 @@ public class AngelicaBufferSource implements Groupable {
     }
 
     private void drawLayer(RenderLayer layer, LayerDrawHook hook) {
-        final List<BufferSegment> segments = typeToSegment.get(layer);
+        final ObjectArrayList<BufferSegment> segments = typeToSegment.get(layer);
         final boolean hasDynamic = segments != null && !segments.isEmpty();
         final boolean hasRetained = hook != null && hook.hasDraws(layer);
         if (!hasDynamic && !hasRetained) return;
@@ -272,10 +285,10 @@ public class AngelicaBufferSource implements Groupable {
                 failure = RenderFailures.suppress(failure, cleanup);
             }
         }
-        if (failure != null) RenderFailures.rethrow(failure);
+        RenderFailures.rethrow(failure);
     }
 
-    private void drawDynamic(List<BufferSegment> segments) {
+    private void drawDynamic(ObjectArrayList<BufferSegment> segments) {
         boolean matrixPushed = false;
         SegmentedBufferBuilder.LayerBuffer bound = null;
         boolean boundSetup = false;
@@ -289,8 +302,10 @@ public class AngelicaBufferSource implements Groupable {
             int currentItem = Integer.MIN_VALUE;
             int currentColor = 0;
             boolean colorSet = false;
-            for (int i = 0, n = segments.size(); i < n; i++) {
-                final BufferSegment segment = segments.get(i);
+            final var segmentsSize = segments.size();
+            final Object[] segmentsArray = segments.elements();
+            for (int i = 0, n = segmentsSize; i < n; i++) {
+                final BufferSegment segment = (BufferSegment) segmentsArray[i];
                 if (!colorSet || segment.getEntityColor() != currentColor) {
                     colorSet = true;
                     currentColor = segment.getEntityColor();
@@ -335,18 +350,20 @@ public class AngelicaBufferSource implements Groupable {
                 }
             }
         }
-        if (failure != null) RenderFailures.rethrow(failure);
+        RenderFailures.rethrow(failure);
     }
 
     private void clearSegmentLists() {
-        for (int i = 0, n = segmentLists.size(); i < n; i++) {
-            segmentLists.get(i).clear();
+        final var segmentListsSize = segmentLists.size();
+        final Object[] segmentListsArray = segmentLists.elements();
+        for (int i = 0, n = segmentListsSize; i < n; i++) {
+            ((ObjectArrayList<BufferSegment>) segmentListsArray[i]).clear();
         }
     }
 
     private void finish() {
         final Throwable failure = cleanupAfterBatch(null);
-        if (failure != null) RenderFailures.rethrow(failure);
+        RenderFailures.rethrow(failure);
     }
 
     private Throwable cleanupAfterBatch(Throwable failure) {
@@ -367,9 +384,9 @@ public class AngelicaBufferSource implements Groupable {
         }
         final long now = System.currentTimeMillis();
         final long maxIdle = getTargetClearTime();
-        for (int i = 0; i < builders.length; i++) {
+        for (SegmentedBufferBuilder builder : builders) {
             try {
-                builders[i].resetAndReclaim(now, maxIdle);
+                builder.resetAndReclaim(now, maxIdle);
             } catch (Throwable t) {
                 failure = RenderFailures.suppress(failure, t);
             }

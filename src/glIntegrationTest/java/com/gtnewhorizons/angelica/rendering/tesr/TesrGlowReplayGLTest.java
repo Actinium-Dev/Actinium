@@ -2,12 +2,14 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.tileentity.TileEntity;
 import org.junit.jupiter.api.BeforeAll;
@@ -15,9 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
-
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -96,8 +95,8 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(read, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
                 final int[] viewport = new int[4];
                 GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-                assertEquals(List.of(expectedViewport.x, expectedViewport.y, expectedViewport.width, expectedViewport.height),
-                    List.of(viewport[0], viewport[1], viewport[2], viewport[3]));
+                assertEquals(IntList.of(expectedViewport.x, expectedViewport.y, expectedViewport.width, expectedViewport.height),
+                    IntList.of(viewport[0], viewport[1], viewport[2], viewport[3]));
             });
         } finally {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, oldDraw);
@@ -114,7 +113,7 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
     void fastAndPendingGeometryEchoImmediatelyWithoutClaimingTheTrackedRenderer() {
         final int source = GLSMFramebuffer.glGenFramebuffers();
         final int glow = GLSMFramebuffer.glGenFramebuffers();
-        final List<Integer> targets = new ArrayList<>();
+        final IntList targets = new IntArrayList();
         final Runnable draw = () -> DepthEcho.submit(() -> targets.add(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)));
         try {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, source);
@@ -134,13 +133,13 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
             });
             PendingTesrDraws.flush();
             assertFalse(DepthEcho.endTracking());
-            assertEquals(List.of(source, glow, source, glow), targets);
+            assertEquals(IntList.of(source, glow, source, glow), targets);
             assertTrue(DepthEcho.takeEchoed());
 
             DepthEcho.beginTracking();
             draw.run();
             assertTrue(DepthEcho.endTracking());
-            assertEquals(List.of(source, glow, source, glow, source), targets);
+            assertEquals(IntList.of(source, glow, source, glow, source), targets);
         } finally {
             DepthEcho.disarm();
             DepthEcho.takeEchoed();

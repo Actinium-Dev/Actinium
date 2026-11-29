@@ -204,8 +204,10 @@ public final class WeatherRenderer {
             drawRange(mc, pipeline, VANILLA, SNOW, rainCount, vanillaCount - rainCount);
         }
         var layers = CUSTOM_COLUMNS.layers();
-        for (int i = 0; i < layers.size(); i++) {
-            var layer = layers.get(i);
+        final var layerCount = layers.size();
+        final Object[] layerArray = layers.elements();
+        for (int i = 0; i < layerCount; i++) {
+            var layer = (WeatherColumnBatch.Layer) layerArray[i];
             drawRange(mc, pipeline, CUSTOM, layer.texture(), layer.first(), CUSTOM_COLUMNS.endOfLayer(i) - layer.first());
         }
     }

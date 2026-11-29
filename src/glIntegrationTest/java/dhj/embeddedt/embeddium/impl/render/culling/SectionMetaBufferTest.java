@@ -7,15 +7,15 @@ import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -115,7 +115,7 @@ class SectionMetaBufferTest extends GLStateManagerIntegrationFixture {
         int translucentSlot = push(1, 0, 0, 0, localSectionIndex, singleFacing(ModelQuadFacing.POS_X, 8));
         int neighbourSlot = push(0, 0, 0, 0, LocalSectionIndex.pack(2, 2, 3), singleFacing(ModelQuadFacing.POS_X, 16));
 
-        Set<Integer> slots = new HashSet<>();
+        IntSet slots = new IntOpenHashSet();
         slots.add(solidSlot);
         slots.add(translucentSlot);
         slots.add(neighbourSlot);

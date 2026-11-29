@@ -48,7 +48,7 @@ public final class DynamicLightsOptionPage {
                 .setId(id("sources"))
                 .add(option("mode", Mode.class, storage)
                         .setControl(option -> new CyclingControl<>(option, Mode.class,
-                                Arrays.stream(Mode.values()).map(DynamicLightsOptionPage::modeName).toArray(TextComponent[]::new)))
+                            Arrays.stream(Mode.VALUES).map(DynamicLightsOptionPage::modeName).toArray(TextComponent[]::new)))
                         .setBinding((settings, value) -> settings.mode = value, settings -> settings.mode)
                         .build())
                 .add(toggle("self", storage, (settings, value) -> settings.selfLightSource = value, settings -> settings.selfLightSource))
@@ -107,7 +107,7 @@ public final class DynamicLightsOptionPage {
     private static OptionImpl<DynamicLightsSettings, ExplosiveMode> explosive(String name, OptionStorage<DynamicLightsSettings> storage,
                                                                              BiConsumer<DynamicLightsSettings, ExplosiveMode> setter,
                                                                              Function<DynamicLightsSettings, ExplosiveMode> getter) {
-        TextComponent[] names = Arrays.stream(ExplosiveMode.values()).map(DynamicLightsOptionPage::explosiveName).toArray(TextComponent[]::new);
+        TextComponent[] names = Arrays.stream(ExplosiveMode.VALUES).map(DynamicLightsOptionPage::explosiveName).toArray(TextComponent[]::new);
         return option(name, ExplosiveMode.class, storage)
                 .setTooltip(TextComponent.translatable(PREFIX + name + ".desc", (Object[]) names))
                 .setControl(option -> new CyclingControl<>(option, ExplosiveMode.class, names))

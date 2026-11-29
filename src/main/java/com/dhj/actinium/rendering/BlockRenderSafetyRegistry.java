@@ -1,14 +1,14 @@
 package com.dhj.actinium.rendering;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.block.Block;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -96,7 +96,7 @@ public final class BlockRenderSafetyRegistry {
             blockIds.add(token);
         }
 
-        return new ArrayList<>(blockIds);
+        return new ObjectArrayList<>(blockIds);
     }
 
     /**
@@ -112,7 +112,7 @@ public final class BlockRenderSafetyRegistry {
             return current.ids();
         }
 
-        Set<ResourceLocation> ids = new HashSet<>();
+        Set<ResourceLocation> ids = new ObjectOpenHashSet<>();
 
         for (String blockId : configured) {
             String[] parts = splitBlockId(blockId);

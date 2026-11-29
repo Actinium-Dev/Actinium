@@ -3,6 +3,10 @@ package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.tab;
 import com.dhj.actinium.gui.rso.compat.GuiEventListener;
 import com.dhj.actinium.gui.rso.compat.GuiGraphicsExtractor;
 import com.dhj.actinium.gui.rso.compat.MouseButtonEvent;
+import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.ScrollFrameLayout;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
@@ -12,34 +16,29 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultEn
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.BaseWidget;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.ScrollBarWidget;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.TabHeaderWidget;
-import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
 import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
 final class TabRail {
-    private final List<Tab<?>> tabs;
+    private final ObjectArrayList<Tab<?>> tabs;
     private final TabGroupModel groupModel;
     private final Holder<Integer> scrollBarOffset;
     private final OptionStateStore optionStateStore;
-    private final List<BaseWidget> tabWidgets = new ArrayList<>();
-    private final Map<String, TabHeaderWidget> tabHeaderWidgets = new HashMap<>();
-    private final Map<Tab<?>, TabButtonWidget> tabButtonWidgets = new HashMap<>();
+    private final ObjectArrayList<BaseWidget> tabWidgets = new ObjectArrayList<>();
+    private final Map<String, TabHeaderWidget> tabHeaderWidgets = new Object2ObjectOpenHashMap<>();
+    private final Map<Tab<?>, TabButtonWidget> tabButtonWidgets = new Object2ObjectOpenHashMap<>();
     private LayoutBounds dim;
     private boolean canScroll;
     private ScrollBarWidget scrollBar;
     private @Nullable BaseWidget selectedTabWidget;
 
-    TabRail(LayoutBounds frameDim, List<Tab<?>> tabs, TabGroupModel groupModel, Holder<Integer> scrollBarOffset, OptionStateStore optionStateStore) {
+    TabRail(LayoutBounds frameDim, ObjectArrayList<Tab<?>> tabs, TabGroupModel groupModel, Holder<Integer> scrollBarOffset, OptionStateStore optionStateStore) {
         this.tabs = tabs;
         this.groupModel = groupModel;
         this.scrollBarOffset = scrollBarOffset;
@@ -52,7 +51,7 @@ final class TabRail {
         return new LayoutBounds(this.dim.getLimitX(), frameDim.y(), frameDim.width() - this.dim.width(), frameDim.height());
     }
 
-    void selectGroupFor(Optional<Tab<?>> selectedTab) {
+    void selectGroupFor(@Nullable Tab<?> selectedTab) {
         this.groupModel.selectGroupFor(selectedTab);
     }
 
@@ -77,15 +76,23 @@ final class TabRail {
         this.scrollBar.setOffset(this.scrollBarOffset.getOrDefault(0));
     }
 
-    void rebuildTabs(List<GuiEventListener> children, Optional<Tab<?>> selectedTab, Consumer<Tab<?>> tabSelector, Runnable rebuildFrame) {
+    void rebuildTabs(List<GuiEventListener> children, @Nullable Tab<?> selectedTab, Consumer<Tab<?>> tabSelector, Runnable rebuildFrame) {
         this.tabWidgets.clear();
         this.selectedTabWidget = null;
         int offsetY = 0;
         boolean firstGroup = true;
-        for (TabGroup group : this.visibleGroups()) {
+        var visibleGroups = this.visibleGroups();
+        final var groupSize = visibleGroups.size();
+        final Object[] groupArray = visibleGroups instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int groupIndex = 0; groupIndex < groupSize; groupIndex++) {
+            TabGroup group = groupArray == null ? visibleGroups.get(groupIndex) : (TabGroup) groupArray[groupIndex];
             int width = this.tabContentWidth();
             if (!this.groupModel.shouldShowHeaders()) {
-                for (Tab<?> tab : group.tabs()) {
+                var groupTabs = group.tabs();
+                final var tabSize = groupTabs.size();
+                final Object[] tabArray = groupTabs instanceof ObjectArrayList<?> list ? list.elements() : null;
+                for (int tabIndex = 0; tabIndex < tabSize; tabIndex++) {
+                    Tab<?> tab = tabArray == null ? groupTabs.get(tabIndex) : (Tab<?>) tabArray[tabIndex];
                     LayoutBounds tabDim = LayoutBounds.relativeTo(this.dim, 0, offsetY, width, TabFrame.TAB_HEIGHT);
                     this.addTabButton(children, tab, tabDim, selectedTab, tabSelector);
                     offsetY += TabFrame.TAB_HEIGHT;
@@ -104,7 +111,11 @@ final class TabRail {
             firstGroup = false;
 
             if (showTabs) {
-                for (Tab<?> tab : group.tabs()) {
+                var groupTabs = group.tabs();
+                final var tabSize = groupTabs.size();
+                final Object[] tabArray = groupTabs instanceof ObjectArrayList<?> list ? list.elements() : null;
+                for (int tabIndex = 0; tabIndex < tabSize; tabIndex++) {
+                    Tab<?> tab = tabArray == null ? groupTabs.get(tabIndex) : (Tab<?>) tabArray[tabIndex];
                     LayoutBounds tabDim = LayoutBounds.relativeTo(this.dim, 0, offsetY, width, TabFrame.TAB_HEIGHT);
                     this.addTabButton(children, tab, tabDim, selectedTab, tabSelector);
                     offsetY += TabFrame.TAB_HEIGHT;
@@ -118,20 +129,30 @@ final class TabRail {
             return this.groupModel.groups();
         }
 
-        Set<String> resultTabKeys = new HashSet<>();
-        for (SearchResultEntry result : this.optionStateStore.searchResults()) {
+        Set<String> resultTabKeys = new ObjectOpenHashSet<>();
+        var searchResults = this.optionStateStore.searchResults();
+        final var resultSize = searchResults.size();
+        final Object[] resultArray = searchResults instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? searchResults.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
             resultTabKeys.add(result.tabKey());
         }
 
-        List<TabGroup> groups = new ArrayList<>();
+        List<TabGroup> groups = new ObjectArrayList<>();
         for (TabGroup group : this.groupModel.groups()) {
-            List<Tab<?>> tabs = group.tabs()
-                    .stream()
-                    .filter(tab -> resultTabKeys.contains(tab.key()))
-                    .toList();
+            List<Tab<?>> groupTabs = group.tabs();
+            ObjectArrayList<Tab<?>> tabs = new ObjectArrayList<>();
+            final var tabSize = groupTabs.size();
+            final Object[] tabArray = groupTabs instanceof ObjectArrayList<?> list ? list.elements() : null;
+            for (int tabIndex = 0; tabIndex < tabSize; tabIndex++) {
+                Tab<?> tab = tabArray == null ? groupTabs.get(tabIndex) : (Tab<?>) tabArray[tabIndex];
+                if (resultTabKeys.contains(tab.key())) {
+                    tabs.add(tab);
+                }
+            }
 
             if (!tabs.isEmpty()) {
-                groups.add(new TabGroup(group.id(), group.modOptions(), tabs));
+                groups.add(new TabGroup(group.id(), group.modOptions(), List.copyOf(tabs)));
             }
         }
 
@@ -213,7 +234,7 @@ final class TabRail {
         }
     }
 
-    private void addTabButton(List<GuiEventListener> children, Tab<?> tab, LayoutBounds tabDim, Optional<Tab<?>> selectedTab, Consumer<Tab<?>> tabSelector) {
+    private void addTabButton(List<GuiEventListener> children, Tab<?> tab, LayoutBounds tabDim, @Nullable Tab<?> selectedTab, Consumer<Tab<?>> tabSelector) {
         boolean selected = this.isSelectedTab(tab, selectedTab);
         TabButtonWidget button = this.tabButtonWidgets.computeIfAbsent(tab, key ->
                 new TabButtonWidget(tabDim, key, selected, () -> tabSelector.accept(key)));
@@ -225,7 +246,7 @@ final class TabRail {
         }
     }
 
-    private void addTabHeader(List<GuiEventListener> children, TabGroup group, LayoutBounds tabHeaderDim, Optional<Tab<?>> selectedTab, Consumer<Tab<?>> tabSelector, Runnable rebuildFrame) {
+    private void addTabHeader(List<GuiEventListener> children, TabGroup group, LayoutBounds tabHeaderDim, @Nullable Tab<?> selectedTab, Consumer<Tab<?>> tabSelector, Runnable rebuildFrame) {
         boolean selected = this.groupModel.isHeaderSelected(group, selectedTab);
         TabHeaderWidget header = this.tabHeaderWidgets.computeIfAbsent(group.id(), unused ->
                 new TabHeaderWidget(tabHeaderDim, group.modOptions(), () -> this.activateHeader(group, tabSelector, rebuildFrame), selected));
@@ -237,8 +258,8 @@ final class TabRail {
         }
     }
 
-    private boolean isSelectedTab(Tab<?> tab, Optional<Tab<?>> selectedTab) {
-        return selectedTab.filter(value -> value == tab).isPresent() && !(tab.getPage() instanceof ExternalPage);
+    private boolean isSelectedTab(Tab<?> tab, @Nullable Tab<?> selectedTab) {
+        return selectedTab == tab && !(tab.getPage() instanceof ExternalPage);
     }
 
     private void addTabChild(List<GuiEventListener> children, BaseWidget widget) {
@@ -253,7 +274,10 @@ final class TabRail {
         }
 
         this.dim = this.dim.withY(y);
-        for (BaseWidget widget : this.tabWidgets) {
+        final var widgetTraversalSize = this.tabWidgets.size();
+        final Object[] widgetTraversalArray = this.tabWidgets.elements();
+        for (int widgetTraversalIndex = 0; widgetTraversalIndex < widgetTraversalSize; widgetTraversalIndex++) {
+            BaseWidget widget = (BaseWidget) widgetTraversalArray[widgetTraversalIndex];
             LayoutBounds widgetDim = widget.getDimensions();
             widget.setDim(widgetDim.translate(0, delta));
         }
@@ -270,10 +294,13 @@ final class TabRail {
     }
 
     private int calculateWidth(LayoutBounds frameDim) {
-        int textWidth = this.tabs.stream()
-                .mapToInt(this::getTextWidth)
-                .max()
-                .orElse(0);
+        int textWidth = 0;
+        final var tabCount = this.tabs.size();
+        final Object[] tabArray = this.tabs.elements();
+        for (int i = 0; i < tabCount; i++) {
+            Tab<?> tab = (Tab<?>) tabArray[i];
+            textWidth = Math.max(textWidth, this.getTextWidth(tab));
+        }
         int preferredWidth = textWidth + (this.canScroll ? TabFrame.TAB_RAIL_SCROLL_PADDING : TabFrame.TAB_RAIL_PADDING);
         int maximumWidth = Math.max(TabFrame.TAB_RAIL_MIN_WIDTH,
                 Math.min(TabFrame.TAB_RAIL_MAX_WIDTH, (int) (frameDim.width() * TabFrame.TAB_RAIL_MAX_WIDTH_RATIO)));

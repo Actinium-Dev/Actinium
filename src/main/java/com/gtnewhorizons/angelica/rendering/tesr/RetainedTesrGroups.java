@@ -10,19 +10,19 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
-import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.CombinedGlint;
+import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
-import net.coderbot.iris.pipeline.TesrInstancingPipeline;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
+import net.coderbot.iris.pipeline.TesrInstancingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
@@ -135,148 +135,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
     }
 
-    static final class InstanceColumns {
-        final ObjectArrayList<TemplateBuffer> templates = new ObjectArrayList<>();
-        final ObjectArrayList<CubeParams[]> cubes = new ObjectArrayList<>();
-        final ObjectArrayList<EntityTextureAtlas.Slot> atlasSlots = new ObjectArrayList<>();
-        boolean anyAtlasSlot;
-        final FloatArrayList scales = new FloatArrayList();
-        final IntArrayList lights = new IntArrayList();
-        final IntArrayList colors = new IntArrayList();
-        final IntArrayList overlays = new IntArrayList();
-        final LongArrayList infos = new LongArrayList();
-        final ObjectArrayList<TexRun> runs = new ObjectArrayList<>();
-        float[] matrices = new float[16 * 64];
-        int size;
-        int referencedParts;
-        long version;
-
-        boolean hasInstances() {
-            return size > 0 || referencedParts > 0;
-        }
-
-        private void reserveMatrices(int count) {
-            final int need = (size + count) * 16;
-            if (need > matrices.length) matrices = Arrays.copyOf(matrices, Math.max(need, matrices.length << 1));
-        }
-
-        void add(TemplateBuffer templateOrNull, Matrix4fc mv, int light, int color, int overlay, long info) {
-            reserveMatrices(1);
-            mv.get(matrices, size * 16);
-            if (templateOrNull != null) templates.add(templateOrNull);
-            lights.add(light);
-            colors.add(color);
-            overlays.add(overlay);
-            infos.add(info);
-            size++;
-        }
-
-        EntityTextureAtlas.Slot atlasSlot(int i) {
-            return anyAtlasSlot ? atlasSlots.get(i) : null;
-        }
-
-        EntityTextureAtlas.Slot atlasSlot(TexRun run, int i) {
-            return run.source != null ? null : atlasSlot(i);
-        }
-
-        Matrix4f pose(int i, Matrix4f dest) {
-            return dest.set(matrices, i * 16);
-        }
-
-        void addCubes(TemplateBuffer templateOrNull, CubeParams[] cubeParams, float scale, Matrix4fc mv, int light, int color, int overlay, long info, EntityTextureAtlas.Slot atlasSlot) {
-            cubes.add(cubeParams);
-            atlasSlots.add(atlasSlot);
-            anyAtlasSlot |= atlasSlot != null;
-            scales.add(scale);
-            add(templateOrNull, mv, light, color, overlay, info);
-        }
-
-        void appendRange(InstanceColumns src, int start, int end, int light, int color, int overlay) {
-            final int n = end - start;
-            reserveMatrices(n);
-            System.arraycopy(src.matrices, start * 16, matrices, size * 16, n * 16);
-            if (src.templates.size() == src.size) {
-                for (int i = start; i < end; i++) templates.add(src.templates.get(i));
-            }
-            if (src.cubes.size() == src.size) {
-                for (int i = start; i < end; i++) cubes.add(src.cubes.get(i));
-                atlasSlots.size(size + n);
-                scales.addElements(scales.size(), src.scales.elements(), start, n);
-            }
-            fill(lights, n, light);
-            fill(colors, n, color);
-            fill(overlays, n, overlay);
-            infos.size(infos.size() + n);
-            size += n;
-        }
-
-        void appendReplayRange(InstanceColumns src, int start, int end, Matrix4fc transform, EntityTextureAtlas.Slot atlasSlot) {
-            final int n = end - start;
-            reserveMatrices(n);
-            // Modelview matrices are affine, so only the 3x4 upper part needs multiplying.
-            // Also, JOML would copy each matrix into a Matrix4f and back out, so this is faster to do by hand
-            final float t00 = transform.m00(), t01 = transform.m01(), t02 = transform.m02();
-            final float t10 = transform.m10(), t11 = transform.m11(), t12 = transform.m12();
-            final float t20 = transform.m20(), t21 = transform.m21(), t22 = transform.m22();
-            final float t30 = transform.m30(), t31 = transform.m31(), t32 = transform.m32();
-            final float[] s = src.matrices;
-            final float[] d = matrices;
-            for (int in = start * 16, out = size * 16, stop = end * 16; in < stop; in += 16, out += 16) {
-                for (int c = 0; c < 12; c += 4) {
-                    final float x = s[in + c], y = s[in + c + 1], z = s[in + c + 2];
-                    d[out + c] = t00 * x + t10 * y + t20 * z;
-                    d[out + c + 1] = t01 * x + t11 * y + t21 * z;
-                    d[out + c + 2] = t02 * x + t12 * y + t22 * z;
-                    d[out + c + 3] = 0.0f;
-                }
-                final float x = s[in + 12], y = s[in + 13], z = s[in + 14];
-                d[out + 12] = t00 * x + t10 * y + t20 * z + t30;
-                d[out + 13] = t01 * x + t11 * y + t21 * z + t31;
-                d[out + 14] = t02 * x + t12 * y + t22 * z + t32;
-                d[out + 15] = 1.0f;
-            }
-            appendObjects(templates, src.templates, start, n);
-            lights.addElements(lights.size(), src.lights.elements(), start, n);
-            colors.addElements(colors.size(), src.colors.elements(), start, n);
-            overlays.addElements(overlays.size(), src.overlays.elements(), start, n);
-            infos.addElements(infos.size(), src.infos.elements(), start, n);
-            if (!src.cubes.isEmpty()) {
-                appendObjects(cubes, src.cubes, start, n);
-                scales.addElements(scales.size(), src.scales.elements(), start, n);
-                atlasSlots.size(size + n);
-                if (atlasSlot != null) {
-                    Arrays.fill(atlasSlots.elements(), size, size + n, atlasSlot);
-                    anyAtlasSlot = true;
-                }
-            }
-            size += n;
-        }
-
-        private static <T> void appendObjects(ObjectArrayList<T> dst, ObjectArrayList<T> src, int start, int count) {
-            dst.addElements(dst.size(), src.elements(), start, count);
-        }
-
-        private static void fill(IntArrayList list, int n, int value) {
-            final int from = list.size();
-            list.size(from + n);
-            Arrays.fill(list.elements(), from, from + n, value);
-        }
-
-        void clear() {
-            version++;
-            templates.clear();
-            cubes.clear();
-            atlasSlots.clear();
-            anyAtlasSlot = false;
-            scales.clear();
-            lights.clear();
-            colors.clear();
-            overlays.clear();
-            infos.clear();
-            runs.clear();
-            size = 0;
-            referencedParts = 0;
-        }
+    private static int instanceCount(InstanceColumns src, int start, int end, boolean cubes) {
+        if (!cubes) return end - start;
+        int instances = 0;
+        final Object[] srcCubesArray = src.cubes.elements();
+        for (int i = start; i < end; i++) instances += ((CubeParams[]) srcCubesArray[i]).length;
+        return instances;
     }
 
     static final class Snapshot {
@@ -449,188 +313,44 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         long frameMark = -1;
     }
 
-    static final class Group {
-        final RenderLayer layer;
-        final TesrMaterial material;
-        final int blockEntityId;
-        final boolean opaque;
-        final boolean stream;
-        final boolean mergeRuns;
-        final boolean couplable;
-        long coupledScope;
-        Class<?> renderableClass;
-        int rebakesWindow;
-        final Anchor anchor = new Anchor();
-        boolean anchored;
-        long frameMark = -1;
-        long passMark = -1;
-        long lastUsedMs;
-        final int entityColor;
-        final int itemId;
-        final DrawStateKey state;
-
-        final InstanceColumns templateColumns = new InstanceColumns();
-        final InstanceColumns cubeColumns = new InstanceColumns();
-        final ObjectArrayList<Matrix4f> instTexMatrices = new ObjectArrayList<>();
-        private final ObjectArrayList<Matrix4f> texMatrixPool = new ObjectArrayList<>();
-        private int texMatrixPoolUsed;
-        private final ObjectArrayList<TexRun> runPool = new ObjectArrayList<>();
-        private int runPoolUsed;
-        final Snapshot snapshot = new Snapshot();
-        boolean dirty;
-        DepthEqualSet depthEqualSet;
-        final TesrShaderPrograms.Entry shaderEntry;
-
-        int builtCount = -1;
-        int builtVertexCount;
-        boolean streamPath;
-        long promoteWindowStartMs;
-        int promoteWindowRebakes;
-        boolean queuedThisFrame;
-        Probe probe;
-        final MeshBuffer mesh = new MeshBuffer();
-        ByteBuffer scratch;
-        int meshBytes;
-
-        void addTexMatrix(Matrix4f src) {
-            if (src == null) {
-                instTexMatrices.add(null);
-                return;
-            }
-            if (texMatrixPoolUsed == texMatrixPool.size()) {
-                texMatrixPool.add(new Matrix4f());
-            }
-            instTexMatrices.add(texMatrixPool.get(texMatrixPoolUsed++).set(src));
-        }
-
-        TexRun openOrExtendRun(InstanceColumns cols, Matrix4f texMatrix) {
-            return openOrExtendRun(cols, texMatrix, false, false);
-        }
-
-        TexRun openOrExtendRun(InstanceColumns cols, Matrix4f texMatrix, boolean stableMatrix, boolean glintBase) {
-            final ObjectArrayList<TexRun> list = cols.runs;
-            final int part = cols.size;
-            final boolean identity = texMatrix == null;
-            final int size = list.size();
-            int floor = Math.max(0, mergeRuns ? size - MERGE_SCAN : size - 1);
-            for (int i = size - 1; i >= floor; i--) {
-                final TexRun head = list.get(i);
-                if (head.reusedFrom != null || head.source != null) continue;
-                if (head.glintBase != glintBase) {
-                    if (opaque) floor = Math.max(0, floor - 1);
-                    continue;
+    void replayInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int id,
+        Matrix4fc transform, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        if (replayed != null) replayed.reset();
+        final boolean cubes = !src.cubes.isEmpty();
+        final Group group = streamsInstanced(material) && (!cubes || material.shader() == null) ? groupFor(layer, material, id) : null;
+        if (group != null) touch(group, layer);
+        if (group != null && drawsInstanced(group) && (group.probe == null || !group.probe.probing)) {
+            group.queuedThisFrame = true;
+            final InstanceColumns dst = cubes ? group.cubeColumns : group.templateColumns;
+            final TexRun run = group.openOrExtendRun(dst, texMatrix, false, keepsBaseUpload(replayed) && group.opaque);
+            final int first = dst.size;
+            dst.appendReplayRange(src, start, end, transform, atlasSlot);
+            run.last.end = dst.size;
+            run.parts += end - start;
+            final int instances = instanceCount(src, start, end, cubes);
+            run.instances += instances;
+            if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
+            if (replayed != null) replayed.set(dst, run, first, dst.size);
+        } else {
+            final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+            state.pushEntityState();
+            try {
+                final Object[] srcTemplatesArray = src.templates.elements();
+                final Object[] srcCubesArray = src.cubes.elements();
+                final float[] srcScalesArray = src.scales.elements();
+                final int[] srcLightsArray = src.lights.elements();
+                final int[] srcColorsArray = src.colors.elements();
+                final int[] srcOverlaysArray = src.overlays.elements();
+                final long[] srcInfosArray = src.infos.elements();
+                for (int i = start; i < end; i++) {
+                    transform.mul(src.pose(i, replayModelView), replayModelView);
+                    storeReplay((TemplateBuffer) srcTemplatesArray[i], cubes ? (CubeParams[]) srcCubesArray[i] : null, cubes ? srcScalesArray[i] : 1,
+                        layer, material, replayModelView, srcLightsArray[i], srcColorsArray[i], srcOverlaysArray[i],
+                        srcInfosArray[i], id, texMatrix, atlasSlot, null);
                 }
-                if (head.identity != identity || (!identity && head.matrixSource != texMatrix && !head.matrix.equals(texMatrix))) continue;
-                if (head.last.end != part) {
-                    final TexRun segment = pooledRun(part);
-                    head.last.next = segment;
-                    head.last = segment;
-                }
-                return head;
+            } finally {
+                state.popEntityState();
             }
-            final TexRun head = pooledRun(part);
-            head.identity = identity;
-            if (!identity) head.matrix.set(texMatrix);
-            if (stableMatrix) head.matrixSource = texMatrix;
-            head.glintBase = glintBase;
-            list.add(head);
-            return head;
-        }
-
-        TexRun referenceRun(InstanceColumns cols, InstanceColumns src, TexRun sourceRun, int color, Matrix4f texMatrix, boolean stableMatrix, int start) {
-            final ObjectArrayList<TexRun> list = cols.runs;
-            for (int i = list.size() - 1; i >= 0; i--) {
-                final TexRun head = list.get(i);
-                if (head.source != src || head.reusedFrom != null || head.color != color || head.matrixSource != texMatrix && !head.matrix.equals(texMatrix)) continue;
-                if (head.last.end != start) {
-                    final TexRun segment = pooledRun(start);
-                    head.last.next = segment;
-                    head.last = segment;
-                }
-                if (head.sourceRun != sourceRun) head.sourceRun = null;
-                return head;
-            }
-            final TexRun head = pooledRun(start);
-            head.identity = false;
-            head.matrix.set(texMatrix);
-            head.source = src;
-            head.sourceRun = sourceRun;
-            head.color = color;
-            if (stableMatrix) head.matrixSource = texMatrix;
-            list.add(head);
-            return head;
-        }
-
-        private void replayRange(InstanceColumns cols, TexRun original, int start, int end, int instances, Matrix4f matrix, boolean stableMatrix) {
-            TexRun head = null;
-            for (int i = cols.runs.size() - 1; i >= 0; i--) {
-                final TexRun candidate = cols.runs.get(i);
-                if (candidate.reusedFrom == original && (candidate.matrixSource == matrix || candidate.matrix.equals(matrix))) {
-                    head = candidate;
-                    break;
-                }
-            }
-            if (head == null) {
-                head = pooledRun(start);
-                head.matrix.set(matrix);
-                head.identity = false;
-                head.reusedFrom = original;
-                head.source = original.source;
-                head.color = original.color;
-                if (stableMatrix) head.matrixSource = matrix;
-                cols.runs.add(head);
-            } else if (head.last.end != start) {
-                final TexRun segment = pooledRun(start);
-                head.last.next = segment;
-                head.last = segment;
-            }
-            head.sourceRun = original.sourceRun;
-            head.last.end = end;
-            head.parts += end - start;
-            head.instances += instances;
-        }
-
-        private TexRun pooledRun(int part) {
-            if (runPoolUsed == runPool.size()) {
-                runPool.add(new TexRun());
-            }
-            final TexRun run = runPool.get(runPoolUsed++);
-            run.start = part;
-            run.end = part;
-            run.parts = 0;
-            run.instances = 0;
-            run.next = null;
-            run.reusedFrom = null;
-            run.source = null;
-            run.matrixSource = null;
-            run.glintBase = false;
-            run.sourceRun = null;
-            run.uploadPass = -1;
-            run.last = run;
-            return run;
-        }
-
-        void clearInstances() {
-            templateColumns.clear();
-            cubeColumns.clear();
-            instTexMatrices.clear();
-            texMatrixPoolUsed = 0;
-            runPoolUsed = 0;
-        }
-
-        Group(RenderLayer layer, TesrMaterial material, int blockEntityId, DrawStateKey state) {
-            this.layer = layer;
-            this.material = material;
-            this.blockEntityId = blockEntityId;
-            this.state = state;
-            this.itemId = state.item;
-            this.entityColor = state.color;
-            this.opaque = material.transparency() == TesrMaterial.Transparency.OPAQUE;
-            this.stream = material.isStream();
-            this.mergeRuns = material.isDepthEqual() && material.isNoDepthWrite();
-            this.streamPath = stream;
-            this.couplable = material.isDepthEqual() || !material.isNoDepthWrite();
-            this.shaderEntry = TesrShaderPrograms.entryFor(material);
         }
     }
 
@@ -914,38 +634,25 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return null;
     }
 
-    void replayInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int id,
-        Matrix4fc transform, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
-        if (replayed != null) replayed.reset();
+    void copyInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int packedLight, int colorABGR, int overlayABGR, Matrix4f texMatrix) {
+        EntityShadowReplay.rejectForeignDraw();
+        final Group group = groupFor(layer, material, 0);
+        touch(group, layer);
         final boolean cubes = !src.cubes.isEmpty();
-        final Group group = streamsInstanced(material) && (!cubes || material.shader() == null) ? groupFor(layer, material, id) : null;
-        if (group != null) touch(group, layer);
-        if (group != null && drawsInstanced(group) && (group.probe == null || !group.probe.probing)) {
-            group.queuedThisFrame = true;
-            final InstanceColumns dst = cubes ? group.cubeColumns : group.templateColumns;
-            final TexRun run = group.openOrExtendRun(dst, texMatrix, false, keepsBaseUpload(replayed) && group.opaque);
-            final int first = dst.size;
-            dst.appendReplayRange(src, start, end, transform, atlasSlot);
-            run.last.end = dst.size;
-            run.parts += end - start;
-            final int instances = instanceCount(src, start, end, cubes);
-            run.instances += instances;
-            if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
-            if (replayed != null) replayed.set(dst, run, first, dst.size);
-        } else {
-            final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
-            state.pushEntityState();
-            try {
-                for (int i = start; i < end; i++) {
-                    transform.mul(src.pose(i, replayModelView), replayModelView);
-                    storeReplay(src.templates.get(i), cubes ? src.cubes.get(i) : null, cubes ? src.scales.getFloat(i) : 1,
-                        layer, material, replayModelView, src.lights.getInt(i), src.colors.getInt(i), src.overlays.getInt(i),
-                        src.infos.getLong(i), id, texMatrix, atlasSlot, null);
-                }
-            } finally {
-                state.popEntityState();
-            }
+        final InstanceColumns dst = cubes ? group.cubeColumns : group.templateColumns;
+        final TexRun run = group.openOrExtendRun(dst, texMatrix);
+        final int first = dst.size;
+        dst.appendRange(src, start, end, packedLight, colorABGR, overlayABGR);
+        int instances = end - start;
+        if (cubes) {
+            instances = 0;
+            final Object[] srcCubesArray = src.cubes.elements();
+            for (int i = start; i < end; i++) instances += ((CubeParams[]) srcCubesArray[i]).length;
         }
+        run.last.end = dst.size;
+        run.parts += end - start;
+        run.instances += instances;
+        if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
     }
 
     void queueReplay(TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material,
@@ -1107,24 +814,16 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return material.isStream() && streamsInstanced(material);
     }
 
-    void copyInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int packedLight, int colorABGR, int overlayABGR, Matrix4f texMatrix) {
-        EntityShadowReplay.rejectForeignDraw();
-        final Group group = groupFor(layer, material, 0);
-        touch(group, layer);
-        final boolean cubes = !src.cubes.isEmpty();
-        final InstanceColumns dst = cubes ? group.cubeColumns : group.templateColumns;
-        final TexRun run = group.openOrExtendRun(dst, texMatrix);
-        final int first = dst.size;
-        dst.appendRange(src, start, end, packedLight, colorABGR, overlayABGR);
-        int instances = end - start;
-        if (cubes) {
-            instances = 0;
-            for (int i = start; i < end; i++) instances += src.cubes.get(i).length;
+    @Override
+    public boolean hasDraws(RenderLayer layer) {
+        final ObjectArrayList<Group> list = segmentGroups(layer);
+        if (list == null) return false;
+        final var listSize = list.size();
+        final Object[] listArray = list.elements();
+        for (int i = 0; i < listSize; i++) {
+            if (live((Group) listArray[i])) return true;
         }
-        run.last.end = dst.size;
-        run.parts += end - start;
-        run.instances += instances;
-        if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
+        return false;
     }
 
     void referenceInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int colorABGR, Matrix4f texMatrix) {
@@ -1176,11 +875,31 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         group.replayRange(columns, original, start, end, instances, matrix, false);
     }
 
-    private static int instanceCount(InstanceColumns src, int start, int end, boolean cubes) {
-        if (!cubes) return end - start;
-        int instances = 0;
-        for (int i = start; i < end; i++) instances += src.cubes.get(i).length;
-        return instances;
+    void sweep(long now) {
+        segmentGroups.values().removeIf(index -> index.frameMark != frameMark);
+        Arrays.fill(recentGroups, null);
+        for (final ObjectArrayList<Group> list : byLayer.values()) {
+            final var listSize = list.size();
+            final Object[] listArray = list.elements();
+            for (int i = listSize - 1; i >= 0; i--) {
+                final Group group = (Group) listArray[i];
+                if (now - group.lastUsedMs <= GROUP_TTL_MS) continue;
+                group.mesh.delete();
+                list.remove(i);
+                final DepthEqualSet set = group.depthEqualSet;
+                if (set != null) {
+                    set.remove(group);
+                    if (group.material.isDepthEqual() && set.depthEqualMembers == 0) set.clearPath();
+                }
+                final Reference2ObjectOpenHashMap<TesrMaterial, Object2ObjectOpenHashMap<DrawStateKey, Group>> byMaterial = groups.get(group.layer);
+                if (byMaterial != null) {
+                    final Object2ObjectOpenHashMap<DrawStateKey, Group> byId = byMaterial.get(group.material);
+                    if (byId != null) {
+                        byId.remove(group.state);
+                    }
+                }
+            }
+        }
     }
 
     private void touch(Group group, RenderLayer layer) {
@@ -1290,14 +1009,33 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         group.builtCount = -1;
     }
 
-    @Override
-    public boolean hasDraws(RenderLayer layer) {
-        final ObjectArrayList<Group> list = segmentGroups(layer);
-        if (list == null) return false;
-        for (int i = 0, n = list.size(); i < n; i++) {
-            if (live(list.get(i))) return true;
+    void clear() {
+        for (final ObjectArrayList<Group> list : byLayer.values()) {
+            final var listSize = list.size();
+            final Object[] listArray = list.elements();
+            for (int i = 0; i < listSize; i++) {
+                final Group group = (Group) listArray[i];
+                group.clearInstances();
+                group.mesh.delete();
+            }
         }
-        return false;
+        byLayer.clear();
+        segmentGroups.clear();
+        deferredPromotions.clear();
+        deferredSwitches.clear();
+        peelRecording = false;
+        peelReplaying = false;
+        groups.clear();
+        openScope = 0;
+        openDepthEqualSet = null;
+        openWriters.clear();
+        Arrays.fill(recentGroups, null);
+        fallbackMesh.delete();
+        fallbackScratch = null;
+        texApplied = false;
+        instanced = null;
+        instancedActive = false;
+        deferred = null;
     }
 
     @Override
@@ -1698,55 +1436,162 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         group.meshBytes = 0;
     }
 
-    void sweep(long now) {
-        segmentGroups.values().removeIf(index -> index.frameMark != frameMark);
-        Arrays.fill(recentGroups, null);
+    int streamingGroupCount() {
+        int count = 0;
         for (final ObjectArrayList<Group> list : byLayer.values()) {
-            for (int i = list.size() - 1; i >= 0; i--) {
-                final Group group = list.get(i);
-                if (now - group.lastUsedMs <= GROUP_TTL_MS) continue;
-                group.mesh.delete();
-                list.remove(i);
-                final DepthEqualSet set = group.depthEqualSet;
-                if (set != null) {
-                    set.remove(group);
-                    if (group.material.isDepthEqual() && set.depthEqualMembers == 0) set.clearPath();
-                }
-                final Reference2ObjectOpenHashMap<TesrMaterial, Object2ObjectOpenHashMap<DrawStateKey, Group>> byMaterial = groups.get(group.layer);
-                if (byMaterial != null) {
-                    final Object2ObjectOpenHashMap<DrawStateKey, Group> byId = byMaterial.get(group.material);
-                    if (byId != null) {
-                        byId.remove(group.state);
-                    }
-                }
+            final var listSize = list.size();
+            final Object[] listArray = list.elements();
+            for (int i = 0; i < listSize; i++) {
+                if (((Group) listArray[i]).streamPath) count++;
             }
         }
+        return count;
     }
 
-    void clear() {
-        for (final ObjectArrayList<Group> list : byLayer.values()) {
-            for (int i = 0, n = list.size(); i < n; i++) {
-                list.get(i).clearInstances();
-                list.get(i).mesh.delete();
-            }
+    static final class InstanceColumns {
+        final ObjectArrayList<TemplateBuffer> templates = new ObjectArrayList<>();
+        final ObjectArrayList<CubeParams[]> cubes = new ObjectArrayList<>();
+        final ObjectArrayList<EntityTextureAtlas.Slot> atlasSlots = new ObjectArrayList<>();
+        boolean anyAtlasSlot;
+        final FloatArrayList scales = new FloatArrayList();
+        final IntArrayList lights = new IntArrayList();
+        final IntArrayList colors = new IntArrayList();
+        final IntArrayList overlays = new IntArrayList();
+        final LongArrayList infos = new LongArrayList();
+        final ObjectArrayList<TexRun> runs = new ObjectArrayList<>();
+        float[] matrices = new float[16 * 64];
+        int size;
+        int referencedParts;
+        long version;
+
+        boolean hasInstances() {
+            return size > 0 || referencedParts > 0;
         }
-        byLayer.clear();
-        segmentGroups.clear();
-        deferredPromotions.clear();
-        deferredSwitches.clear();
-        peelRecording = false;
-        peelReplaying = false;
-        groups.clear();
-        openScope = 0;
-        openDepthEqualSet = null;
-        openWriters.clear();
-        Arrays.fill(recentGroups, null);
-        fallbackMesh.delete();
-        fallbackScratch = null;
-        texApplied = false;
-        instanced = null;
-        instancedActive = false;
-        deferred = null;
+
+        private void reserveMatrices(int count) {
+            final int need = (size + count) * 16;
+            if (need > matrices.length) matrices = Arrays.copyOf(matrices, Math.max(need, matrices.length << 1));
+        }
+
+        void add(TemplateBuffer templateOrNull, Matrix4fc mv, int light, int color, int overlay, long info) {
+            reserveMatrices(1);
+            mv.get(matrices, size * 16);
+            if (templateOrNull != null) templates.add(templateOrNull);
+            lights.add(light);
+            colors.add(color);
+            overlays.add(overlay);
+            infos.add(info);
+            size++;
+        }
+
+        EntityTextureAtlas.Slot atlasSlot(int i) {
+            return anyAtlasSlot ? atlasSlots.get(i) : null;
+        }
+
+        EntityTextureAtlas.Slot atlasSlot(TexRun run, int i) {
+            return run.source != null ? null : atlasSlot(i);
+        }
+
+        Matrix4f pose(int i, Matrix4f dest) {
+            return dest.set(matrices, i * 16);
+        }
+
+        void addCubes(TemplateBuffer templateOrNull, CubeParams[] cubeParams, float scale, Matrix4fc mv, int light, int color, int overlay, long info, EntityTextureAtlas.Slot atlasSlot) {
+            cubes.add(cubeParams);
+            atlasSlots.add(atlasSlot);
+            anyAtlasSlot |= atlasSlot != null;
+            scales.add(scale);
+            add(templateOrNull, mv, light, color, overlay, info);
+        }
+
+        void appendRange(InstanceColumns src, int start, int end, int light, int color, int overlay) {
+            final int n = end - start;
+            reserveMatrices(n);
+            System.arraycopy(src.matrices, start * 16, matrices, size * 16, n * 16);
+            if (src.templates.size() == src.size) {
+                final Object[] srcTemplatesArray = src.templates.elements();
+                for (int i = start; i < end; i++) templates.add((TemplateBuffer) srcTemplatesArray[i]);
+            }
+            if (src.cubes.size() == src.size) {
+                final Object[] srcCubesArray = src.cubes.elements();
+                for (int i = start; i < end; i++) cubes.add((CubeParams[]) srcCubesArray[i]);
+                atlasSlots.size(size + n);
+                scales.addElements(scales.size(), src.scales.elements(), start, n);
+            }
+            fill(lights, n, light);
+            fill(colors, n, color);
+            fill(overlays, n, overlay);
+            infos.size(infos.size() + n);
+            size += n;
+        }
+
+        void appendReplayRange(InstanceColumns src, int start, int end, Matrix4fc transform, EntityTextureAtlas.Slot atlasSlot) {
+            final int n = end - start;
+            reserveMatrices(n);
+            // Modelview matrices are affine, so only the 3x4 upper part needs multiplying.
+            // Also, JOML would copy each matrix into a Matrix4f and back out, so this is faster to do by hand
+            final float t00 = transform.m00(), t01 = transform.m01(), t02 = transform.m02();
+            final float t10 = transform.m10(), t11 = transform.m11(), t12 = transform.m12();
+            final float t20 = transform.m20(), t21 = transform.m21(), t22 = transform.m22();
+            final float t30 = transform.m30(), t31 = transform.m31(), t32 = transform.m32();
+            final float[] s = src.matrices;
+            final float[] d = matrices;
+            for (int in = start * 16, out = size * 16, stop = end * 16; in < stop; in += 16, out += 16) {
+                for (int c = 0; c < 12; c += 4) {
+                    final float x = s[in + c], y = s[in + c + 1], z = s[in + c + 2];
+                    d[out + c] = t00 * x + t10 * y + t20 * z;
+                    d[out + c + 1] = t01 * x + t11 * y + t21 * z;
+                    d[out + c + 2] = t02 * x + t12 * y + t22 * z;
+                    d[out + c + 3] = 0.0f;
+                }
+                final float x = s[in + 12], y = s[in + 13], z = s[in + 14];
+                d[out + 12] = t00 * x + t10 * y + t20 * z + t30;
+                d[out + 13] = t01 * x + t11 * y + t21 * z + t31;
+                d[out + 14] = t02 * x + t12 * y + t22 * z + t32;
+                d[out + 15] = 1.0f;
+            }
+            appendObjects(templates, src.templates, start, n);
+            lights.addElements(lights.size(), src.lights.elements(), start, n);
+            colors.addElements(colors.size(), src.colors.elements(), start, n);
+            overlays.addElements(overlays.size(), src.overlays.elements(), start, n);
+            infos.addElements(infos.size(), src.infos.elements(), start, n);
+            if (!src.cubes.isEmpty()) {
+                appendObjects(cubes, src.cubes, start, n);
+                scales.addElements(scales.size(), src.scales.elements(), start, n);
+                atlasSlots.size(size + n);
+                if (atlasSlot != null) {
+                    Arrays.fill(atlasSlots.elements(), size, size + n, atlasSlot);
+                    anyAtlasSlot = true;
+                }
+            }
+            size += n;
+        }
+
+        private static <T> void appendObjects(ObjectArrayList<T> dst, ObjectArrayList<T> src, int start, int count) {
+            dst.addElements(dst.size(), src.elements(), start, count);
+        }
+
+        private static void fill(IntArrayList list, int n, int value) {
+            final int from = list.size();
+            list.size(from + n);
+            Arrays.fill(list.elements(), from, from + n, value);
+        }
+
+        void clear() {
+            version++;
+            templates.clear();
+            cubes.clear();
+            atlasSlots.clear();
+            anyAtlasSlot = false;
+            scales.clear();
+            lights.clear();
+            colors.clear();
+            overlays.clear();
+            infos.clear();
+            runs.clear();
+            size = 0;
+            referencedParts = 0;
+        }
     }
 
     int groupCount() {
@@ -1757,14 +1602,194 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return count;
     }
 
-    int streamingGroupCount() {
-        int count = 0;
-        for (final ObjectArrayList<Group> list : byLayer.values()) {
-            for (int i = 0, n = list.size(); i < n; i++) {
-                if (list.get(i).streamPath) count++;
+    static final class Group {
+        final RenderLayer layer;
+        final TesrMaterial material;
+        final int blockEntityId;
+        final boolean opaque;
+        final boolean stream;
+        final boolean mergeRuns;
+        final boolean couplable;
+        long coupledScope;
+        Class<?> renderableClass;
+        int rebakesWindow;
+        final Anchor anchor = new Anchor();
+        boolean anchored;
+        long frameMark = -1;
+        long passMark = -1;
+        long lastUsedMs;
+        final int entityColor;
+        final int itemId;
+        final DrawStateKey state;
+
+        final InstanceColumns templateColumns = new InstanceColumns();
+        final InstanceColumns cubeColumns = new InstanceColumns();
+        final ObjectArrayList<Matrix4f> instTexMatrices = new ObjectArrayList<>();
+        private final ObjectArrayList<Matrix4f> texMatrixPool = new ObjectArrayList<>();
+        private int texMatrixPoolUsed;
+        private final ObjectArrayList<TexRun> runPool = new ObjectArrayList<>();
+        private int runPoolUsed;
+        final Snapshot snapshot = new Snapshot();
+        boolean dirty;
+        DepthEqualSet depthEqualSet;
+        final TesrShaderPrograms.Entry shaderEntry;
+
+        int builtCount = -1;
+        int builtVertexCount;
+        boolean streamPath;
+        long promoteWindowStartMs;
+        int promoteWindowRebakes;
+        boolean queuedThisFrame;
+        Probe probe;
+        final MeshBuffer mesh = new MeshBuffer();
+        ByteBuffer scratch;
+        int meshBytes;
+
+        void addTexMatrix(Matrix4f src) {
+            if (src == null) {
+                instTexMatrices.add(null);
+                return;
             }
+            if (texMatrixPoolUsed == texMatrixPool.size()) {
+                texMatrixPool.add(new Matrix4f());
+            }
+            instTexMatrices.add(texMatrixPool.get(texMatrixPoolUsed++).set(src));
         }
-        return count;
+
+        TexRun openOrExtendRun(InstanceColumns cols, Matrix4f texMatrix) {
+            return openOrExtendRun(cols, texMatrix, false, false);
+        }
+
+        TexRun openOrExtendRun(InstanceColumns cols, Matrix4f texMatrix, boolean stableMatrix, boolean glintBase) {
+            final ObjectArrayList<TexRun> list = cols.runs;
+            final int part = cols.size;
+            final boolean identity = texMatrix == null;
+            final int size = list.size();
+            int floor = Math.max(0, mergeRuns ? size - MERGE_SCAN : size - 1);
+            final Object[] listArray = list.elements();
+            for (int i = size - 1; i >= floor; i--) {
+                final TexRun head = (TexRun) listArray[i];
+                if (head.reusedFrom != null || head.source != null) continue;
+                if (head.glintBase != glintBase) {
+                    if (opaque) floor = Math.max(0, floor - 1);
+                    continue;
+                }
+                if (head.identity != identity || (!identity && head.matrixSource != texMatrix && !head.matrix.equals(texMatrix))) continue;
+                if (head.last.end != part) {
+                    final TexRun segment = pooledRun(part);
+                    head.last.next = segment;
+                    head.last = segment;
+                }
+                return head;
+            }
+            final TexRun head = pooledRun(part);
+            head.identity = identity;
+            if (!identity) head.matrix.set(texMatrix);
+            if (stableMatrix) head.matrixSource = texMatrix;
+            head.glintBase = glintBase;
+            list.add(head);
+            return head;
+        }
+
+        TexRun referenceRun(InstanceColumns cols, InstanceColumns src, TexRun sourceRun, int color, Matrix4f texMatrix, boolean stableMatrix, int start) {
+            final ObjectArrayList<TexRun> list = cols.runs;
+            final var listSize = list.size();
+            final Object[] listArray = list.elements();
+            for (int i = listSize - 1; i >= 0; i--) {
+                final TexRun head = (TexRun) listArray[i];
+                if (head.source != src || head.reusedFrom != null || head.color != color || head.matrixSource != texMatrix && !head.matrix.equals(texMatrix)) continue;
+                if (head.last.end != start) {
+                    final TexRun segment = pooledRun(start);
+                    head.last.next = segment;
+                    head.last = segment;
+                }
+                if (head.sourceRun != sourceRun) head.sourceRun = null;
+                return head;
+            }
+            final TexRun head = pooledRun(start);
+            head.identity = false;
+            head.matrix.set(texMatrix);
+            head.source = src;
+            head.sourceRun = sourceRun;
+            head.color = color;
+            if (stableMatrix) head.matrixSource = texMatrix;
+            list.add(head);
+            return head;
+        }
+
+        private void replayRange(InstanceColumns cols, TexRun original, int start, int end, int instances, Matrix4f matrix, boolean stableMatrix) {
+            TexRun head = null;
+            final var colsRunsSize = cols.runs.size();
+            final Object[] colsRunsArray = cols.runs.elements();
+            for (int i = colsRunsSize - 1; i >= 0; i--) {
+                final TexRun candidate = (TexRun) colsRunsArray[i];
+                if (candidate.reusedFrom == original && (candidate.matrixSource == matrix || candidate.matrix.equals(matrix))) {
+                    head = candidate;
+                    break;
+                }
+            }
+            if (head == null) {
+                head = pooledRun(start);
+                head.matrix.set(matrix);
+                head.identity = false;
+                head.reusedFrom = original;
+                head.source = original.source;
+                head.color = original.color;
+                if (stableMatrix) head.matrixSource = matrix;
+                cols.runs.add(head);
+            } else if (head.last.end != start) {
+                final TexRun segment = pooledRun(start);
+                head.last.next = segment;
+                head.last = segment;
+            }
+            head.sourceRun = original.sourceRun;
+            head.last.end = end;
+            head.parts += end - start;
+            head.instances += instances;
+        }
+
+        private TexRun pooledRun(int part) {
+            if (runPoolUsed == runPool.size()) {
+                runPool.add(new TexRun());
+            }
+            final TexRun run = runPool.get(runPoolUsed++);
+            run.start = part;
+            run.end = part;
+            run.parts = 0;
+            run.instances = 0;
+            run.next = null;
+            run.reusedFrom = null;
+            run.source = null;
+            run.matrixSource = null;
+            run.glintBase = false;
+            run.sourceRun = null;
+            run.uploadPass = -1;
+            run.last = run;
+            return run;
+        }
+
+        void clearInstances() {
+            templateColumns.clear();
+            cubeColumns.clear();
+            instTexMatrices.clear();
+            texMatrixPoolUsed = 0;
+            runPoolUsed = 0;
+        }
+
+        Group(RenderLayer layer, TesrMaterial material, int blockEntityId, DrawStateKey state) {
+            this.layer = layer;
+            this.material = material;
+            this.blockEntityId = blockEntityId;
+            this.state = state;
+            this.itemId = state.item;
+            this.entityColor = state.color;
+            this.opaque = material.transparency() == TesrMaterial.Transparency.OPAQUE;
+            this.stream = material.isStream();
+            this.mergeRuns = material.isDepthEqual() && material.isNoDepthWrite();
+            this.streamPath = stream;
+            this.couplable = material.isDepthEqual() || !material.isNoDepthWrite();
+            this.shaderEntry = TesrShaderPrograms.entryFor(material);
+        }
     }
 
     long retainedBytes() {

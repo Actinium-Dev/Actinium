@@ -2,18 +2,18 @@ package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option;
 
 import com.dhj.actinium.gui.rso.compat.Component;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
-import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
-import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultEntry;
-import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultOrder;
-import net.minecraft.util.ResourceLocation;
 import dhj.embeddedt.embeddium.api.options.structure.Option;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultEntry;
+import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultOrder;
+import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,12 +47,15 @@ final class PageLayout {
         return this.contentHeight;
     }
 
-    private static PageLayout createSearchLayout(List<SearchEntry> searchEntries) {
-        List<Row> rows = new ArrayList<>();
+    private static PageLayout createSearchLayout(ObjectArrayList<SearchEntry> searchEntries) {
+        List<Row> rows = new ObjectArrayList<>();
         int y = 0;
         OptionGroup lastGroup = null;
 
-        for (SearchEntry entry : searchEntries) {
+        final var entryCount = searchEntries.size();
+        final Object[] entryArray = searchEntries.elements();
+        for (int i = 0; i < entryCount; i++) {
+            SearchEntry entry = (SearchEntry) entryArray[i];
             OptionGroup group = entry.group();
 
             if (group != lastGroup) {
@@ -79,12 +82,14 @@ final class PageLayout {
     }
 
     private static PageLayout createPageLayout(OptionPage page, boolean hideDisabledOptions, boolean collapsible, Set<ResourceLocation> collapsedGroups) {
-        List<Row> rows = new ArrayList<>();
-        List<VisibleGroup> groups = visibleGroups(page.getGroups(), hideDisabledOptions);
+        List<Row> rows = new ObjectArrayList<>();
+        ObjectArrayList<VisibleGroup> groups = visibleGroups(page.getGroups(), hideDisabledOptions);
         int y = 0;
 
-        for (int i = 0; i < groups.size(); i++) {
-            VisibleGroup visibleGroup = groups.get(i);
+        final var size = groups.size();
+        final Object[] array = groups.elements();
+        for (int i = 0; i < size; i++) {
+            VisibleGroup visibleGroup = (VisibleGroup) array[i];
             OptionGroup group = visibleGroup.group();
 
             ResourceLocation collapseKey = collapsible ? groupCollapseKey(group) : null;
@@ -103,7 +108,7 @@ final class PageLayout {
                 }
             }
 
-            if (i < groups.size() - 1) {
+            if (i < size - 1) {
                 y += GROUP_PADDING;
             }
         }
@@ -111,14 +116,16 @@ final class PageLayout {
         return new PageLayout(rows, y);
     }
 
-    private static List<VisibleGroup> visibleGroups(List<OptionGroup> groups, boolean hideDisabledOptions) {
+    private static ObjectArrayList<VisibleGroup> visibleGroups(List<OptionGroup> groups, boolean hideDisabledOptions) {
         if (!hideDisabledOptions) {
-            return groups.stream()
-                    .map(group -> new VisibleGroup(group, group.getOptions()))
-                    .toList();
+            ObjectArrayList<VisibleGroup> visibleGroups = new ObjectArrayList<>(groups.size());
+            for (OptionGroup group : groups) {
+                visibleGroups.add(new VisibleGroup(group, group.getOptions()));
+            }
+            return visibleGroups;
         }
 
-        List<VisibleGroup> visibleGroups = new ArrayList<>();
+        ObjectArrayList<VisibleGroup> visibleGroups = new ObjectArrayList<>();
         for (OptionGroup group : groups) {
             List<Option<?>> options = group.getOptions()
                     .stream()
@@ -158,9 +165,9 @@ final class PageLayout {
         return name != null && !name.toString().isEmpty();
     }
 
-    private static List<SearchEntry> buildSearchEntries(OptionPage page, List<SearchResultEntry> results, SearchResultOrder resultOrder, boolean hideDisabledOptions) {
+    private static ObjectArrayList<SearchEntry> buildSearchEntries(OptionPage page, List<SearchResultEntry> results, SearchResultOrder resultOrder, boolean hideDisabledOptions) {
         if (results.isEmpty()) {
-            return List.of();
+            return new ObjectArrayList<>();
         }
 
         return switch (resultOrder) {
@@ -169,11 +176,16 @@ final class PageLayout {
         };
     }
 
-    private static List<SearchEntry> buildSearchEntriesInPageOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
-        Set<Option<?>> resultOptions = Collections.newSetFromMap(new IdentityHashMap<>());
-        results.forEach(result -> resultOptions.add(result.option()));
+    private static ObjectArrayList<SearchEntry> buildSearchEntriesInPageOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
+        Set<Option<?>> resultOptions = new ReferenceOpenHashSet<>();
+        final var resultSize = results.size();
+        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? results.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
+            resultOptions.add(result.option());
+        }
 
-        List<SearchEntry> entries = new ArrayList<>();
+        ObjectArrayList<SearchEntry> entries = new ObjectArrayList<>();
         for (OptionGroup group : page.getGroups()) {
             for (Option<?> option : group.getOptions()) {
                 if (resultOptions.contains(option) && shouldShowOption(option, hideDisabledOptions)) {
@@ -185,8 +197,8 @@ final class PageLayout {
         return entries;
     }
 
-    private static List<SearchEntry> buildSearchEntriesInResultOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
-        Map<Option<?>, SearchEntry> entriesByOption = new IdentityHashMap<>();
+    private static ObjectArrayList<SearchEntry> buildSearchEntriesInResultOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
+        Map<Option<?>, SearchEntry> entriesByOption = new Reference2ObjectOpenHashMap<>();
         for (OptionGroup group : page.getGroups()) {
             for (Option<?> option : group.getOptions()) {
                 if (shouldShowOption(option, hideDisabledOptions)) {
@@ -195,8 +207,11 @@ final class PageLayout {
             }
         }
 
-        List<SearchEntry> ordered = new ArrayList<>(results.size());
-        for (SearchResultEntry result : results) {
+        ObjectArrayList<SearchEntry> ordered = new ObjectArrayList<>(results.size());
+        final var resultSize = results.size();
+        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? results.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
             SearchEntry entry = entriesByOption.get(result.option());
             if (entry != null) {
                 ordered.add(entry);

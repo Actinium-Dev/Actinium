@@ -1,7 +1,8 @@
 package net.coderbot.iris.pipeline.transform;
 
-import net.coderbot.iris.gl.image.ImageInformation;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
@@ -9,7 +10,6 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,7 +33,7 @@ public final class SamplerToStorageImageRewriter {
     /** SDL_GPU forbids sampler usage on integer formats */
     public static Set<Candidate> buildCandidates(Iterable<ImageInformation> infos) {
         if (!BackendManager.RENDER_BACKEND.isSDLGPU()) return Set.of();
-        final HashSet<Candidate> out = new HashSet<>();
+        final ObjectOpenHashSet<Candidate> out = new ObjectOpenHashSet<>();
         for (ImageInformation info : infos) {
             if (info.samplerName() == null || info.samplerName().isEmpty()) continue;
             if (!info.format().isInteger()) continue;

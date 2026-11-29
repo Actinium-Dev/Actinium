@@ -5,10 +5,10 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
-import org.lwjgl.opengl.EXTTextureCompressionS3TC;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.EXTTextureCompressionS3TC;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
@@ -22,7 +22,20 @@ import java.nio.ByteBuffer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPURenderPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPURenderPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_B;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_G;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_R;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
 import static org.lwjgl.sdl.SDLInit.SDL_INIT_VIDEO;
 import static org.lwjgl.sdl.SDLInit.SDL_InitSubSystem;
 import static org.lwjgl.sdl.SDLInit.SDL_QuitSubSystem;
@@ -101,6 +114,45 @@ class NativeShaderDrawTest {
                     assertEquals(painted ? 255 : 0, Byte.toUnsignedInt(pixels.get(offset + 3)), "alpha at " + x + "," + y);
                 }
             }
+            final AttachmentClear attachmentClear = new AttachmentClear(frames, pipelines, fullscreen);
+            final AttachmentClear.Target clearTarget = new AttachmentClear.Target();
+            clearTarget.colorFormats = new int[]{resources.getTextureMeta(1).sdlFormat()};
+            clearTarget.width = 8;
+            clearTarget.height = 8;
+            state.scissorEnabled = true;
+            state.scissorX = 3;
+            state.scissorY = 1;
+            state.scissorW = 2;
+            state.scissorH = 5;
+            state.clearR = 0;
+            state.clearG = 1;
+            state.clearB = .25f;
+            state.clearA = 1;
+            state.pipeline.colorWriteMask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B | SDL_GPU_COLORCOMPONENT_A;
+            frames.beginFrame();
+            frames.frame().swapchainUnavailable = true;
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                final var attachments = SDL_GPUColorTargetInfo.calloc(1, stack);
+                attachments.get(0).texture(texture).load_op(SDL_GPU_LOADOP_LOAD).store_op(SDL_GPU_STOREOP_STORE);
+                frames.beginRenderPass(attachments, null);
+                assertEquals(AttachmentClear.PARTIAL, attachmentClear.coverage(state, clearTarget));
+                assertTrue(attachmentClear.clearInPass(state, frames.frame(), clearTarget, true, false, false));
+            }
+            frames.endFrame();
+            TextureTransfers.download(device, resources, 1, 0, 0, 8, 8, 1, pixels);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) {
+                    final int offset = (y * 8 + x) * 4;
+                    final boolean cleared = x >= 3 && x < 5 && y >= 1 && y < 6;
+                    final boolean painted = x >= 2 && x < 6 && y >= 2 && y < 6;
+                    assertEquals(cleared ? 0 : painted ? 255 : 0, Byte.toUnsignedInt(pixels.get(offset)), "partial clear red at " + x + "," + y);
+                    assertEquals(cleared ? 1f : painted ? .5f : 0f, Byte.toUnsignedInt(pixels.get(offset + 1)) / 255f, 1f / 255f,
+                        "partial clear green at " + x + "," + y);
+                    assertEquals(cleared ? .25f : 0f, Byte.toUnsignedInt(pixels.get(offset + 2)) / 255f, 1f / 255f,
+                        "partial clear blue at " + x + "," + y);
+                    assertEquals(cleared || painted ? 255 : 0, Byte.toUnsignedInt(pixels.get(offset + 3)), "partial clear alpha at " + x + "," + y);
+                }
+            attachmentClear.shutdown();
             final ByteBuffer compressed = MemoryUtil.memCalloc(8);
             final ByteBuffer encoded = MemoryUtil.memAlloc(8);
             final ByteBuffer decoded = MemoryUtil.memAlloc(4 * 4 * 16);

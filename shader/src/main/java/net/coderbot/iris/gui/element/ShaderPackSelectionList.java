@@ -1,5 +1,6 @@
 package net.coderbot.iris.gui.element;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.Setter;
 import net.coderbot.iris.Iris;
@@ -13,9 +14,7 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.util.text.TextFormatting;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 
 public class ShaderPackSelectionList extends IrisGuiSlot {
     @Getter
@@ -31,7 +30,7 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
     @Getter
     private ShaderPackEntry selected = null;
 
-    private final List<BaseEntry> entries = new ArrayList<>();
+    private final ObjectArrayList<BaseEntry> entries = new ObjectArrayList<>();
 
     public ShaderPackSelectionList(ShaderPackScreen screen, Minecraft client, int width, int height, int top, int bottom, int left, int right) {
         super(client, width, height, top, bottom, 20);
@@ -108,7 +107,10 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
     }
 
     public void select(String name) {
-        for (BaseEntry entry : this.entries) {
+        final var entriesSize = this.entries.size();
+        final Object[] entriesArray = this.entries.elements();
+        for (int entryIndex = 0; entryIndex < entriesSize; entryIndex++) {
+            BaseEntry entry = (BaseEntry) entriesArray[entryIndex];
             if (entry instanceof ShaderPackEntry shaderPackEntry && name.equals(shaderPackEntry.getPackName())) {
                 setSelected(shaderPackEntry);
                 return;

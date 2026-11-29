@@ -1,10 +1,30 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
-import java.util.function.LongConsumer;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
+import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.EBOSplitScanner;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerCache;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -13,57 +33,119 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.sdl.SDLError;
+import org.lwjgl.sdl.SDLProperties;
 import org.lwjgl.sdl.SDL_GPUBufferCreateInfo;
+import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUSamplerCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTextureCreateInfo;
-import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
-import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
-import org.lwjgl.sdl.SDL_GPUBufferRegion;
+import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
-import org.lwjgl.sdl.SDLError;
-import org.lwjgl.sdl.SDL_GPUTextureLocation;
-import org.lwjgl.sdl.SDLProperties;
+import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
+import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
-import static org.lwjgl.sdl.SDLGPU.*;
-import static org.lwjgl.system.MemoryStack.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPUTextureSupportsFormat;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_INVALID;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8_SNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_SNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTURETYPE_2D;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTURETYPE_2D_ARRAY;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTURETYPE_3D;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTURETYPE_CUBE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_MapGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_DEPTH_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_STENCIL_NUMBER;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUSampler;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUTexture;
+import static org.lwjgl.sdl.SDLGPU.nSDL_MapGPUTransferBuffer;
+import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.memAlloc;
 import static org.lwjgl.system.MemoryUtil.memFree;
-
-import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
-import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
-import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
-import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
-import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
-import com.gtnewhorizons.angelica.sdlgpu.pipeline.EBOSplitScanner;
-import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerCache;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
-import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 /**
  * GPU resource lifecycle: buffers, textures, samplers, FBO state, transfer pool.
@@ -108,7 +190,7 @@ public final class ResourceManager {
     private static final int MAX_ARRAY_SHADOW_BUFFER_BYTES = 8 << 20;
     private final Int2ObjectOpenHashMap<ByteBuffer> arrayShadows = new Int2ObjectOpenHashMap<>();
     private final IntOpenHashSet arrayShadowWanted = new IntOpenHashSet();
-    private final ArrayDeque<ByteBuffer> pendingFreeShadows = new ArrayDeque<>();
+    private final ObjectArrayFIFOQueue<ByteBuffer> pendingFreeShadows = new ObjectArrayFIFOQueue<>();
     private final Int2LongOpenHashMap eboShadowVersions = new Int2LongOpenHashMap();
     private long nextEboShadowVersion = 1;
 
@@ -468,8 +550,10 @@ public final class ResourceManager {
         if (handles.isEmpty()) return;
         wLock.lock();
         try {
-            for (int i = 0, n = handles.size(); i < n; i++) {
-                final long handle = handles.getLong(i);
+            final var handlesSize = handles.size();
+            final var handlesArray = handles.elements();
+            for (int i = 0, n = handlesSize; i < n; i++) {
+                final long handle = handlesArray[i];
                 if (handle != 0) definedContentTextures.add(handle);
             }
         } finally {
@@ -482,6 +566,7 @@ public final class ResourceManager {
         wLock.lock();
         try { definedContentTextures.remove(handle); } finally { wLock.unlock(); }
     }
+
 
     public void releaseBufferHandle(long handle) {
         if (handle == 0) return;
@@ -499,6 +584,7 @@ public final class ResourceManager {
             LOG.error("Double release of GPU buffer handle {} - skipped", handle, new Throwable("double-release call site"));
         }
     }
+
 
     public void releaseTextureHandle(long handle) {
         if (handle == 0) return;
@@ -722,13 +808,16 @@ public final class ResourceManager {
         if (bucket < 0) return 0;
         final GpuBucket b = gpuBufferPool.get(Hashing.packHiLo(usage, bucket));
         if (b == null || b.handles.isEmpty()) return 0;
-        for (int i = 0, n = b.handles.size(); i < n; i++) {
-            if (gpuPoolCurrentFrame - b.frames.getLong(i) >= RenderBackend.MAX_FRAMES_IN_FLIGHT) {
-                final long handle = b.handles.getLong(i);
+        final var framesArray = b.frames.elements();
+        final var handlesArray2Size = b.handles.size();
+        final var handlesArray2 = b.handles.elements();
+        for (int i = 0, n = handlesArray2Size; i < n; i++) {
+            if (gpuPoolCurrentFrame - framesArray[i] >= RenderBackend.MAX_FRAMES_IN_FLIGHT) {
+                final long handle = handlesArray2[i];
                 final int last = n - 1;
                 if (i != last) {
-                    b.handles.set(i, b.handles.getLong(last));
-                    b.frames.set(i, b.frames.getLong(last));
+                    b.handles.set(i, handlesArray2[last]);
+                    b.frames.set(i, framesArray[last]);
                 }
                 b.handles.removeLong(last);
                 b.frames.removeLong(last);
@@ -761,8 +850,10 @@ public final class ResourceManager {
 
     private void drainGpuBufferPool() {
         for (GpuBucket b : gpuBufferPool.values()) {
-            for (int i = 0, n = b.handles.size(); i < n; i++) {
-                releaseBufferHandle(b.handles.getLong(i));
+            final var handlesArray3Size = b.handles.size();
+            final var handlesArray3 = b.handles.elements();
+            for (int i = 0, n = handlesArray3Size; i < n; i++) {
+                releaseBufferHandle(handlesArray3[i]);
             }
             b.handles.clear();
             b.frames.clear();
@@ -869,12 +960,16 @@ public final class ResourceManager {
     public void flushDeferredReleases() {
         wLock.lock();
         try {
-            for (int i = 0, n = deferredBufferReleases.size(); i < n; i++) {
-                releaseBufferHandle(deferredBufferReleases.getLong(i));
+            final var deferredBufferReleasesSize = deferredBufferReleases.size();
+            final var deferredBufferReleasesArray = deferredBufferReleases.elements();
+            for (int i = 0, n = deferredBufferReleasesSize; i < n; i++) {
+                releaseBufferHandle(deferredBufferReleasesArray[i]);
             }
             deferredBufferReleases.clear();
-            for (int i = 0, n = deferredTextureReleases.size(); i < n; i++) {
-                releaseTextureHandle(deferredTextureReleases.getLong(i));
+            final var deferredTextureReleasesSize = deferredTextureReleases.size();
+            final var deferredTextureReleasesArray = deferredTextureReleases.elements();
+            for (int i = 0, n = deferredTextureReleasesSize; i < n; i++) {
+                releaseTextureHandle(deferredTextureReleasesArray[i]);
             }
             deferredTextureReleases.clear();
         } finally {
@@ -1123,7 +1218,10 @@ public final class ResourceManager {
         plainMappingPool[plainMappingPoolCount++] = m;
         return staging;
     }
-    public void beginPersistentDrain() { rLock.lock(); }
+
+    public void beginPersistentDrain() {
+        rLock.lock();
+    }
     public void endPersistentDrain() { rLock.unlock(); }
     public PersistentMapping getPersistentMapping(int bufferGlId) {
         if (fastRead()) return persistentMappings.get(bufferGlId);
@@ -1189,12 +1287,22 @@ public final class ResourceManager {
 
     public int getMappingsVersion() { return mappingsVersion; }
 
+    /**
+     * Preserves the destination type accepted by existing callers.
+     */
     public void snapshotPersistentMappingsInto(IntArrayList outKeys, ArrayList<PersistentMapping> outVals) {
+        snapshotPersistentMappingsInto(outKeys, (List<PersistentMapping>) outVals);
+    }
+
+    /**
+     * Copies matching keys and mappings into reusable caller-owned lists.
+     */
+    public void snapshotPersistentMappingsInto(IntArrayList outKeys, List<PersistentMapping> outVals) {
         outKeys.clear();
         outVals.clear();
         rLock.lock();
         try {
-            final var it = persistentMappings.int2ObjectEntrySet().fastIterator();
+            final var it = FastutilIterators.fastIterator(persistentMappings);
             while (it.hasNext()) {
                 final var entry = it.next();
                 outKeys.add(entry.getIntKey());
@@ -1220,7 +1328,7 @@ public final class ResourceManager {
                 existing.clear();
                 return existing;
             }
-            if (existing != null) pendingFreeShadows.add(existing);
+            if (existing != null) pendingFreeShadows.enqueue(existing);
             final ByteBuffer fresh = memAlloc(size).order(ByteOrder.nativeOrder());
             uboShadows.put(bufferGlId, fresh);
             return fresh;
@@ -1245,7 +1353,7 @@ public final class ResourceManager {
                 existing.clear();
                 return existing;
             }
-            if (existing != null) pendingFreeShadows.add(existing);
+            if (existing != null) pendingFreeShadows.enqueue(existing);
             final ByteBuffer fresh = memAlloc(size).order(ByteOrder.nativeOrder());
             eboShadows.put(bufferGlId, fresh);
             return fresh;
@@ -1255,8 +1363,10 @@ public final class ResourceManager {
     public void drainPendingFreeShadows() {
         wLock.lock();
         try {
-            ByteBuffer b;
-            while ((b = pendingFreeShadows.pollFirst()) != null) memFree(b);
+            while (!pendingFreeShadows.isEmpty()) {
+                memFree(pendingFreeShadows.first());
+                pendingFreeShadows.dequeue();
+            }
         } finally { wLock.unlock(); }
     }
 
@@ -1284,7 +1394,7 @@ public final class ResourceManager {
         wLock.lock();
         try {
             final ByteBuffer existing = eboShadows.remove(bufferGlId);
-            if (existing != null) pendingFreeShadows.add(existing);
+            if (existing != null) pendingFreeShadows.enqueue(existing);
             eboShadowVersions.remove(bufferGlId);
         } finally { wLock.unlock(); }
         invalidateSplitCacheFor(bufferGlId);
@@ -1344,7 +1454,7 @@ public final class ResourceManager {
                 existing.clear();
                 return existing;
             }
-            if (existing != null) pendingFreeShadows.add(existing);
+            if (existing != null) pendingFreeShadows.enqueue(existing);
             final ByteBuffer fresh = memAlloc(size).order(ByteOrder.nativeOrder());
             arrayShadows.put(glId, fresh);
             return fresh;
@@ -1379,7 +1489,7 @@ public final class ResourceManager {
 
     private void removeArrayShadowLocked(int glId) {
         final ByteBuffer existing = arrayShadows.remove(glId);
-        if (existing != null) pendingFreeShadows.add(existing);
+        if (existing != null) pendingFreeShadows.enqueue(existing);
     }
 
     private void deleteArrayShadow(int glId) {
@@ -1552,8 +1662,10 @@ public final class ResourceManager {
             while (!batchSegmentFree.isEmpty()) {
                 releaseTransferBufferHandle(batchSegmentFree.dequeueLong());
             }
-            for (int i = 0, n = batchSegmentPending.size(); i < n; i += 2) {
-                releaseTransferBufferHandle(batchSegmentPending.getLong(i));
+            final var batchSegmentPendingSize = batchSegmentPending.size();
+            final var batchSegmentPendingArray = batchSegmentPending.elements();
+            for (int i = 0, n = batchSegmentPendingSize; i < n; i += 2) {
+                releaseTransferBufferHandle(batchSegmentPendingArray[i]);
             }
             batchSegmentPending.clear();
         }
@@ -1581,9 +1693,10 @@ public final class ResourceManager {
         synchronized (xferPoolLock) {
             final int n = batchSegmentPending.size();
             int w = 0;
+            final var batchSegmentPendingArray2 = batchSegmentPending.elements();
             for (int i = 0; i < n; i += 2) {
-                final long handle = batchSegmentPending.getLong(i);
-                final long stamp = batchSegmentPending.getLong(i + 1);
+                final long handle = batchSegmentPendingArray2[i];
+                final long stamp = batchSegmentPendingArray2[i + 1];
                 if (currentFrame - stamp >= RenderBackend.MAX_FRAMES_IN_FLIGHT) {
                     batchSegmentFree.enqueue(handle);
                 } else {
@@ -1660,6 +1773,7 @@ public final class ResourceManager {
     public static final int COPY_CALLSITE_UPLOAD_TEX_DIRECT = 3;
     public static final int COPY_CALLSITE_ARENA = 4;
     public static final int COPY_CALLSITE_FILL_BUFFER = 5;
+
 
     public boolean arenaUpload(ByteBuffer data, long dstHandle, long dstOffset, boolean cycle) {
         final FrameManager.FrameState f = frameManager.frame();
@@ -1933,13 +2047,20 @@ public final class ResourceManager {
         try (var stack = stackPush()) {
             final SDL_GPUTextureTransferInfo src = SDL_GPUTextureTransferInfo.calloc(stack);
             final SDL_GPUTextureRegion dst = SDL_GPUTextureRegion.calloc(stack);
+            final var pendingTexHandlesArray = f.pendingTexHandles.elements();
+            final var pendingTexOffsetsArray = f.pendingTexOffsets.elements();
+            final var pendingTexLevelsArray = f.pendingTexLevels.elements();
+            final var pendingTexXArray = f.pendingTexX.elements();
+            final var pendingTexYArray = f.pendingTexY.elements();
+            final var pendingTexWArray = f.pendingTexW.elements();
+            final var pendingTexHArray = f.pendingTexH.elements();
             for (int i = 0; i < n; i++) {
-                final long texture = f.pendingTexHandles.getLong(i);
+                final long texture = pendingTexHandlesArray[i];
                 if (texture == 0) continue;
-                src.transfer_buffer(f.batchXfer).offset(f.pendingTexOffsets.getInt(i));
-                dst.texture(texture).mip_level(f.pendingTexLevels.getInt(i))
-                    .x(f.pendingTexX.getInt(i)).y(f.pendingTexY.getInt(i)).z(0)
-                    .w(f.pendingTexW.getInt(i)).h(f.pendingTexH.getInt(i)).d(1);
+                src.transfer_buffer(f.batchXfer).offset(pendingTexOffsetsArray[i]);
+                dst.texture(texture).mip_level(pendingTexLevelsArray[i])
+                   .x(pendingTexXArray[i]).y(pendingTexYArray[i]).z(0)
+                   .w(pendingTexWArray[i]).h(pendingTexHArray[i]).d(1);
                 SDL_UploadToGPUTexture(copyPass, src, dst, false);
             }
         }
@@ -1961,8 +2082,10 @@ public final class ResourceManager {
     void dropBatchedUploadsTargeting(long handle) {
         final LongArrayList handles = frameManager.frame().pendingTexHandles;
         if (handles.isEmpty()) return;
-        for (int i = 0, n = handles.size(); i < n; i++) {
-            if (handles.getLong(i) == handle) handles.set(i, 0L);
+        final var handlesArray4Size = handles.size();
+        final var handlesArray4 = handles.elements();
+        for (int i = 0, n = handlesArray4Size; i < n; i++) {
+            if (handlesArray4[i] == handle) handles.set(i, 0L);
         }
     }
 
@@ -2778,7 +2901,8 @@ public final class ResourceManager {
         arrayShadowWanted.clear();
         for (ByteBuffer bb : pboStagingData.values()) memFree(bb);
         pboStagingData.clear();
-        for (var e : persistentMappings.int2ObjectEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(persistentMappings); iterator.hasNext(); ) {
+            var e = iterator.next();
             final PersistentMapping pm = e.getValue();
             untrackPersistentDirty(pm);
             releasePersistentStaging(pm, e.getIntKey(), "shutdown");

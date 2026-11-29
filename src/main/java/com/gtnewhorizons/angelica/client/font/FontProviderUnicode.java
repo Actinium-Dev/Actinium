@@ -9,18 +9,7 @@ import java.io.InputStream;
 
 public final class FontProviderUnicode implements FontProvider {
 
-    private FontProviderUnicode() {
-        // A single InputStream.read(byte[]) call is not guaranteed to fill the buffer:
-        // jar-backed resource streams return partial reads, which would leave most of
-        // glyphWidth zeroed and make every unicode glyph "unavailable" (invisible text).
-        try (InputStream inputstream = Minecraft.getMinecraft().getResourceManager()
-            .getResource(new ResourceLocation("font/glyph_sizes.bin")).getInputStream()) {
-            readFully(inputstream, this.glyphWidth);
-        }
-        catch (IOException ioexception) {
-            throw new RuntimeException(ioexception);
-        }
-    }
+    private static volatile FontProviderUnicode instance;
 
     static int readFully(InputStream in, byte[] buf) throws IOException {
         int offset = 0;
@@ -34,8 +23,36 @@ public final class FontProviderUnicode implements FontProvider {
         return offset;
     }
 
-    private static class InstLoader { static final FontProviderUnicode instance = new FontProviderUnicode(); }
-    public static FontProviderUnicode get() { return FontProviderUnicode.InstLoader.instance; }
+    private FontProviderUnicode() {
+        // A single InputStream.read(byte[]) call is not guaranteed to fill the buffer:
+        // jar-backed resource streams return partial reads, which would leave most of
+        // glyphWidth zeroed and make every unicode glyph "unavailable" (invisible text).
+        try (InputStream inputstream = Minecraft.getMinecraft().getResourceManager()
+            .getResource(new ResourceLocation("font/glyph_sizes.bin")).getInputStream()) {
+            if (readFully(inputstream, this.glyphWidth) != this.glyphWidth.length)
+                throw new IOException("Incomplete font/glyph_sizes.bin");
+        }
+        catch (IOException ioexception) {
+            throw new RuntimeException(ioexception);
+        }
+    }
+
+    public static FontProviderUnicode get() {
+        FontProviderUnicode current = instance;
+        return current == null ? initialize() : current;
+    }
+
+    private static synchronized FontProviderUnicode initialize() {
+        if (instance == null) instance = new FontProviderUnicode();
+        return instance;
+    }
+
+    /**
+     * Invalidates the owner's glyph metrics before the next resource generation is used.
+     */
+    public static void reload() {
+        instance = null;
+    }
 
     private static final ResourceLocation[] unicodePageLocations = new ResourceLocation[256];
     private final byte[] glyphWidth = new byte[65536];

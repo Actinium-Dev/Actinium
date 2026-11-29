@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack.option;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
@@ -23,7 +24,10 @@ public class OptionTests {
 			System.out.println("       ------ | -------------------------------- | ----- | -------");
 		}
 
-		source.getBooleanOptions().forEach((index, option) -> {
+        for (var iterator = FastutilIterators.fastIterator(source.getBooleanOptions()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            BooleanOption option = entry.getValue();
 			String type = option.getType() == OptionType.CONST ? " Const" : "Define";
 
 			System.out.println(
@@ -31,7 +35,7 @@ public class OptionTests {
 							StringUtils.rightPad(option.getName(), 32, ' ') + " | " +
 							StringUtils.leftPad(Boolean.toString(option.getDefaultValue()), 5, ' ') +
 							" | " + option.getComment().orElse(""));
-		});
+        }
 
 
 		System.out.println("String Options:");
@@ -43,7 +47,10 @@ public class OptionTests {
 			System.out.println("       | ------ | -------------------------------- | -------- | -------");
 		}
 
-		source.getStringOptions().forEach((index, option) -> {
+        for (var iterator = FastutilIterators.fastIterator(source.getStringOptions()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            StringOption option = entry.getValue();
 			String type = option.getType() == OptionType.CONST ? " Const" : "Define";
 
 			System.out.println(
@@ -52,14 +59,17 @@ public class OptionTests {
 							StringUtils.leftPad(option.getDefaultValue(), 8, ' ') +
 							" | " + option.getAllowedValues());
 			System.out.println("       " + option.getComment().orElse("(no comment)"));
-		});
+        }
 
 		System.out.println("Diagnostics:");
-		source.getDiagnostics().forEach((index, diagnostic) -> {
+        for (var iterator = FastutilIterators.fastIterator(source.getDiagnostics()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            String diagnostic = entry.getValue();
 			System.out.println(
 					"[" + StringUtils.leftPad(Integer.toString(index + 1), 4, ' ') + "] " +
 					diagnostic);
-		});
+        }
 
 		if (source.getDiagnostics().isEmpty()) {
 			System.out.println("(none)");

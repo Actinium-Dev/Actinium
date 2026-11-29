@@ -1,5 +1,6 @@
 package com.dhj.actinium.loading.fml.transformers;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.objectweb.asm.ClassReader;
@@ -12,7 +13,6 @@ import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /** Extends the legacy OpenGL 4 context attribute version check to include 4.6. */
@@ -95,7 +95,7 @@ public final class LwjglContextVersionTransformer implements ExplicitClassTransf
     }
 
     private static List<MinorVersionCheck> minorVersionChecks(MethodNode constructor) {
-        final List<MinorVersionCheck> checks = new ArrayList<>();
+        final List<MinorVersionCheck> checks = new ObjectArrayList<>();
         for (AbstractInsnNode instruction = constructor.instructions.getFirst(); instruction != null;
              instruction = instruction.getNext()) {
             if (!isIntLoad(instruction, 1)

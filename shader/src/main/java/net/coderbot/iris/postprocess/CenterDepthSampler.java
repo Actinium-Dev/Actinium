@@ -1,8 +1,12 @@
 package net.coderbot.iris.postprocess;
 
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
@@ -15,13 +19,10 @@ import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
-import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import java.util.function.IntSupplier;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class CenterDepthSampler {
 	private static final double LN2 = Math.log(2);
@@ -47,7 +48,7 @@ public class CenterDepthSampler {
 		this.framebuffer.addColorAttachment(0, texture);
 		String vsh = ShaderLoader.getShaderSource("angelica:centerDepth.vsh");
 		String fsh = ShaderLoader.getShaderSource("angelica:centerDepth.fsh");
-		ProgramBuilder builder = ProgramBuilder.begin("centerDepthSmooth", vsh, null, fsh, ImmutableSet.of(0, 1, 2));
+        ProgramBuilder builder = ProgramBuilder.begin("centerDepthSmooth", vsh, null, fsh, ReadOnlyIntSets.view(new IntLinkedOpenHashSet(new int[]{0, 1, 2})));
 
 		builder.addDynamicSampler(depthSupplier, "depth");
 		builder.addDynamicSampler(() -> altTexture, "altDepth");

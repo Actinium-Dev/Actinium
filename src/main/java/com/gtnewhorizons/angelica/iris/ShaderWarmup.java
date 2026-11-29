@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.iris;
 
 import com.gtnewhorizons.angelica.utils.AngelicaJar;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.parsing.IrisFunctions;
 import org.apache.logging.log4j.LogManager;
@@ -9,7 +10,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -51,7 +51,7 @@ public final class ShaderWarmup {
     }
 
     private static void preloadClasses() {
-        final List<String> names;
+        final ObjectArrayList<String> names;
         try {
             names = listClasses(AngelicaJar.location());
         } catch (Exception e) {
@@ -59,7 +59,10 @@ public final class ShaderWarmup {
             return;
         }
         final ClassLoader loader = Iris.class.getClassLoader();
-        for (String name : names) {
+        final var namesSize = names.size();
+        final Object[] namesArray = names.elements();
+        for (int i = 0; i < namesSize; i++) {
+            final String name = (String) namesArray[i];
             try {
                 Class.forName(name, false, loader);
             } catch (Throwable t) {
@@ -79,8 +82,8 @@ public final class ShaderWarmup {
      * The shader classes inside a jar or classes directory, sorted so the warmup order is stable.
      * Returns an empty list when the source is unavailable.
      */
-    static List<String> listClasses(@Nullable Path source) throws Exception {
-        final List<String> names = new ArrayList<>();
+    static ObjectArrayList<String> listClasses(@Nullable Path source) throws Exception {
+        final ObjectArrayList<String> names = new ObjectArrayList<>();
         if (source == null) {
             return names;
         }

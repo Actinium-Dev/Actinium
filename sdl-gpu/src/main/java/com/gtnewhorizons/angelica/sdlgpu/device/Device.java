@@ -1,39 +1,82 @@
 package com.gtnewhorizons.angelica.sdlgpu.device;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.MoltenVK;
-import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.sdlgpu.SDLHostHooks;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ImageAtomicsProbe;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLLog;
 import org.lwjgl.sdl.SDLProperties;
 import org.lwjgl.sdl.SDLStdinc;
-import org.lwjgl.sdl.SDL_DisplayMode;
-import org.lwjgl.sdl.SDL_LogOutputFunction;
 import org.lwjgl.sdl.SDLVersion;
 import org.lwjgl.sdl.SDLVulkan;
+import org.lwjgl.sdl.SDL_DisplayMode;
+import org.lwjgl.sdl.SDL_LogOutputFunction;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.Platform;
-import com.gtnewhorizons.angelica.sdlgpu.SDLHostHooks;
 
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_ClaimWindowForGPUDevice;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUDeviceWithProperties;
+import static org.lwjgl.sdl.SDLGPU.SDL_DestroyGPUDevice;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRESENTMODE_IMMEDIATE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRESENTMODE_MAILBOX;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRESENTMODE_VSYNC;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_DXBC;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_DXIL;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_MSL;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_SPIRV;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUDeviceDriver;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUDeviceProperties;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUDriver;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUShaderFormats;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUSwapchainTextureFormat;
+import static org.lwjgl.sdl.SDLGPU.SDL_GetNumGPUDrivers;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_NAME_STRING;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUFence;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseWindowFromGPUDevice;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUAllowedFramesInFlight;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUSwapchainParameters;
+import static org.lwjgl.sdl.SDLGPU.SDL_WindowSupportsGPUPresentMode;
 import static org.lwjgl.sdl.SDLHints.SDL_HINT_VULKAN_LIBRARY;
 import static org.lwjgl.sdl.SDLHints.SDL_SetHint;
-import static org.lwjgl.sdl.SDLVideo.*;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetCurrentDisplayMode;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetCurrentVideoDriver;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetDesktopDisplayMode;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetDisplayForWindow;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetDisplays;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetPrimaryDisplay;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetWindowFlags;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetWindowSize;
+import static org.lwjgl.sdl.SDLVideo.SDL_GetWindowSizeInPixels;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_FULLSCREEN;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_METAL;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_OPENGL;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_VULKAN;
 import static org.lwjgl.system.MemoryUtil.memUTF8;
 
 public final class Device {
@@ -46,7 +89,7 @@ public final class Device {
     private static final int REQUESTED_SHADER_FORMATS = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXBC | SDL_GPU_SHADERFORMAT_DXIL;
 
     private long device;
-    private boolean claimed;
+    private long claimedWindow;
     private boolean clipDistance;
     private int supportedShaderFormats;
     private String driverName;
@@ -98,7 +141,7 @@ public final class Device {
             default -> new String[] { "vulkan" };
         };
         if (requested.isEmpty()) return platformOrder;
-        final List<String> candidates = new ArrayList<>(platformOrder.length + 1);
+        final List<String> candidates = new ObjectArrayList<>(platformOrder.length + 1);
         candidates.add(requested);
         for (final String driver : platformOrder) {
             if (!driver.equalsIgnoreCase(requested)) candidates.add(driver);
@@ -122,51 +165,6 @@ public final class Device {
         return createDevice(true);
     }
 
-    boolean createDevice(boolean requestClipDistance) {
-        if (device != 0) return true;
-
-        installLogCallback();
-
-        final int ver = SDLVersion.SDL_GetVersion();
-        LOG.info("SDL runtime version {}.{}.{} (raw {})", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver), ver);
-
-        final String requestedDriver = BackendOptions.sdlGpuDriver();
-        final String[] candidates = driverCandidates(requestedDriver, Platform.get());
-        if (!requestedDriver.isEmpty()) {
-            LOG.info("SDL GPU driver requested: '{}'", requestedDriver);
-        }
-
-        final boolean gpuDebug = SystemProperties.LWJGL_DEBUG || GLSMDebug.isEnabled();
-        device = createGPUDevice(gpuDebug, candidates, requestClipDistance);
-        if (device == 0 && VideoDriverRecovery.shouldRetryOnX11(SDL_GetCurrentVideoDriver(), vulkanLoaderAvailable(), System.getenv("DISPLAY"))) {
-            device = VideoDriverRecovery.retryUnderX11(() -> createGPUDevice(gpuDebug, candidates, requestClipDistance));
-        }
-        if (device == 0) {
-            logDeviceCreationFailure(REQUESTED_SHADER_FORMATS);
-            return false;
-        }
-
-        driverName = SDL_GetGPUDeviceDriver(device);
-        supportedShaderFormats = SDL_GetGPUShaderFormats(device);
-
-        final int props = SDL_GetGPUDeviceProperties(device);
-        deviceName = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, "Unknown GPU");
-        driverVersion = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
-        driverInfo = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "");
-
-        LOG.info("SDL GPU device created: gpu={}, driver={} {}, video={}, formats=0x{}, debug={}, requestedDriver={}", deviceName, driverName, driverVersion, SDL_GetCurrentVideoDriver(), Integer.toHexString(supportedShaderFormats), gpuDebug, requestedDriver);
-
-        if (metalNeedsNewerSdl(driverName, ver)) {
-            LOG.error("SDL GPU on Metal requires SDL 3.4.6 or newer (have {}.{}.{}); falling back to OpenGL", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver));
-            destroyDevice();
-            return false;
-        }
-
-        probeFences(ver);
-        readMetalLanguageVersion();
-
-        return true;
-    }
 
     private void readMetalLanguageVersion() {
         if (!isMetal(driverName)) return;
@@ -262,10 +260,16 @@ public final class Device {
             throw new RuntimeException("SDL window not available for GPU device claim");
         }
 
+        if (claimedWindow != 0) {
+            if (claimedWindow == window) return;
+            IllegalStateException failure = new IllegalStateException("SDL GPU device already owns another window");
+            LOG.error("Cannot replace the claimed SDL GPU window", failure);
+            throw failure;
+        }
         if (!SDL_ClaimWindowForGPUDevice(device, window)) {
             throw new RuntimeException("Failed to claim window for SDL GPU device: " + SDLError.SDL_GetError());
         }
-        claimed = true;
+        claimedWindow = window;
         windowThread = Thread.currentThread();
 
         if (!SDL_SetGPUAllowedFramesInFlight(device, FRAMES_IN_FLIGHT)) {
@@ -309,13 +313,61 @@ public final class Device {
         LOG.error("Continuing on OpenGL. Set Video Settings > Renderer > Backend to OpenGL, or -D{}=false, to skip this probe entirely.", SystemProperties.KEY_USE_SDL_GPU);
     }
 
+    boolean createDevice(boolean requestClipDistance) {
+        if (device != 0) return true;
+
+        installLogCallback();
+
+        final int ver = SDLVersion.SDL_GetVersion();
+        LOG.info("SDL runtime version {}.{}.{} (raw {})", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver), ver);
+
+        final String requestedDriver = BackendOptions.sdlGpuDriver();
+        final String[] candidates = driverCandidates(requestedDriver, Platform.get());
+        if (!requestedDriver.isEmpty()) {
+            LOG.info("SDL GPU driver requested: '{}'", requestedDriver);
+        }
+
+        final boolean gpuDebug = SystemProperties.LWJGL_DEBUG || GLSMDebug.isEnabled();
+        device = createGPUDevice(gpuDebug, candidates, requestClipDistance);
+        if (device == 0 && VideoDriverRecovery.shouldRetryOnX11(SDL_GetCurrentVideoDriver(), vulkanLoaderAvailable(), System.getenv("DISPLAY"))) {
+            device = VideoDriverRecovery.retryUnderX11(() -> createGPUDevice(gpuDebug, candidates, requestClipDistance));
+        }
+        if (device == 0) {
+            logDeviceCreationFailure(REQUESTED_SHADER_FORMATS);
+            return false;
+        }
+
+        driverName = SDL_GetGPUDeviceDriver(device);
+        supportedShaderFormats = SDL_GetGPUShaderFormats(device);
+
+        final int props = SDL_GetGPUDeviceProperties(device);
+        deviceName = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, "Unknown GPU");
+        driverVersion = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
+        driverInfo = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "");
+
+        LOG.info("SDL GPU device created: gpu={}, driver={} {}, video={}, formats=0x{}, debug={}, requestedDriver={}", deviceName, driverName, driverVersion, SDL_GetCurrentVideoDriver(), Integer.toHexString(supportedShaderFormats), gpuDebug, requestedDriver);
+
+        if (metalNeedsNewerSdl(driverName, ver)) {
+            LOG.error("SDL GPU on Metal requires SDL 3.4.6 or newer (have {}.{}.{}); falling back to OpenGL", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver));
+            destroyDevice();
+            return false;
+        }
+
+        probeFences(ver);
+        readMetalLanguageVersion();
+
+        return true;
+    }
+
+
+
     public void destroyDevice() {
         if (device == 0) return;
-        if (claimed) {
-            final long window = SDLHostHooks.window();
-            if (window != 0) SDL_ReleaseWindowFromGPUDevice(device, window);
-            claimed = false;
+        if (claimedWindow != 0) {
+            SDL_ReleaseWindowFromGPUDevice(device, claimedWindow);
+            claimedWindow = 0;
         }
+        windowThread = null;
         fenceReleaser.releaseAll();
         if (imageAtomicsProbe != null) imageAtomicsProbe.release();
         imageAtomicsProbe = null;
@@ -464,8 +516,8 @@ public final class Device {
     }
 
     public VSyncMode applyVSync(VSyncMode preferred) {
-        if (device == 0 || !claimed) return vsyncMode;
-        final long window = SDLHostHooks.window();
+        if (device == 0 || claimedWindow == 0) return vsyncMode;
+        final long window = getClaimedWindow();
         final List<VSyncMode> order = presentModeOrder(preferred);
         for (VSyncMode candidate : order) {
             final int sdlMode = toSdl(candidate);
@@ -490,11 +542,11 @@ public final class Device {
     }
 
     public boolean supportsVSyncMode(VSyncMode mode) {
-        return device != 0 && claimed && SDL_WindowSupportsGPUPresentMode(device, SDLHostHooks.window(), toSdl(mode));
+        return device != 0 && claimedWindow != 0 && SDL_WindowSupportsGPUPresentMode(device, claimedWindow, toSdl(mode));
     }
 
     public long getClaimedWindow() {
-        return device != 0 && claimed ? SDLHostHooks.window() : 0L;
+        return device != 0 ? claimedWindow : 0L;
     }
 
     public boolean wasWindowResized() {
@@ -521,7 +573,7 @@ public final class Device {
     }
 
     public long getDisplayRefreshPeriodNanos() {
-        final long window = SDLHostHooks.window();
+        final long window = getClaimedWindow();
         final int displayId = window == 0 ? SDL_GetPrimaryDisplay() : SDL_GetDisplayForWindow(window);
         if (displayId == 0) return 0L;
         final SDL_DisplayMode mode = SDL_GetCurrentDisplayMode(displayId);
@@ -530,7 +582,7 @@ public final class Device {
     }
 
     public int getSwapchainTextureFormat() {
-        final long window = SDLHostHooks.window();
+        final long window = getClaimedWindow();
         return SDL_GetGPUSwapchainTextureFormat(device, window);
     }
 

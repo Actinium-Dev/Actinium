@@ -1,43 +1,40 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.GLContextState;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.stacks.MatrixModeStack;
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
 import lombok.SneakyThrows;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Matrix4fc;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.glu.GLU;
-import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
-import org.joml.Matrix4f;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.util.vector.Quaternion;
 
+import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 
+import static com.gtnewhorizons.angelica.glsm.GLSMTextures.glGenerateMipmap;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAT4_STACK_CURR_DEPTH;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.bumpMatrixGeneration;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.conversionMatrix4d;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.conversionMatrix4f;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.getMatrixStack;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.glTexImage2D;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluBuffer;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix2;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluVec4;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.multMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rotation;
-import static com.gtnewhorizons.angelica.glsm.GLSMTextures.glGenerateMipmap;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAT4_STACK_CURR_DEPTH;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.glTexImage2D;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluBuffer;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix2;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluVec4;
 
 public final class GLSMMatrices {
 

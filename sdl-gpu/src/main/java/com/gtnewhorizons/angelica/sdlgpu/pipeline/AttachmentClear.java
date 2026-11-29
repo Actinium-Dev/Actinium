@@ -10,14 +10,19 @@ import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUDepthStencilState;
 import org.lwjgl.system.MemoryStack;
-import org.taumc.glsl.Transformer;
 import org.taumc.glsl.ShaderParser;
+import org.taumc.glsl.Transformer;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.LongSupplier;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_ALWAYS;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STENCILOP_REPLACE;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
 import static org.lwjgl.system.MemoryStack.stackPush;
 
 public final class AttachmentClear {
@@ -249,17 +254,20 @@ public final class AttachmentClear {
         }
     }
 
-    private static String withColorOutputs(String source, int count) {
+    static String withColorOutputs(String source, int count) {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         if (parsed.preParser().getNumberOfSyntaxErrors() != 0 || parsed.parser().getNumberOfSyntaxErrors() != 0) {
             throw new IllegalArgumentException("Invalid attachment clear shader");
         }
         final Transformer transformer = new Transformer(parsed.full());
         transformer.injectVariable("uniform vec4 clearColor;");
+        transformer.rename("main", "angelica_ClearBase");
+        final StringBuilder main = new StringBuilder("void main() { angelica_ClearBase();");
         for (int i = 0; i < count; i++) {
             transformer.injectVariable("layout(location = " + i + ") out vec4 angelica_ClearColor" + i + ";");
-            transformer.appendMain("angelica_ClearColor" + i + " = clearColor;");
+            main.append("angelica_ClearColor").append(i).append(" = clearColor;");
         }
+        transformer.injectAtEnd(main.append('}').toString());
         final String header = GlslTransformUtils.getFormattedShader(parsed.pre(), "").trim();
         final StringBuilder out = new StringBuilder();
         transformer.mutateTree(tree -> out.append(GlslTransformUtils.getFormattedShader(tree, header)));

@@ -1,23 +1,26 @@
 package net.minecraftforge.eventbus.api.bus;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraftforge.eventbus.api.event.MutableEvent;
 
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 public final class EventBus<T extends MutableEvent> {
-    private final List<Consumer<T>> listeners = new CopyOnWriteArrayList<>();
+    private volatile List<Consumer<T>> listeners = List.of();
+
+    public synchronized void addListener(Consumer<T> listener) {
+        List<Consumer<T>> next = new ObjectArrayList<>(listeners);
+        next.add(Objects.requireNonNull(listener));
+        listeners = List.copyOf(next);
+    }
 
     private EventBus() {
     }
 
     public static <T extends MutableEvent> EventBus<T> create(Class<T> eventType) {
         return new EventBus<>();
-    }
-
-    public void addListener(Consumer<T> listener) {
-        listeners.add(listener);
     }
 
     public boolean hasListeners() {
@@ -29,4 +32,5 @@ public final class EventBus<T extends MutableEvent> {
             listener.accept(event);
         }
     }
+
 }

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
@@ -31,12 +32,9 @@ public final class TessellatorDrawRouter {
      */
     public static boolean draw(BufferBuilder buffer, ITessellatorData view) {
         ParticleDrawBoundary.beforeDraw(buffer);
+        PulsarBatchCompatibility.prepareVertices(buffer);
         if (ShadowTesrDraws.isForgeBatch(buffer) && !DisplayListManager.isRecording()) {
             return upload(buffer);
-        }
-        if (VanillaBufferBuilderRenderer.shouldUseVanillaPositionDraw(buffer)) {
-            if (buffer.getVertexCount() > 0) BatchStateGuard.beforeDraw();
-            return false;
         }
         if (DeferredDrawBatcher.capture(buffer)) {
             return true;
@@ -46,12 +44,16 @@ public final class TessellatorDrawRouter {
             TessellatorManager.interceptBufferBuilderDraw(buffer);
             return true;
         }
+        if (VanillaBufferBuilderRenderer.shouldUseVanillaPositionDraw(buffer)) {
+            if (buffer.getVertexCount() > 0) BatchStateGuard.beforeDraw();
+            return false;
+        }
         if (FlattenedItemLighting.bake(buffer) == FlattenedItemLighting.BakeResult.FIXED_FUNCTION) {
             BatchStateGuard.beforeDraw();
             GLSMLighting.disableLighting();
             try {
                 buffer.finishDrawing();
-                VanillaBufferBuilderRenderer.draw(buffer, "Tessellator");
+                VanillaBufferBuilderRenderer.drawPrepared(buffer, "Tessellator");
             } finally {
                 GLSMLighting.enableLighting();
             }
@@ -67,7 +69,7 @@ public final class TessellatorDrawRouter {
     private static boolean upload(BufferBuilder buffer) {
         if (buffer.getVertexCount() > 0) BatchStateGuard.beforeDraw();
         buffer.finishDrawing();
-        VanillaBufferBuilderRenderer.draw(buffer, "Tessellator");
+        VanillaBufferBuilderRenderer.drawPrepared(buffer, "Tessellator");
         return true;
     }
 }

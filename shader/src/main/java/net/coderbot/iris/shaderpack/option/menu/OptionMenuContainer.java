@@ -1,27 +1,30 @@
 package net.coderbot.iris.shaderpack.option.menu;
 
-import com.google.common.collect.Lists;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.option.ProfileSet;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class OptionMenuContainer {
 	public final OptionMenuElementScreen mainScreen;
-	public final Map<String, OptionMenuElementScreen> subScreens = new HashMap<>();
+    public final Map<String, OptionMenuElementScreen> subScreens = new Object2ObjectOpenHashMap<>();
 
-	private final List<OptionMenuOptionElement> usedOptionElements = new ArrayList<>();
-	private final List<String> usedOptions = new ArrayList<>();
-	private final List<String> unusedOptions = new ArrayList<>(); // To be used when screens contain a "*" element
-	private final Map<List<OptionMenuElement>, Integer> unusedOptionDumpQueue = new HashMap<>(); // Used by screens with "*" element
+    private final List<OptionMenuOptionElement> usedOptionElements = new ObjectArrayList<>();
+    private final List<String> usedOptions = new ObjectArrayList<>();
+    private final List<String> unusedOptions = new ObjectArrayList<>(); // To be used when screens contain a "*" element
+    private final Object2IntMap<List<OptionMenuElement>> unusedOptionDumpQueue = new Object2IntOpenHashMap<>(); // Used by screens with "*" element
 	@Getter private final ProfileSet profiles;
     @Getter private final ProfileSet profiles2;
 
@@ -39,18 +42,24 @@ public class OptionMenuContainer {
 		this.unusedOptions.addAll(shaderPackOptions.getOptionSet().getBooleanOptions().keySet());
 		this.unusedOptions.addAll(shaderPackOptions.getOptionSet().getStringOptions().keySet());
 
-		Map<String, Integer> subScreenColumnCounts = shaderProperties.getSubScreenColumnCount();
+        Object2IntMap<String> subScreenColumnCounts = shaderProperties.getSubScreenColumnCount();
 		shaderProperties.getSubScreenOptions().forEach((screenKey, options) -> {
+            Optional<Integer> columnCount = subScreenColumnCounts.containsKey(screenKey)
+                ? Optional.of(subScreenColumnCounts.getInt(screenKey))
+                : Optional.empty();
 			subScreens.put(screenKey, new OptionMenuSubElementScreen(
-					screenKey, this, shaderProperties, shaderPackOptions, options, Optional.ofNullable(subScreenColumnCounts.get(screenKey))));
+                screenKey, this, shaderProperties, shaderPackOptions, options, columnCount));
 		});
 
 		// Dump all unused options into screens containing "*"
-		for (Map.Entry<List<OptionMenuElement>, Integer> entry : unusedOptionDumpQueue.entrySet()) {
-			List<OptionMenuElement> elementsToInsert = new ArrayList<>();
-			List<String> unusedOptionsCopy = Lists.newArrayList(this.unusedOptions);
-
-			for (String optionId : unusedOptionsCopy) {
+        for (var iterator = FastutilIterators.fastIterator(unusedOptionDumpQueue); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            List<OptionMenuElement> elementsToInsert = new ObjectArrayList<>();
+            ObjectArrayList<String> unusedOptionsCopy = new ObjectArrayList<>(this.unusedOptions);
+            final var unusedOptionsCopySize = unusedOptionsCopy.size();
+            final Object[] unusedOptionsCopyArray = unusedOptionsCopy.elements();
+            for (int optionIdIndex = 0; optionIdIndex < unusedOptionsCopySize; optionIdIndex++) {
+                String optionId = (String) unusedOptionsCopyArray[optionIdIndex];
 				try {
 					OptionMenuElement element = OptionMenuElement.create(optionId, this, shaderProperties, shaderPackOptions);
 					if (element != null) {
@@ -67,7 +76,7 @@ public class OptionMenuContainer {
 				}
 			}
 
-			entry.getKey().addAll(entry.getValue(), elementsToInsert);
+            entry.getKey().addAll(entry.getIntValue(), elementsToInsert);
 		}
 	}
 

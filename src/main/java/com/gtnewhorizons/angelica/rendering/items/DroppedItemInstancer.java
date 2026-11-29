@@ -1,15 +1,18 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
+import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibility;
+import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.rendering.SkippedGlintBlock;
 import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
@@ -19,7 +22,8 @@ import com.gtnewhorizons.angelica.rendering.tesr.FlattenedItemLighting;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateCapture;
-import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.client.renderer.BufferBuilder;
@@ -37,9 +41,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -47,8 +49,8 @@ import java.util.Set;
 public final class DroppedItemInstancer {
 
     private static final Logger LOGGER = LogManager.getLogger("DroppedItemInstancer");
-    private static final Set<String> loggedDiagnosticKeys = new HashSet<>();
-    private static final Set<String> loggedHeldItemSites = new HashSet<>();
+    private static final Set<String> loggedDiagnosticKeys = new ObjectOpenHashSet<>();
+    private static final Set<String> loggedHeldItemSites = new ObjectOpenHashSet<>();
 
     /** The item was queued; the caller must not run the vanilla draw. */
     public static final long SKIP = -2L;
@@ -63,16 +65,16 @@ public final class DroppedItemInstancer {
      */
     private static final int ITEM_GLINT_COLOR = 0xFFCC4080;
     private static final int CAPTURE_BYTES = 16 * 1024;
-    private static final EnumFacing[] FACINGS = EnumFacing.values();
+    private static final EnumFacing[] FACINGS = EnumFacing.VALUES;
 
     private static final ItemPropCache<ItemMesh> MESHES = new ItemPropCache<>(
         AngelicaConfig::itemRendererCacheSize, ItemMesh::new, null);
     private static final BufferBuilder CAPTURE = new BufferBuilder(CAPTURE_BYTES);
 
     private static int scopeDepth;
-    private static final ArrayList<EntityItem> scopeEntities = new ArrayList<>();
+    private static final List<EntityItem> scopeEntities = new ObjectArrayList<>();
     private static long part = RUN;
-    private static final ArrayList<DiagnosticFrame> diagnosticFrames = new ArrayList<>();
+    private static final ObjectArrayList<DiagnosticFrame> diagnosticFrames = new ObjectArrayList<>();
     private static int diagnosticDepth;
 
     private static long instanced;
@@ -80,40 +82,26 @@ public final class DroppedItemInstancer {
     private static long cached;
     private static long captured;
 
-    /** Why a dropped item was left to the vanilla draw. */
-    public enum BailReason {
-        /** Drawn outside a {@code RenderEntityItem.doRender} call, such as a GUI or held item. */
-        SCOPE,
-        /** No item to draw. */
-        STACK,
-        /** The model renders through its tile entity item stack renderer. */
-        MODEL,
-        /** Forge's lit item path owns the draw. */
-        EMISSIVE,
-        /** A mod is scaling item vertex alpha, so the captured colours would be stale. */
-        ALPHA_OVERRIDE,
-        /** The draw happens inside a display list recording. */
-        RECORDING,
-        /** The TESR requires view-dependent vertex lighting. */
-        FLATTENED_LIGHTING,
-        /** The model class carries no guarantee that its quads stay the same between frames. */
-        STABLE,
-        /** The model has no quads in the {@code ITEM} format. */
-        FORMAT,
-        /** No entity batch is open. */
-        NOT_ALLOWED,
-        /** A tessellator capture is open and owns the vertices. */
-        CAPTURE,
-        /** The blend, depth or alpha state is not one the batch can reproduce. */
-        MATERIAL,
-        /** The captured template is empty. */
-        GEOMETRY,
-        /** The batch refused the geometry. */
-        QUEUE,
-        /** The batch refused the glint layers. */
-        GLINT;
-
-        public static final BailReason[] VALUES = values();
+    private static BailReason checkModel(ItemStack stack, IBakedModel model) {
+        if (stack == null || stack.isEmpty() || stack.getItem() == null || model == null) {
+            return BailReason.STACK;
+        }
+        if (model.isBuiltInRenderer()) {
+            return BailReason.MODEL;
+        }
+        if (ForgeModContainer.allowEmissiveItems) {
+            return BailReason.EMISSIVE;
+        }
+        if (ItemVertexAlphaOverrides.isActive()) {
+            return BailReason.ALPHA_OVERRIDE;
+        }
+        if (!FastLitItemDisplayListCache.isStableModel(model)) {
+            return BailReason.STABLE;
+        }
+        if (PulsarBatchCompatibility.requiresVertexTint() || CeleritasExtraBatchCompatibility.active()) {
+            return BailReason.DYNAMIC_VERTICES;
+        }
+        return hasItemQuads(model) ? null : BailReason.FORMAT;
     }
 
     private static final class DiagnosticFrame {
@@ -207,23 +195,16 @@ public final class DroppedItemInstancer {
         return checkModel(stack, model);
     }
 
-    private static BailReason checkModel(ItemStack stack, IBakedModel model) {
-        if (stack == null || stack.isEmpty() || stack.getItem() == null || model == null) {
-            return BailReason.STACK;
+    /** Drops the per-draw state a renderer that threw in the middle of an item left behind. */
+    public static void forgetItemDraws() {
+        part = RUN;
+        diagnosticDepth = 0;
+        final var diagnosticFramesSize = diagnosticFrames.size();
+        final Object[] diagnosticFramesArray = diagnosticFrames.elements();
+        for (int i = 0; i < diagnosticFramesSize; i++) {
+            final DiagnosticFrame frame = (DiagnosticFrame) diagnosticFramesArray[i];
+            clearDiagnosticFrame(frame);
         }
-        if (model.isBuiltInRenderer()) {
-            return BailReason.MODEL;
-        }
-        if (ForgeModContainer.allowEmissiveItems) {
-            return BailReason.EMISSIVE;
-        }
-        if (ItemVertexAlphaOverrides.isActive()) {
-            return BailReason.ALPHA_OVERRIDE;
-        }
-        if (!FastLitItemDisplayListCache.isStableModel(model)) {
-            return BailReason.STABLE;
-        }
-        return hasItemQuads(model) ? null : BailReason.FORMAT;
     }
 
     /** Returns {@link #SKIP} after queueing a dropped item or the draw count for its vanilla path. */
@@ -405,13 +386,16 @@ public final class DroppedItemInstancer {
         }
     }
 
-    /** Drops the per-draw state a renderer that threw in the middle of an item left behind. */
-    public static void forgetItemDraws() {
-        part = RUN;
-        diagnosticDepth = 0;
-        for (DiagnosticFrame frame : diagnosticFrames) {
-            clearDiagnosticFrame(frame);
+    private static List<BakedQuad> flatten(List<BakedQuad>[] faces) {
+        int size = 0;
+        for (List<BakedQuad> face : faces) {
+            size += face.size();
         }
+        final List<BakedQuad> all = new ObjectArrayList<>(size);
+        for (List<BakedQuad> face : faces) {
+            all.addAll(face);
+        }
+        return all;
     }
 
     /** Drops every cached mesh, on a texture reload or a shader pack change. */
@@ -502,16 +486,44 @@ public final class DroppedItemInstancer {
         return true;
     }
 
-    private static List<BakedQuad> flatten(List<BakedQuad>[] faces) {
-        int size = 0;
-        for (List<BakedQuad> face : faces) {
-            size += face.size();
-        }
-        final List<BakedQuad> all = new ArrayList<>(size);
-        for (List<BakedQuad> face : faces) {
-            all.addAll(face);
-        }
-        return all;
+    /** Why a dropped item was left to the vanilla draw. */
+    public enum BailReason {
+        /** Drawn outside a {@code RenderEntityItem.doRender} call, such as a GUI or held item. */
+        SCOPE,
+        /** No item to draw. */
+        STACK,
+        /** The model renders through its tile entity item stack renderer. */
+        MODEL,
+        /** Forge's lit item path owns the draw. */
+        EMISSIVE,
+        /** A mod is scaling item vertex alpha, so the captured colours would be stale. */
+        ALPHA_OVERRIDE,
+        /** The draw happens inside a display list recording. */
+        RECORDING,
+        /** The TESR requires view-dependent vertex lighting. */
+        FLATTENED_LIGHTING,
+        /** The model class carries no guarantee that its quads stay the same between frames. */
+        STABLE,
+        /**
+         * The current draw changes vertex colors or model visibility outside the retained mesh.
+         */
+        DYNAMIC_VERTICES,
+        /** The model has no quads in the {@code ITEM} format. */
+        FORMAT,
+        /** No entity batch is open. */
+        NOT_ALLOWED,
+        /** A tessellator capture is open and owns the vertices. */
+        CAPTURE,
+        /** The blend, depth or alpha state is not one the batch can reproduce. */
+        MATERIAL,
+        /** The captured template is empty. */
+        GEOMETRY,
+        /** The batch refused the geometry. */
+        QUEUE,
+        /** The batch refused the glint layers. */
+        GLINT;
+
+        public static final BailReason[] VALUES = values();
     }
 
     @SuppressWarnings("unchecked")

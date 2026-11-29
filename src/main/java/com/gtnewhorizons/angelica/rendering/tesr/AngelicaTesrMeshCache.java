@@ -3,27 +3,25 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshBuilder;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
-import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
-import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
-import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.event.TextureStitchEvent;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.LongSupplier;
 
 import static org.lwjgl.opengl.GL11.GL_QUADS;
@@ -97,10 +95,16 @@ public final class AngelicaTesrMeshCache {
         }
     }
 
-    private static final class Entry {
-        final List<Bucket> buckets = new ArrayList<>();
-        long version;
-        long lastUsedMs;
+    void evict(long nowMs) {
+        if (entries.isEmpty()) return;
+        final ObjectIterator<Reference2ObjectMap.Entry<Object, Entry>> it = FastutilIterators.fastIterator(entries);
+        while (it.hasNext()) {
+            final Entry entry = it.next().getValue();
+            if (entry.lastUsedMs + LRU_TIMEOUT_MS < nowMs) {
+                retireBuckets(entry);
+                it.remove();
+            }
+        }
     }
 
     private static final Tracy.ZoneId Z_TESR_CAPTURE = Tracy.zoneId("tesrCapture", Tracy.COLOR_CLIENT);
@@ -147,9 +151,11 @@ public final class AngelicaTesrMeshCache {
     }
 
     private void retireBuckets(Entry entry) {
-        final List<Bucket> buckets = entry.buckets;
-        for (int i = 0, n = buckets.size(); i < n; i++) {
-            replaySink.retire(buckets.get(i).template);
+        final ObjectArrayList<Bucket> buckets = entry.buckets;
+        final var bucketsSize = buckets.size();
+        final Object[] bucketsArray = buckets.elements();
+        for (int i = 0; i < bucketsSize; i++) {
+            replaySink.retire(((Bucket) bucketsArray[i]).template);
         }
         buckets.clear();
     }
@@ -235,11 +241,13 @@ public final class AngelicaTesrMeshCache {
     }
 
     private void replay(Entry entry) {
-        final List<Bucket> buckets = entry.buckets;
+        final ObjectArrayList<Bucket> buckets = entry.buckets;
         replaySink.beginScope();
         try {
-            for (int i = 0, n = buckets.size(); i < n; i++) {
-                final Bucket b = buckets.get(i);
+            final var bucketsSize = buckets.size();
+            final Object[] bucketsArray = buckets.elements();
+            for (int i = 0; i < bucketsSize; i++) {
+                final Bucket b = (Bucket) bucketsArray[i];
                 replaySink.queue(b.template, b.texture, b.material);
             }
         } finally {
@@ -272,16 +280,10 @@ public final class AngelicaTesrMeshCache {
         return entries.size();
     }
 
-    void evict(long nowMs) {
-        if (entries.isEmpty()) return;
-        final ObjectIterator<Reference2ObjectMap.Entry<Object, Entry>> it = entries.reference2ObjectEntrySet().fastIterator();
-        while (it.hasNext()) {
-            final Entry entry = it.next().getValue();
-            if (entry.lastUsedMs + LRU_TIMEOUT_MS < nowMs) {
-                retireBuckets(entry);
-                it.remove();
-            }
-        }
+    private static final class Entry {
+        final ObjectArrayList<Bucket> buckets = new ObjectArrayList<>();
+        long version;
+        long lastUsedMs;
     }
 
     long version(Object key) {

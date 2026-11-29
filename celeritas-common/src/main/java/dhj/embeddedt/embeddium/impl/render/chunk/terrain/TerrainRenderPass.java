@@ -1,18 +1,18 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.terrain;
 
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import lombok.EqualsAndHashCode;
-import lombok.experimental.Accessors;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 
 /**
  * A terrain render pass corresponds to a draw call to render some subset of terrain geometry. Passes are generally
@@ -283,7 +283,7 @@ public class TerrainRenderPass {
         private boolean hasNoLightmap;
         private ChunkPrimitiveType primitiveType;
         private ChunkVertexType vertexType;
-        private final Map<String, String> extraDefines = new HashMap<>();
+        private final Map<String, String> extraDefines = new Object2ObjectOpenHashMap<>();
 
         public TerrainRenderPassBuilder name(String name) {
             this.name = name;

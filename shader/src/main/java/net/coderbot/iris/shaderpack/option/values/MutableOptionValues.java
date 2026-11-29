@@ -1,35 +1,42 @@
 package net.coderbot.iris.shaderpack.option.values;
 
 import com.google.common.collect.ImmutableMap;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.option.OptionSet;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
 public class MutableOptionValues implements OptionValues {
 	private final OptionSet options;
-	private final Map<String, Boolean> booleanValues;
-	private final Map<String, String> stringValues;
+    private final Object2BooleanMap<String> booleanValues;
+    private final Object2ObjectMap<String, String> stringValues;
 
-	MutableOptionValues(OptionSet options, Map<String, Boolean> booleanValues, Map<String, String> stringValues) {
-		Map<String, String> values = new HashMap<>();
+    MutableOptionValues(OptionSet options, Object2BooleanMap<String> booleanValues, Map<String, String> stringValues) {
+        Map<String, String> values = new Object2ObjectOpenHashMap<>();
 
-		booleanValues.forEach((k, v) -> values.put(k, Boolean.toString(v)));
+        for (var iterator = FastutilIterators.fastIterator(booleanValues); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            values.put(entry.getKey(), Boolean.toString(entry.getBooleanValue()));
+        }
 		values.putAll(stringValues);
 
 		this.options = options;
-		this.booleanValues = new HashMap<>();
-		this.stringValues = new HashMap<>();
+        this.booleanValues = new Object2BooleanOpenHashMap<>();
+        this.stringValues = new Object2ObjectOpenHashMap<>();
 
 		this.addAll(values);
 	}
 
 	public MutableOptionValues(OptionSet options, Map<String, String> values) {
 		this.options = options;
-		this.booleanValues = new HashMap<>();
-		this.stringValues = new HashMap<>();
+        this.booleanValues = new Object2BooleanOpenHashMap<>();
+        this.stringValues = new Object2ObjectOpenHashMap<>();
 
 		this.addAll(values);
 	}
@@ -38,7 +45,7 @@ public class MutableOptionValues implements OptionValues {
 		return options;
 	}
 
-	public Map<String, Boolean> getBooleanValues() {
+    public Object2BooleanMap<String> getBooleanValues() {
 		return booleanValues;
 	}
 
@@ -68,8 +75,7 @@ public class MutableOptionValues implements OptionValues {
 			boolean actualValue = booleanValue.orElse(option.getOption().getDefaultValue());
 
 			if (actualValue == option.getOption().getDefaultValue()) {
-				// Just set it to default by removing it from the map
-				booleanValues.remove(name);
+                booleanValues.removeBoolean(name);
 				return;
 			}
 
@@ -100,7 +106,7 @@ public class MutableOptionValues implements OptionValues {
 	@Override
 	public OptionalBoolean getBooleanValue(String name) {
 		if (booleanValues.containsKey(name)) {
-			return booleanValues.get(name) ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
+            return booleanValues.getBoolean(name) ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
 		} else {
 			return OptionalBoolean.DEFAULT;
 		}
@@ -118,12 +124,12 @@ public class MutableOptionValues implements OptionValues {
 
 	@Override
 	public MutableOptionValues mutableCopy() {
-		return new MutableOptionValues(options, new HashMap<>(booleanValues), new HashMap<>(stringValues));
+        return new MutableOptionValues(options, new Object2BooleanOpenHashMap<>(booleanValues), new Object2ObjectOpenHashMap<>(stringValues));
 	}
 
 	@Override
 	public ImmutableOptionValues toImmutable() {
-		return new ImmutableOptionValues(options, ImmutableMap.copyOf(booleanValues),
+        return new ImmutableOptionValues(options, booleanValues,
 				ImmutableMap.copyOf(stringValues));
 	}
 

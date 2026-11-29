@@ -8,13 +8,11 @@ import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
-import net.minecraft.client.renderer.OpenGlHelper;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gbuffer_overrides.state.StateTracker;
 import net.coderbot.iris.gl.blending.AlphaTestStorage;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
-import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
@@ -22,7 +20,9 @@ import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.vertices.ImmediateState;
+import net.minecraft.client.renderer.OpenGlHelper;
 
 public final class IrisGLSMBridge {
     private static Runnable alphaFuncListener;
@@ -290,7 +290,10 @@ public final class IrisGLSMBridge {
                 if (IrisGlDebug.shouldLogTextureUnitEvents() && IrisGlDebug.shouldLogGlsmEvent("pipeline-input-update", 16)) {
                     IrisGlDebug.logDebugInfo("pipeline-input-update albedo={} lightmap={}", StateTracker.INSTANCE.albedoSampler, StateTracker.INSTANCE.lightmapSampler);
                 }
-                Iris.getPipelineManager().getPipeline().ifPresent(pipeline -> pipeline.setInputs(StateTracker.INSTANCE.getInputs()));
+                WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+                if (pipeline != null) {
+                    pipeline.setInputs(StateTracker.INSTANCE.getInputs());
+                }
             }
         });
 
@@ -317,7 +320,10 @@ public final class IrisGLSMBridge {
             }
             if (inputsDeferred) {
                 inputsDeferred = false;
-                Iris.getPipelineManager().getPipeline().ifPresent(pipeline -> pipeline.setInputs(StateTracker.INSTANCE.getInputs()));
+                WorldRenderingPipeline deferredPipeline = Iris.getPipelineManager().getPipelineNullable();
+                if (deferredPipeline != null) {
+                    deferredPipeline.setInputs(StateTracker.INSTANCE.getInputs());
+                }
             }
             if (blendDeferred) {
                 blendDeferred = false;

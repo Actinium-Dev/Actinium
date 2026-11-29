@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
-import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.state.IBlockState;
@@ -18,6 +18,8 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.launchwrapper.Launch;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.common.ForgeModContainer;
@@ -26,6 +28,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -67,6 +70,10 @@ class DroppedItemBailTest {
 
     @BeforeAll
     static void bootstrapRegistries() {
+        if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
+        Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
+        Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
+        if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         Bootstrap.register();
     }
 

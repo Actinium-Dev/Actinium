@@ -1,14 +1,12 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
-import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
-import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
-import it.unimi.dsi.fastutil.objects.*;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
-import grondag.bitraster.AbstractRasterizer;
-import lombok.Getter;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
+import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.common.util.TimeUtil;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
@@ -18,38 +16,54 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
+import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionGraph;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionTicker;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
-import dhj.embeddedt.embeddium.impl.render.chunk.metrics.RenderSectionMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.metrics.RasterPerfStatsDiffer;
+import dhj.embeddedt.embeddium.impl.render.chunk.metrics.RenderSectionMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.RasterOccluder;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionManager;
-import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
+import dhj.embeddedt.embeddium.impl.render.chunk.sorting.CutPlaneIndex;
+import dhj.embeddedt.embeddium.impl.render.chunk.sorting.PartitionTree;
+import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
-import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.render.viewport.frustum.ShadowSearchFrustum;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import dhj.embeddedt.embeddium.impl.util.iterator.ByteIterator;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
-import dhj.embeddedt.embeddium.impl.render.chunk.sorting.CutPlaneIndex;
-import dhj.embeddedt.embeddium.impl.render.chunk.sorting.PartitionTree;
-import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.util.suppliers.ExpiringSupplier;
+import grondag.bitraster.AbstractRasterizer;
+import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
+import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMaps;
+import it.unimi.dsi.fastutil.objects.ReferenceArraySet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSets;
+import lombok.Getter;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
@@ -57,11 +71,15 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.joml.Vector3ic;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
-import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -379,95 +397,70 @@ public abstract class RenderSectionManager {
         this.scheduleTreeSortedUpdates();
     }
 
-    private void scheduleTranslucencyUpdates(int camSectionX, int camSectionY, int camSectionZ) {
-        var renderListManager = this.getCurrentRenderListManager();
-        var rebuildLists = renderListManager.getRebuildLists().byUpdateType();
-        var allowImportant = allowImportantRebuilds();
-        var translucentPass = this.renderPassConfiguration.defaultTranslucentMaterial().pass;
-        if (!this.hasTranslucencySortedSections()) {
-            return;
+    private static Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> filterChunkBuildResults(ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> outputs) {
+        var map = new Reference2ReferenceLinkedOpenHashMap<RenderSection, ChunkJobResult.Success<? extends ChunkTaskOutput>>();
+
+        final var holderCount = outputs.size();
+        final Object[] holderArray = outputs.elements();
+        for (int i = 0; i < holderCount; i++) {
+            ChunkJobResult.Success<? extends ChunkTaskOutput> holder = (ChunkJobResult.Success<? extends ChunkTaskOutput>) holderArray[i];
+            var output = holder.output();
+            if (output.render.isDisposed()) {
+                releaseBuildCancellationToken(output);
+                continue;
+            }
+            if (output.render.getLastBuiltFrame() > output.buildTime
+                || (output instanceof ChunkBuildOutput buildOutput
+                && output.render.getLastSubmittedBuildFrame() > buildOutput.buildTime)) {
+                // Dropped results never reach processChunkBuildResults, so the token release has to
+                // happen here; skipping it pinned the section's buildInFlight bit and made the graph
+                // search skip the section permanently.
+                LOGGER.warn("Discarding stale chunk build result for section [{}, {}, {}]: buildTime={}, lastBuiltFrame={}, lastSubmittedFrame={}",
+                    output.render.getChunkX(), output.render.getChunkY(), output.render.getChunkZ(),
+                    output.buildTime, output.render.getLastBuiltFrame(), output.render.getLastSubmittedFrame());
+                releaseBuildCancellationToken(output);
+                continue;
+            }
+
+            var render = output.render;
+            var previousHolder = map.get(render);
+
+            if (previousHolder == null || previousHolder.output().buildTime < output.buildTime) {
+                map.put(render, holder);
+            }
         }
-        for (Iterator<ChunkRenderList> it = renderListManager.getRenderLists().iterator(); it.hasNext(); ) {
-            ChunkRenderList entry = it.next();
-            var region = entry.getRegion();
-            if (!region.hasSectionsInPass(translucentPass)) {
-                continue;
-            }
-            ByteIterator sectionIterator = entry.sectionsNeedingDynamicSortIterator();
-            if (sectionIterator == null) {
-                continue;
-            }
-            while (sectionIterator.hasNext()) {
-                var section = region.getSection(sectionIterator.nextByteAsInt());
 
-                // tree-sorted sections are retriggered by scheduleTreeSortedUpdates() instead
-                if (section == null || section.getSortMode() != RenderSection.SortMode.DYNAMIC) {
-                    continue;
-                }
+        return map.values();
+    }
 
-                ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
-
-                if (update == null) {
-                    // We wouldn't be able to resort this section anyway
-                    continue;
-                }
-
-                double dx = cameraPosition.x - section.lastCameraX;
-                double dy = cameraPosition.y - section.lastCameraY;
-                double dz = cameraPosition.z - section.lastCameraZ;
-                double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
-
-                if (camDelta < 1) {
-                    continue;
-                }
-
-                boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
-                        camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
-                        camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
-
-                if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
-                    continue;
-                }
-
-                section.setPendingUpdate(update);
-                rebuildLists.get(update).add(section);
-
-                section.lastCameraX = cameraPosition.x;
-                section.lastCameraY = cameraPosition.y;
-                section.lastCameraZ = cameraPosition.z;
-            }
+    /**
+     * Releases the section's build cancellation token when {@code output} belongs to the latest
+     * submission. A stale result from an earlier submission must not clear the token of a newer
+     * in-flight job, which is identified by a higher {@code lastSubmittedFrame}.
+     */
+    private static void releaseBuildCancellationToken(ChunkTaskOutput output) {
+        var job = output.render.getBuildCancellationToken();
+        if (job != null && output.buildTime >= output.render.getLastSubmittedFrame()) {
+            output.render.setBuildCancellationToken(null);
         }
     }
 
-    /** Resorts tree-sorted sections whose cut planes this frame's movement crossed, visible or not */
+    /**
+     * Resorts tree-sorted sections whose cut planes this frame's movement crossed, visible or not
+     */
     private void scheduleTreeSortedUpdates() {
         if (this.previousCameraPosition == null || this.cutPlaneIndex.size() == 0) {
             return;
         }
 
         this.cutPlaneIndex.query(
-                this.previousCameraPosition.x, this.previousCameraPosition.y, this.previousCameraPosition.z,
-                this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z,
-                section -> {
-                    this.treeTriggersThisSecond++;
-                    this.scheduleTreeSort(section);
-                }
+            this.previousCameraPosition.x, this.previousCameraPosition.y, this.previousCameraPosition.z,
+            this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z,
+            section -> {
+                this.treeTriggersThisSecond++;
+                this.scheduleTreeSort(section);
+            }
         );
-    }
-
-    private void scheduleTreeSort(RenderSection section) {
-        ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(),
-                (allowImportantRebuilds() && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
-
-        if (update == null) {
-            // We wouldn't be able to resort this section anyway
-            return;
-        }
-
-        section.setPendingUpdate(update);
-        // Sorts order geometry for the player camera, so they go to the terrain queue even when build results are
-        // processed during the shadow pass.
-        this.renderListManager.getRebuildLists().byUpdateType().get(update).add(section);
     }
 
     /**
@@ -624,29 +617,64 @@ public abstract class RenderSectionManager {
         return false;
     }
 
-    /**
-     * Inject sections that requested a rebuild between graph updates into the appropriate rebuild lists.
-     */
-    private void promoteInterimRebuildList() {
-        if (this.sectionsRequestingUpdate.isEmpty()) {
+    private void scheduleTranslucencyUpdates(int camSectionX, int camSectionY, int camSectionZ) {
+        var renderListManager = this.getCurrentRenderListManager();
+        var rebuildLists = renderListManager.getRebuildLists().byUpdateType();
+        var allowImportant = allowImportantRebuilds();
+        var translucentPass = this.renderPassConfiguration.defaultTranslucentMaterial().pass;
+        if (!this.hasTranslucencySortedSections()) {
             return;
         }
-
-        var rebuildLists = this.getCurrentRenderListManager().getRebuildLists().byUpdateType();
-        boolean graphUpdatePending = this.getCurrentRenderListManager().isNeedsUpdate();
-
-        for (var section : this.sectionsRequestingUpdate) {
-            var updateType = section.getPendingUpdate();
-            if (updateType == null) {
-                // should never happen, but be defensive
+        for (Iterator<ChunkRenderList> it = renderListManager.getRenderLists().iterator(); it.hasNext(); ) {
+            ChunkRenderList entry = it.next();
+            var region = entry.getRegion();
+            if (!region.hasSectionsInPass(translucentPass)) {
                 continue;
             }
-            if (!graphUpdatePending || updateType.isImportant()) {
-                rebuildLists.get(updateType).add(section);
+            ByteIterator sectionIterator = entry.sectionsNeedingDynamicSortIterator();
+            if (sectionIterator == null) {
+                continue;
+            }
+            while (sectionIterator.hasNext()) {
+                var section = region.getSection(sectionIterator.nextByteAsInt());
+
+                // tree-sorted sections are retriggered by scheduleTreeSortedUpdates() instead
+                if (section == null || section.getSortMode() != RenderSection.SortMode.DYNAMIC) {
+                    continue;
+                }
+
+                ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
+
+                if (update == null) {
+                    // We wouldn't be able to resort this section anyway
+                    continue;
+                }
+
+                double dx = cameraPosition.x - section.lastCameraX;
+                double dy = cameraPosition.y - section.lastCameraY;
+                double dz = cameraPosition.z - section.lastCameraZ;
+                double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
+
+                if (camDelta < 1) {
+                    continue;
+                }
+
+                boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
+                        camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
+                        camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
+
+                if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
+                    continue;
+                }
+
+                section.setPendingUpdate(update);
+                rebuildLists.get(update).enqueue(Objects.requireNonNull(section));
+
+                section.lastCameraX = cameraPosition.x;
+                section.lastCameraY = cameraPosition.y;
+                section.lastCameraZ = cameraPosition.z;
             }
         }
-
-        this.sectionsRequestingUpdate.clear();
     }
 
     public void updateChunks(boolean updateImmediately) {
@@ -703,6 +731,50 @@ public abstract class RenderSectionManager {
         return this.blockingResultsPending;
     }
 
+    private void scheduleTreeSort(RenderSection section) {
+        ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(),
+            (allowImportantRebuilds() && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
+
+        if (update == null) {
+            // We wouldn't be able to resort this section anyway
+            return;
+        }
+
+        section.setPendingUpdate(update);
+        // Sorts order geometry for the player camera, so they go to the terrain queue even when build results are
+        // processed during the shadow pass.
+        this.renderListManager.getRebuildLists().byUpdateType().get(update).enqueue(Objects.requireNonNull(section));
+    }
+
+    /**
+     * Inject sections that requested a rebuild between graph updates into the appropriate rebuild lists.
+     */
+    private void promoteInterimRebuildList() {
+        if (this.sectionsRequestingUpdate.isEmpty()) {
+            return;
+        }
+
+        var rebuildLists = this.getCurrentRenderListManager().getRebuildLists().byUpdateType();
+        boolean graphUpdatePending = this.getCurrentRenderListManager().isNeedsUpdate();
+
+        for (var section : this.sectionsRequestingUpdate) {
+            var updateType = section.getPendingUpdate();
+            if (updateType == null) {
+                // should never happen, but be defensive
+                continue;
+            }
+            if (!graphUpdatePending || updateType.isImportant()) {
+                rebuildLists.get(updateType).enqueue(Objects.requireNonNull(section));
+            }
+        }
+
+        this.sectionsRequestingUpdate.clear();
+    }
+
+    public final void tickVisibleRenders() {
+        this.getCurrentRenderListManager().tickVisibleRenders();
+    }
+
     public void uploadChunks() {
         this.blockingResultsPending = false;
 
@@ -718,7 +790,10 @@ public abstract class RenderSectionManager {
             this.processChunkBuildResults(results);
         } finally {
             // Upload/shader failures must not leave every collected native mesh for GC recovery.
-            for (var result : results) {
+            final var resultCount = results.size();
+            final Object[] resultArray = results.elements();
+            for (int i = 0; i < resultCount; i++) {
+                ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
                 result.output().delete();
             }
         }
@@ -733,11 +808,7 @@ public abstract class RenderSectionManager {
         }
     }
 
-    public final void tickVisibleRenders() {
-        this.getCurrentRenderListManager().tickVisibleRenders();
-    }
-
-    private void processChunkBuildResults(List<ChunkJobResult.Success<? extends ChunkTaskOutput>> results) {
+    private void processChunkBuildResults(ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> results) {
         var filtered = filterChunkBuildResults(results);
 
         this.regions.uploadMeshes(RenderDevice.INSTANCE.createCommandList(), filtered, this::markGraphDirty);
@@ -768,26 +839,38 @@ public abstract class RenderSectionManager {
         }
     }
 
-    /**
-     * Releases the section's build cancellation token when {@code output} belongs to the latest
-     * submission. A stale result from an earlier submission must not clear the token of a newer
-     * in-flight job, which is identified by a higher {@code lastSubmittedFrame}.
-     */
-    private static void releaseBuildCancellationToken(ChunkTaskOutput output) {
-        var job = output.render.getBuildCancellationToken();
-        if (job != null && output.buildTime >= output.render.getLastSubmittedFrame()) {
-            output.render.setBuildCancellationToken(null);
-        }
+    // Section MetadataSink: mirrors a section's packed metadata into the graph-search lattice on every
+    // packedMetadata mutation (visibility/visuals via setInfo, pending update, build-in-flight).
+    private void pushSectionMetadata(RenderSection section) {
+        this.sectionGraph.updateSectionMetadata(section.getChunkX(), section.getChunkY(), section.getChunkZ(),
+            section.getPackedMetadata(), this::markGraphDirty);
     }
+
+    @MustBeInvokedByOverriders
+    protected boolean updateSectionInfo(RenderSection render, @Nullable BuiltRenderSectionData info) {
+        boolean changed = render.setInfo(info);
+
+        if (changed) {
+            if (info instanceof MinecraftBuiltRenderSectionData<?, ?> data && !data.globalBlockEntities.isEmpty()) {
+                this.sectionsWithGlobalEntities.add(render);
+            } else {
+                this.sectionsWithGlobalEntities.remove(render);
+            }
+        }
+
+        return changed;
+    }
+
     /**
      * @param latestBuild whether the meshes come from the most recent submission; a stale build keeps its planes
      *                    indexed but leaves the camera bookkeeping to the build still in flight
      */
-    private void updateTranslucencyInfo(RenderSection render, Map<TerrainRenderPass, BuiltSectionMeshParts> meshes, boolean latestBuild) {
+    private void updateTranslucencyInfo(RenderSection render, Reference2ReferenceMap<TerrainRenderPass, BuiltSectionMeshParts> meshes, boolean latestBuild) {
         Map<TerrainRenderPass, SortState.Resortable> sortStates = new Reference2ObjectArrayMap<>();
         int highestIndex = RenderSection.NO_TRANSLUCENT_GEOMETRY;
 
-        for(var entry : meshes.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(meshes); iterator.hasNext(); ) {
+            var entry = iterator.next();
             if(!entry.getKey().isSorted()) {
                 continue;
             }
@@ -805,7 +888,7 @@ public abstract class RenderSectionManager {
         render.setTranslucencySortStates(sortStates.isEmpty() ? Collections.emptyMap() : sortStates, highestIndex);
 
         if (render.isTreeSorted()) {
-            List<PartitionTree> trees = new ArrayList<>(sortStates.size());
+            ObjectArrayList<PartitionTree> trees = new ObjectArrayList<>(sortStates.size());
             for (var state : sortStates.values()) {
                 trees.add((PartitionTree) state);
             }
@@ -815,7 +898,10 @@ public abstract class RenderSectionManager {
             // The build sorted for the camera at submission (see submitRebuildTasks). A crossing since then happened
             // before the planes were indexed, so it has to be caught here or the order stays stale until the next one.
             int ox = render.getOriginX(), oy = render.getOriginY(), oz = render.getOriginZ();
-            for (PartitionTree tree : trees) {
+            final var treeCount = trees.size();
+            final Object[] treeArray = trees.elements();
+            for (int i = 0; i < treeCount; i++) {
+                PartitionTree tree = (PartitionTree) treeArray[i];
                 if (latestBuild && tree.crossesCutPlane(render.lastCameraX - ox, render.lastCameraY - oy, render.lastCameraZ - oz,
                         this.cameraPosition.x - ox, this.cameraPosition.y - oy, this.cameraPosition.z - oz)) {
                     this.treeTriggersThisSecond++;
@@ -837,63 +923,8 @@ public abstract class RenderSectionManager {
         }
     }
 
-    // Section MetadataSink: mirrors a section's packed metadata into the graph-search lattice on every
-    // packedMetadata mutation (visibility/visuals via setInfo, pending update, build-in-flight).
-    private void pushSectionMetadata(RenderSection section) {
-        this.sectionGraph.updateSectionMetadata(section.getChunkX(), section.getChunkY(), section.getChunkZ(),
-                section.getPackedMetadata(), this::markGraphDirty);
-    }
-
-    @MustBeInvokedByOverriders
-    protected boolean updateSectionInfo(RenderSection render, @Nullable BuiltRenderSectionData info) {
-        boolean changed = render.setInfo(info);
-
-        if (changed) {
-            if (info instanceof MinecraftBuiltRenderSectionData<?, ?> data && !data.globalBlockEntities.isEmpty()) {
-                this.sectionsWithGlobalEntities.add(render);
-            } else {
-                this.sectionsWithGlobalEntities.remove(render);
-            }
-        }
-
-        return changed;
-    }
-
-    private static Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> filterChunkBuildResults(List<ChunkJobResult.Success<? extends ChunkTaskOutput>> outputs) {
-        var map = new Reference2ReferenceLinkedOpenHashMap<RenderSection, ChunkJobResult.Success<? extends ChunkTaskOutput>>();
-
-        for (var holder : outputs) {
-            var output = holder.output();
-            if (output.render.isDisposed()) {
-                releaseBuildCancellationToken(output);
-                continue;
-            }
-            if (output.render.getLastBuiltFrame() > output.buildTime
-                    || (output instanceof ChunkBuildOutput buildOutput
-                        && output.render.getLastSubmittedBuildFrame() > buildOutput.buildTime)) {
-                // Dropped results never reach processChunkBuildResults, so the token release has to
-                // happen here; skipping it pinned the section's buildInFlight bit and made the graph
-                // search skip the section permanently.
-                LOGGER.warn("Discarding stale chunk build result for section [{}, {}, {}]: buildTime={}, lastBuiltFrame={}, lastSubmittedFrame={}",
-                        output.render.getChunkX(), output.render.getChunkY(), output.render.getChunkZ(),
-                        output.buildTime, output.render.getLastBuiltFrame(), output.render.getLastSubmittedFrame());
-                releaseBuildCancellationToken(output);
-                continue;
-            }
-
-            var render = output.render;
-            var previousHolder = map.get(render);
-
-            if (previousHolder == null || previousHolder.output().buildTime < output.buildTime) {
-                map.put(render, holder);
-            }
-        }
-
-        return map.values();
-    }
-
-    private List<ChunkJobResult.Success<? extends ChunkTaskOutput>> collectChunkBuildResults() {
-        List<ChunkJobResult.Success<? extends ChunkTaskOutput>> results = new ObjectArrayList<>();
+    private ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> collectChunkBuildResults() {
+        ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> results = new ObjectArrayList<>();
         ChunkJobResult<? extends ChunkTaskOutput> result;
 
         while ((result = this.buildResults.poll()) != null) {
@@ -924,7 +955,7 @@ public abstract class RenderSectionManager {
         int cameraZ = (int) Math.floor(this.cameraPosition.z);
 
         while (!queue.isEmpty() && collector.canOffer()) {
-            RenderSection section = queue.remove();
+            RenderSection section = queue.dequeue();
 
             if (section.isDisposed()) {
                 continue;
@@ -1028,7 +1059,11 @@ public abstract class RenderSectionManager {
 
         this.builder.shutdown(); // stop all the workers, and cancel any tasks
 
-        for (var result : this.collectChunkBuildResults()) {
+        var results = this.collectChunkBuildResults();
+        final var resultCount = results.size();
+        final Object[] resultArray = results.elements();
+        for (int i = 0; i < resultCount; i++) {
+            ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
             result.output().delete(); // delete resources for any pending tasks (including those that were cancelled)
         }
 
@@ -1268,7 +1303,8 @@ public abstract class RenderSectionManager {
 
     private Object2LongMap<TerrainRenderPass> computeRenderPassTimingsMap() {
         Object2LongOpenHashMap<TerrainRenderPass> map = new Object2LongOpenHashMap<>();
-        for (var entry : renderPassDrawTimers.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(renderPassDrawTimers); iterator.hasNext(); ) {
+            var entry = iterator.next();
             map.put(entry.getKey(), entry.getValue().getLastTime());
         }
         return map;
@@ -1325,7 +1361,7 @@ public abstract class RenderSectionManager {
     }
 
     public Collection<String> getDebugStrings() {
-        List<String> list = new ArrayList<>();
+        List<String> list = new ObjectArrayList<>();
 
         var mem = this.getDeviceMemoryStats();
 
@@ -1345,13 +1381,23 @@ public abstract class RenderSectionManager {
 
         var debugStats = renderListManager.getDebugStatistics();
 
-        var counts = debugStats.renderPassCounts().object2IntEntrySet().stream().sorted(Comparator.comparingInt(e -> -e.getIntValue())).iterator();
+        record RenderPassCount(TerrainRenderPass pass, int count) {
+        }
+        var renderPassCounts = debugStats.renderPassCounts();
+        ObjectArrayList<RenderPassCount> counts = new ObjectArrayList<>(renderPassCounts.size());
+        for (var iterator = FastutilIterators.fastIterator(renderPassCounts); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            counts.add(new RenderPassCount(entry.getKey(), entry.getIntValue()));
+        }
+        counts.sort(Comparator.comparingInt(entry -> -entry.count()));
 
         var timingMap = renderPassTimingsDebounced.get();
 
-        while (counts.hasNext()) {
-            var entry = counts.next();
-            var duration = timingMap.getLong(entry.getKey());
+        final var entryCount = counts.size();
+        final Object[] entryArray = counts.elements();
+        for (int i = 0; i < entryCount; i++) {
+            RenderPassCount entry = (RenderPassCount) entryArray[i];
+            var duration = timingMap.getLong(entry.pass());
             String time;
             if (duration == 0) {
                 time = "?? ms";
@@ -1359,7 +1405,7 @@ public abstract class RenderSectionManager {
                 time = TimeUtil.stringifyTime(duration, TimeUnit.NANOSECONDS);
             }
 
-            list.add(entry.getKey().name() + " - " + entry.getIntValue() + " sections, " + time);
+            list.add(entry.pass().name() + " - " + entry.count() + " sections, " + time);
         }
 
         if (renderListManager.getRenderLists().getPasses().stream().anyMatch(TerrainRenderPass::isSorted)) {
@@ -1449,15 +1495,17 @@ public abstract class RenderSectionManager {
     }
 
     private void appendSlowestSections(StringBuilder sb) {
-        final var slowest = new ArrayList<>(this.sectionMetricsTracker.getSlowestSections());
+        final var slowest = new ObjectArrayList<>(this.sectionMetricsTracker.getSlowestSections());
         if (slowest.isEmpty()) {
             return;
         }
         // The tracker's heap iterates in no particular order, so sort here to take the true top 3.
         slowest.sort(RenderSectionMetricsTracker.BY_BUILD_TIME.reversed());
         sb.append(",slowest=");
-        for (int i = 0, n = Math.min(3, slowest.size()); i < n; i++) {
-            final RenderSection section = slowest.get(i);
+        final var count = Math.min(3, slowest.size());
+        final Object[] array = slowest.elements();
+        for (int i = 0; i < count; i++) {
+            final RenderSection section = (RenderSection) array[i];
             if (i > 0) {
                 sb.append(';');
             }

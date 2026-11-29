@@ -16,6 +16,11 @@ public enum IndicatorRowType {
     GPU("gpu"),
     VRAM("vram");
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final IndicatorRowType[] VALUES = values();
+
     private final String id;
 
     IndicatorRowType(String id) {
@@ -34,7 +39,7 @@ public enum IndicatorRowType {
      * @return the matching row, or an empty optional for an id this build does not know
      */
     public static Optional<IndicatorRowType> fromId(String id) {
-        for (IndicatorRowType type : values()) {
+        for (IndicatorRowType type : VALUES) {
             if (type.id.equals(id)) {
                 return Optional.of(type);
             }

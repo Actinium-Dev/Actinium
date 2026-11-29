@@ -1,14 +1,17 @@
 package com.dhj.actinium.render;
 
-import com.dhj.actinium.render.translucency.TranslucencyLayers;
-import com.dhj.actinium.render.translucency.TranslucentLayer;
-
 import com.dhj.actinium.api.clouds.CloudLayer;
 import com.dhj.actinium.api.clouds.CloudLayerProvider;
 import com.dhj.actinium.compat.galaxyspace.GalaxySpaceClouds;
+import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.states.ViewportState;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shaderpack.CloudSetting;
@@ -26,12 +29,8 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static com.dhj.actinium.render.CloudDisc.CELLS_PER_CHUNK;
@@ -51,9 +50,9 @@ public class CloudRenderer extends IRenderHandler implements IResourceManagerRel
     private final CloudView cloudView = new CloudView();
     private final Matrix4f cloudProjection = new Matrix4f();
     private final FloatBuffer projectionBuffer = BufferUtils.createFloatBuffer(16);
-    private final Map<String, CloudLayerRenderer> layers = new HashMap<>();
-    private final List<CloudLayerRenderer> drawOrder = new ArrayList<>();
-    private final Set<String> activeIds = new HashSet<>();
+    private final Object2ObjectOpenHashMap<String, CloudLayerRenderer> layers = new Object2ObjectOpenHashMap<>();
+    private final ObjectArrayList<CloudLayerRenderer> drawOrder = new ObjectArrayList<>();
+    private final Set<String> activeIds = new ObjectOpenHashSet<>();
     private double sortCameraY;
     private final Comparator<CloudLayerRenderer> farthestFirst = (a, b) -> Double.compare(distanceToLayer(b.layer, sortCameraY), distanceToLayer(a.layer, sortCameraY));
     private WorldClient world;
@@ -154,11 +153,14 @@ public class CloudRenderer extends IRenderHandler implements IResourceManagerRel
             renderer.configure(description, cloudMode, renderDistance, scaleMult);
             if (description.alpha() > 0.0f) drawOrder.add(renderer);
         }
-        if (layers.size() != activeIds.size()) layers.entrySet().removeIf(entry -> {
-            if (activeIds.contains(entry.getKey())) return false;
-            entry.getValue().delete();
-            return true;
-        });
+        if (layers.size() != activeIds.size()) {
+            for (var iterator = FastutilIterators.fastIterator(layers); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                if (activeIds.contains(entry.getKey())) continue;
+                entry.getValue().delete();
+                iterator.remove();
+            }
+        }
 
         final ViewportState viewport = GLSMRasterizer.getViewportState();
         final Matrix4f projection = GLSMMatrices.getProjectionMatrix();
@@ -173,7 +175,12 @@ public class CloudRenderer extends IRenderHandler implements IResourceManagerRel
         boolean rendered = descriptions.isEmpty();
         if (extended) pushCloudProjection();
         try {
-            for (CloudLayerRenderer renderer : drawOrder) rendered |= renderer.render(partialTicks, cloudView, cloudProjection);
+            final var rendererTraversalSize = drawOrder.size();
+            final Object[] rendererTraversalArray = drawOrder.elements();
+            for (int rendererTraversalIndex = 0; rendererTraversalIndex < rendererTraversalSize; rendererTraversalIndex++) {
+                CloudLayerRenderer renderer = (CloudLayerRenderer) rendererTraversalArray[rendererTraversalIndex];
+                rendered |= renderer.render(partialTicks, cloudView, cloudProjection);
+            }
         } finally {
             if (extended) popCloudProjection();
         }

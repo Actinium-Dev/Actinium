@@ -1,5 +1,7 @@
 package net.coderbot.iris.layer;
 
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
@@ -8,10 +10,12 @@ import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
-import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 
 public class GbufferPrograms {
+    private static final byte TRANSLUCENCY_UNDECLARED = -1;
+    private static final byte TRANSLUCENCY_OPAQUE = 0;
+    private static final byte TRANSLUCENCY_TRANSLUCENT = 1;
+
 	private static boolean entities;
 	private static boolean entityLoop;
 	private static boolean blockEntities;
@@ -324,6 +328,36 @@ public class GbufferPrograms {
 		recordTranslucencyScope(null, false);
 		applyDeclaredTranslucency(operations, previous);
 	}
+
+    /**
+     * Saves the nullable declaration as an opaque primitive token for nested draw scopes.
+     */
+    public static byte beginTranslucencyDeclarationToken(Boolean translucent) {
+        return beginTranslucencyDeclarationToken(PHASE_OPERATIONS, translucent);
+    }
+
+    static byte beginTranslucencyDeclarationToken(PhaseOperations operations, Boolean translucent) {
+        final Boolean previous = beginTranslucencyDeclaration(operations, translucent);
+        return previous == null ? TRANSLUCENCY_UNDECLARED
+            : previous ? TRANSLUCENCY_TRANSLUCENT : TRANSLUCENCY_OPAQUE;
+    }
+
+    /**
+     * Restores a token returned by beginTranslucencyDeclarationToken, including an undeclared state.
+     */
+    public static void endTranslucencyDeclarationToken(byte previous) {
+        endTranslucencyDeclarationToken(PHASE_OPERATIONS, previous);
+    }
+
+    static void endTranslucencyDeclarationToken(PhaseOperations operations, byte previous) {
+        final Boolean declaration = switch (previous) {
+            case TRANSLUCENCY_UNDECLARED -> null;
+            case TRANSLUCENCY_OPAQUE -> Boolean.FALSE;
+            case TRANSLUCENCY_TRANSLUCENT -> Boolean.TRUE;
+            default -> throw new IllegalArgumentException("Invalid translucency declaration token: " + previous);
+        };
+        endTranslucencyDeclaration(operations, declaration);
+    }
 
 	public static void setTranslucencyDeclaration(Boolean translucent) {
 		setTranslucencyDeclaration(PHASE_OPERATIONS, translucent);

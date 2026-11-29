@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
-import org.lwjgl.glfw.GLFWDropCallback;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWDropCallback;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -76,7 +76,7 @@ public final class GlfwFileDropWatcher {
             return Collections.emptyList();
         }
 
-        final List<String> out = new ArrayList<>();
+        final List<String> out = new ObjectArrayList<>();
         String path;
         while ((path = DROPPED_FILES.poll()) != null) {
             out.add(path);

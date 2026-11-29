@@ -1,9 +1,9 @@
 package net.coderbot.iris.shaderpack;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -13,7 +13,7 @@ public class ProgramFallbackResolver {
 
 	public ProgramFallbackResolver(ProgramSet programs) {
 		this.programs = programs;
-		this.cache = new HashMap<>();
+        this.cache = new Object2ObjectOpenHashMap<>();
 	}
 
 	public Optional<ProgramSource> resolve(ProgramId id) {

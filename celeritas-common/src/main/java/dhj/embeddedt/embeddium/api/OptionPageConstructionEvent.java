@@ -1,14 +1,14 @@
 package dhj.embeddedt.embeddium.api;
 
-import lombok.Getter;
-import lombok.RequiredArgsConstructor;
-import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.eventbus.EmbeddiumEvent;
 import dhj.embeddedt.embeddium.api.eventbus.EventHandlerRegistrar;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
+import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -29,7 +29,7 @@ public class OptionPageConstructionEvent extends EmbeddiumEvent {
      */
     private final TextComponent translationKey;
 
-    private final List<OptionGroup> additionalGroups = new ArrayList<>();
+    private final List<OptionGroup> additionalGroups = new ObjectArrayList<>();
 
     /**
      * Add a new option group to the end of this page. The group will be inserted at the end, after any

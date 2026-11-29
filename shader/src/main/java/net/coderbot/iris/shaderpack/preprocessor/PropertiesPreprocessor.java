@@ -1,6 +1,8 @@
 package net.coderbot.iris.shaderpack.preprocessor;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
@@ -12,9 +14,7 @@ import org.anarres.cpp.StringLexerSource;
 import org.anarres.cpp.Token;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,11 +26,14 @@ public class PropertiesPreprocessor {
 			throw new RuntimeException("Some shader author is trying to exploit internal Iris implementation details, stop!");
 		}
 
-		final List<String> booleanValues = getBooleanValues(shaderPackOptions);
+        final ObjectArrayList<String> booleanValues = getBooleanValues(shaderPackOptions);
 		final Map<String, String> stringValues = getStringValues(shaderPackOptions);
 
-		final List<StringPair> macros = new ArrayList<>();
-		for (String value : booleanValues) {
+        final List<StringPair> macros = new ObjectArrayList<>();
+        final var booleanValuesSize = booleanValues.size();
+        final Object[] booleanValuesArray = booleanValues.elements();
+        for (int valueIndex = 0; valueIndex < booleanValuesSize; valueIndex++) {
+            String value = (String) booleanValuesArray[valueIndex];
 			macros.add(new StringPair(value, ""));
 		}
 		for (StringPair envDefine : environmentDefines) {
@@ -51,7 +54,8 @@ public class PropertiesPreprocessor {
 			// never consulted there. A single bad define must not fail the whole pack load
 			// (production: ACTINIUM_VERSION=000058359 from version alpha-0.0.5-da83c59), so the
 			// offending macro is skipped with a warning and processing continues.
-			for (String value : booleanValues) {
+            for (int valueIndex = 0; valueIndex < booleanValuesSize; valueIndex++) {
+                String value = (String) booleanValuesArray[valueIndex];
 				pp.addMacro(value);
 			}
 
@@ -202,8 +206,8 @@ public class PropertiesPreprocessor {
 		return line.indexOf('#') < 0 ? line : line.replace("#", "");
 	}
 
-	private static List<String> getBooleanValues(ShaderPackOptions shaderPackOptions) {
-		List<String> booleanValues = new ArrayList<>();
+    private static ObjectArrayList<String> getBooleanValues(ShaderPackOptions shaderPackOptions) {
+        ObjectArrayList<String> booleanValues = new ObjectArrayList<>();
 
 		shaderPackOptions.getOptionSet().getBooleanOptions().forEach((string, value) -> {
 			boolean trueValue = shaderPackOptions.getOptionValues().getBooleanValueOrDefault(string);
@@ -217,7 +221,7 @@ public class PropertiesPreprocessor {
 	}
 
 	private static Map<String, String> getStringValues(ShaderPackOptions shaderPackOptions) {
-		Map<String, String> stringValues = new HashMap<>();
+        Map<String, String> stringValues = new Object2ObjectOpenHashMap<>();
 
 		shaderPackOptions.getOptionSet().getStringOptions().forEach(
 				(optionName, value) -> stringValues.put(optionName, shaderPackOptions.getOptionValues().getStringValueOrDefault(optionName)));

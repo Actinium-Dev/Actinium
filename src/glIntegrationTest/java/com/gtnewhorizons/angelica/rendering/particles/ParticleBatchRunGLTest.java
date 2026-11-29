@@ -16,6 +16,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.rendering.ParticleItemPickupRenderer;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
@@ -172,7 +174,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
     void unregisteredBeamDrawsBetweenInstanceBatches(boolean deferDraws, boolean writeBeforeFirstDraw) {
         final BufferBuilder run = new ParticleTestBuffer();
         final List<Instancing> submissions = new ArrayList<>();
-        final List<Integer> beamVertices = new ArrayList<>();
+        final IntList beamVertices = new IntArrayList();
         GLSMHooks.drawCallObserver = flags -> {
             final Instancing mode = GLStateManager.ctx().ffpInstancing;
             submissions.add(mode);
@@ -201,7 +203,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
             assertTrue(submissions.isEmpty());
             render(beam, run);
             assertEquals(deferDraws, DeferredDrawBatcher.isActive());
-            assertEquals(writeBeforeFirstDraw ? List.of(4, 4, 4, 4) : List.of(4, 4, 4), beamVertices);
+            assertEquals(writeBeforeFirstDraw ? IntList.of(4, 4, 4, 4) : IntList.of(4, 4, 4), beamVertices);
             render(new CaptureParticle(), run);
             assertEquals(drawsBefore + 1, ParticleInstancer.getDraws(), "the trailing instance waits for the layer end");
             finishLayer(run);

@@ -1,15 +1,25 @@
 package net.coderbot.iris.postprocess;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.primitives.Ints;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import net.coderbot.iris.features.FeatureFlags;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
@@ -55,17 +65,9 @@ import org.lwjgl.opengl.GL43;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
-import com.gtnewhorizons.angelica.glsm.GLSMBlend;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class FinalPassRenderer {
 	private final RenderTargets renderTargets;
@@ -87,16 +89,17 @@ public class FinalPassRenderer {
 	@Nullable private final WorldRenderingPipeline pipeline;
 
 	public FinalPassRenderer(ProgramSet pack, RenderTargets renderTargets, TextureAccess noiseTexture,
-							 FrameUpdateNotifier updateNotifier, ImmutableSet<Integer> flippedBuffers,
+                             FrameUpdateNotifier updateNotifier, IntSet flippedBuffers,
 							 CenterDepthSampler centerDepthSampler,
 							 Supplier<ShadowRenderTargets> shadowTargetsSupplier,
 							 Object2ObjectMap<String, TextureAccess> customTextureIds,
-							 ImmutableSet<Integer> flippedAtLeastOnce, CustomUniforms customUniforms,
+                             IntSet flippedAtLeastOnce, CustomUniforms customUniforms,
 							 CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture) {
 		this(pack, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null), flippedBuffers, flippedAtLeastOnce, precomputedTransformFuture, "final");
 	}
 
-	public FinalPassRenderer(ProgramSet pack, ProgramBuildContext context, ImmutableSet<Integer> flippedBuffers, ImmutableSet<Integer> flippedAtLeastOnce, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
+    public FinalPassRenderer(ProgramSet pack, ProgramBuildContext context, IntSet flippedBuffers, IntSet flippedAtLeastOnce, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
+        final IntSet flippedBuffersSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedBuffers));
 		this.updateNotifier = context.updateNotifier();
 		this.centerDepthSampler = context.centerDepthSampler();
 		this.customTextureIds = context.customTextureIds();
@@ -113,14 +116,14 @@ public class FinalPassRenderer {
 
 			final Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFuture, stageName);
 			pass.sourceName = source.getName();
-			pass.program = createProgramFromTransformed(source, transformed, flippedBuffers, flippedAtLeastOnce, context.shadowTargetsSupplier());
+            pass.program = createProgramFromTransformed(source, transformed, flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
             final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
             pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
             if (pass.preRasterMode != null) {
-                pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flippedBuffers, flippedAtLeastOnce, context.shadowTargetsSupplier());
+                pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
             }
-			pass.computes = createComputes(pack.getFinalCompute(), flippedBuffers, flippedAtLeastOnce, context.shadowTargetsSupplier());
-			pass.stageReadsFromAlt = flippedBuffers;
+            pass.computes = createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
+            pass.stageReadsFromAlt = flippedBuffersSnapshot;
 			pass.mipmappedBuffers = directives.getMipmappedBuffers();
 			pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
 			pass.bufferBlendOverrides = createBufferBlendOverrides(directives, directives.getDrawBuffers());
@@ -136,7 +139,7 @@ public class FinalPassRenderer {
 		// a framebuffer with color attachments different from what was written last (as we do with normal composite
 		// passes that write to framebuffers).
         final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-		this.baseline = renderTargets.createGbufferFramebuffer(flippedBuffers, new int[] {0});
+        this.baseline = renderTargets.createGbufferFramebuffer(flippedBuffersSnapshot, new int[]{0});
 		this.colorHolder = new GlFramebuffer();
         this.lastColorTextureId = main.framebufferTexture;
 		this.lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
@@ -148,7 +151,7 @@ public class FinalPassRenderer {
 
 		final ImmutableList.Builder<SwapPass> swapPasses = ImmutableList.builder();
 
-		flippedBuffers.forEach((i) -> {
+        flippedBuffersSnapshot.forEach((i) -> {
 			final int target = i;
 
 			if (buffersToBeCleared.contains(target)) {
@@ -162,7 +165,7 @@ public class FinalPassRenderer {
 			swap.width = target1.getWidth();
 			swap.height = target1.getHeight();
 			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
-			swap.from = renderTargets.createColorFramebuffer(ImmutableSet.of(), new int[] {target});
+            swap.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{target});
 			swap.targetTexture = renderTargets.get(target).getMainTexture();
 
 			swapPasses.add(swap);
@@ -194,27 +197,8 @@ public class FinalPassRenderer {
 			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
-	private static final class Pass {
-		Program program;
-		ComputeProgram[] computes;
-		@Nullable ComputeProgram preRasterCompute;
-		@Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-		int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
-		ImmutableSet<Integer> stageReadsFromAlt;
-		ImmutableSet<Integer> mipmappedBuffers;
-		String sourceName;
-		@Nullable
-		BlendModeOverride blendModeOverride;
-		List<BufferBlendOverride> bufferBlendOverrides = List.of();
-
-		private void destroy() {
-			this.program.destroy();
-			if (preRasterCompute != null) preRasterCompute.destroy();
-		}
-	}
-
-	private static List<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-		List<BufferBlendOverride> overrides = new ArrayList<>();
+    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
+        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
 		directives.getBufferBlendOverrides().forEach(information -> {
 			int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
 			if (drawBuffer >= 0) {
@@ -223,6 +207,30 @@ public class FinalPassRenderer {
 		});
 		return overrides;
 	}
+
+    private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
+        final int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
+
+        // TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
+        // (since the last mipmap was generated)
+        //
+        // NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
+        // behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
+        // program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
+        // sampling mode is always reset between frames, so this only persists after the first program to use
+        // mipmapping on this buffer.
+        //
+        // Also note that this only applies to one of the two buffers in a render target buffer pair - making it
+        // unlikely that this issue occurs in practice with most shader packs.
+        RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
+
+        int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
+        if (target.getInternalFormat().getPixelFormat().isInteger()) {
+            filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
+        }
+
+        RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+    }
 
 	private static void applyBlendOverrides(Pass pass) {
 		if (pass.blendModeOverride != null) {
@@ -233,7 +241,12 @@ public class FinalPassRenderer {
 			BlendModeOverride.restore();
 		}
 
-		pass.bufferBlendOverrides.forEach(BufferBlendOverride::apply);
+        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
+        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
+        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
+            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
+            override.apply();
+        }
 	}
 
 	private static void restoreBlendOverrides(Pass pass) {
@@ -414,60 +427,36 @@ public class FinalPassRenderer {
         IrisGlDebug.markStage("final:end");
 	}
 
-	public void recalculateSwapPassSize() {
-		for (SwapPass swapPass : swapPasses) {
-			final RenderTarget target = renderTargets.get(swapPass.target);
-			renderTargets.destroyFramebuffer(swapPass.from);
-			// Match constructor logic - swap passes are only for non-flipped buffers
-			// Copy ALT→MAIN to preserve data written to ALT
-			swapPass.from = renderTargets.createColorFramebuffer(ImmutableSet.of(), new int[] {swapPass.target});
-			swapPass.width = target.getWidth();
-			swapPass.height = target.getHeight();
-			swapPass.targetTexture = target.getMainTexture();
-		}
-	}
+    private static void resetRenderTarget(RenderTarget target) {
+        // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
+        // elsewhere.
+        int filter = GL11.GL_LINEAR;
+        if (target.getInternalFormat().getPixelFormat().isInteger()) {
+            filter = GL11.GL_NEAREST;
+        }
 
-	private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-		final int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
+        RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+        RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 
-		// TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-		// (since the last mipmap was generated)
-		//
-		// NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-		// behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-		// program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-		// sampling mode is always reset between frames, so this only persists after the first program to use
-		// mipmapping on this buffer.
-		//
-		// Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-		// unlikely that this issue occurs in practice with most shader packs.
-		RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+    }
 
-		int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
-		if (target.getInternalFormat().getPixelFormat().isInteger()) {
-			filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
-		}
-
-		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-	}
-
-	private static void resetRenderTarget(RenderTarget target) {
-		// Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
-		// elsewhere.
-		int filter = GL11.GL_LINEAR;
-		if (target.getInternalFormat().getPixelFormat().isInteger()) {
-			filter = GL11.GL_NEAREST;
-		}
-
-		RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-		RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-
-		GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-	}
+    public void recalculateSwapPassSize() {
+        for (SwapPass swapPass : swapPasses) {
+            final RenderTarget target = renderTargets.get(swapPass.target);
+            renderTargets.destroyFramebuffer(swapPass.from);
+            // Match constructor logic - swap passes are only for non-flipped buffers
+            // Copy ALT→MAIN to preserve data written to ALT
+            swapPass.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{swapPass.target});
+            swapPass.width = target.getWidth();
+            swapPass.height = target.getHeight();
+            swapPass.targetTexture = target.getMainTexture();
+        }
+    }
 
 	// TODO: Don't just copy this from DeferredWorldRenderingPipeline
 	private Program createProgramFromTransformed(ProgramSource source, Map<PatchShaderType, String> transformed,
-												 ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot,
+                                                 IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
 												 Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		final String vertex = transformed.get(PatchShaderType.VERTEX);
 		final String geometry = transformed.get(PatchShaderType.GEOMETRY);
@@ -520,7 +509,7 @@ public class FinalPassRenderer {
 		return build;
 	}
 
-	private ComputeProgram buildPreRasterCompute(String name, String computeSource, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
 		final ProgramBuilder builder;
 		try {
@@ -554,7 +543,7 @@ public class FinalPassRenderer {
 		return cp;
 	}
 
-	private ComputeProgram[] createComputes(ComputeSource[] compute, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		final ComputeProgram[] programs = new ComputeProgram[compute.length];
 		for (int i = 0; i < programs.length; i++) {
 			final ComputeSource source = compute[i];
@@ -608,6 +597,25 @@ public class FinalPassRenderer {
 
 		return programs;
 	}
+
+    private static final class Pass {
+        Program program;
+        ComputeProgram[] computes;
+        @Nullable ComputeProgram preRasterCompute;
+        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
+        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        IntSet stageReadsFromAlt;
+        IntSet mipmappedBuffers;
+        String sourceName;
+        @Nullable
+        BlendModeOverride blendModeOverride;
+        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
+
+        private void destroy() {
+            this.program.destroy();
+            if (preRasterCompute != null) preRasterCompute.destroy();
+        }
+    }
 
 	public void destroy() {
 		if (finalPass != null) {

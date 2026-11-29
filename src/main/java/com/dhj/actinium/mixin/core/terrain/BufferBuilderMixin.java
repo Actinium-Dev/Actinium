@@ -8,6 +8,9 @@ import com.dhj.actinium.render.vertex.FastVertexLayout;
 import com.dhj.actinium.render.vertex.VertexWriters;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.celeritas.buffer.ShaderMaterialOverrideState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -19,17 +22,14 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.gen.Invoker;
-import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
-import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 @Mixin(BufferBuilder.class)
@@ -90,7 +90,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void actinium$init(int bufferSizeIn, CallbackInfo ci) {
-        this.actinium$quadContexts = new ArrayList<>();
+        this.actinium$quadContexts = new ObjectArrayList<>();
         this.actinium$refreshBufferAddress();
     }
 
@@ -242,7 +242,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public List<VanillaQuadContext> actinium$consumeQuadContexts() {
-        List<VanillaQuadContext> copy = new ArrayList<>(this.actinium$quadContexts);
+        List<VanillaQuadContext> copy = new ObjectArrayList<>(this.actinium$quadContexts);
         this.actinium$quadContexts.clear();
         this.actinium$activeQuadContext = null;
         return copy;
@@ -250,7 +250,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public List<VanillaQuadContext> actinium$copyQuadContexts() {
-        return new ArrayList<>(this.actinium$quadContexts);
+        return new ObjectArrayList<>(this.actinium$quadContexts);
     }
 
     @Override

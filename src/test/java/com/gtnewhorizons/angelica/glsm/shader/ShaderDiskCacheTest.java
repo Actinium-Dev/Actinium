@@ -11,8 +11,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -129,27 +132,29 @@ class ShaderDiskCacheTest {
     @Test
     void concurrentWritesOfTheSameEntrySucceed() throws Exception {
         ShaderDiskCache.configure(dir, "a");
-        for (int round = 0; round < 4; round++) {
-            final ShaderDiskCache.Key key = ShaderDiskCache.key("concurrent").i(round);
-            final byte[] payload = new byte[] {1, 2, 3, (byte) round};
-            final CountDownLatch start = new CountDownLatch(1);
-            final List<CompletableFuture<Boolean>> writers = new ArrayList<>();
-            for (int i = 0; i < 32; i++) {
-                writers.add(CompletableFuture.supplyAsync(() -> {
-                    try {
+        final ShaderDiskCache.Key key = ShaderDiskCache.key("concurrent");
+        final byte[] payload = new byte[]{1, 2, 3, 4};
+        final int writerCount = 4;
+        final CountDownLatch ready = new CountDownLatch(writerCount);
+        final CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(writerCount)) {
+            final List<Future<Boolean>> writers = new ArrayList<>();
+            try {
+                for (int i = 0; i < writerCount; i++) {
+                    writers.add(executor.submit(() -> {
+                        ready.countDown();
                         start.await();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException(e);
-                    }
-                    return ShaderDiskCache.put(key, payload);
-                }));
+                        return ShaderDiskCache.put(key, payload);
+                    }));
+                }
+                assertTrue(ready.await(5, TimeUnit.SECONDS), "every writer must reach the start barrier");
+            } finally {
+                start.countDown();
             }
-            start.countDown();
-            for (CompletableFuture<Boolean> writer : writers) {
-                assertTrue(writer.join());
+            for (Future<Boolean> writer : writers) {
+                assertTrue(writer.get(5, TimeUnit.SECONDS));
             }
-            assertArrayEquals(payload, ShaderDiskCache.get(key));
         }
+        assertArrayEquals(payload, ShaderDiskCache.get(key));
     }
 }

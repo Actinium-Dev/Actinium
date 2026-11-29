@@ -3,14 +3,13 @@ package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -102,7 +101,7 @@ public class ChunkBuilder {
 
     private final ChunkJobQueue queue = new ChunkJobQueue();
 
-    private final List<WorkerThread> threads = new ArrayList<>();
+    private final ObjectArrayList<WorkerThread> threads = new ObjectArrayList<>();
 
     private final AtomicInteger busyThreadCount = new AtomicInteger();
 
@@ -291,14 +290,18 @@ public class ChunkBuilder {
         // Delete any queued tasks and resources attached to them
         var jobs = this.queue.shutdown();
 
-        for (var job : jobs) {
+        final var jobCount = jobs.size();
+        final Object[] jobArray = ((ObjectArrayList<ChunkJob>) jobs).elements();
+        for (int i = 0; i < jobCount; i++) {
+            ChunkJob job = (ChunkJob) jobArray[i];
             job.setCancelled();
         }
 
         // A cancelled job still owns the state its task acquired on the render thread before it was
         // queued, and its consumer has to see the cancelled result. Run them through the same path a
         // main-thread tick uses, while the local context this builder still owns is alive.
-        for (var job : jobs) {
+        for (int i = 0; i < jobCount; i++) {
+            ChunkJob job = (ChunkJob) jobArray[i];
             this.executeJobWithLocalContext(job);
         }
 
@@ -310,7 +313,10 @@ public class ChunkBuilder {
 
         // Wait for every remaining thread to terminate, then free the off-heap buffers the
         // contexts kept across tasks. Threads are dead by this point, so no build can touch them.
-        for (WorkerThread thread : this.threads) {
+        final var threadCount = this.threads.size();
+        final Object[] threadArray = this.threads.elements();
+        for (int i = 0; i < threadCount; i++) {
+            WorkerThread thread = (WorkerThread) threadArray[i];
             this.managedBlocker.managedBlock(() -> !thread.isAlive());
             thread.embeddium$getGlobalContext().destroy();
         }

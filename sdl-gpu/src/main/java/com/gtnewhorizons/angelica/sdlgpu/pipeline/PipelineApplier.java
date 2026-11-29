@@ -1,32 +1,23 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.sdl.SDL_FColor;
-import org.lwjgl.sdl.SDL_GPUBufferBinding;
-import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
-import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
-import org.lwjgl.sdl.SDL_GPUViewport;
-import org.lwjgl.sdl.SDL_Rect;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.StateSyncVerifier;
-import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentBufferSync;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
-import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.MatrixMarshal;
@@ -36,14 +27,36 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.sdl.SDL_FColor;
+import org.lwjgl.sdl.SDL_GPUBufferBinding;
+import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
+import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
+import org.lwjgl.sdl.SDL_GPUViewport;
+import org.lwjgl.sdl.SDL_Rect;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
-import java.util.HashSet;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_DONT_CARE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUVertexUniformData;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUBlendConstants;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUScissor;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUViewport;
+import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUVertexBuffers;
+import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUFragmentUniformData;
+import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUVertexUniformData;
 
 public final class PipelineApplier {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -419,6 +432,7 @@ public final class PipelineApplier {
         }
     }
 
+
     private boolean applyPipelineAndStateImpl(ContextState st, FrameState f) {
         if (Tracy.ENABLED) frameManager.noteStateApply();
         if (GLSMDebug.isEnabled() && Thread.currentThread() == GLStateManager.getMainThread()) {
@@ -751,6 +765,11 @@ public final class PipelineApplier {
         return 0L;
     }
 
+    private final ObjectOpenHashSet<String> perFrameBlockDriftWarned = new ObjectOpenHashSet<>();
+
+
+
+
     public float[] reuseOrAlloc(ContextState st, int location, int length) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || location < 0 || location >= prog.uniformSlotCount) return null;
@@ -833,7 +852,7 @@ public final class PipelineApplier {
     }
 
     private static final long ARRAY_HASH_SEED = 0x9E3779B97F4A7C15L;
-    private final HashSet<String> perFrameBlockDriftWarned = new HashSet<>();
+
 
     private void notePerFrameBlockDrift(ShaderManager.ProgramObject prog, int location) {
         final String name = prog.locationToName.getOrDefault(location, "?");

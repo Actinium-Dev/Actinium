@@ -28,7 +28,12 @@ public final class TesrGlowReplay {
             }
             if (entries.isEmpty() || !TranslucencyLayers.INSTANCE.beginGlowReplay()) return;
             try {
-                for (Entry entry : entries) entry.replay();
+                final var entriesSize = entries.size();
+                final Object[] entriesArray = entries.elements();
+                for (int i = 0; i < entriesSize; i++) {
+                    final Entry entry = (Entry) entriesArray[i];
+                    entry.replay();
+                }
             } finally {
                 TranslucencyLayers.INSTANCE.endGlowReplay();
             }

@@ -6,20 +6,22 @@ import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vbo.VBOManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vbo.VertexBuffer;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.recording.AccumulatedDraw;
-import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBuffer;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.CompiledDisplayList;
 import com.gtnewhorizons.angelica.glsm.recording.DisplayListVBO;
 import com.gtnewhorizons.angelica.glsm.recording.DisplayListVBOBuilder;
 import com.gtnewhorizons.angelica.glsm.recording.GLCommand;
+import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.commands.DisplayListCommand;
 import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawBatch;
 import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawBatchBuilder;
 import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawCapture;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.experimental.UtilityClass;
 import org.joml.Matrix4f;
@@ -28,10 +30,7 @@ import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
@@ -88,11 +87,12 @@ public class DisplayListManager {
     private static int recordedStatePushes;
     private static long compilationId;
     private static long nextCompilationId;
-    private static final Deque<LiveStateScope> liveStateScopes = new ArrayDeque<>();
+    private static final ObjectArrayList<LiveStateScope> liveStateScopes = new ObjectArrayList<>();
     private static final DisplayListCommand POP_STATE = GLStateManager::popState;
     private static CommandRecorder currentRecorder = null;  // Null when not recording
     private static volatile Thread recordingThread = null;  // For thread-safety
-    private static List<AccumulatedDraw> accumulatedDraws = null;
+    // Nested compilation support - stack of parent contexts
+    private static final ObjectArrayList<CompilationContext> compilationStack = new ObjectArrayList<>();
     private static Matrix4fStack relativeTransform = null;  // Supports push/pop
     /**
      * -- GETTER --
@@ -106,60 +106,10 @@ public class DisplayListManager {
     private static List<String> pendingTransformOps = null;  // Ops accumulated since last flush
     private static List<List<String>> multMatrixSources = null;  // Source ops for each MULT_MATRIX in raw buffer
     private static List<String> drawRangeSources = null;  // Source type for each DRAW_RANGE in final buffer
-
-    // Nested compilation support - stack of parent contexts
-    private static final Deque<CompilationContext> compilationStack = new ArrayDeque<>();
+    private static ObjectArrayList<AccumulatedDraw> accumulatedDraws = null;
 
     // Guard the cache with the allocator monitor so each publication or deletion updates both together.
     private static final Int2ObjectMap<CompiledDisplayList> displayListCache = new Int2ObjectOpenHashMap<>();
-
-    /**
-     * Compilation context for a single display list being compiled.
-     * Used to support nested glNewList() calls (spec-violating but needed for mod compatibility).
-     */
-    private record CompilationContext(
-        int listId,
-        int listMode,
-        CommandRecorder recorder,
-        List<AccumulatedDraw> draws,
-        Matrix4fStack transform,
-        StackTraceElement[] stackTrace,
-        int recordedStatePushes,
-        long compilationId,
-
-        // Debug logging fields (only used when LOG_DISPLAY_LIST_COMPILATION)
-        List<String> pendingOps,
-        List<List<String>> matrixSources,
-        List<String> drawSources
-    ) {}
-
-    private record LiveStateScope(long compilationId, int depth) {}
-
-    public static RecordMode getRecordMode() {
-        if (currentRecorder == null || Thread.currentThread() != recordingThread) {
-            return RecordMode.NONE;
-        }
-        return glListMode == GL11.GL_COMPILE_AND_EXECUTE ? RecordMode.COMPILE_AND_EXECUTE : RecordMode.COMPILE;
-    }
-
-    /** True only for the thread that started recording. */
-    public static boolean isRecording() {
-        return currentRecorder != null && Thread.currentThread() == recordingThread;
-    }
-
-    public static boolean isCompileAndExecute() {
-        return glListMode == GL11.GL_COMPILE_AND_EXECUTE;
-    }
-
-    public static CommandRecorder pauseRecording() {
-        final CommandRecorder r = currentRecorder;
-        currentRecorder = null;
-        return r;
-    }
-
-    public static void resumeRecording(CommandRecorder r) {
-        currentRecorder = r;
-    }
 
     /**
      * Emit accumulated transform as MultMatrix if non-identity, then reset.
@@ -180,7 +130,7 @@ public class DisplayListManager {
                 GLStateManager.LOGGER.warn("flushMatrix: non-identity transform with no tracked ops");
                 multMatrixSources.add(Collections.singletonList("(unknown source)"));
             } else {
-                multMatrixSources.add(new ArrayList<>(pendingTransformOps));
+                multMatrixSources.add(new ObjectArrayList<>(pendingTransformOps));
             }
             pendingTransformOps.clear();
         }
@@ -193,6 +143,46 @@ public class DisplayListManager {
         // Reset to identity - we're now synchronized with GL
         relativeTransform.identity();
 
+    }
+
+    public static RecordMode getRecordMode() {
+        if (currentRecorder == null || Thread.currentThread() != recordingThread) {
+            return RecordMode.NONE;
+        }
+        return glListMode == GL11.GL_COMPILE_AND_EXECUTE ? RecordMode.COMPILE_AND_EXECUTE : RecordMode.COMPILE;
+    }
+
+    /**
+     * True only for the thread that started recording.
+     */
+    public static boolean isRecording() {
+        return currentRecorder != null && Thread.currentThread() == recordingThread;
+    }
+
+    public static boolean isCompileAndExecute() {
+        return glListMode == GL11.GL_COMPILE_AND_EXECUTE;
+    }
+
+    public static CommandRecorder pauseRecording() {
+        final CommandRecorder r = currentRecorder;
+        currentRecorder = null;
+        return r;
+    }
+
+    public static void resumeRecording(CommandRecorder r) {
+        currentRecorder = r;
+    }
+
+    public static void liveStatePushed(int depth) {
+        liveStateScopes.add(new LiveStateScope(compilationId, depth));
+    }
+
+    public static void liveStatePopped(int depth) {
+        if (Thread.currentThread() != recordingThread) return;
+        final LiveStateScope scope = (liveStateScopes.isEmpty() ? null : liveStateScopes.get(liveStateScopes.size() - 1));
+        if (scope != null && scope.depth() == depth) {
+            liveStateScopes.remove(liveStateScopes.size() - 1);
+        }
     }
 
     public static void matrixBarrier() {
@@ -451,21 +441,151 @@ public class DisplayListManager {
         recordedStatePushes++;
     }
 
-    public static void liveStatePushed(int depth) {
-        liveStateScopes.push(new LiveStateScope(compilationId, depth));
-    }
-
-    public static void liveStatePopped(int depth) {
-        if (Thread.currentThread() != recordingThread) return;
-        final LiveStateScope scope = liveStateScopes.peek();
-        if (scope != null && scope.depth() == depth) {
-            liveStateScopes.pop();
-        }
-    }
-
     private static boolean hasLiveStateScope() {
-        final LiveStateScope scope = liveStateScopes.peek();
+        final LiveStateScope scope = (liveStateScopes.isEmpty() ? null : liveStateScopes.get(liveStateScopes.size() - 1));
         return scope != null && scope.compilationId() == compilationId;
+    }
+
+    /**
+     * Supports nested glNewList() calls (spec-violating but needed for mod compatibility).
+     * GL_COMPILE: Commands are recorded only (not executed), GLSM cache unchanged
+     * GL_COMPILE_AND_EXECUTE: Commands are recorded AND executed (GLSM cache updated)
+     */
+    public static void glNewList(int list, int mode) {
+        final boolean isNested = glListMode > 0;
+
+        if (isNested) {
+            // Nested display list compilation violates OpenGL spec, but some of our optimizations require it
+            final CompilationContext parentContext = new CompilationContext(
+                glListId, glListMode, currentRecorder, accumulatedDraws, relativeTransform,
+                compilationStackTrace, recordedStatePushes, compilationId, pendingTransformOps, multMatrixSources, drawRangeSources
+            );
+            compilationStack.add(parentContext);
+        }
+
+        glListId = list;
+        glListMode = mode;
+        recordingThread = Thread.currentThread();
+        currentRecorder = new CommandRecorder();
+        accumulatedDraws = new ObjectArrayList<>(16);   // Fewer draws than commands typically
+        relativeTransform = new Matrix4fStack(GLStateManager.MAX_MODELVIEW_STACK_DEPTH);
+        stateGeneration = 0;
+        recordedStatePushes = 0;
+        compilationId = ++nextCompilationId;
+        compilationStackTrace = LOG_DISPLAY_LIST_COMPILATION ? Thread.currentThread().getStackTrace() : null;
+
+        if (LOG_DISPLAY_LIST_COMPILATION) {
+            pendingTransformOps = new ObjectArrayList<>();
+            multMatrixSources = new ObjectArrayList<>();
+            drawRangeSources = new ObjectArrayList<>();
+        } else {
+            pendingTransformOps = null;
+            multMatrixSources = null;
+            drawRangeSources = null;
+        }
+
+        TessellatorManager.startCapturingDirect((tessellator) -> {
+            if (!tessellator.isEmpty()) {
+                addAccumulatedDraw(tessellator, false);
+            }
+            return true;
+        });
+    }
+
+    /**
+     * End display list compilation and build optimized/unoptimized versions.
+     */
+    public static void glEndList() {
+        if (glListMode == 0) {
+            throw new RuntimeException("glEndList called outside of a display list!");
+        }
+        flushMatrix();
+        final boolean isNested = !compilationStack.isEmpty();
+
+        // Works for both root and nested lists
+        TessellatorManager.stopCapturingDirect();
+
+        boolean unbalancedStatePush = false;
+        while (recordPopStateIfPending()) unbalancedStatePush = true;
+        while (hasLiveStateScope()) {
+            GLStateManager.popState();
+        }
+        if (unbalancedStatePush) {
+            GLStateManager.warnOnce("unbalanced-state-push", "Display list {} ended with unpopped internal state pushes - closing them", glListId);
+        }
+
+        final CompiledDisplayList compiled;
+        final CommandBuffer rawCommandBuffer = currentRecorder.getBuffer();
+        final boolean hasCommands = !rawCommandBuffer.isEmpty();
+        final boolean hasDraws = accumulatedDraws != null && !accumulatedDraws.isEmpty();
+
+        if (hasCommands || hasDraws) {
+            final DisplayListVBO compiledBuffers = new DisplayListVBOBuilder().addDraws(accumulatedDraws).build();
+
+            final CommandBuffer finalBuffer = new CommandBuffer();
+            CommandBufferBuilder.buildFromRawBuffer(rawCommandBuffer, accumulatedDraws, finalBuffer);
+
+            // Build the shared VAO/VBO/EBO triples for baked indexed draws. This binds
+            // VAOs, so pause recording to keep the GL setup out of the compiled list.
+            final IndexedDrawBatchBuilder indexedBuilder = currentRecorder.getIndexedDraws();
+            final List<IndexedDrawBatch> indexedBatches;
+            if (indexedBuilder.isEmpty()) {
+                indexedBatches = Collections.emptyList();
+            } else {
+                final CommandRecorder paused = pauseRecording();
+                try {
+                    indexedBatches = indexedBuilder.build();
+                } finally {
+                    resumeRecording(paused);
+                }
+            }
+
+            // Free the recorder (and its buffer) after optimization; also releases the
+            // captures' CPU-side vertex/index buffers (already uploaded by build()).
+            currentRecorder.free();
+
+            compiled = new CompiledDisplayList(finalBuffer.toBuffer(), finalBuffer.getComplexObjects(), compiledBuffers, indexedBatches, GLStateManager.ctx());
+        } else {
+            if (currentRecorder != null) {
+                currentRecorder.free();
+            }
+            // Empty display list - per OpenGL spec, still valid after glNewList/glEndList
+            compiled = CompiledDisplayList.EMPTY;
+        }
+        final CompiledDisplayList previous;
+        synchronized (displayListIdAllocator) {
+            displayListIdAllocator.reserve(glListId);
+            previous = displayListCache.put(glListId, compiled);
+        }
+        if (previous != null && previous != CompiledDisplayList.EMPTY && previous != compiled) {
+            previous.delete();
+        }
+
+        // Log compilation details if enabled (before context restoration changes glListId)
+        if (LOG_DISPLAY_LIST_COMPILATION) {
+            logCompiledDisplayList(glListId, compiled, compilationStackTrace);
+        }
+
+        if (isNested) {
+            final CompilationContext parentContext = compilationStack.remove(compilationStack.size() - 1);
+
+            glListId = parentContext.listId;
+            glListMode = parentContext.listMode;
+            currentRecorder = parentContext.recorder;
+            accumulatedDraws = parentContext.draws;
+            relativeTransform = parentContext.transform;
+            compilationStackTrace = parentContext.stackTrace;
+            recordedStatePushes = parentContext.recordedStatePushes;
+            compilationId = parentContext.compilationId;
+            pendingTransformOps = parentContext.pendingOps;
+            multMatrixSources = parentContext.matrixSources;
+            drawRangeSources = parentContext.drawSources;
+
+            // Note: TessellatorManager callback stack was popped by stopCompiling()
+            // Parent's COMPILING callback is now active again
+        } else {
+            resetCompilationState();
+        }
     }
 
     public static boolean recordPopStateIfPending() {
@@ -811,163 +931,6 @@ public class DisplayListManager {
     }
 
     /**
-     * Supports nested glNewList() calls (spec-violating but needed for mod compatibility).
-     *   GL_COMPILE: Commands are recorded only (not executed), GLSM cache unchanged
-     *   GL_COMPILE_AND_EXECUTE: Commands are recorded AND executed (GLSM cache updated)
-     */
-    public static void glNewList(int list, int mode) {
-        final boolean isNested = glListMode > 0;
-
-        if (isNested) {
-            // Nested display list compilation violates OpenGL spec, but some of our optimizations require it
-            final CompilationContext parentContext = new CompilationContext(
-                glListId, glListMode, currentRecorder, accumulatedDraws, relativeTransform,
-                compilationStackTrace, recordedStatePushes, compilationId, pendingTransformOps, multMatrixSources, drawRangeSources
-            );
-            compilationStack.push(parentContext);
-        }
-
-        glListId = list;
-        glListMode = mode;
-        recordingThread = Thread.currentThread();
-        currentRecorder = new CommandRecorder();
-        accumulatedDraws = new ArrayList<>(16);   // Fewer draws than commands typically
-        relativeTransform = new Matrix4fStack(GLStateManager.MAX_MODELVIEW_STACK_DEPTH);
-        stateGeneration = 0;
-        recordedStatePushes = 0;
-        compilationId = ++nextCompilationId;
-        compilationStackTrace = LOG_DISPLAY_LIST_COMPILATION ? Thread.currentThread().getStackTrace() : null;
-
-        if (LOG_DISPLAY_LIST_COMPILATION) {
-            pendingTransformOps = new ArrayList<>();
-            multMatrixSources = new ArrayList<>();
-            drawRangeSources = new ArrayList<>();
-        } else {
-            pendingTransformOps = null;
-            multMatrixSources = null;
-            drawRangeSources = null;
-        }
-
-        TessellatorManager.startCapturingDirect((tessellator) -> {
-            if (!tessellator.isEmpty()) {
-                addAccumulatedDraw(tessellator, false);
-            }
-            return true;
-        });
-    }
-
-    /**
-     * End display list compilation and build optimized/unoptimized versions.
-     */
-    public static void glEndList() {
-        if (glListMode == 0) {
-            throw new RuntimeException("glEndList called outside of a display list!");
-        }
-        flushMatrix();
-        final boolean isNested = !compilationStack.isEmpty();
-
-        // Works for both root and nested lists
-        TessellatorManager.stopCapturingDirect();
-
-        boolean unbalancedStatePush = false;
-        while (recordPopStateIfPending()) unbalancedStatePush = true;
-        while (hasLiveStateScope()) {
-            GLStateManager.popState();
-        }
-        if (unbalancedStatePush) {
-            GLStateManager.warnOnce("unbalanced-state-push", "Display list {} ended with unpopped internal state pushes - closing them", glListId);
-        }
-
-        final CompiledDisplayList compiled;
-        final CommandBuffer rawCommandBuffer = currentRecorder.getBuffer();
-        final boolean hasCommands = !rawCommandBuffer.isEmpty();
-        final boolean hasDraws = accumulatedDraws != null && !accumulatedDraws.isEmpty();
-
-        if (hasCommands || hasDraws) {
-            final DisplayListVBO compiledBuffers = new DisplayListVBOBuilder().addDraws(accumulatedDraws).build();
-
-            final CommandBuffer finalBuffer = new CommandBuffer();
-            CommandBufferBuilder.buildFromRawBuffer(rawCommandBuffer, accumulatedDraws, finalBuffer);
-
-            // Build the shared VAO/VBO/EBO triples for baked indexed draws. This binds
-            // VAOs, so pause recording to keep the GL setup out of the compiled list.
-            final IndexedDrawBatchBuilder indexedBuilder = currentRecorder.getIndexedDraws();
-            final List<IndexedDrawBatch> indexedBatches;
-            if (indexedBuilder.isEmpty()) {
-                indexedBatches = Collections.emptyList();
-            } else {
-                final CommandRecorder paused = pauseRecording();
-                try {
-                    indexedBatches = indexedBuilder.build();
-                } finally {
-                    resumeRecording(paused);
-                }
-            }
-
-            // Free the recorder (and its buffer) after optimization; also releases the
-            // captures' CPU-side vertex/index buffers (already uploaded by build()).
-            currentRecorder.free();
-
-            compiled = new CompiledDisplayList(finalBuffer.toBuffer(), finalBuffer.getComplexObjects(), compiledBuffers, indexedBatches, GLStateManager.ctx());
-        } else {
-            if (currentRecorder != null) {
-                currentRecorder.free();
-            }
-            // Empty display list - per OpenGL spec, still valid after glNewList/glEndList
-            compiled = CompiledDisplayList.EMPTY;
-        }
-        final CompiledDisplayList previous;
-        synchronized (displayListIdAllocator) {
-            displayListIdAllocator.reserve(glListId);
-            previous = displayListCache.put(glListId, compiled);
-        }
-        if (previous != null && previous != CompiledDisplayList.EMPTY && previous != compiled) {
-            previous.delete();
-        }
-
-        // Log compilation details if enabled (before context restoration changes glListId)
-        if (LOG_DISPLAY_LIST_COMPILATION) {
-            logCompiledDisplayList(glListId, compiled, compilationStackTrace);
-        }
-
-        if (isNested) {
-            final CompilationContext parentContext = compilationStack.pop();
-
-            glListId = parentContext.listId;
-            glListMode = parentContext.listMode;
-            currentRecorder = parentContext.recorder;
-            accumulatedDraws = parentContext.draws;
-            relativeTransform = parentContext.transform;
-            compilationStackTrace = parentContext.stackTrace;
-            recordedStatePushes = parentContext.recordedStatePushes;
-            compilationId = parentContext.compilationId;
-            pendingTransformOps = parentContext.pendingOps;
-            multMatrixSources = parentContext.matrixSources;
-            drawRangeSources = parentContext.drawSources;
-
-            // Note: TessellatorManager callback stack was popped by stopCompiling()
-            // Parent's COMPILING callback is now active again
-        } else {
-            resetCompilationState();
-        }
-    }
-
-    private static void resetCompilationState() {
-        currentRecorder = null;
-        recordingThread = null;
-        accumulatedDraws = null;
-        relativeTransform = null;
-        compilationStackTrace = null;
-        pendingTransformOps = null;
-        multMatrixSources = null;
-        drawRangeSources = null;
-        glListId = -1;
-        glListMode = 0;
-        recordedStatePushes = 0;
-        compilationId = 0;
-    }
-
-    /**
      * Discards an open compilation and restores the state it was started from. Every capture level is released so
      * later compilations do not inherit this one, and the state pushed by the list is popped.
      */
@@ -989,13 +952,31 @@ public class DisplayListManager {
         if (currentRecorder != null) {
             currentRecorder.free();
         }
-        for (CompilationContext ctx : compilationStack) {
+        final var stackSize = compilationStack.size();
+        final Object[] stackArray = compilationStack.elements();
+        for (int contextIndex = stackSize - 1; contextIndex >= 0; contextIndex--) {
+            CompilationContext ctx = (CompilationContext) stackArray[contextIndex];
             if (ctx.recorder() != null) {
                 ctx.recorder().free();
             }
         }
         compilationStack.clear();
         resetCompilationState();
+    }
+
+    private static void resetCompilationState() {
+        currentRecorder = null;
+        recordingThread = null;
+        accumulatedDraws = null;
+        relativeTransform = null;
+        compilationStackTrace = null;
+        pendingTransformOps = null;
+        multMatrixSources = null;
+        drawRangeSources = null;
+        glListId = -1;
+        glListMode = 0;
+        recordedStatePushes = 0;
+        compilationId = 0;
     }
 
     /**
@@ -1007,12 +988,55 @@ public class DisplayListManager {
         while (hasLiveStateScope()) {
             GLStateManager.popState();
         }
-        for (CompilationContext level : compilationStack) {
+        final var stackSize = compilationStack.size();
+        final Object[] stackArray = compilationStack.elements();
+        for (int contextIndex = stackSize - 1; contextIndex >= 0; contextIndex--) {
+            CompilationContext level = (CompilationContext) stackArray[contextIndex];
             compilationId = level.compilationId();
             while (hasLiveStateScope()) {
                 GLStateManager.popState();
             }
         }
+    }
+
+    /**
+     * Delete display lists and free their VBO resources.
+     */
+    public static void glDeleteLists(int list, int range) {
+        if (range <= 0) return;
+        final long end = Math.min((long) list + range, (long) Integer.MAX_VALUE + 1);
+        final ObjectArrayList<CompiledDisplayList> removed = new ObjectArrayList<>();
+        synchronized (displayListIdAllocator) {
+            if (end - list <= displayListCache.size()) {
+                for (long id = list; id < end; id++) {
+                    final CompiledDisplayList compiled = displayListCache.remove((int) id);
+                    if (compiled != null && compiled != CompiledDisplayList.EMPTY) removed.add(compiled);
+                }
+            } else {
+                final var entries = FastutilIterators.fastIterator(displayListCache);
+                while (entries.hasNext()) {
+                    final var entry = entries.next();
+                    final int id = entry.getIntKey();
+                    if (id >= list && id < end) {
+                        final CompiledDisplayList compiled = entry.getValue();
+                        entries.remove();
+                        if (compiled != CompiledDisplayList.EMPTY) removed.add(compiled);
+                    }
+                }
+            }
+            final int firstPositive = Math.max(list, 1);
+            if (firstPositive < end) {
+                displayListIdAllocator.freeRange(firstPositive, (int) (end - firstPositive));
+            }
+        }
+        final var removedSize = removed.size();
+        final Object[] removedArray = removed.elements();
+        for (int i = 0; i < removedSize; i++) {
+            ((CompiledDisplayList) removedArray[i]).delete();
+        }
+    }
+
+    private record LiveStateScope(long compilationId, int depth) {
     }
 
     /** Frame-boundary recovery: closes a list that a caller left open, so the next frame records from a clean state. */
@@ -1089,37 +1113,24 @@ public class DisplayListManager {
     }
 
     /**
-     * Delete display lists and free their VBO resources.
+     * Compilation context for a single display list being compiled.
+     * Used to support nested glNewList() calls (spec-violating but needed for mod compatibility).
      */
-    public static void glDeleteLists(int list, int range) {
-        if (range <= 0) return;
-        final long end = Math.min((long) list + range, (long) Integer.MAX_VALUE + 1);
-        final List<CompiledDisplayList> removed = new ArrayList<>();
-        synchronized (displayListIdAllocator) {
-            if (end - list <= displayListCache.size()) {
-                for (long id = list; id < end; id++) {
-                    final CompiledDisplayList compiled = displayListCache.remove((int) id);
-                    if (compiled != null && compiled != CompiledDisplayList.EMPTY) removed.add(compiled);
-                }
-            } else {
-                final var entries = displayListCache.int2ObjectEntrySet().iterator();
-                while (entries.hasNext()) {
-                    final var entry = entries.next();
-                    final int id = entry.getIntKey();
-                    if (id >= list && id < end) {
-                        final CompiledDisplayList compiled = entry.getValue();
-                        entries.remove();
-                        if (compiled != CompiledDisplayList.EMPTY) removed.add(compiled);
-                    }
-                }
-            }
-            final int firstPositive = Math.max(list, 1);
-            if (firstPositive < end) {
-                displayListIdAllocator.freeRange(firstPositive, (int) (end - firstPositive));
-            }
-        }
-        removed.forEach(CompiledDisplayList::delete);
-    }
+    private record CompilationContext(
+        int listId,
+        int listMode,
+        CommandRecorder recorder,
+        ObjectArrayList<AccumulatedDraw> draws,
+        Matrix4fStack transform,
+        StackTraceElement[] stackTrace,
+        int recordedStatePushes,
+        long compilationId,
+
+        // Debug logging fields (only used when LOG_DISPLAY_LIST_COMPILATION)
+        List<String> pendingOps,
+        List<List<String>> matrixSources,
+        List<String> drawSources
+    ) {}
 
     public static void logCompiledDisplayList(int listId, CompiledDisplayList compiled, StackTraceElement[] stackTrace) {
         GLStateManager.LOGGER.debug(getCompiledDisplayListString(listId, compiled, stackTrace));

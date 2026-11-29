@@ -1,9 +1,9 @@
 package net.coderbot.iris.uniforms;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Biomes;
 import net.minecraft.world.biome.Biome;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -21,7 +21,7 @@ public class VanillaBiomeList {
     private static final List<BiomeEntry> VANILLA_BIOMES = createVanillaBiomeList();
 
     private static List<BiomeEntry> createVanillaBiomeList() {
-        final List<BiomeEntry> biomes = new ArrayList<>();
+        final List<BiomeEntry> biomes = new ObjectArrayList<>();
 
         biomes.add(new BiomeEntry(Biomes.OCEAN, "OCEAN"));
         biomes.add(new BiomeEntry(Biomes.PLAINS, "PLAINS"));

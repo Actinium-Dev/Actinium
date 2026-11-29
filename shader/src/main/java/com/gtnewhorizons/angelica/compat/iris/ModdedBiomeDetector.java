@@ -1,12 +1,14 @@
 package com.gtnewhorizons.angelica.compat.iris;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import com.gtnewhorizons.angelica.compat.ModStatus;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.minecraft.world.biome.Biome;
 
-import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * Detects and categorizes biomes from popular modded biome mods using cached class checks.
@@ -22,8 +24,7 @@ public class ModdedBiomeDetector {
     private static Class<?> bopOceanBiomeClass = null;
 
     // Realistic World Gen (RWG) cache - base biome classes that extend Biome
-    // LinkedHashMap maintains insertion order for deterministic behavior
-    private static final Map<Class<?>, BiomeCategories> rwgClassMap = new LinkedHashMap<>();
+    private static final Reference2ObjectMap<Class<?>, BiomeCategories> rwgClassMap = new Reference2ObjectLinkedOpenHashMap<>();
 
     private static Class<?> lotrBiomeClass = null;
 
@@ -107,7 +108,8 @@ public class ModdedBiomeDetector {
 
         // Realistic World Gen detection
         if (biome.getBiomeClass().getName().contains("rwg.biomes")) {
-            for (Map.Entry<Class<?>, BiomeCategories> entry : rwgClassMap.entrySet()) {
+            for (var iterator = FastutilIterators.fastIterator(rwgClassMap); iterator.hasNext(); ) {
+                var entry = iterator.next();
                 if (entry.getKey().isInstance(biome)) {
                     return entry.getValue();
                 }

@@ -1,6 +1,8 @@
 package net.coderbot.iris.gui.option;
 
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import org.jetbrains.annotations.Nullable;
 
 public class IrisVideoSettings {
     public static int shadowDistance = 32;
@@ -8,15 +10,13 @@ public class IrisVideoSettings {
     // TODO: Tell the user to check in the shader options once that's supported.
 
     public static int getOverriddenShadowDistance(int base) {
-        return Iris.getPipelineManager().getPipeline()
-            .map(pipeline -> pipeline.getForcedShadowRenderDistanceChunksForDisplay().orElse(base))
-            .orElse(base);
+        @Nullable WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        return pipeline == null ? base : pipeline.getForcedShadowRenderDistanceChunksForDisplay().orElse(base);
     }
 
     public static boolean isShadowDistanceSliderEnabled() {
-        return Iris.getPipelineManager().getPipeline()
-            .map(pipeline -> !pipeline.getForcedShadowRenderDistanceChunksForDisplay().isPresent())
-            .orElse(true);
+        @Nullable WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        return pipeline == null || pipeline.getForcedShadowRenderDistanceChunksForDisplay().isEmpty();
     }
 
 }

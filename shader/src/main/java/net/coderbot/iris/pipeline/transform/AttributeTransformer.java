@@ -2,13 +2,13 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -77,7 +77,7 @@ class AttributeTransformer {
 				transformer.rename("gl_MultiTexCoord2", "gl_MultiTexCoord1");
 			}
 
-			Map<String, String> texCoordReplacements = new HashMap<>();
+            Map<String, String> texCoordReplacements = new Object2ObjectOpenHashMap<>();
 			if (!parameters.inputs.lightmap) {
 				texCoordReplacements.put("gl_MultiTexCoord1", "vec4(240.0, 240.0, 0.0, 1.0)");
 				texCoordReplacements.put("gl_MultiTexCoord2", "vec4(240.0, 240.0, 0.0, 1.0)");

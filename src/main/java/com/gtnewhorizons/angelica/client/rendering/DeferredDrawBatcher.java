@@ -1,7 +1,13 @@
 package com.gtnewhorizons.angelica.client.rendering;
 
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.dhj.actinium.render.VanillaBufferBuilderRenderer;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
@@ -9,13 +15,9 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
-import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
-import com.dhj.actinium.render.VanillaBufferBuilderRenderer;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
@@ -27,9 +29,6 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutByte;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
-import com.gtnewhorizons.angelica.glsm.GLSMBlend;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 /**
  * 1.12 BufferBuilder port of Angelica's deferred particle batching path.
@@ -41,7 +40,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 public final class DeferredDrawBatcher {
     private static final int INITIAL_BUFFER_SIZE = 64 * 1024;
 
-    private static final List<DrawRange> RANGES = new ArrayList<>();
+    private static final ObjectArrayList<DrawRange> RANGES = new ObjectArrayList<>();
     private static final Matrix4f DEFAULT_MODELVIEW = new Matrix4f();
     private static final Matrix4f DEFAULT_MODELVIEW_INVERSE = new Matrix4f();
     private static final Matrix4f DELTA_MATRIX = new Matrix4f();
@@ -294,31 +293,34 @@ public final class DeferredDrawBatcher {
         }
     }
 
-    private static void flushSorted(List<DrawRange> ranges) {
+    private static void flushSorted(ObjectArrayList<DrawRange> ranges) {
         long currentKey = ranges.get(0).stateKey();
         int groupStart = 0;
+        final var rangesSize = ranges.size();
+        final Object[] rangesArray = ranges.elements();
 
-        for (int i = 0; i <= ranges.size(); i++) {
-            boolean endOfList = i == ranges.size();
-            boolean keyChanged = !endOfList && ranges.get(i).stateKey() != currentKey;
+        for (int i = 0; i <= rangesSize; i++) {
+            boolean endOfList = i == rangesSize;
+            boolean keyChanged = !endOfList && ((DrawRange) rangesArray[i]).stateKey() != currentKey;
 
             if (endOfList || keyChanged) {
                 applyStateKey(currentKey);
                 flushGroup(ranges, groupStart, i);
 
                 if (!endOfList) {
-                    currentKey = ranges.get(i).stateKey();
+                    currentKey = ((DrawRange) rangesArray[i]).stateKey();
                     groupStart = i;
                 }
             }
         }
     }
 
-    private static void flushGroup(List<DrawRange> ranges, int from, int to) {
+    private static void flushGroup(ObjectArrayList<DrawRange> ranges, int from, int to) {
         int i = from;
+        final Object[] rangesArray = ranges.elements();
 
         while (i < to) {
-            DrawRange first = ranges.get(i);
+            DrawRange first = (DrawRange) rangesArray[i];
             int drawMode = first.drawMode();
             VertexFormat format = first.format();
             int totalBytes = 0;
@@ -326,7 +328,7 @@ public final class DeferredDrawBatcher {
             int subEnd = i;
 
             while (subEnd < to) {
-                DrawRange range = ranges.get(subEnd);
+                DrawRange range = (DrawRange) rangesArray[subEnd];
                 if (range.drawMode() != drawMode || !range.format().equals(format)) {
                     break;
                 }
@@ -355,7 +357,7 @@ public final class DeferredDrawBatcher {
     }
 
     private static void drawPackedBatch(
-            List<DrawRange> ranges,
+        ObjectArrayList<DrawRange> ranges,
             int from,
             int to,
             int totalBytes,
@@ -369,9 +371,10 @@ public final class DeferredDrawBatcher {
 
         ensureMergeCapacity(totalBytes);
         long writePtr = mergeAddress;
+        final Object[] rangesArray1 = ranges.elements();
 
         for (int i = from; i < to; i++) {
-            DrawRange range = ranges.get(i);
+            DrawRange range = (DrawRange) rangesArray1[i];
             memCopy(batchAddress + range.byteOffset(), writePtr, range.byteLength());
             writePtr += range.byteLength();
         }

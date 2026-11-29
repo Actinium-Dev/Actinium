@@ -1,6 +1,6 @@
 package net.coderbot.iris.shaderpack;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 
@@ -24,7 +24,7 @@ final class McVersionDefines {
 	 * the remaining defines keep their order, and a single {@code MC_VERSION} define is appended.
 	 */
 	static List<StringPair> withMcVersion(Iterable<StringPair> defines, int mcVersion) {
-		final List<StringPair> rewritten = new ArrayList<>();
+        final List<StringPair> rewritten = new ObjectArrayList<>();
 
 		for (StringPair define : defines) {
 			if (!MC_VERSION.equals(define.getKey())) {

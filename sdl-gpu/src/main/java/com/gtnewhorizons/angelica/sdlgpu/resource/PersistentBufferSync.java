@@ -1,13 +1,11 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
-import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
-import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 
 public final class PersistentBufferSync {
     /** Orders persistent-buffer snapshots with the render backend's other asynchronous uploads. */
@@ -22,12 +20,6 @@ public final class PersistentBufferSync {
     private final ResourceManager resourceManager;
     private final UploadSink sink;
 
-    private static final class Snapshot {
-        final IntArrayList keys = new IntArrayList();
-        final ArrayList<PersistentMapping> vals = new ArrayList<>();
-        int version = -1;
-    }
-
     private final ThreadLocal<Snapshot> snapshotTL = ThreadLocal.withInitial(Snapshot::new);
 
     public PersistentBufferSync(FrameManager frameManager, ResourceManager resourceManager, UploadSink sink) {
@@ -36,25 +28,12 @@ public final class PersistentBufferSync {
         this.sink = sink;
     }
 
-    public boolean onPersistentBufferWrite(int glId, long offset, long size) {
-        final PersistentMapping pm = resourceManager.getPersistentMapping(glId);
-        if (pm == null || size == 0) return true;
-        if (offset < 0 || size < 0 || offset > pm.length || size > pm.length - offset) return false;
-        if (pm.markDirty(offset, size)) {
-            resourceManager.trackPersistentDirty();
-        }
-        return true;
-    }
-
-    public void uploadDirtyPersistentRegion()   { processDirtyPersistentRegions(false); }
-    public int enqueueDirtyPersistentRegions()  { return processDirtyPersistentRegions(true); }
-
     private int processDirtyPersistentRegions(boolean defer) {
         if (!resourceManager.hasDirtyPersistentRegions()) return 0;
         if (!defer && frameManager.getCommandBuffer() == 0) return 0;
         final Snapshot snap = snapshotTL.get();
         final IntArrayList keys = snap.keys;
-        final ArrayList<PersistentMapping> vals = snap.vals;
+        final ObjectArrayList<PersistentMapping> vals = snap.vals;
         final int version = resourceManager.getMappingsVersion();
         if (snap.version != version) {
             resourceManager.snapshotPersistentMappingsInto(keys, vals);
@@ -62,10 +41,12 @@ public final class PersistentBufferSync {
         }
         final int n = keys.size();
         int enqueued = 0;
+        final var keysArray = keys.elements();
+        final Object[] valsArray = vals.elements();
         for (int i = 0; i < n; i++) {
-            final PersistentMapping pm = vals.get(i);
+            final PersistentMapping pm = ((PersistentMapping) valsArray[i]);
             if (!pm.isDirty()) continue;
-            final int glId = keys.getInt(i);
+            final int glId = keysArray[i];
             long copyPass = 0L;
             if (!defer) {
                 if (resourceManager.getBufferHandle(glId) == 0) continue;
@@ -95,6 +76,30 @@ public final class PersistentBufferSync {
             }
         }
         return enqueued;
+    }
+
+    public boolean onPersistentBufferWrite(int glId, long offset, long size) {
+        final PersistentMapping pm = resourceManager.getPersistentMapping(glId);
+        if (pm == null || size == 0) return true;
+        if (offset < 0 || size < 0 || offset > pm.length || size > pm.length - offset) return false;
+        if (pm.markDirty(offset, size)) {
+            resourceManager.trackPersistentDirty();
+        }
+        return true;
+    }
+
+    public void uploadDirtyPersistentRegion() {
+        processDirtyPersistentRegions(false);
+    }
+
+    public int enqueueDirtyPersistentRegions() {
+        return processDirtyPersistentRegions(true);
+    }
+
+    private static final class Snapshot {
+        final IntArrayList keys = new IntArrayList();
+        final ObjectArrayList<PersistentMapping> vals = new ObjectArrayList<>();
+        int version = -1;
     }
 
     public static void mirrorPersistentCopy(PersistentMapping src, long readOffset, PersistentMapping dst, long writeOffset, long size) {

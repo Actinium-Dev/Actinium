@@ -180,7 +180,7 @@ public final class GraphicsOptionPage {
 
     private static SdlGpuDriver shownDriver(String configured, String override) {
         if (override != null) {
-            for (SdlGpuDriver driver : SdlGpuDriver.values()) {
+            for (SdlGpuDriver driver : SdlGpuDriver.VALUES) {
                 if (driver.id().equalsIgnoreCase(override)) {
                     return driver;
                 }
@@ -191,7 +191,7 @@ public final class GraphicsOptionPage {
     }
 
     private static CyclingControl<GLVersionChoice> glVersionControl(Option<GLVersionChoice> option, int ceiling) {
-        GLVersionChoice[] values = Arrays.stream(GLVersionChoice.values())
+        GLVersionChoice[] values = Arrays.stream(GLVersionChoice.VALUES)
                 .filter(version -> version.version() <= ceiling)
                 .toArray(GLVersionChoice[]::new);
         TextComponent[] names = Arrays.stream(values)

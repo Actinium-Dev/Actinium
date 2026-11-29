@@ -2,6 +2,7 @@ package net.coderbot.iris.block_rendering;
 
 import dhj.embeddedt.embeddium.api.shader.BlockRenderLayer;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntFunction;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -17,7 +18,6 @@ import net.minecraft.util.math.BlockPos;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class BlockRenderingSettings {
@@ -25,18 +25,13 @@ public class BlockRenderingSettings {
 	public static final int CACHE_MISS = Integer.MIN_VALUE;
 
 	private static final int NBT_CACHE_INTERVAL_TICKS = 20;
-	private static final int TE_NBT_CACHE_MAX = 8192;
+    static final int TE_NBT_CACHE_MAX = 8192;
 	private static final Object TE_NBT_CACHE_LOCK = new Object();
 	private record TeNbtIdCacheEntry(WeakReference<TileEntity> tileEntity, Block block, int metadata,
 	                                 int shaderId, long tick) {
 	}
 
-	private static final Map<Long, TeNbtIdCacheEntry> TE_NBT_ID_CACHE = new LinkedHashMap<>(256, 0.75F, true) {
-		@Override
-		protected boolean removeEldestEntry(Map.Entry<Long, TeNbtIdCacheEntry> eldest) {
-			return size() > TE_NBT_CACHE_MAX;
-		}
-	};
+    private static final Long2ObjectLinkedOpenHashMap<TeNbtIdCacheEntry> TE_NBT_ID_CACHE = new Long2ObjectLinkedOpenHashMap<>(256);
 
 	@Getter
     private boolean reloadRequired;
@@ -261,7 +256,7 @@ public class BlockRenderingSettings {
 
 	private static int getCachedTeNbtId(long packedPos, Block block, int metadata, TileEntity tileEntity, long currentTick) {
 		synchronized (TE_NBT_CACHE_LOCK) {
-			TeNbtIdCacheEntry entry = TE_NBT_ID_CACHE.get(packedPos);
+            TeNbtIdCacheEntry entry = TE_NBT_ID_CACHE.getAndMoveToLast(packedPos);
 			if (entry == null) {
 				return CACHE_MISS;
 			}
@@ -279,7 +274,10 @@ public class BlockRenderingSettings {
 	private static void cacheTeNbtId(long packedPos, Block block, int metadata, TileEntity tileEntity, int shaderId, long currentTick) {
 		TeNbtIdCacheEntry entry = new TeNbtIdCacheEntry(new WeakReference<>(tileEntity), block, metadata, shaderId, currentTick);
 		synchronized (TE_NBT_CACHE_LOCK) {
-			TE_NBT_ID_CACHE.put(packedPos, entry);
+            TE_NBT_ID_CACHE.putAndMoveToLast(packedPos, entry);
+            if (TE_NBT_ID_CACHE.size() > TE_NBT_CACHE_MAX) {
+                TE_NBT_ID_CACHE.removeFirst();
+            }
 		}
 	}
 }

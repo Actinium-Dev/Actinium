@@ -17,6 +17,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.events.TextureUnitStateEvent;
 import com.gtnewhorizons.angelica.glsm.hooks.events.VanillaBlendChangeEvent;
 import net.minecraftforge.eventbus.api.bus.EventBus;
 
+
 public final class GLSMHooks {
     public static DeferredBlendHandler blendHandler;
     public static DeferredAlphaHandler alphaHandler;

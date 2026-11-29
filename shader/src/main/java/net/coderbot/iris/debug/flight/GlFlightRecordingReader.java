@@ -1,5 +1,6 @@
 package net.coderbot.iris.debug.flight;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.io.EOFException;
 import java.io.IOException;
 import java.lang.invoke.VarHandle;
@@ -8,7 +9,6 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
@@ -58,7 +58,7 @@ public final class GlFlightRecordingReader {
     }
 
     private static List<GlFlightEvent> readEvents(FileChannel channel, int slotCount) throws IOException {
-        List<GlFlightEvent> events = new ArrayList<>(slotCount);
+        List<GlFlightEvent> events = new ObjectArrayList<>(slotCount);
         ByteBuffer slot = allocate(GlFlightFormat.SLOT_SIZE);
         ByteBuffer commit = allocate(Long.BYTES);
         for (int slotIndex = 0; slotIndex < slotCount; slotIndex++) {

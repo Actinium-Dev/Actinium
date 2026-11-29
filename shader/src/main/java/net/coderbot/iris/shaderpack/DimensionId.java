@@ -14,6 +14,11 @@ public enum DimensionId {
 	NETHER(-1, "minecraft:the_nether", "nether", "the_nether", "minecraft:nether"),
 	END(1, "minecraft:the_end", "the end", "the_end", "end", "minecraft:end");
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final DimensionId[] VALUES = values();
+
 	private static final String LEGACY_DIMENSION_PREFIX = "legacy:dimension_";
 	private final int numericId;
 	private final String canonicalId;
@@ -37,7 +42,7 @@ public enum DimensionId {
 		Objects.requireNonNull(dimensionName, "dimensionName");
 		String normalizedName = dimensionName.toLowerCase(Locale.ROOT);
 
-		for (DimensionId dimension : values()) {
+        for (DimensionId dimension : VALUES) {
 			if (dimension.canonicalId.equals(normalizedName) || dimension.aliases.contains(normalizedName)) {
 				return dimension.canonicalId;
 			}
@@ -56,9 +61,9 @@ public enum DimensionId {
 	public static String canonicalize(String dimensionName, int numericId) {
 		if (dimensionName != null && !dimensionName.isBlank()) {
 			return canonicalize(dimensionName);
-		}
+        }
 
-		for (DimensionId dimension : values()) {
+        for (DimensionId dimension : VALUES) {
 			if (dimension.numericId == numericId) {
 				return dimension.canonicalId;
 			}

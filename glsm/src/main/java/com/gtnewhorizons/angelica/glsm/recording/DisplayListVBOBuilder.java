@@ -11,10 +11,10 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
@@ -27,14 +27,78 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.nmemFree;
  * Compiles multiple ByteBuffers of the same Vertex format into a VBO. Any buffer added to the builder will be freed afterward.
  */
 public final class DisplayListVBOBuilder {
-    // Removes the need for a HashMap. Since it's only an array of 16 values, this should be faster
-    private final List<FormatData>[] formats = new List[VertexFlags.BITSET_SIZE];
+    private final ObjectArrayList<FormatData>[] formats = new ObjectArrayList[VertexFlags.BITSET_SIZE];
     private int count;
 
+    // The line width is only known at playback, so lines keep their own draw and also get quads to widen
+    private static void attachLineQuads(DisplayListVBO.SubVBO[] vbos, VertexFormat format, ByteBuffer vertices, IntArrayList lineDraws) {
+        final VertexFormat quadFormat = LineQuads.quadFormat(format);
+        final int quadSize = quadFormat.getVertexSize();
+        int quadVertices = 0;
+        final var lineDrawCount = lineDraws.size();
+        final var lineDrawArray = lineDraws.elements();
+        for (int i = 0; i < lineDrawCount; i += 4) {
+            quadVertices += LineQuads.segmentCount(lineDrawArray[i + 3], lineDrawArray[i + 2]) * LineQuads.VERTICES_PER_SEGMENT;
+        }
+
+        final ByteBuffer quads = memAlloc(quadVertices * quadSize);
+        final long src = memAddress0(vertices);
+        final long dst = memAddress0(quads);
+        final int stride = format.getVertexSize();
+        final IVertexArrayObject quadVao = VAOManager.createStorageVAO(quadFormat, -1, 0);
+        int quadStart = 0;
+        for (int i = 0; i < lineDrawCount; i += 4) {
+            final int start = lineDrawArray[i + 1];
+            final int count = lineDrawArray[i + 2];
+            final int mode = lineDrawArray[i + 3];
+            final int corners = LineQuads.segmentCount(mode, count) * LineQuads.VERTICES_PER_SEGMENT;
+            LineQuads.expandWithOtherEnd(src + (long) start * stride, format, mode, count, dst + (long) quadStart * quadSize);
+            vbos[lineDrawArray[i]].setLineQuads(quadVao, quadStart, corners, quadFormat.getVertexFlags());
+            quadStart += corners;
+        }
+        quadVao.getVBO().allocate(quads, quadVertices);
+        memFree(quads);
+    }
+
+    private static MergedBuffer mergeAndDelete(List<ByteBuffer> buffers) {
+        if (buffers.size() == 1) {
+            final ByteBuffer buffer = buffers.get(0);
+            return new MergedBuffer(buffer, memAddress0(buffer));
+        }
+        int needed = 0;
+        final var buffers1Size = buffers.size();
+        final Object[] buffers1Array = buffers instanceof ObjectArrayList<ByteBuffer> list
+            ? list.elements() : null;
+        for (int bufferIndex = 0; bufferIndex < buffers1Size; bufferIndex++) {
+            ByteBuffer buffer = buffers1Array == null ? buffers.get(bufferIndex) : (ByteBuffer) buffers1Array[bufferIndex];
+            needed += buffer.remaining();
+        }
+
+        ByteBuffer out = memAlloc(needed);
+        final long outAddress = memAddress0(out);
+        long dst = outAddress;
+
+        final var buffers2Size = buffers.size();
+        final Object[] buffers2Array = buffers instanceof ObjectArrayList<ByteBuffer> list
+            ? list.elements() : null;
+        for (int bufferIndex = 0; bufferIndex < buffers2Size; bufferIndex++) {
+            ByteBuffer buffer = buffers2Array == null ? buffers.get(bufferIndex) : (ByteBuffer) buffers2Array[bufferIndex];
+            final int len = buffer.remaining();
+            final long address = memAddress0(buffer);
+            memCopy(address, dst, len);
+            dst += len;
+
+            nmemFree(address);
+        }
+
+        out.limit(needed);
+        return new MergedBuffer(out, outAddress);
+    }
+
     public DisplayListVBOBuilder addDraw(VertexFormat format, int drawMode, List<ByteBuffer> buffers) {
-        List<FormatData> data = formats[format.getVertexFlags()];
+        ObjectArrayList<FormatData> data = formats[format.getVertexFlags()];
         if (data == null) {
-            data = new ArrayList<>();
+            data = new ObjectArrayList<>();
             formats[format.getVertexFlags()] = data;
         }
         data.add(new FormatData(buffers, drawMode, count));
@@ -43,7 +107,11 @@ public final class DisplayListVBOBuilder {
     }
 
     public DisplayListVBOBuilder addDraws(List<AccumulatedDraw> draws) {
-        for (AccumulatedDraw draw : draws) {
+        final var draws1Size = draws.size();
+        final Object[] draws1Array = draws instanceof ObjectArrayList<AccumulatedDraw> list
+            ? list.elements() : null;
+        for (int drawIndex = 0; drawIndex < draws1Size; drawIndex++) {
+            AccumulatedDraw draw = draws1Array == null ? draws.get(drawIndex) : (AccumulatedDraw) draws1Array[drawIndex];
             addDraw(draw.format, draw.drawMode, draw.drawBuffers);
         }
         return this;
@@ -51,9 +119,9 @@ public final class DisplayListVBOBuilder {
 
     public DisplayListVBO build() {
         final DisplayListVBO.SubVBO[] vbos = new DisplayListVBO.SubVBO[count];
-        final ArrayList<ByteBuffer> allBuffers = new ArrayList<>();
+        final ObjectArrayList<ByteBuffer> allBuffers = new ObjectArrayList<>();
         for (int i = 0; i < VertexFlags.BITSET_SIZE; i++) {
-            List<FormatData> formatData = formats[i];
+            ObjectArrayList<FormatData> formatData = formats[i];
             if (formatData == null) continue;
             final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[i];
             int start = 0;
@@ -61,7 +129,10 @@ public final class DisplayListVBOBuilder {
             final IVertexBuffer vbo = vao.getVBO();
             // drawIndex, start, vertexCount, drawMode for each line draw
             final IntArrayList lineDraws = GLStateManager.wideLineEmulationEnabled ? new IntArrayList() : null;
-            for (FormatData data : formatData) {
+            final var formatData1Size = formatData.size();
+            final Object[] formatData1Array = formatData.elements();
+            for (int dataIndex = 0; dataIndex < formatData1Size; dataIndex++) {
+                FormatData data = (FormatData) formatData1Array[dataIndex];
                 int vertexCount;
                 final List<ByteBuffer> drawBuffers = data.buffers;
                 if (drawBuffers.size() == 1) {
@@ -71,7 +142,11 @@ public final class DisplayListVBOBuilder {
                 } else {
                     allBuffers.addAll(drawBuffers);
                     int size = 0;
-                    for (ByteBuffer buffer : drawBuffers) {
+                    final var drawBuffers1Size = drawBuffers.size();
+                    final Object[] drawBuffers1Array = drawBuffers instanceof ObjectArrayList<ByteBuffer> list
+                        ? list.elements() : null;
+                    for (int bufferIndex = 0; bufferIndex < drawBuffers1Size; bufferIndex++) {
+                        ByteBuffer buffer = drawBuffers1Array == null ? drawBuffers.get(bufferIndex) : (ByteBuffer) drawBuffers1Array[bufferIndex];
                         size += buffer.remaining();
                     }
                     vertexCount = format.getVertexCount(size);
@@ -108,61 +183,6 @@ public final class DisplayListVBOBuilder {
             allBuffers.clear();
         }
         return new DisplayListVBO(vbos);
-    }
-
-    // The line width is only known at playback, so lines keep their own draw and also get quads to widen
-    private static void attachLineQuads(DisplayListVBO.SubVBO[] vbos, VertexFormat format, ByteBuffer vertices, IntArrayList lineDraws) {
-        final VertexFormat quadFormat = LineQuads.quadFormat(format);
-        final int quadSize = quadFormat.getVertexSize();
-        int quadVertices = 0;
-        for (int i = 0; i < lineDraws.size(); i += 4) {
-            quadVertices += LineQuads.segmentCount(lineDraws.getInt(i + 3), lineDraws.getInt(i + 2)) * LineQuads.VERTICES_PER_SEGMENT;
-        }
-
-        final ByteBuffer quads = memAlloc(quadVertices * quadSize);
-        final long src = memAddress0(vertices);
-        final long dst = memAddress0(quads);
-        final int stride = format.getVertexSize();
-        final IVertexArrayObject quadVao = VAOManager.createStorageVAO(quadFormat, -1, 0);
-        int quadStart = 0;
-        for (int i = 0; i < lineDraws.size(); i += 4) {
-            final int start = lineDraws.getInt(i + 1);
-            final int count = lineDraws.getInt(i + 2);
-            final int mode = lineDraws.getInt(i + 3);
-            final int corners = LineQuads.segmentCount(mode, count) * LineQuads.VERTICES_PER_SEGMENT;
-            LineQuads.expandWithOtherEnd(src + (long) start * stride, format, mode, count, dst + (long) quadStart * quadSize);
-            vbos[lineDraws.getInt(i)].setLineQuads(quadVao, quadStart, corners, quadFormat.getVertexFlags());
-            quadStart += corners;
-        }
-        quadVao.getVBO().allocate(quads, quadVertices);
-        memFree(quads);
-    }
-
-    private static MergedBuffer mergeAndDelete(List<ByteBuffer> buffers) {
-        if (buffers.size() == 1) {
-            final ByteBuffer buffer = buffers.get(0);
-            return new MergedBuffer(buffer, memAddress0(buffer));
-        }
-        int needed = 0;
-        for (ByteBuffer buffer : buffers) {
-            needed += buffer.remaining();
-        }
-
-        ByteBuffer out = memAlloc(needed);
-        final long outAddress = memAddress0(out);
-        long dst = outAddress;
-
-        for (ByteBuffer buffer : buffers) {
-            final int len = buffer.remaining();
-            final long address = memAddress0(buffer);
-            memCopy(address, dst, len);
-            dst += len;
-
-            nmemFree(address);
-        }
-
-        out.limit(needed);
-        return new MergedBuffer(out, outAddress);
     }
 
     private static final class MergedBuffer {

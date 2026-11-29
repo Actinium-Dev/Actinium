@@ -1,15 +1,17 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import lombok.Setter;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import lombok.Setter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.IdentityHashMap;
 
 
 /**
@@ -231,10 +233,11 @@ public class ShaderCache {
     public void dumpAll(Path outputDir) {
         try {
             Files.createDirectories(outputDir);
-            for (var entry : vertexSourceCache.entrySet()) {
-                dumpShader(Long.toHexString(entry.getKey()), ".vert.glsl", entry.getValue());
+            for (var iterator = FastutilIterators.fastIterator(vertexSourceCache); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                dumpShader(Long.toHexString(entry.getLongKey()), ".vert.glsl", entry.getValue());
             }
-            final IdentityHashMap<String, Integer> seen = new IdentityHashMap<>();
+            final Reference2IntOpenHashMap<String> seen = new Reference2IntOpenHashMap<>();
             for (int i = 0; i < capacity; i++) {
                 if (fragSources[i] != null && !seen.containsKey(fragSources[i])) {
                     final int idx = seen.size();

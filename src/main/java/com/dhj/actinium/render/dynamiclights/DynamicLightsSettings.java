@@ -14,6 +14,11 @@ public final class DynamicLightsSettings {
     public enum Mode {
         OFF(0), SLOW(10), FAST(5), REALTIME(1);
 
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Mode[] VALUES = values();
+
         private final int intervalTicks;
 
         Mode(int intervalTicks) {
@@ -27,7 +32,12 @@ public final class DynamicLightsSettings {
     }
 
     public enum ExplosiveMode {
-        OFF, SIMPLE, FANCY
+        OFF, SIMPLE, FANCY;
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final ExplosiveMode[] VALUES = values();
     }
 
     public Mode mode = Mode.REALTIME;

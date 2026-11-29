@@ -1,11 +1,11 @@
 package com.dhj.actinium.mixins;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import zone.rong.mixinbooter.ILateMixinLoader;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.function.Predicate;
@@ -40,7 +40,7 @@ public class MixinLate implements ILateMixinLoader {
     }
 
     static List<String> configsFor(Predicate<String> loadedMods, Predicate<String> classPresent) {
-        List<String> mixins = new ArrayList<>();
+        List<String> mixins = new ObjectArrayList<>();
         CONDITIONAL_CONFIGS.forEach((config, modList) -> {
             for (String alternative : ((String) modList).split("\\|")) {
                 boolean allPresent = true;

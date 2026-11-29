@@ -1,10 +1,16 @@
 package net.coderbot.iris.shadows;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
@@ -50,9 +56,6 @@ import org.lwjgl.opengl.GL43;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class ShadowCompositeRenderer {
 
@@ -62,7 +65,7 @@ public class ShadowCompositeRenderer {
     private final TextureAccess noiseTexture;
     private final FrameUpdateNotifier updateNotifier;
     private final Object2ObjectMap<String, TextureAccess> customTextureIds;
-    private final ImmutableSet<Integer> flippedAtLeastOnceFinal;
+    private final IntSet flippedAtLeastOnceFinal;
     private final CustomUniforms customUniforms;
     private final Object2ObjectMap<String, TextureAccess> irisCustomTextures;
     private final WorldRenderingPipeline pipeline;
@@ -72,7 +75,7 @@ public class ShadowCompositeRenderer {
 
     public ShadowCompositeRenderer(WorldRenderingPipeline pipeline, PackDirectives packDirectives, ProgramSource[] sources, ComputeSource[][] computes,
             ShadowRenderTargets renderTargets, @Nullable ShaderStorageBufferHolder ssboHolder, TextureAccess noiseTexture, FrameUpdateNotifier updateNotifier,
-            Object2ObjectMap<String, TextureAccess> customTextureIds, Set<GlImage> customImages, ImmutableMap<Integer, Boolean> explicitPreFlips,
+                                   Object2ObjectMap<String, TextureAccess> customTextureIds, Set<GlImage> customImages, Int2BooleanMap explicitPreFlips,
             Object2ObjectMap<String, TextureAccess> irisCustomTextures, CustomUniforms customUniforms) {
         this.pipeline = pipeline;
         this.noiseTexture = noiseTexture;
@@ -85,23 +88,23 @@ public class ShadowCompositeRenderer {
         this.customUniforms = customUniforms;
 
         final PackRenderTargetDirectives renderTargetDirectives = packDirectives.getRenderTargetDirectives();
-        final Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> renderTargetSettings = renderTargetDirectives.getRenderTargetSettings();
 
         final ImmutableList.Builder<Pass> passes = ImmutableList.builder();
-        final ImmutableSet.Builder<Integer> flippedAtLeastOnce = new ImmutableSet.Builder<>();
+        final IntSet flippedAtLeastOnce = new IntLinkedOpenHashSet();
 
-        explicitPreFlips.forEach((buffer, shouldFlip) -> {
-            if (shouldFlip) {
-                renderTargets.flip(buffer);
+        for (var iterator = FastutilIterators.fastIterator(explicitPreFlips); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            if (entry.getBooleanValue()) {
+                renderTargets.flip(entry.getIntKey());
                 // NB: Flipping deferred_pre or composite_pre does NOT cause the "flippedAtLeastOnce" flag to trigger
             }
-        });
+        }
 
         for (int i = 0, sourcesLength = sources.length; i < sourcesLength; i++) {
             ProgramSource source = sources[i];
 
-            ImmutableSet<Integer> flipped = renderTargets.snapshot();
-            ImmutableSet<Integer> flippedAtLeastOnceSnapshot = flippedAtLeastOnce.build();
+            IntSet flipped = renderTargets.snapshot();
+            IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
             if (source == null || !source.isValid()) {
                 if (computes[i] != null) {
@@ -139,12 +142,11 @@ public class ShadowCompositeRenderer {
 
             passes.add(pass);
 
-            ImmutableMap<Integer, Boolean> explicitFlips = directives.getExplicitFlips();
+            Int2BooleanMap explicitFlips = directives.getExplicitFlips();
 
             // Flip the buffers that this shader wrote to
             for (int buffer : drawBuffers) {
-                // compare with boxed Boolean objects to avoid NPEs
-                if (explicitFlips.get(buffer) == Boolean.FALSE) {
+                if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
                     continue;
                 }
 
@@ -152,16 +154,17 @@ public class ShadowCompositeRenderer {
                 flippedAtLeastOnce.add(buffer);
             }
 
-            explicitFlips.forEach((buffer, shouldFlip) -> {
-                if (shouldFlip) {
-                    renderTargets.flip(buffer);
-                    flippedAtLeastOnce.add(buffer);
+            for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                if (entry.getBooleanValue()) {
+                    renderTargets.flip(entry.getIntKey());
+                    flippedAtLeastOnce.add(entry.getIntKey());
                 }
-            });
+            }
         }
 
         this.passes = passes.build();
-        this.flippedAtLeastOnceFinal = flippedAtLeastOnce.build();
+        this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
         GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
     }
@@ -201,7 +204,7 @@ public class ShadowCompositeRenderer {
         RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
     }
 
-    public ImmutableSet<Integer> getFlippedAtLeastOnceFinal() {
+    public IntSet getFlippedAtLeastOnceFinal() {
         return this.flippedAtLeastOnceFinal;
     }
 
@@ -276,7 +279,7 @@ public class ShadowCompositeRenderer {
     }
 
     // TODO: Don't just copy this from DeferredWorldRenderingPipeline
-    private Program createProgram(ProgramSource source, Map<PatchShaderType, String> transformed, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot,
+    private Program createProgram(ProgramSource source, Map<PatchShaderType, String> transformed, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
             ShadowRenderTargets targets) {
         String vertex = transformed.get(PatchShaderType.VERTEX);
         String geometry = transformed.get(PatchShaderType.GEOMETRY);
@@ -316,7 +319,7 @@ public class ShadowCompositeRenderer {
         return build;
     }
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot, ShadowRenderTargets targets) {
+    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ShadowRenderTargets targets) {
         PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
         final ProgramBuilder builder;
         try {
@@ -342,7 +345,7 @@ public class ShadowCompositeRenderer {
         return cp;
     }
 
-    private ComputeProgram[] createComputes(ComputeSource[] sources, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot,
+    private ComputeProgram[] createComputes(ComputeSource[] sources, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
             ShadowRenderTargets targets) {
         if (sources == null) {
             return new ComputeProgram[0];
@@ -406,9 +409,9 @@ public class ShadowCompositeRenderer {
 
         Program program;
         GlFramebuffer framebuffer;
-        ImmutableSet<Integer> flippedAtLeastOnce;
-        ImmutableSet<Integer> stageReadsFromAlt;
-        ImmutableSet<Integer> mipmappedBuffers;
+        IntSet flippedAtLeastOnce;
+        IntSet stageReadsFromAlt;
+        IntSet mipmappedBuffers;
         ViewportData viewportScale;
         ComputeProgram[] computes;
         @Nullable ComputeProgram preRasterCompute;

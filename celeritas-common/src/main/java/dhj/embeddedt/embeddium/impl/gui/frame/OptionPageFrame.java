@@ -1,20 +1,20 @@
 package dhj.embeddedt.embeddium.impl.gui.frame;
 
+import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
+import dhj.embeddedt.embeddium.api.options.control.Control;
+import dhj.embeddedt.embeddium.api.options.control.ControlElement;
 import dhj.embeddedt.embeddium.api.options.structure.Option;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionImpact;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
-import dhj.embeddedt.embeddium.api.options.control.Control;
-import dhj.embeddedt.embeddium.api.options.control.ControlElement;
 import dhj.embeddedt.embeddium.impl.gui.framework.DrawContext;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextFormattingStyle;
-import dhj.embeddedt.embeddium.impl.util.Dim2i;
-import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.impl.gui.theme.DefaultColors;
+import dhj.embeddedt.embeddium.impl.util.Dim2i;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Predicate;
 
@@ -91,9 +91,18 @@ public class OptionPageFrame extends AbstractFrame {
 
     @Override
     public void render(DrawContext drawContext, int mouseX, int mouseY, float delta) {
-        ControlElement<?> hoveredElement = this.getCapturedChild() == null && this.isMouseOver(mouseX, mouseY) ? this.controlElements.stream()
-                .filter(c -> c.isMouseOver(mouseX, mouseY))
-                .findFirst().orElse(null) : null;
+        ControlElement<?> hoveredElement = null;
+        if (this.getCapturedChild() == null && this.isMouseOver(mouseX, mouseY)) {
+            final var size = this.controlElements.size();
+            final Object[] array = ((ObjectArrayList<ControlElement<?>>) this.controlElements).elements();
+            for (int i = 0; i < size; i++) {
+                ControlElement<?> element = (ControlElement<?>) array[i];
+                if (element.isMouseOver(mouseX, mouseY)) {
+                    hoveredElement = element;
+                    break;
+                }
+            }
+        }
         super.render(drawContext, mouseX, mouseY, delta);
         if (hoveredElement != null && this.lastHoveredElement == hoveredElement) {
             if (this.lastTime == 0) {
@@ -131,7 +140,7 @@ public class OptionPageFrame extends AbstractFrame {
         int boxX = dim.x();
 
         Option<?> option = element.getOption();
-        var tooltip = new ArrayList<>(drawContext.split(option.getTooltip(), boxWidth - (textPadding * 2)));
+        var tooltip = new ObjectArrayList<>(drawContext.split(option.getTooltip(), boxWidth - (textPadding * 2)));
 
         OptionImpact impact = option.getImpact();
 
@@ -166,8 +175,10 @@ public class OptionPageFrame extends AbstractFrame {
         drawContext.fill(boxX, boxY, boxX + boxWidth, boxY + boxHeight, 0xE0000000);
         drawContext.drawBorder(boxX, boxY, boxX + boxWidth, boxY + boxHeight, DefaultColors.ELEMENT_ACTIVATED);
 
-        for (int i = 0; i < tooltip.size(); i++) {
-            drawContext.drawString(tooltip.get(i), boxX + textPadding, boxY + textPadding + (i * 12), 0xFFFFFFFF, true);
+        final var size = tooltip.size();
+        final Object[] array = tooltip.elements();
+        for (int i = 0; i < size; i++) {
+            drawContext.drawString((TextComponent) array[i], boxX + textPadding, boxY + textPadding + (i * 12), 0xFFFFFFFF, true);
         }
 
         drawContext.popMatrix();

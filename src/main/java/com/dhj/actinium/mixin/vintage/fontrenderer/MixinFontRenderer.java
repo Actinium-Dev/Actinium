@@ -3,11 +3,15 @@ package com.dhj.actinium.mixin.vintage.fontrenderer;
 import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.gtnewhorizon.gtnhlib.util.font.IFontParameters;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
+import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureUtil;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
@@ -20,7 +24,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+
+import java.awt.image.BufferedImage;
+import java.io.InputStream;
 
 @Mixin(FontRenderer.class)
 public abstract class MixinFontRenderer implements FontRendererAccessor, IFontParameters {
@@ -52,9 +58,9 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             log.info("charWidth-probe renderer={} unicode={} space={} A={} a={} m={} M={} W={}",
                 getClass().getName(), unicodeMode,
                 this.charWidth[32], this.charWidth[65], this.charWidth[97], this.charWidth[109], this.charWidth[77], this.charWidth[87]);
-            try (java.io.InputStream in = Minecraft.getMinecraft().getResourceManager()
+            try (InputStream in = Minecraft.getMinecraft().getResourceManager()
                     .getResource(this.locationFontTexture).getInputStream()) {
-                java.awt.image.BufferedImage img = net.minecraft.client.renderer.texture.TextureUtil.readBufferedImage(in);
+                BufferedImage img = TextureUtil.readBufferedImage(in);
                 log.info("fontimg-probe renderer={} loc={} img={}x{} px(8,8)={} px(40,40)={}",
                     getClass().getName(), this.locationFontTexture, img.getWidth(), img.getHeight(),
                     Integer.toHexString(img.getRGB(8, 8)), Integer.toHexString(img.getRGB(40, 40)));
@@ -155,6 +161,11 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     @Override
     public void angelica$bindTexture(ResourceLocation location) {
         this.bindTexture(location);
+    }
+
+    @Inject(method = "onResourceManagerReload", at = @At("RETURN"))
+    private void actinium$reloadUnicodeMetrics(IResourceManager resources, CallbackInfo ci) {
+        FontProviderUnicode.reload();
     }
 
     @Inject(method = "getCharWidth", at = @At("HEAD"), cancellable = true)

@@ -1,8 +1,8 @@
 package com.dhj.actinium.render.terrain.voxelization;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
@@ -30,6 +30,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.Alp
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
+import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import org.junit.jupiter.api.AfterEach;
@@ -46,7 +48,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -188,7 +189,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
                 CAMERA, pass, faceCulling && !pass.isSorted(), MultiDrawMode.DIRECT);
             assertNotNull(batch);
             try {
-                Set<Integer> expected = new TreeSet<>();
+                IntSet expected = new IntAVLTreeSet();
                 for (int draw = 0; draw < batch.size(); draw++) {
                     int start = LWJGL.memGetInt(batch.pBaseVertex + (long) draw * Integer.BYTES);
                     int count = SectionRenderDataUnsafe.verticesForElements(
@@ -256,16 +257,16 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     private static final class RangeCollector implements ShadowVoxelizationSink {
         private final List<RenderRegion> regions = new ArrayList<>();
         private final List<float[]> offsets = new ArrayList<>();
-        private final List<Set<Integer>> vertices = new ArrayList<>();
+        private final List<IntSet> vertices = new ArrayList<>();
 
         @Override public boolean region(RenderRegion region, float x, float y, float z) {
             this.regions.add(region);
             this.offsets.add(new float[] { x, y, z });
-            this.vertices.add(new TreeSet<>());
+            this.vertices.add(new IntAVLTreeSet());
             return true;
         }
         @Override public void range(int start, int count) {
-            Set<Integer> regionVertices = this.vertices.getLast();
+            IntSet regionVertices = this.vertices.getLast();
             for (int vertex = start; vertex < start + count; vertex++) {
                 regionVertices.add(vertex);
             }

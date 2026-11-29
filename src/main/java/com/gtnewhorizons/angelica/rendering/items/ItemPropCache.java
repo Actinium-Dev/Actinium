@@ -1,43 +1,23 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 
 import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.ConcurrentModificationException;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
- * Bounded map from one render of a dropped item to the mesh captured for it.
- *
- * <p>1.12.2 bakes the tint of an item into its vertex colours, so one baked model renders
- * differently for every set of per quad colours the item colour table returns. The key therefore
- * holds the model identity together with those colours; keying on the model alone would hand the
- * mesh of one dye colour to every other colour of the same item.</p>
- *
- * <p>The capacity comes from the caller and is read on every insert, so lowering
- * {@code itemRendererCacheSize} takes effect on the next captured mesh. Entries leave the cache in
- * least recently used order and are handed to the disposer.</p>
- *
- * @param <V> mesh type the cache holds
+ * Retains item meshes by model identity and the resolved colors of their quads.
  */
 public final class ItemPropCache<V> {
-
     private final IntSupplier capacity;
     private final Supplier<V> factory;
     private final Consumer<V> disposer;
-    private final Map<Key, V> entries = new LinkedHashMap<Key, V>(64, 0.75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Key, V> eldest) {
-            if (this.size() <= ItemPropCache.this.capacity.getAsInt()) {
-                return false;
-            }
-            ItemPropCache.this.dispose(eldest.getValue());
-            return true;
-        }
-    };
+    private final Object2ObjectLinkedOpenHashMap<Key, V> entries = new Object2ObjectLinkedOpenHashMap<>(64, 0.75F);
+    private int modifications;
 
     /**
      * @param capacity entry limit, read on every insert
@@ -60,7 +40,10 @@ public final class ItemPropCache<V> {
         if (this.entries.isEmpty()) {
             return null;
         }
-        return this.entries.get(new Key(model, colors));
+        final Key previousLast = this.entries.lastKey();
+        final V value = this.entries.getAndMoveToLast(new Key(model, colors));
+        if (this.entries.lastKey() != previousLast) this.modifications++;
+        return value;
     }
 
     /**
@@ -71,15 +54,38 @@ public final class ItemPropCache<V> {
      */
     public V insert(IBakedModel model, int[] colors) {
         final V value = this.factory.get();
-        this.entries.put(new Key(model, Arrays.copyOf(colors, colors.length)), value);
+        final Key key = new Key(model, Arrays.copyOf(colors, colors.length));
+        final boolean inserted = !this.entries.containsKey(key);
+        final Key previousLast = this.entries.isEmpty() ? null : this.entries.lastKey();
+        this.entries.putAndMoveToLast(key, value);
+        if (inserted || this.entries.lastKey() != previousLast) this.modifications++;
+        if (inserted) {
+            final Key eldest = this.entries.firstKey();
+            if (this.entries.size() > this.capacity.getAsInt()) {
+                final V eldestValue = this.entries.get(eldest);
+                this.dispose(eldestValue);
+                if (!this.entries.isEmpty() && this.entries.firstKey() == eldest) {
+                    this.entries.removeFirst();
+                    this.modifications++;
+                } else if (this.entries.containsKey(eldest)) {
+                    this.entries.remove(eldest);
+                    this.modifications++;
+                }
+            }
+        }
         return value;
     }
 
     /** Drops every entry, releasing the values through the disposer. */
     public void clear() {
-        for (V value : this.entries.values()) {
-            this.dispose(value);
+        final int expectedModifications = this.modifications;
+        for (var iterator = this.entries.values().iterator(); iterator.hasNext(); ) {
+            if (this.modifications != expectedModifications) {
+                throw new ConcurrentModificationException("Item cache changed while releasing values");
+            }
+            this.dispose(iterator.next());
         }
+        this.modifications++;
         this.entries.clear();
     }
 
@@ -93,11 +99,7 @@ public final class ItemPropCache<V> {
         }
     }
 
-    /**
-     * Model identity plus per quad colours. The model is compared by reference because the renderer
-     * hands out one model instance per item, and two models that compare equal by value can still
-     * carry different quads.
-     */
+    /** Compares the model by identity and retains the complete resolved color array. */
     private static final class Key {
         private final IBakedModel model;
         private final int[] colors;

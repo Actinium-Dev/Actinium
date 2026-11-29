@@ -3,15 +3,19 @@ package net.coderbot.iris.shaderpack.option;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.parsing.ParsedString;
 import net.coderbot.iris.shaderpack.transform.line.LineTransform;
+import net.coderbot.iris.util.ReadOnlyIntMaps;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -56,8 +60,8 @@ public final class OptionAnnotatedSource {
 	 */
 	private final ImmutableList<String> lines;
 
-	private final ImmutableMap<Integer, BooleanOption> booleanOptions;
-	private final ImmutableMap<Integer, StringOption> stringOptions;
+    private final Int2ObjectMap<BooleanOption> booleanOptions;
+    private final Int2ObjectMap<StringOption> stringOptions;
 
 	/**
 	 * Optional diagnostic messages for each line. The parser may notice that though a shader pack
@@ -67,7 +71,7 @@ public final class OptionAnnotatedSource {
 	 * These diagnostic messages provide reasons for why Iris decided to ignore a plausible option
 	 * line, as well as hints for how an invalid option line can be modified to be a valid one.
 	 */
-	private final ImmutableMap<Integer, String> diagnostics;
+    private final Int2ObjectMap<String> diagnostics;
 
 	/**
 	 * Keeps track of references to boolean #define options. Correlates the name of the #define
@@ -146,9 +150,9 @@ public final class OptionAnnotatedSource {
 			parseLine(builder, index, line);
 		}
 
-		this.booleanOptions = builder.booleanOptions.build();
-		this.stringOptions = builder.stringOptions.build();
-		this.diagnostics = builder.diagnostics.build();
+        this.booleanOptions = ReadOnlyIntMaps.objectSnapshot(builder.booleanOptions);
+        this.stringOptions = ReadOnlyIntMaps.objectSnapshot(builder.stringOptions);
+        this.diagnostics = ReadOnlyIntMaps.objectSnapshot(builder.diagnostics);
 		this.booleanDefineReferences = ImmutableMap.copyOf(builder.booleanDefineReferences);
 	}
 
@@ -422,15 +426,15 @@ public final class OptionAnnotatedSource {
 		*/
 	}
 
-	public ImmutableMap<Integer, BooleanOption> getBooleanOptions() {
+    public Int2ObjectMap<BooleanOption> getBooleanOptions() {
 		return booleanOptions;
 	}
 
-	public ImmutableMap<Integer, StringOption> getStringOptions() {
+    public Int2ObjectMap<StringOption> getStringOptions() {
 		return stringOptions;
 	}
 
-	public ImmutableMap<Integer, String> getDiagnostics() {
+    public Int2ObjectMap<String> getDiagnostics() {
 		return diagnostics;
 	}
 
@@ -441,17 +445,20 @@ public final class OptionAnnotatedSource {
 	public OptionSet getOptionSet(AbsolutePackPath filePath, Set<String> booleanDefineReferences) {
 		OptionSet.Builder builder = OptionSet.builder();
 
-		booleanOptions.forEach((lineIndex, option) -> {
+        for (var iterator = FastutilIterators.fastIterator(booleanOptions); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            BooleanOption option = entry.getValue();
 			if (booleanDefineReferences.contains(option.getName())) {
-				OptionLocation location = new OptionLocation(filePath, lineIndex);
+                OptionLocation location = new OptionLocation(filePath, entry.getIntKey());
 				builder.addBooleanOption(location, option);
 			}
-		});
+        }
 
-		stringOptions.forEach((lineIndex, option) -> {
-			OptionLocation location = new OptionLocation(filePath, lineIndex);
-			builder.addStringOption(location, option);
-		});
+        for (var iterator = FastutilIterators.fastIterator(stringOptions); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            OptionLocation location = new OptionLocation(filePath, entry.getIntKey());
+            builder.addStringOption(location, entry.getValue());
+        }
 
 		return builder.build();
 	}
@@ -548,16 +555,16 @@ public final class OptionAnnotatedSource {
 	}
 
 	private static class AnnotationsBuilder {
-		private final ImmutableMap.Builder<Integer, BooleanOption> booleanOptions;
-		private final ImmutableMap.Builder<Integer, StringOption> stringOptions;
-		private final ImmutableMap.Builder<Integer, String> diagnostics;
+        private final Int2ObjectMap<BooleanOption> booleanOptions;
+        private final Int2ObjectMap<StringOption> stringOptions;
+        private final Int2ObjectMap<String> diagnostics;
 		private final Map<String, IntList> booleanDefineReferences;
 
 		private AnnotationsBuilder() {
-			booleanOptions = ImmutableMap.builder();
-			stringOptions = ImmutableMap.builder();
-			diagnostics = ImmutableMap.builder();
-			booleanDefineReferences = new HashMap<>();
+            booleanOptions = new Int2ObjectLinkedOpenHashMap<>();
+            stringOptions = new Int2ObjectLinkedOpenHashMap<>();
+            diagnostics = new Int2ObjectLinkedOpenHashMap<>();
+            booleanDefineReferences = new Object2ObjectOpenHashMap<>();
 		}
 	}
 }

@@ -3,10 +3,10 @@ package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 
-import java.util.ArrayDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,7 +33,7 @@ public final class SectionGraph {
 
     // Tasks deferred by submitUpdateTask() while a search is in flight. Drained on the render thread by
     // runDeferredTasks() once every search has been joined.
-    private final ArrayDeque<Runnable> updateTasks = new ArrayDeque<>();
+    private final ObjectArrayFIFOQueue<Runnable> updateTasks = new ObjectArrayFIFOQueue<>();
 
     public SectionGraph(int minSectionY, int maxSectionY, AsyncOcclusionMode asyncMode, boolean hasShadowPass, boolean rasterOcclusion) {
         this.lattice = new SectionLattice(minSectionY, maxSectionY, hasShadowPass, rasterOcclusion);
@@ -104,10 +104,8 @@ public final class SectionGraph {
             return;
         }
 
-        Runnable task;
-
-        while ((task = this.updateTasks.poll()) != null) {
-            task.run();
+        while (!this.updateTasks.isEmpty()) {
+            this.updateTasks.dequeue().run();
         }
     }
 
@@ -148,7 +146,7 @@ public final class SectionGraph {
         if (this.inFlight == 0) {
             runnable.run();
         } else {
-            this.updateTasks.add(runnable);
+            this.updateTasks.enqueue(runnable);
         }
     }
 

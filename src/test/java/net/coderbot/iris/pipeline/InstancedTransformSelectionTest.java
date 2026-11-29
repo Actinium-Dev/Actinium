@@ -1,6 +1,9 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gbuffer_overrides.matching.ProgramTable;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
@@ -10,10 +13,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -91,16 +92,17 @@ class InstancedTransformSelectionTest {
         final int rows = RenderCondition.values().length * InputAvailability.NUM_VALUES;
         final AtomicInteger next = new AtomicInteger();
         final ProgramTable<Integer> table = new ProgramTable<>((condition, availability) -> next.getAndIncrement());
-        final Map<Integer, Set<Instancing>> visits = new HashMap<>();
+        final Int2ObjectMap<Set<Instancing>> visits = new Int2ObjectOpenHashMap<>();
 
         DeferredWorldRenderingPipeline.forEachInstancingTarget(table, (row, kind) ->
             visits.computeIfAbsent(row, key -> EnumSet.noneOf(Instancing.class)).add(kind));
 
         assertEquals(rows, visits.size(), "every render condition and availability row must be compiled");
-        for (Map.Entry<Integer, Set<Instancing>> entry : visits.entrySet()) {
+        for (var entries = FastutilIterators.fastIterator(visits); entries.hasNext(); ) {
+            var entry = entries.next();
             final Set<Instancing> expected = EnumSet.allOf(Instancing.class);
             expected.remove(Instancing.NONE);
-            assertEquals(expected, entry.getValue(), "row " + entry.getKey() + " was not compiled for every layout");
+            assertEquals(expected, entry.getValue(), "row " + entry.getIntKey() + " was not compiled for every layout");
         }
     }
 

@@ -4,6 +4,8 @@ import com.dhj.actinium.gui.rso.compat.GuiEventListener;
 import com.dhj.actinium.gui.rso.compat.GuiGraphicsExtractor;
 import com.dhj.actinium.gui.rso.compat.MouseButtonEvent;
 import com.dhj.actinium.gui.rso.compat.Renderable;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option.OptionRow;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
@@ -15,10 +17,9 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -39,7 +40,7 @@ public class TabFrame extends AbstractFrame {
     private final TabRail tabRail;
     private final TabSelectionState tabSelection;
     private final LayoutBounds frameSection;
-    private final List<Tab<?>> tabs = new ArrayList<>();
+    private final ObjectArrayList<Tab<?>> tabs = new ObjectArrayList<>();
     private final Runnable onSetTab;
     private final Holder<Boolean> scrollSelectedTabIntoView;
     // Page frames share this holder, so inactive-frame rebuilds must not leave their clamped offset in it.
@@ -62,7 +63,6 @@ public class TabFrame extends AbstractFrame {
 
         this.buildFrame();
 
-        // Let's build each frame, future note for anyone: do not move this line.
         int selectedPageScrollOffset = this.optionPageScrollBarOffset.getOrDefault(0);
         this.tabSelection.warmInactiveFrames(this.frameSection);
         this.optionPageScrollBarOffset.set(selectedPageScrollOffset);
@@ -73,30 +73,14 @@ public class TabFrame extends AbstractFrame {
     }
 
     public void setTab(Optional<Tab<?>> tab) {
-        this.tabSelection.setSelectedTab(tab);
-        this.tabRail.selectGroupFor(tab);
-        if (this.onSetTab != null) {
-            this.onSetTab.run();
-        }
-        this.tabSelection.activateSelectedTab();
-        this.buildFrame();
+        this.setSelectedTab(tab.orElse(null));
     }
 
     /** Expands the target group and scrolls the selected tab into view. */
     public void revealTab(Tab<?> tab) {
         this.tabRail.showRestoredSelectedTab(tab);
         this.scrollSelectedTabIntoView.set(true);
-        this.setTab(Optional.of(tab));
-    }
-
-    public void refreshFromState() {
-        int selectedPageScrollOffset = this.optionPageScrollBarOffset.getOrDefault(0);
-        this.tabSelection.restorePersistedTab(this.tabRail::showRestoredSelectedTab);
-        this.tabRail.selectGroupFor(this.tabSelection.selectedTab());
-        this.tabSelection.activateSelectedTab();
-        this.tabSelection.refreshFrames(this.frameSection);
-        this.optionPageScrollBarOffset.set(selectedPageScrollOffset);
-        this.buildFrame();
+        this.setSelectedTab(tab);
     }
 
     @Override
@@ -108,7 +92,7 @@ public class TabFrame extends AbstractFrame {
 
         LayoutBounds frameDim = this.getFrameDim();
         this.tabRail.updateScrollState(frameDim);
-        this.tabRail.rebuildTabs(this.children, this.tabSelection.selectedTab(), tab -> this.setTab(Optional.of(tab)), this::buildFrame);
+        this.tabRail.rebuildTabs(this.children, this.tabSelection.selectedTab(), this::setSelectedTab, this::buildFrame);
         this.tabSelection.rebuildSelectedFrame(this.frameSection, this.children);
         this.tabRail.addScrollBar(this.children);
 
@@ -121,22 +105,28 @@ public class TabFrame extends AbstractFrame {
         this.registerFocusListener(element -> this.tabRail.scrollFocusedWidgetIntoView(element, frameDim));
     }
 
-    @Override
-    public void extractRenderState(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float delta) {
-        LayoutBounds frameDim = this.getFrameDim();
-        AbstractFrame selectedFrame = this.tabSelection.selectedFrame();
-        BaseWidget scrollBar = this.tabRail.scrollBar();
-        this.applyScissor(guiGraphics, frameDim.x(), frameDim.y(), frameDim.width(), frameDim.height(), () -> {
-            for (GuiEventListener child : this.children) {
-                if (child != selectedFrame && child != scrollBar && child instanceof Renderable renderable) {
-                    renderable.extractRenderState(guiGraphics, mouseX, mouseY, delta);
-                }
-            }
-        });
-        if (selectedFrame != null) {
-            selectedFrame.extractRenderState(guiGraphics, mouseX, mouseY, delta);
+    public void refreshFromState() {
+        int selectedPageScrollOffset = this.optionPageScrollBarOffset.getOrDefault(0);
+        this.tabSelection.restorePersistedTab(this.tabRail::showRestoredSelectedTab);
+        this.tabRail.selectGroupFor(this.tabSelection.selectedTab());
+        this.tabSelection.activateSelectedTab();
+        this.tabSelection.refreshFrames(this.frameSection);
+        this.optionPageScrollBarOffset.set(selectedPageScrollOffset);
+        this.buildFrame();
+    }
+
+    public Optional<Tab<?>> getSelectedTab() {
+        return Optional.ofNullable(this.tabSelection.selectedTab());
+    }
+
+    private void setSelectedTab(@Nullable Tab<?> tab) {
+        this.tabSelection.setSelectedTab(tab);
+        this.tabRail.selectGroupFor(tab);
+        if (this.onSetTab != null) {
+            this.onSetTab.run();
         }
-        this.tabRail.extractScrollBar(guiGraphics, mouseX, mouseY, delta);
+        this.tabSelection.activateSelectedTab();
+        this.buildFrame();
     }
 
     @Override
@@ -167,12 +157,29 @@ public class TabFrame extends AbstractFrame {
         return this.tabSelection.selectedFrame();
     }
 
-    public Optional<Tab<?>> getSelectedTab() {
-        return this.tabSelection.selectedTab();
+    @Override
+    public void extractRenderState(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float delta) {
+        LayoutBounds frameDim = this.getFrameDim();
+        AbstractFrame selectedFrame = this.tabSelection.selectedFrame();
+        BaseWidget scrollBar = this.tabRail.scrollBar();
+        this.applyScissor(guiGraphics, frameDim.x(), frameDim.y(), frameDim.width(), frameDim.height(), () -> {
+            final var childCount = this.children.size();
+            final Object[] childArray = ((ObjectArrayList<GuiEventListener>) this.children).elements();
+            for (int i = 0; i < childCount; i++) {
+                GuiEventListener child = (GuiEventListener) childArray[i];
+                if (child != selectedFrame && child != scrollBar && child instanceof Renderable renderable) {
+                    renderable.extractRenderState(guiGraphics, mouseX, mouseY, delta);
+                }
+            }
+        });
+        if (selectedFrame != null) {
+            selectedFrame.extractRenderState(guiGraphics, mouseX, mouseY, delta);
+        }
+        this.tabRail.extractScrollBar(guiGraphics, mouseX, mouseY, delta);
     }
 
     public Optional<String> getSelectedTabKey() {
-        return this.tabSelection.selectedTabKey();
+        return Optional.ofNullable(this.tabSelection.selectedTabKey());
     }
 
     public OptionRow findSelectedOptionRow(ResourceLocation optionId) {
@@ -208,7 +215,7 @@ public class TabFrame extends AbstractFrame {
     }
 
     public static class Builder {
-        private final List<Tab<?>> functions = new ArrayList<>();
+        private final List<Tab<?>> functions = new ObjectArrayList<>();
         private LayoutBounds dim;
         private boolean renderOutline;
         private Runnable onSetTab;
@@ -217,7 +224,7 @@ public class TabFrame extends AbstractFrame {
         private Holder<Integer> tabRailScrollBarOffset = new Holder<>(0);
         private Holder<Boolean> scrollSelectedTabIntoView = new Holder<>(false);
         private Holder<Integer> optionPageScrollBarOffset = new Holder<>(0);
-        private Set<String> manuallyCollapsedTabGroups = new HashSet<>();
+        private Set<String> manuallyCollapsedTabGroups = new ObjectOpenHashSet<>();
         private OptionStateStore optionStateStore;
         private GuiScreen screen;
         private RsoModOptions modOptions;

@@ -1,5 +1,43 @@
 package com.dhj.actinium.render.terrain.compile.task;
 
+import com.dhj.actinium.compat.architecturecraft.ArchitectureCraftCompat;
+import com.dhj.actinium.compat.componentmodelhider.ComponentModelHiderCompat;
+import com.dhj.actinium.compat.ctm.CtmLayerCompat;
+import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightCompat;
+import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
+import com.dhj.actinium.compat.snowrealmagic.SnowRealMagicCompat;
+import com.dhj.actinium.debug.TerrainRenderInventory.SectionData;
+import com.dhj.actinium.render.terrain.compile.ChunkBufferBuilder;
+import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
+import com.dhj.actinium.render.terrain.deferred.DeferredBlock;
+import com.dhj.actinium.render.terrain.deferred.DeferredMeshScheduler;
+import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh;
+import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh.DeferredCapture;
+import com.dhj.actinium.rendering.BlockRenderSafetyRegistry;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.world.WorldSlice;
+import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
+import com.dhj.actinium.world.cloned.ChunkRenderContext;
+import com.dhj.actinium.world.cloned.DeferredSlice;
+import dhj.embeddedt.embeddium.api.shader.BlockRenderLayer;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
+import dhj.embeddedt.embeddium.impl.asm.ProxyClassGenerator;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
+import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionVisibilityBuilder;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
@@ -19,48 +57,10 @@ import net.minecraft.util.ReportedException;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.ForgeHooksClient;
-import dhj.embeddedt.embeddium.impl.asm.ProxyClassGenerator;
-import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
-import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
-import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
-import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionVisibilityBuilder;
-import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
-import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
-import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
-import dhj.embeddedt.embeddium.api.shader.BlockRenderLayer;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
-import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
-import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
-import com.dhj.actinium.compat.architecturecraft.ArchitectureCraftCompat;
-import com.dhj.actinium.compat.componentmodelhider.ComponentModelHiderCompat;
-import com.dhj.actinium.compat.ctm.CtmLayerCompat;
-import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightCompat;
-import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
-import com.dhj.actinium.compat.snowrealmagic.SnowRealMagicCompat;
-import com.dhj.actinium.debug.TerrainRenderInventory.SectionData;
-import com.dhj.actinium.render.terrain.deferred.DeferredBlock;
-import com.dhj.actinium.render.terrain.deferred.DeferredMeshScheduler;
-import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh;
-import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh.DeferredCapture;
-import com.dhj.actinium.rendering.BlockRenderSafetyRegistry;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.dhj.actinium.world.WorldSlice;
-import com.dhj.actinium.world.cloned.DeferredSlice;
-import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
-import com.dhj.actinium.world.cloned.ChunkRenderContext;
-import com.dhj.actinium.render.terrain.compile.ChunkBufferBuilder;
-import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -110,7 +110,7 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     private CancellationToken handoffToken;
 
     /** Blocks of this section that need the render thread, in the order the scan found them. */
-    private final List<DeferredRender> deferredRenders = new ArrayList<>();
+    private final ObjectArrayList<DeferredRender> deferredRenders = new ObjectArrayList<>();
 
     /** Vertex count of every render layer before one captured fluid render; reused per block. */
     private final int[] captureStartVertices = new int[VintageChunkBuildContext.LAYERS.length];
@@ -524,8 +524,10 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             ComponentModelHiderCompat.beginBuild();
 
             try {
-                for (int index = 0; index < this.deferredRenders.size(); index++) {
-                    DeferredRender deferred = this.deferredRenders.get(index);
+                final var deferredRendersSize = this.deferredRenders.size();
+                final Object[] deferredRendersArray = this.deferredRenders.elements();
+                for (int index = 0; index < deferredRendersSize; index++) {
+                    DeferredRender deferred = (DeferredRender) deferredRendersArray[index];
                     DeferredBlock block = deferred.block();
                     blockPos.setPos(block.x(), block.y(), block.z());
                     buildContext.getBlockRenderer().resetSharedState();

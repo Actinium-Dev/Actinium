@@ -2,9 +2,16 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerBinding;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
@@ -12,27 +19,48 @@ import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
-import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import org.lwjgl.opengl.GL13;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
 import java.util.function.IntSupplier;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class ProgramSamplers {
 	private static ProgramSamplers active;
 	private final ImmutableList<SamplerBinding> samplerBindings;
 	private final ImmutableList<ValueUpdateNotifier> notifiersToReset;
-	private List<GlUniform1iCall> initializer;
+    private ObjectArrayList<GlUniform1iCall> initializer;
 
-	private ProgramSamplers(ImmutableList<SamplerBinding> samplerBindings, ImmutableList<ValueUpdateNotifier> notifiersToReset, List<GlUniform1iCall> initializer) {
+    private ProgramSamplers(ImmutableList<SamplerBinding> samplerBindings, ImmutableList<ValueUpdateNotifier> notifiersToReset, ObjectArrayList<GlUniform1iCall> initializer) {
 		this.samplerBindings = samplerBindings;
 		this.notifiersToReset = notifiersToReset;
 		this.initializer = initializer;
 	}
+
+    public static Builder builder(int program, IntSet reservedTextureUnits) {
+        return new Builder(program, reservedTextureUnits);
+    }
+
+    public static void clearActiveSamplers() {
+        if (active != null) {
+            active.removeListeners();
+        }
+    }
+
+    public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds) {
+        return customTextureSamplerInterceptor(samplerHolder, customTextureIds, IntSets.emptySet());
+    }
+
+    public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, IntSet flippedAtLeastOnceSnapshot) {
+        return new CustomTextureSamplerInterceptor(samplerHolder, customTextureIds, flippedAtLeastOnceSnapshot);
+    }
+
+    public void removeListeners() {
+        active = null;
+
+        for (ValueUpdateNotifier notifier : notifiersToReset) {
+            notifier.setListener(null);
+        }
+    }
 
 	public void update() {
 		if (active != null) {
@@ -42,7 +70,10 @@ public class ProgramSamplers {
 		active = this;
 
 		if (initializer != null) {
-			for (GlUniform1iCall call : initializer) {
+            final var initializerSize = initializer.size();
+            final Object[] initializerArray = initializer.elements();
+            for (int callIndex = 0; callIndex < initializerSize; callIndex++) {
+                GlUniform1iCall call = (GlUniform1iCall) initializerArray[callIndex];
 				RenderSystem.uniform1i(call.getLocation(), call.getValue());
 			}
 
@@ -60,47 +91,21 @@ public class ProgramSamplers {
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
 	}
 
-	public void removeListeners() {
-		active = null;
-
-		for (ValueUpdateNotifier notifier : notifiersToReset) {
-			notifier.setListener(null);
-		}
-	}
-
-	public static void clearActiveSamplers() {
-		if (active != null) {
-			active.removeListeners();
-		}
-	}
-
-	public static Builder builder(int program, Set<Integer> reservedTextureUnits) {
-		return new Builder(program, reservedTextureUnits);
-	}
-
-	public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds) {
-		return customTextureSamplerInterceptor(samplerHolder, customTextureIds, ImmutableSet.of());
-	}
-
-	public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, ImmutableSet<Integer> flippedAtLeastOnceSnapshot) {
-		return new CustomTextureSamplerInterceptor(samplerHolder, customTextureIds, flippedAtLeastOnceSnapshot);
-	}
-
 	public static final class Builder implements SamplerHolder {
 		private final int program;
-		private final ImmutableSet<Integer> reservedTextureUnits;
+        private final IntSet reservedTextureUnits;
 		private final ImmutableList.Builder<SamplerBinding> samplers;
 		private final ImmutableList.Builder<ValueUpdateNotifier> notifiersToReset;
-		private final List<GlUniform1iCall> calls;
+        private final ObjectArrayList<GlUniform1iCall> calls;
 		private int remainingUnits;
 		private int nextUnit;
 
-		private Builder(int program, Set<Integer> reservedTextureUnits) {
+        private Builder(int program, IntSet reservedTextureUnits) {
 			this.program = program;
-			this.reservedTextureUnits = ImmutableSet.copyOf(reservedTextureUnits);
+            this.reservedTextureUnits = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(reservedTextureUnits));
 			this.samplers = ImmutableList.builder();
 			this.notifiersToReset = ImmutableList.builder();
-			this.calls = new ArrayList<>();
+            this.calls = new ObjectArrayList<>();
 
 			int maxTextureUnits = SamplerLimits.get().getMaxTextureUnits();
 
@@ -217,7 +222,7 @@ public class ProgramSamplers {
 		private final Object2ObjectMap<String, TextureAccess> customTextureIds;
 		private final ImmutableSet<String> deactivatedOverrides;
 
-		private CustomTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, ImmutableSet<Integer> flippedAtLeastOnceSnapshot) {
+        private CustomTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, IntSet flippedAtLeastOnceSnapshot) {
 			this.samplerHolder = samplerHolder;
 			this.customTextureIds = customTextureIds;
 

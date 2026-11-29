@@ -43,6 +43,11 @@ public enum GlFlightStage {
     /** Covers a diagnostic event that has no more specific stable stage. */
     UNKNOWN(255);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightStage[] VALUES = values();
+
     private final int code;
 
     GlFlightStage(int code) {
@@ -54,7 +59,7 @@ public enum GlFlightStage {
     }
 
     static GlFlightStage fromCode(int code) {
-        for (GlFlightStage stage : values()) {
+        for (GlFlightStage stage : VALUES) {
             if (stage.code == code) {
                 return stage;
             }

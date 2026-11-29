@@ -1,20 +1,26 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
-import dhj.embeddedt.embeddium.impl.gl.shader.*;
-import dhj.embeddedt.embeddium.impl.render.chunk.shader.*;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
-import dhj.embeddedt.embeddium.impl.gl.shader.*;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
-import dhj.embeddedt.embeddium.impl.render.chunk.shader.*;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderBindingPoints;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderComponent;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderEnvironment;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderOptions;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.DefaultChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,7 +71,7 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     protected GlProgram<ChunkShaderInterface> createShader(String path, ChunkShaderOptions options) {
         ShaderConstants constants = options.constants(!this.enableLegacyGLPatches);
 
-        List<GlShader> loadedShaders = new ArrayList<>();
+        ObjectArrayList<GlShader> loadedShaders = new ObjectArrayList<>();
 
         loadedShaders.add(ShaderLoader.loadShader(ShaderType.VERTEX,
                 "actinium:" + path + ".vsh", constants));
@@ -73,9 +79,13 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
         loadedShaders.add(ShaderLoader.loadShader(ShaderType.FRAGMENT,
                 "actinium:" + path + ".fsh", constants));
 
+        final var shaderCount = loadedShaders.size();
+        final Object[] shaderArray = loadedShaders.elements();
         try {
             var builder = GlProgram.builder("sodium:chunk_shader");
-            loadedShaders.forEach(builder::attachShader);
+            for (int shaderIndex = 0; shaderIndex < shaderCount; shaderIndex++) {
+                builder.attachShader((GlShader) shaderArray[shaderIndex]);
+            }
             int i = 0;
             for (var attr : options.pass().vertexType().getVertexFormat().getAttributes()) {
                 builder.bindAttribute(attr.getName(), i++);
@@ -85,12 +95,14 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
             }
             return builder.link((shader) -> new DefaultChunkShaderInterface(shader, options, this.environment));
         } finally {
-            loadedShaders.forEach(GlShader::delete);
+            for (int shaderIndex = 0; shaderIndex < shaderCount; shaderIndex++) {
+                ((GlShader) shaderArray[shaderIndex]).delete();
+            }
         }
     }
 
     protected List<ChunkShaderComponent.Factory<?>> getShaderComponents() {
-        var componentFactories = new ArrayList<ChunkShaderComponent.Factory<?>>(4);
+        var componentFactories = new ObjectArrayList<ChunkShaderComponent.Factory<?>>(4);
         componentFactories.add(this.environment.fogService().getFogMode());
         return componentFactories;
     }

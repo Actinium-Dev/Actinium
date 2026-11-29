@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import it.unimi.dsi.fastutil.ints.Int2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -74,7 +76,10 @@ final class FragmentOutputInitializer {
         final Int2IntLinkedOpenHashMap zerosByType = new Int2IntLinkedOpenHashMap();
         final Int2IntLinkedOpenHashMap stores = new Int2IntLinkedOpenHashMap();
         int nextId = words.get(ID_BOUND);
-        for (int variable : entryInterface) {
+        final var entryInterfaceSize = entryInterface.size();
+        final var entryInterfaceArray = entryInterface.elements();
+        for (int i = 0; i < entryInterfaceSize; i++) {
+            int variable = entryInterfaceArray[i];
             if (!locations.contains(variable)) continue;
             final int type = outputPointers.get(outputVariables.get(variable));
             if (type == 0) continue;
@@ -94,11 +99,13 @@ final class FragmentOutputInitializer {
         final IntBuffer output = result.asIntBuffer();
         output.put(words.slice(0, firstFunction));
         output.put(ID_BOUND, nextId);
-        for (var zero : zerosByType.int2IntEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(zerosByType); iterator.hasNext(); ) {
+            var zero = iterator.next();
             output.put((3 << 16) | Spv.SpvOpConstantNull).put(zero.getIntKey()).put(zero.getIntValue());
         }
         output.put(words.slice(firstFunction, entryInsertion - firstFunction));
-        for (var store : stores.int2IntEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(stores); iterator.hasNext(); ) {
+            var store = iterator.next();
             output.put((3 << 16) | Spv.SpvOpStore).put(store.getIntKey()).put(store.getIntValue());
         }
         output.put(words.slice(entryInsertion, words.limit() - entryInsertion));

@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -12,20 +13,16 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Checks that the TESR injection handlers take the parameters their targets declare.
- *
- * <p>Mixinextras matches a handler's parameters against the target method (for {@code @WrapMethod})
- * or against the invoked method plus its receiver (for {@code @WrapOperation}). A parameter typed
- * {@code Object} where the target declares a specific class does not get coerced, so the mixin fails
- * when it is applied at startup rather than when it compiles. Comparing the descriptors catches that
- * before the game runs.</p>
+ * Verifies injection parameter types against Minecraft targets to detect Mixin startup failures.
  */
 class TesrMixinSignatureTest {
 
@@ -34,6 +31,7 @@ class TesrMixinSignatureTest {
     private static final String WRAP_OPERATION = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String CALLBACK_INFO = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;";
+    private static final String CALLBACK_RETURNABLE = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;";
     private static final String OPERATION = "com/llamalad7/mixinextras/injector/wrapoperation/Operation";
 
     private static final String[] MIXINS = {
@@ -53,12 +51,35 @@ class TesrMixinSignatureTest {
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntitySignRenderer",
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntitySkullRenderer",
     };
+    private static final Map<String, ClassNode> classes = new HashMap<>();
+
+    @BeforeAll
+    static void readMixinClasses() throws IOException {
+        for (String mixinName : MIXINS) {
+            ClassNode mixin = readClass(mixinName);
+            classes.put(mixinName, mixin);
+            String targetName = targetOf(mixin);
+            if (!classes.containsKey(targetName)) {
+                classes.put(targetName, readClass(targetName));
+            }
+        }
+    }
+
+    private static ClassNode readClass(String internalName) throws IOException {
+        final String resource = internalName + ".class";
+        try (InputStream in = TesrMixinSignatureTest.class.getClassLoader().getResourceAsStream(resource)) {
+            assertNotNull(in, "class resource " + resource);
+            final ClassNode node = new ClassNode();
+            new ClassReader(in).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return node;
+        }
+    }
 
     @Test
     void wrapMethodHandlersTakeTheTargetParameters() throws Exception {
         for (String mixinName : MIXINS) {
-            final ClassNode mixin = readClass(mixinName);
-            final ClassNode target = readClass(targetOf(mixin));
+            final ClassNode mixin = classes.get(mixinName);
+            final ClassNode target = classes.get(targetOf(mixin));
             for (MethodNode handler : annotatedMethods(mixin, WRAP_METHOD)) {
                 final AnnotationNode annotation = annotation(handler, WRAP_METHOD);
                 final Object method = value(annotation, "method");
@@ -74,8 +95,8 @@ class TesrMixinSignatureTest {
     @Test
     void wrapOperationHandlersTakeTheCalledMethodParameters() throws Exception {
         for (String mixinName : MIXINS) {
-            final ClassNode mixin = readClass(mixinName);
-            final ClassNode owner = readClass(targetOf(mixin));
+            final ClassNode mixin = classes.get(mixinName);
+            final ClassNode owner = classes.get(targetOf(mixin));
             for (MethodNode handler : annotatedMethods(mixin, WRAP_OPERATION)) {
                 final AnnotationNode annotation = annotation(handler, WRAP_OPERATION);
                 final AnnotationNode at = (AnnotationNode) value(annotation, "at");
@@ -101,29 +122,6 @@ class TesrMixinSignatureTest {
                 }
                 assertEquals(expected, handlerParameterTypes(handler.desc),
                     label + " must take the called method's receiver and parameters before the Operation");
-            }
-        }
-    }
-
-    @Test
-    void injectHandlersMatchTargetParametersAndStaticness() throws Exception {
-        for (String mixinName : MIXINS) {
-            final ClassNode mixin = readClass(mixinName);
-            final ClassNode target = readClass(targetOf(mixin));
-            for (MethodNode handler : annotatedMethods(mixin, INJECT)) {
-                final AnnotationNode annotation = annotation(handler, INJECT);
-                final MethodNode targetMethod = resolveTarget(target, first(value(annotation, "method")));
-                final String label = mixinName + "." + handler.name;
-                assertNotNull(targetMethod, label + " targets a missing method");
-                final List<String> parameters = parameterTypes(targetMethod.desc);
-                final int callback = parameters.size();
-                assertTrue(callback < Type.getArgumentTypes(handler.desc).length, label + " has no callback parameter");
-                assertEquals(CALLBACK_INFO, Type.getArgumentTypes(handler.desc)[callback].getDescriptor(),
-                    label + " must take CallbackInfo immediately after the target parameters");
-                assertEquals(parameters, handlerParameterTypes(handler.desc, callback),
-                    label + " must take the target method's parameters before CallbackInfo");
-                assertEquals((targetMethod.access & Opcodes.ACC_STATIC) != 0, (handler.access & Opcodes.ACC_STATIC) != 0,
-                    label + " must match the target method's staticness");
             }
         }
     }
@@ -222,13 +220,28 @@ class TesrMixinSignatureTest {
         return method instanceof String text ? text : String.valueOf(method);
     }
 
-    private static ClassNode readClass(String internalName) throws IOException {
-        final String resource = internalName + ".class";
-        try (InputStream in = TesrMixinSignatureTest.class.getClassLoader().getResourceAsStream(resource)) {
-            assertNotNull(in, "class resource " + resource);
-            final ClassNode node = new ClassNode();
-            new ClassReader(in).accept(node, 0);
-            return node;
+    @Test
+    void injectHandlersMatchTargetParametersAndStaticness() throws Exception {
+        for (String mixinName : MIXINS) {
+            final ClassNode mixin = classes.get(mixinName);
+            final ClassNode target = classes.get(targetOf(mixin));
+            for (MethodNode handler : annotatedMethods(mixin, INJECT)) {
+                final AnnotationNode annotation = annotation(handler, INJECT);
+                final MethodNode targetMethod = resolveTarget(target, first(value(annotation, "method")));
+                final String label = mixinName + "." + handler.name;
+                assertNotNull(targetMethod, label + " targets a missing method");
+                final List<String> parameters = parameterTypes(targetMethod.desc);
+                final int callback = parameters.size();
+                assertTrue(callback < Type.getArgumentTypes(handler.desc).length, label + " has no callback parameter");
+                final String expectedCallback = Type.getReturnType(targetMethod.desc).getSort() == Type.VOID
+                    ? CALLBACK_INFO : CALLBACK_RETURNABLE;
+                assertEquals(expectedCallback, Type.getArgumentTypes(handler.desc)[callback].getDescriptor(),
+                    label + " must take the matching callback type immediately after the target parameters");
+                assertEquals(parameters, handlerParameterTypes(handler.desc, callback),
+                    label + " must take the target method's parameters before CallbackInfo");
+                assertEquals((targetMethod.access & Opcodes.ACC_STATIC) != 0, (handler.access & Opcodes.ACC_STATIC) != 0,
+                    label + " must match the target method's staticness");
+            }
         }
     }
 }

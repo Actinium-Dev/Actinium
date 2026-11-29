@@ -2,7 +2,13 @@ package net.coderbot.iris.shaderpack.include;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.error.RusticError;
 import net.coderbot.iris.shaderpack.transform.line.LineTransform;
@@ -12,10 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,16 +71,16 @@ public class IncludeGraph {
 	}
 
 	public IncludeGraph(Path root, ImmutableList<AbsolutePackPath> startingPaths) {
-		Map<AbsolutePackPath, AbsolutePackPath> cameFrom = new HashMap<>();
-		Map<AbsolutePackPath, Integer> lineNumberInclude = new HashMap<>();
+        Map<AbsolutePackPath, AbsolutePackPath> cameFrom = new Object2ObjectOpenHashMap<>();
+        Object2IntMap<AbsolutePackPath> lineNumberInclude = new Object2IntOpenHashMap<>();
 
-		Map<AbsolutePackPath, FileNode> nodes = new HashMap<>();
-		Map<AbsolutePackPath, RusticError> failures = new HashMap<>();
+        Map<AbsolutePackPath, FileNode> nodes = new Object2ObjectOpenHashMap<>();
+        Map<AbsolutePackPath, RusticError> failures = new Object2ObjectOpenHashMap<>();
 
-		List<AbsolutePackPath> queue = new ArrayList<>(startingPaths);
-		Set<AbsolutePackPath> seen = new HashSet<>(startingPaths);
+        List<AbsolutePackPath> queue = new ObjectArrayList<>(startingPaths);
+        Set<AbsolutePackPath> seen = new ObjectOpenHashSet<>(startingPaths);
 
-		Map<AbsolutePackPath, CompletableFuture<ReadResult>> reads = new HashMap<>();
+        Map<AbsolutePackPath, CompletableFuture<ReadResult>> reads = new Object2ObjectOpenHashMap<>();
 		for (AbsolutePackPath start : startingPaths) {
 			reads.put(start, readLater(root, start));
 		}
@@ -106,10 +109,13 @@ public class IncludeGraph {
 					detailMessage = "IO error";
 				}
 
-				String badLine = nodes.get(src).getLines().get(lineNumberInclude.get(next)).trim();
+                if (!lineNumberInclude.containsKey(next)) {
+                    throw new NullPointerException("Missing include line for " + next);
+                }
+                String badLine = nodes.get(src).getLines().get(lineNumberInclude.getInt(next)).trim();
 
 				RusticError topLevelError = new RusticError("error", topLevelMessage, detailMessage, src.getPathString(),
-					lineNumberInclude.get(next) + 1, badLine);
+                    lineNumberInclude.getInt(next) + 1, badLine);
 
 				failures.put(next, topLevelError);
 
@@ -121,8 +127,9 @@ public class IncludeGraph {
 			FileNode node = new FileNode(next, lines);
 			boolean selfInclude = false;
 
-			for (Map.Entry<Integer, AbsolutePackPath> include : node.getIncludes().entrySet()) {
-				int line = include.getKey();
+            for (var iterator = FastutilIterators.fastIterator(node.getIncludes()); iterator.hasNext(); ) {
+                var include = iterator.next();
+                int line = include.getIntKey();
 				AbsolutePackPath included = include.getValue();
 
 				if (next.equals(included)) {
@@ -152,16 +159,18 @@ public class IncludeGraph {
 	}
 
 	private void detectCycle() {
-		List<AbsolutePackPath> cycle = new ArrayList<>();
-		Set<AbsolutePackPath> visited = new HashSet<>();
+        ObjectArrayList<AbsolutePackPath> cycle = new ObjectArrayList<>();
+        Set<AbsolutePackPath> visited = new ObjectOpenHashSet<>();
 
 		for (AbsolutePackPath start : nodes.keySet()) {
 			if (exploreForCycles(start, cycle, visited)) {
 				AbsolutePackPath lastFilePath = null;
 
 				StringBuilder error = new StringBuilder();
-
-				for (AbsolutePackPath node : cycle) {
+                final var cycleSize = cycle.size();
+                final Object[] cycleArray = cycle.elements();
+                for (int nodeIndex = 0; nodeIndex < cycleSize; nodeIndex++) {
+                    AbsolutePackPath node = (AbsolutePackPath) cycleArray[nodeIndex];
 					if (lastFilePath == null) {
 						lastFilePath = node;
 						continue;
@@ -170,9 +179,10 @@ public class IncludeGraph {
 					FileNode lastFile = nodes.get(lastFilePath);
 					int lineNumber = -1;
 
-					for (Map.Entry<Integer, AbsolutePackPath> include : lastFile.getIncludes().entrySet()) {
+                    for (var iterator = FastutilIterators.fastIterator(lastFile.getIncludes()); iterator.hasNext(); ) {
+                        var include = iterator.next();
 						if (include.getValue() == node) {
-							lineNumber = include.getKey() + 1;
+                            lineNumber = include.getIntKey() + 1;
 						}
 					}
 

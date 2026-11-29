@@ -7,7 +7,9 @@ import com.gtnewhorizons.angelica.glsm.context.NativeContextHandle;
 import org.lwjgl.opengl.ContextGL;
 import org.lwjgl.opengl.DrawableGL;
 
-/** Binds LWJGL native context lifetime events to GLSM's per-drawable state. */
+/**
+ * Binds LWJGL native context lifetime events to GLSM's per-drawable state.
+ */
 public final class DisplayContextBinding {
     private DisplayContextBinding() {
     }
@@ -65,7 +67,6 @@ public final class DisplayContextBinding {
     }
 
     public static void abortBeforeContextDestroy(Object contextToken, boolean shared, long nativeHandle) {
-        // Display-list scopes keep their existing process-wide lifetime in this context model.
     }
 
     public static void retireDestroyedContext(Object contextToken, long nativeHandle) {

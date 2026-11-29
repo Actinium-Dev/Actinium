@@ -1,8 +1,10 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option;
 
 import com.dhj.actinium.gui.rso.compat.Component;
+import com.dhj.actinium.gui.rso.compat.Font;
 import com.dhj.actinium.gui.rso.compat.FormattedCharSequence;
 import com.dhj.actinium.gui.rso.compat.GuiGraphicsExtractor;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions;
@@ -11,11 +13,11 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.state.OptionStateSto
 import me.flashyreese.mods.reeses_sodium_options.client.gui.theme.GuiThemes;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.BaseWidget;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextFormatting;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
 
 final class OptionTooltipController {
     private static final int DEFAULT_TOOLTIP_BORDER_COLOR = 0xFF94E4D3;
@@ -37,7 +39,7 @@ final class OptionTooltipController {
         this.boxRenderer = boxRenderer;
     }
 
-    void render(GuiGraphicsExtractor guiGraphics, List<OptionRow> optionRows, int mouseX, int mouseY) {
+    void render(GuiGraphicsExtractor guiGraphics, ObjectArrayList<OptionRow> optionRows, int mouseX, int mouseY) {
         OptionRow targetElement = this.findTargetOptionRow(optionRows, mouseX, mouseY);
         if (targetElement != null && this.targetElement == targetElement) {
             if (this.targetStartTime == 0) {
@@ -51,7 +53,7 @@ final class OptionTooltipController {
         }
     }
 
-    private @Nullable OptionRow findTargetOptionRow(List<OptionRow> optionRows, int mouseX, int mouseY) {
+    private @Nullable OptionRow findTargetOptionRow(ObjectArrayList<OptionRow> optionRows, int mouseX, int mouseY) {
         OptionRow hoveredElement = this.findHoveredOptionRow(optionRows, mouseX, mouseY);
         if (hoveredElement != null) {
             return hoveredElement;
@@ -65,40 +67,52 @@ final class OptionTooltipController {
         return this.findSelectedSearchResultRow(optionRows);
     }
 
-    private @Nullable OptionRow findHoveredOptionRow(List<OptionRow> optionRows, int mouseX, int mouseY) {
+    private @Nullable OptionRow findHoveredOptionRow(ObjectArrayList<OptionRow> optionRows, int mouseX, int mouseY) {
         if (!this.viewportBounds.contains(mouseX, mouseY)) {
             return null;
         }
 
-        return optionRows.stream()
-                .filter(this::isVisibleOptionRow)
-                .filter(optionRow -> optionRow.isMouseOver(mouseX, mouseY))
-                .findFirst()
-                .orElse(null);
+        final var optionRowCount = optionRows.size();
+        final Object[] optionRowArray = optionRows.elements();
+        for (int i = 0; i < optionRowCount; i++) {
+            OptionRow optionRow = (OptionRow) optionRowArray[i];
+            if (this.isVisibleOptionRow(optionRow) && optionRow.isMouseOver(mouseX, mouseY)) {
+                return optionRow;
+            }
+        }
+        return null;
     }
 
-    private @Nullable OptionRow findFocusedOptionRow(List<OptionRow> optionRows) {
+    private @Nullable OptionRow findFocusedOptionRow(ObjectArrayList<OptionRow> optionRows) {
         if (!BaseWidget.isKeyboardFocusVisible()) {
             return null;
         }
 
-        return optionRows.stream()
-                .filter(this::isVisibleOptionRow)
-                .filter(OptionRow::isFocused)
-                .findFirst()
-                .orElse(null);
+        final var optionRowCount = optionRows.size();
+        final Object[] optionRowArray = optionRows.elements();
+        for (int i = 0; i < optionRowCount; i++) {
+            OptionRow optionRow = (OptionRow) optionRowArray[i];
+            if (this.isVisibleOptionRow(optionRow) && optionRow.isFocused()) {
+                return optionRow;
+            }
+        }
+        return null;
     }
 
-    private @Nullable OptionRow findSelectedSearchResultRow(List<OptionRow> optionRows) {
+    private @Nullable OptionRow findSelectedSearchResultRow(ObjectArrayList<OptionRow> optionRows) {
         if (!this.optionStateStore.searchActive()) {
             return null;
         }
 
-        return optionRows.stream()
-                .filter(this::isVisibleOptionRow)
-                .filter(this::isSelectedSearchResult)
-                .findFirst()
-                .orElse(null);
+        final var optionRowCount = optionRows.size();
+        final Object[] optionRowArray = optionRows.elements();
+        for (int i = 0; i < optionRowCount; i++) {
+            OptionRow optionRow = (OptionRow) optionRowArray[i];
+            if (this.isVisibleOptionRow(optionRow) && this.isSelectedSearchResult(optionRow)) {
+                return optionRow;
+            }
+        }
+        return null;
     }
 
     private boolean isSelectedSearchResult(OptionRow optionRow) {
@@ -107,7 +121,7 @@ final class OptionTooltipController {
             return false;
         }
 
-        return this.optionStateStore.optionUiState(new net.minecraft.util.ResourceLocation(id)).isSelected();
+        return this.optionStateStore.optionUiState(new ResourceLocation(id)).isSelected();
     }
 
     private boolean isVisibleOptionRow(OptionRow optionRow) {
@@ -123,7 +137,7 @@ final class OptionTooltipController {
         int boxWidth = dim.width();
         int boxY = dim.getLimitY();
         int boxX = dim.x();
-        List<FormattedCharSequence> tooltip = this.buildTooltip(element.getOption(), boxWidth);
+        ObjectArrayList<FormattedCharSequence> tooltip = this.buildTooltip(element.getOption(), boxWidth);
 
         if (tooltip.isEmpty()) {
             return;
@@ -147,13 +161,15 @@ final class OptionTooltipController {
                 : DEFAULT_TOOLTIP_BORDER_COLOR;
         this.boxRenderer.drawBorder(guiGraphics, boxX, boxY, boxX + boxWidth, boxY + boxHeight, borderColor);
 
-        for (int i = 0; i < tooltip.size(); i++) {
-            guiGraphics.text(new com.dhj.actinium.gui.rso.compat.Font(Minecraft.getMinecraft().fontRenderer), tooltip.get(i), boxX + TEXT_PADDING, boxY + TEXT_PADDING + (i * LINE_HEIGHT), 0xFFFFFFFF, true);
+        final var size = tooltip.size();
+        final Object[] array = tooltip.elements();
+        for (int i = 0; i < size; i++) {
+            guiGraphics.text(new Font(Minecraft.getMinecraft().fontRenderer), (FormattedCharSequence) array[i], boxX + TEXT_PADDING, boxY + TEXT_PADDING + (i * LINE_HEIGHT), 0xFFFFFFFF, true);
         }
     }
 
-    private List<FormattedCharSequence> buildTooltip(RsoOption option, int boxWidth) {
-        List<FormattedCharSequence> tooltip = new ArrayList<>();
+    private ObjectArrayList<FormattedCharSequence> buildTooltip(RsoOption option, int boxWidth) {
+        ObjectArrayList<FormattedCharSequence> tooltip = new ObjectArrayList<>();
 
         String optionId = option.rso$getId();
         if (ReeseSodiumOptionsConfig.config().isTooltipOptionIds() && optionId != null && !optionId.isEmpty()) {
@@ -161,11 +177,11 @@ final class OptionTooltipController {
             tooltip.add(FormattedCharSequence.forward(""));
         }
 
-        tooltip.addAll(new com.dhj.actinium.gui.rso.compat.Font(Minecraft.getMinecraft().fontRenderer).split(Component.from(option.getTooltip()), boxWidth - (TEXT_PADDING * 2)));
+        tooltip.addAll(new Font(Minecraft.getMinecraft().fontRenderer).split(Component.from(option.getTooltip()), boxWidth - (TEXT_PADDING * 2)));
 
         String impact = option.getImpactName();
         if (impact != null) {
-            tooltip.add(FormattedCharSequence.forward(TextFormatting.GRAY + net.minecraft.client.resources.I18n.format(
+            tooltip.add(FormattedCharSequence.forward(TextFormatting.GRAY + I18n.format(
                     "sodium.options.performance_impact_string", impact)));
         }
 

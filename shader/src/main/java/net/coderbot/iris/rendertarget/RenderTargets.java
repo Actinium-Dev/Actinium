@@ -1,12 +1,20 @@
 package net.coderbot.iris.rendertarget;
 
-import net.coderbot.iris.debug.IrisDebugOptions;
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
@@ -16,11 +24,6 @@ import org.joml.Vector2i;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class RenderTargets {
 	// When enabled, a failed framebuffer creation is retried once with fresh bindings (actinium.fbRetry)
@@ -44,7 +47,7 @@ public class RenderTargets {
 	private final GlFramebuffer noHandDestFb;
 	private DepthCopyStrategy copyStrategy;
 
-	private final List<GlFramebuffer> ownedFramebuffers;
+    private final ObjectArrayList<GlFramebuffer> ownedFramebuffers;
 
 	private int cachedWidth;
 	private int cachedHeight;
@@ -56,10 +59,13 @@ public class RenderTargets {
 
 	private int cachedDepthBufferVersion;
 
-	public RenderTargets(int width, int height,  int depthTexture, int depthBufferVersion, DepthBufferFormat depthFormat, Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> renderTargets, PackDirectives packDirectives) {
+    public RenderTargets(int width, int height, int depthTexture, int depthBufferVersion, DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets, PackDirectives packDirectives) {
         targets = new RenderTarget[renderTargets.size()];
 
-		renderTargets.forEach((index, settings) -> {
+        for (var iterator = FastutilIterators.fastIterator(renderTargets); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
 			// TODO: Handle mipmapping?
 			Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
 			// Apply format fallback for opengl versions with limited color-renderable format support (e.g., macOS GL 2.1)
@@ -72,7 +78,7 @@ public class RenderTargets {
 					.setInternalFormat(actualFormat)
 					.setPixelFormat(actualFormat.getPixelFormat()).build();
 			Iris.logger.info("Render target colortex{}: format={} (gl=0x{}) size={}x{}", index, actualFormat, Integer.toHexString(actualFormat.getGlFormat()), dimensions.x, dimensions.y);
-		});
+        }
 		this.currentDepthTexture = depthTexture;
 		this.currentDepthFormat = depthFormat;
 		this.copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
@@ -81,7 +87,7 @@ public class RenderTargets {
 		this.cachedHeight = height;
 		this.cachedDepthBufferVersion = depthBufferVersion;
 
-		this.ownedFramebuffers = new ArrayList<>();
+        this.ownedFramebuffers = new ObjectArrayList<>();
 
 		// NB: Make sure all buffers are cleared so that they don't contain undefined
 		// data. Otherwise very weird things can happen.
@@ -103,7 +109,10 @@ public class RenderTargets {
 	}
 
 	public void destroy() {
-		for (GlFramebuffer owned : ownedFramebuffers) {
+        final var ownedFramebuffersSize = ownedFramebuffers.size();
+        final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
+        for (int ownedIndex = 0; ownedIndex < ownedFramebuffersSize; ownedIndex++) {
+            GlFramebuffer owned = (GlFramebuffer) ownedFramebuffersArray[ownedIndex];
 			owned.destroy();
 		}
 
@@ -160,7 +169,10 @@ public class RenderTargets {
             // could be a concern, in the case of resizing and similar. I think it should work
             // based on what I've seen of the spec, though - it seems like deleting a texture
             // automatically detaches it from its framebuffers.
-            for (GlFramebuffer framebuffer : ownedFramebuffers) {
+            final var ownedFramebuffersSize = ownedFramebuffers.size();
+            final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
+            for (int framebufferIndex = 0; framebufferIndex < ownedFramebuffersSize; framebufferIndex++) {
+                GlFramebuffer framebuffer = (GlFramebuffer) ownedFramebuffersArray[framebufferIndex];
                 if (framebuffer == noHandDestFb || framebuffer == noTranslucentsDestFb) {
                     // NB: Do not change the depth attachment of these framebuffers
                     // as it is intentionally different
@@ -255,17 +267,17 @@ public class RenderTargets {
 	}
 
 	public GlFramebuffer createClearFramebuffer(boolean alt, int[] clearBuffers) {
-		ImmutableSet<Integer> stageWritesToMain = ImmutableSet.of();
+        IntSet stageWritesToMain = IntSets.emptySet();
 
 		if (!alt) {
-			stageWritesToMain = invert(ImmutableSet.of(), clearBuffers);
+            stageWritesToMain = invert(IntSets.emptySet(), clearBuffers);
 		}
 
 		return createColorFramebuffer(stageWritesToMain, clearBuffers);
 	}
 
-	private ImmutableSet<Integer> invert(ImmutableSet<Integer> base, int[] relevant) {
-		ImmutableSet.Builder<Integer> inverted = ImmutableSet.builder();
+    private IntSet invert(IntSet base, int[] relevant) {
+        IntSet inverted = new IntLinkedOpenHashSet();
 
 		for (int i : relevant) {
 			if (!base.contains(i)) {
@@ -273,7 +285,7 @@ public class RenderTargets {
 			}
 		}
 
-		return inverted.build();
+        return ReadOnlyIntSets.view(inverted);
 	}
 
 	private GlFramebuffer createEmptyFramebuffer() {
@@ -289,13 +301,13 @@ public class RenderTargets {
 		return framebuffer;
 	}
 
-	public GlFramebuffer createDHFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+    public GlFramebuffer createDHFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
 		final GlFramebuffer framebuffer;
 
 		if (drawBuffers.length == 0) {
 			framebuffer = createEmptyFramebuffer();
 		} else {
-			ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+            IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
 			framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
 		}
 
@@ -306,12 +318,12 @@ public class RenderTargets {
 		return framebuffer;
 	}
 
-	public GlFramebuffer createGbufferFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+    public GlFramebuffer createGbufferFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
 			return createEmptyFramebuffer();
 		}
 
-		ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+        IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
         GlFramebuffer framebuffer =  createColorFramebuffer(stageWritesToMain, drawBuffers);
         framebuffer.addDepthAttachment(currentDepthTexture);
 
@@ -323,23 +335,23 @@ public class RenderTargets {
 			return createEmptyFramebuffer();
 		}
 
-		ImmutableSet<Integer> stageWritesToMain = ImmutableSet.of();
+        IntSet stageWritesToMain = IntSets.emptySet();
 
 		if (!clearsAlt) {
-			stageWritesToMain = invert(ImmutableSet.of(), drawBuffers);
+            stageWritesToMain = invert(IntSets.emptySet(), drawBuffers);
 		}
 
 		return createColorFramebufferWithDepth(stageWritesToMain, drawBuffers);
 	}
 
-	public GlFramebuffer createColorFramebufferWithDepth(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+    public GlFramebuffer createColorFramebufferWithDepth(IntSet stageWritesToMain, int[] drawBuffers) {
         final GlFramebuffer framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
         framebuffer.addDepthAttachment(currentDepthTexture);
 
 		return framebuffer;
 	}
 
-	public GlFramebuffer createColorFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+    public GlFramebuffer createColorFramebuffer(IntSet stageWritesToMain, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
 			throw new IllegalArgumentException("Framebuffer must have at least one color buffer");
 		}
@@ -406,7 +418,7 @@ public class RenderTargets {
 				+ String.format("0x%04X", retryStatus) + " (" + GLDebug.getFramebufferStatusName(retryStatus) + ")\n" + diagnostics);
 	}
 
-	private void setupColorAttachments(GlFramebuffer framebuffer, ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+    private void setupColorAttachments(GlFramebuffer framebuffer, IntSet stageWritesToMain, int[] drawBuffers) {
 		for (int i = 0; i < drawBuffers.length; i++) {
 			if (drawBuffers[i] >= getRenderTargetCount()) {
 				// TODO: This causes resource leaks, also we should really verify this in the shaderpack parser...
@@ -422,7 +434,7 @@ public class RenderTargets {
         }
 	}
 
-	private String describeFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers, GlFramebuffer framebuffer) {
+    private String describeFramebuffer(IntSet stageWritesToMain, int[] drawBuffers, GlFramebuffer framebuffer) {
 		final StringBuilder sb = new StringBuilder();
 
 		for (int i = 0; i < drawBuffers.length; i++) {

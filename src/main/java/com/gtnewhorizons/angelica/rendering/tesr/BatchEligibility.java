@@ -3,6 +3,8 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
@@ -10,15 +12,14 @@ import net.minecraft.tileentity.TileEntity;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Excludes renderers that mix batched model parts with their own draws, which reorders their geometry. */
 public final class BatchEligibility {
 
     private static final Logger LOGGER = LogManager.getLogger("BatchEligibility");
-    private static final Set<String> loggedDiagnosticKeys = new HashSet<>();
+    private static final Set<String> loggedDiagnosticKeys = new ObjectOpenHashSet<>();
 
     public static final byte UNKNOWN = 0;
     public static final byte SAFE = 1;
@@ -36,7 +37,7 @@ public final class BatchEligibility {
     private static boolean uncapturedState;
     private static ModelPartBatcher.BailReason allowedBail;
 
-    private static final ArrayList<SavedScope> isolatedScopes = new ArrayList<>();
+    private static final List<SavedScope> isolatedScopes = new ObjectArrayList<>();
     private static int isolatedDepth;
 
     private static final class SavedScope {

@@ -4,17 +4,17 @@ import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadView;
 import com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
-import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
+import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.VertexTransform;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -69,8 +69,8 @@ public class SegmentedBufferBuilder {
     }
 
     private final Map<RenderLayer, LayerBuffer> layerBuffers = new Object2ObjectOpenHashMap<>();
-    private final List<LayerBuffer> bufferList = new ArrayList<>();
-    private final List<BufferSegment> segments = new ArrayList<>();
+    private final ObjectArrayList<LayerBuffer> bufferList = new ObjectArrayList<>();
+    private final ObjectArrayList<BufferSegment> segments = new ObjectArrayList<>();
     private LayerBuffer current;
     private RenderLayer currentType;
     private int currentBlockEntityId;
@@ -172,23 +172,29 @@ public class SegmentedBufferBuilder {
     }
 
     public boolean isEmpty() {
-        for (int i = 0, n = bufferList.size(); i < n; i++) {
-            if (bufferList.get(i).vertexCount != 0) return false;
+        final var bufferListSize = bufferList.size();
+        final Object[] bufferListArray = bufferList.elements();
+        for (int i = 0, n = bufferListSize; i < n; i++) {
+            if (((LayerBuffer) bufferListArray[i]).vertexCount != 0) return false;
         }
         return true;
     }
 
     public int getVertexCount() {
         int total = 0;
-        for (int i = 0, n = bufferList.size(); i < n; i++) {
-            total += bufferList.get(i).vertexCount;
+        final var bufferListSize = bufferList.size();
+        final Object[] bufferListArray = bufferList.elements();
+        for (int i = 0, n = bufferListSize; i < n; i++) {
+            total += ((LayerBuffer) bufferListArray[i]).vertexCount;
         }
         return total;
     }
 
     public void reset() {
-        for (int i = 0, n = bufferList.size(); i < n; i++) {
-            bufferList.get(i).reset();
+        final var bufferListSize = bufferList.size();
+        final Object[] bufferListArray = bufferList.elements();
+        for (int i = 0, n = bufferListSize; i < n; i++) {
+            ((LayerBuffer) bufferListArray[i]).reset();
         }
         segments.clear();
         currentType = null;
@@ -198,8 +204,10 @@ public class SegmentedBufferBuilder {
     }
 
     public void resetAndReclaim(long nowMs, long maxIdleMs) {
-        for (int i = bufferList.size() - 1; i >= 0; i--) {
-            final LayerBuffer lb = bufferList.get(i);
+        final var bufferListSize = bufferList.size();
+        final Object[] bufferListArray = bufferList.elements();
+        for (int i = bufferListSize - 1; i >= 0; i--) {
+            final LayerBuffer lb = ((LayerBuffer) bufferListArray[i]);
             if (lb.vertexCount > 0) {
                 lb.lastUsedMs = nowMs;
             }
@@ -219,8 +227,10 @@ public class SegmentedBufferBuilder {
     }
 
     public void freeAll() {
-        for (int i = 0, n = bufferList.size(); i < n; i++) {
-            bufferList.get(i).mesh.delete();
+        final var bufferListSize = bufferList.size();
+        final Object[] bufferListArray = bufferList.elements();
+        for (int i = 0, n = bufferListSize; i < n; i++) {
+            ((LayerBuffer) bufferListArray[i]).mesh.delete();
         }
         layerBuffers.clear();
         bufferList.clear();

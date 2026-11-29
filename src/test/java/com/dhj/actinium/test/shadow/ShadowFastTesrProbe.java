@@ -3,13 +3,17 @@ package com.dhj.actinium.test.shadow;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
 import com.gtnewhorizons.angelica.rendering.tesr.PendingTesrDraws;
 import com.gtnewhorizons.angelica.rendering.tesr.ShadowFastTesr;
-import com.gtnewhorizons.angelica.rendering.tesr.ShadowTesrDraws;
 import com.gtnewhorizons.angelica.rendering.tesr.ShadowFastTesrScopeAssertions;
+import com.gtnewhorizons.angelica.rendering.tesr.ShadowTesrDraws;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
@@ -36,10 +40,10 @@ import org.lwjgl.opengl.GL11;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -76,10 +80,37 @@ public final class ShadowFastTesrProbe {
                 textures.add(location);
             }
         };
-        dispatcher.renderers.put(Tile.class, new Renderer());
         Iris.getPipelineManager();
         configureIds();
-        String scenario = System.getProperty("actinium.shadowScenario");
+        for (String scenario : System.getProperty("actinium.shadowScenarios").split(",")) {
+            System.out.println("Running shadow scenario: " + scenario);
+            resetFixture();
+            runScenario(scenario);
+            assertFalse(ShadowFastTesr.active());
+            assertFalse(dispatcher.drawingBatch);
+            assertFalse(extension(Tessellator.getInstance().getBuffer()).actinium$isDrawing());
+            assertFalse(PendingTesrDraws.canDefer());
+            ShadowFastTesrScopeAssertions.assertBalanced();
+            Files.writeString(Path.of("shadow-fast-tesr.ok"), scenario + "\n",
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+    }
+
+    private static void resetFixture() {
+        uploads.clear();
+        textures.clear();
+        events.clear();
+        texture = null;
+        uploadFailure = null;
+        dispatcher.renderers.put(Tile.class, new Renderer());
+        dispatcher.batchBuffer.getBuffer().setTranslation(0, 0, 0);
+        Tessellator.getInstance().getBuffer().setTranslation(0, 0, 0);
+        CapturedRenderingState.INSTANCE.setCurrentBlockEntity(0);
+        AngelicaTesrMeshCache.INSTANCE.clear();
+        ShadowFastTesr.clear();
+    }
+
+    private static void runScenario(String scenario) {
         switch (scenario) {
             case "dispatch-scope" -> dispatchScope();
             case "main-batch" -> mainBatch();
@@ -100,11 +131,6 @@ public final class ShadowFastTesrProbe {
             case "pending-id" -> pendingId();
             default -> throw new IllegalArgumentException("Unknown scenario: " + scenario);
         }
-        assertFalse(ShadowFastTesr.active());
-        assertFalse(dispatcher.drawingBatch);
-        assertFalse(extension(Tessellator.getInstance().getBuffer()).actinium$isDrawing());
-        ShadowFastTesrScopeAssertions.assertBalanced();
-        Files.writeString(Path.of("shadow-fast-tesr.ok"), scenario);
     }
 
     private static void dispatchScope() {
@@ -344,11 +370,11 @@ public final class ShadowFastTesrProbe {
         assertEquals(0, tile.ordinary);
         assertEquals(0, tile.fast);
         assertEquals(1, provider.builds);
-        assertEquals(List.of(NBT_ID), provider.ids);
+        assertEquals(IntList.of(NBT_ID), provider.ids);
         assertTrue(uploads.isEmpty());
         shadow(tile);
         assertEquals(1, provider.builds);
-        assertEquals(List.of(NBT_ID, NBT_ID), provider.ids);
+        assertEquals(IntList.of(NBT_ID, NBT_ID), provider.ids);
         provider.enabled = false;
         shadow(tile);
         assertEquals(1, tile.fast);
@@ -375,7 +401,7 @@ public final class ShadowFastTesrProbe {
     }
 
     private static void pendingId() {
-        List<Integer> submittedIds = new ArrayList<>();
+        IntList submittedIds = new IntArrayList();
         CapturedRenderingState.INSTANCE.setCurrentBlockEntity(CALLER_ID);
         PendingTesrDraws.beginPass();
         assertTrue(PendingTesrDraws.canDefer());
@@ -386,7 +412,7 @@ public final class ShadowFastTesrProbe {
             quad(buffer, 2);
         });
         shadow(tile);
-        assertEquals(List.of(CALLER_ID, NBT_ID), submittedIds);
+        assertEquals(IntList.of(CALLER_ID, NBT_ID), submittedIds);
         assertEquals(List.of("pending:" + CALLER_ID, "pending:" + NBT_ID, "atlas"), events);
         assertEquals(CALLER_ID, id());
         assertTrue(PendingTesrDraws.canDefer());
@@ -394,7 +420,7 @@ public final class ShadowFastTesrProbe {
         assertFalse(PendingTesrDraws.canDefer());
     }
 
-    private static PendingTesrDraws.Pending pending(List<Integer> submittedIds) {
+    private static PendingTesrDraws.Pending pending(IntList submittedIds) {
         return new PendingTesrDraws.Pending() {
             @Override
             public boolean canWaitFor(TileEntity next) {
@@ -461,9 +487,9 @@ public final class ShadowFastTesrProbe {
         BlockRenderingSettings.INSTANCE.setBlockMetaMatches(matches);
         NbtConditionalIdMap<Block> nbt = new NbtConditionalIdMap<>();
         nbt.addCondition(Blocks.STONE, Map.of("material", new PropertiesTokenizer.NbtValue("parent", true)),
-            NBT_ID, Set.of(2));
+            NBT_ID, IntSet.of(2));
         nbt.addCondition(Blocks.STONE, Map.of("material", new PropertiesTokenizer.NbtValue("child", true)),
-            CHILD_ID, Set.of(2));
+            CHILD_ID, IntSet.of(2));
         BlockRenderingSettings.INSTANCE.setBlockNbtMap(nbt);
     }
 
@@ -585,7 +611,7 @@ public final class ShadowFastTesrProbe {
     private static final class ProviderRenderer extends Renderer implements TesrMeshProvider {
         private boolean enabled = true;
         private int lookups, builds;
-        private final List<Integer> ids = new ArrayList<>();
+        private final IntList ids = new IntArrayList();
 
         @Override
         public Object angelica$meshKey(TileEntity tile) {

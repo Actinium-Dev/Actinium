@@ -1,5 +1,6 @@
 package net.coderbot.iris.gui.element;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.gui.NavigationController;
 import net.coderbot.iris.gui.element.shaderoptions.BaseEntry;
@@ -13,16 +14,15 @@ import net.coderbot.iris.shaderpack.option.menu.OptionMenuContainer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class ShaderPackOptionList extends IrisGuiSlot {
-	private final List<AbstractElementWidget<?>> elementWidgets = new ArrayList<>();
+    private final ObjectArrayList<AbstractElementWidget<?>> elementWidgets = new ObjectArrayList<>();
 	private final ShaderPackScreen screen;
 	@Getter
     private final NavigationController navigation;
 	private OptionMenuContainer container;
-    private final List<BaseEntry> entries = new ArrayList<>();
+    private final ObjectArrayList<BaseEntry> entries = new ObjectArrayList<>();
 
 	public ShaderPackOptionList(ShaderPackScreen screen, NavigationController navigation, ShaderPack pack, Minecraft client, int width, int height, int top, int bottom, int left, int right) {
 		super(client, width, height, top, bottom, 20);
@@ -43,7 +43,12 @@ public class ShaderPackOptionList extends IrisGuiSlot {
 	}
 
 	public void refresh() {
-		this.elementWidgets.forEach(widget -> widget.init(this.screen, this.navigation));
+        final var elementWidgetsSize = this.elementWidgets.size();
+        final Object[] elementWidgetsArray = this.elementWidgets.elements();
+        for (int widgetIndex = 0; widgetIndex < elementWidgetsSize; widgetIndex++) {
+            AbstractElementWidget<?> widget = (AbstractElementWidget<?>) elementWidgetsArray[widgetIndex];
+            widget.init(this.screen, this.navigation);
+        }
 	}
 
 	@Override
@@ -62,13 +67,13 @@ public class ShaderPackOptionList extends IrisGuiSlot {
 	public void addWidgets(int columns, List<AbstractElementWidget<?>> elements) {
 		this.elementWidgets.addAll(elements);
 
-		List<AbstractElementWidget<?>> row = new ArrayList<>();
+        List<AbstractElementWidget<?>> row = new ObjectArrayList<>();
 		for (AbstractElementWidget<?> element : elements) {
 			row.add(element);
 
 			if (row.size() >= columns) {
 				this.addEntry(new ElementRowEntry(this.navigation, row));
-				row = new ArrayList<>(); // Clearing the list would affect the row entry created above
+                row = new ObjectArrayList<>(); // Clearing the list would affect the row entry created above
 			}
 		}
 
@@ -94,8 +99,10 @@ public class ShaderPackOptionList extends IrisGuiSlot {
     @Override
     public boolean mouseReleased( int mouseX, int mouseY, int button) {
         boolean handled = super.mouseReleased(mouseX, mouseY, button);
-
-        for (BaseEntry entry : this.entries) {
+        final var entriesSize = this.entries.size();
+        final Object[] entriesArray = this.entries.elements();
+        for (int entryIndex = 0; entryIndex < entriesSize; entryIndex++) {
+            BaseEntry entry = (BaseEntry) entriesArray[entryIndex];
             handled |= entry.mouseReleased(mouseX, mouseY, button);
         }
 

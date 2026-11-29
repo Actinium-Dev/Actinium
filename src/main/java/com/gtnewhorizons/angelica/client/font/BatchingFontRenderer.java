@@ -1,42 +1,10 @@
 package com.gtnewhorizons.angelica.client.font;
-import com.google.common.collect.ImmutableSet;
+
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.vao.IndexBuffer;
 import com.gtnewhorizons.angelica.config.FontConfig;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
-import com.gtnewhorizons.angelica.glsm.states.Color4;
-import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import lombok.Setter;
-import net.coderbot.iris.gl.program.Program;
-import net.coderbot.iris.gl.program.ProgramBuilder;
-import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.renderer.texture.ITextureObject;
-import net.minecraft.client.renderer.texture.SimpleTexture;
-import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.ResourceLocation;
-import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
-import org.joml.Matrix4f;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.dhj.actinium.startup.SdlGpuBootstrap;
-
-
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
-
-import java.util.Comparator;
-import java.util.Objects;
-
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.stackPush;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.*;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -46,6 +14,44 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
+import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
+import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.Setter;
+import net.coderbot.iris.gl.program.Program;
+import net.coderbot.iris.gl.program.ProgramBuilder;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.texture.ITextureObject;
+import net.minecraft.client.renderer.texture.SimpleTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.MathHelper;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.util.Comparator;
+import java.util.Objects;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.stackPush;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutByte;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutShort;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /**
  * A batching replacement for {@code FontRenderer}
@@ -191,7 +197,7 @@ public class BatchingFontRenderer {
     private static SharedGlResources createSharedGlResources() {
         final String vsh = ShaderLoader.getShaderSource("angelica:fontFilter.vsh");
         final String fsh = ShaderLoader.getShaderSource("angelica:fontFilter.fsh");
-        final Program fontShader = ProgramBuilder.begin("fontFilter", vsh, null, fsh, ImmutableSet.of(0)).build();
+        final Program fontShader = ProgramBuilder.begin("fontFilter", vsh, null, fsh, IntSets.singleton(0)).build();
         //noinspection deprecation
         final int fontShaderId = fontShader.getProgramId();
         final int samplerLocation = GLSMPrograms.glGetUniformLocation(fontShaderId, "sampler");
@@ -522,7 +528,6 @@ public class BatchingFontRenderer {
             );
         }
 
-        // Use plain for loop to avoid allocations
         final FontDrawCmd[] cmdsData = batchCommands.elements();
         final int cmdsSize = batchCommands.size();
         for (int i = 0; i < cmdsSize; i++) {
@@ -554,19 +559,13 @@ public class BatchingFontRenderer {
         } else {
             GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
         }
-        // The alpha test is deliberately left enabled instead of being restored to isAlphaTestEnabledBefore.
-        // Vanilla's FontRenderer.drawString opens with GlStateManager.enableAlpha() and the class contains no
-        // disableAlpha at all (net.minecraft.client.gui.FontRenderer:235 - the only alpha/blend call in it), so
-        // drawing any string leaves the alpha test enabled. Third-party map GUIs depend on that side effect:
-        // Xaero's RadarRenderer#postRender disables the alpha test without restoring it and relies on a later
-        // string draw turning it back on, so restoring the previous value here left its GuiTexturedButton icons
-        // drawing under alphaTest=false + blend=false and wrote their transparent texels as an opaque plate.
+        // Vanilla leaves alpha testing enabled after text; overlay renderers rely on that state.
         GLStateManager.enableAlphaTest();
         if (!isBlendEnabledBefore) {
             GLStateManager.disableBlend();
         }
         if (textureChanged) {
-            net.minecraft.client.renderer.GlStateManager.bindTexture(boundTextureBefore);
+            GlStateManager.bindTexture(boundTextureBefore);
         }
         GLSMCurrentAttribs.glColor4f(colorBefore.getRed(), colorBefore.getGreen(), colorBefore.getBlue(), colorBefore.getAlpha());
         if (logFlush) {
@@ -808,13 +807,6 @@ public class BatchingFontRenderer {
                     }
                 }
 
-                /*
-                Vertex-per-char counts for different configurations
-                    default:        4
-                    shadow only:    4(1 + shadowCopies)
-                    bold only:      4(1 + boldCopies)
-                    both:           4(1 + 2 * shadowCopies + boldCopies)
-                 */
                 int charCount = 1;
                 if (enableShadow) { charCount += shadowCopies * (curBold ? 2 : 1); }
                 if (curBold) { charCount += boldCopies; }

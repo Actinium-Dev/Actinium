@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
@@ -9,7 +10,6 @@ import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.grammar.GLSLParserBaseListener;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -49,12 +49,14 @@ final class SolidPassAlphaDiscardTransformer {
         // parse keeps a valid pipeline output from turning into a recovered, corrupted tree.
         final ShaderParser.ParsedShader parsed = parse(pass,
             GlslTransformUtils.renameReservedWords(fragmentSource, version));
-        final List<GLSLParser.Selection_statementContext> guards = collectGuards(parsed.full());
+        final ObjectArrayList<GLSLParser.Selection_statementContext> guards = collectGuards(parsed.full());
         if (guards.isEmpty()) {
             return fragmentSource;
         }
-
-        for (GLSLParser.Selection_statementContext guard : guards) {
+        final var guardsSize = guards.size();
+        final Object[] guardsArray = guards.elements();
+        for (int guardIndex = 0; guardIndex < guardsSize; guardIndex++) {
+            GLSLParser.Selection_statementContext guard = (GLSLParser.Selection_statementContext) guardsArray[guardIndex];
             detachStatement(guard);
         }
         Iris.logger.debug("[SolidAlphaDiscard] pass={} removed={}", pass, guards.size());
@@ -91,7 +93,7 @@ final class SolidPassAlphaDiscardTransformer {
         return parsed;
     }
 
-    private static List<GLSLParser.Selection_statementContext> collectGuards(GLSLParser.Translation_unitContext root) {
+    private static ObjectArrayList<GLSLParser.Selection_statementContext> collectGuards(GLSLParser.Translation_unitContext root) {
         final GuardCollector collector = new GuardCollector();
         ParseTreeWalker.DEFAULT.walk(collector, root);
         return collector.guards;
@@ -148,8 +150,14 @@ final class SolidPassAlphaDiscardTransformer {
     }
 
     private static boolean isDiscardBranch(GLSLParser.StatementContext statement) {
-        final List<GLSLParser.Jump_statementContext> jumps = new ArrayList<>();
-        return collectJumpStatements(statement, jumps) && jumps.stream().anyMatch(jump -> jump.DISCARD() != null);
+        final ObjectArrayList<GLSLParser.Jump_statementContext> jumps = new ObjectArrayList<>();
+        if (!collectJumpStatements(statement, jumps)) return false;
+        final var size = jumps.size();
+        final Object[] array = jumps.elements();
+        for (int i = 0; i < size; i++) {
+            if (((GLSLParser.Jump_statementContext) array[i]).DISCARD() != null) return true;
+        }
+        return false;
     }
 
     private static boolean collectJumpStatements(GLSLParser.StatementContext statement,
@@ -185,7 +193,7 @@ final class SolidPassAlphaDiscardTransformer {
     }
 
     private static final class GuardCollector extends GLSLParserBaseListener {
-        private final List<GLSLParser.Selection_statementContext> guards = new ArrayList<>();
+        private final ObjectArrayList<GLSLParser.Selection_statementContext> guards = new ObjectArrayList<>();
 
         @Override
         public void enterSelection_statement(GLSLParser.Selection_statementContext context) {

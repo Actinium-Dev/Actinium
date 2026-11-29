@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
@@ -10,7 +11,6 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.grammar.GLSLParserBaseListener;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -46,7 +46,7 @@ final class AdaptiveShadowBoundsTransformer {
             return;
         }
 
-        final List<FunctionCandidate> candidates = new ArrayList<>();
+        final ObjectArrayList<FunctionCandidate> candidates = new ObjectArrayList<>();
         root.mutateTree(tree -> ParseTreeWalker.DEFAULT.walk(new GLSLParserBaseListener() {
             @Override
             public void enterFunction_definition(GLSLParser.Function_definitionContext context) {
@@ -64,7 +64,10 @@ final class AdaptiveShadowBoundsTransformer {
         int injected = 0;
         int alreadyGuarded = 0;
         int unsupported = 0;
-        for (FunctionCandidate candidate : candidates) {
+        final var candidatesSize = candidates.size();
+        final Object[] candidatesArray = candidates.elements();
+        for (int candidateIndex = 0; candidateIndex < candidatesSize; candidateIndex++) {
+            FunctionCandidate candidate = (FunctionCandidate) candidatesArray[candidateIndex];
             if (candidate.hasBoundsGuard()) {
                 alreadyGuarded++;
                 continue;
@@ -118,7 +121,7 @@ final class AdaptiveShadowBoundsTransformer {
                 return null;
             }
 
-            final List<Parameter> parameters = new ArrayList<>();
+            final List<Parameter> parameters = new ObjectArrayList<>();
             for (GLSLParser.Parameter_declarationContext declaration : functionParameters.parameter_declaration()) {
                 final GLSLParser.Parameter_declaratorContext parameterDeclarator = declaration.parameter_declarator();
                 final String name = parameterDeclarator == null || parameterDeclarator.IDENTIFIER() == null

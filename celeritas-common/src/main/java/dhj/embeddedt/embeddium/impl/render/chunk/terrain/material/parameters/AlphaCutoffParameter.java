@@ -14,10 +14,15 @@ public enum AlphaCutoffParameter {
     HALF(0.5f),
     ONE(1.0f);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final AlphaCutoffParameter[] VALUES = values();
+
     private final float cutoff;
 
     public static AlphaCutoffParameter valueOf(float val) {
-        for (var param : AlphaCutoffParameter.values()) {
+        for (var param : AlphaCutoffParameter.VALUES) {
             if (Math.abs(param.cutoff() - val) < 0.001f) {
                 return param;
             }

@@ -9,16 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Feeds the cube geometry of a model part to the entity batch instead of the compiled display list.
- *
- * <p>The call site is the display list draw, which already runs after the part's translate and
- * rotation, so the batch places the part with the modelview the vanilla code built. When the batch
- * cannot take the part, the recorded draw count tells {@code BatchEligibility} that this renderer
- * mixes immediate draws with batched parts.</p>
- *
- * <p>{@code ModelRendererIrisMixin} replaces the whole body of {@code render} and
- * {@code renderWithRotation} when a switch makes it responsible for the part, in which case this
- * redirect never runs. Only one of the two paths draws a given part.</p>
+ * Intercepts part draws after vanilla has applied the parent and local pose.
  */
 @Mixin(value = ModelRenderer.class, priority = 1500)
 public abstract class MixinModelRenderer {

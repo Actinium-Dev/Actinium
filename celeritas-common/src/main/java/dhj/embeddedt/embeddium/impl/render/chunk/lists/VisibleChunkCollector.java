@@ -1,25 +1,29 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
-import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongComparators;
-import it.unimi.dsi.fastutil.longs.LongHeaps;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkUpdateType;
 import dhj.embeddedt.embeddium.impl.render.chunk.PackedSectionMetadata;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
-import java.util.ArrayDeque;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.OcclusionCuller;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongComparators;
+import it.unimi.dsi.fastutil.longs.LongHeaps;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import org.joml.Vector3ic;
+
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Objects;
 
 public class VisibleChunkCollector implements OcclusionCuller.Visitor {
     // Owned by the render list pool; the search fills the slot it was handed and never allocates a
     // container of its own, so a reused slot starts empty.
     private final RenderListPool.Slot renderLists;
-    private final EnumMap<ChunkUpdateType, ArrayDeque<RenderSection>> sortedRebuildLists;
+    private final EnumMap<ChunkUpdateType, ObjectArrayFIFOQueue<RenderSection>> sortedRebuildLists;
     private final int[] rebuildQueueOverflowCounts;
 
     private final LongArrayList[] rebuildCandidates;
@@ -50,7 +54,7 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
         this.cameraZ = cameraBlockPos.z();
 
         for (var type : ChunkUpdateType.VALUES) {
-            this.sortedRebuildLists.put(type, new ArrayDeque<>());
+            this.sortedRebuildLists.put(type, new ObjectArrayFIFOQueue<>());
         }
     }
 
@@ -141,7 +145,7 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             var queue = this.sortedRebuildLists.get(type);
 
             for (int j = 0; j < limit; j++) {
-                queue.add(this.lattice.sectionAt((int) keys[j]));
+                queue.enqueue(Objects.requireNonNull(this.lattice.sectionAt((int) keys[j])));
             }
 
             if (limit < count) {
@@ -189,7 +193,7 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             throw new IllegalStateException("finishRebuildLists() must be called on the search thread first");
         }
 
-        EnumMap<ChunkUpdateType, Integer> overflowCounts = new EnumMap<>(ChunkUpdateType.class);
+        Object2IntMap<ChunkUpdateType> overflowCounts = new Object2IntLinkedOpenHashMap<>();
         if (this.hasAdditionalUpdates) {
             var values = ChunkUpdateType.VALUES;
             for (int i = 0; i < values.length; i++) {

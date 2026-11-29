@@ -19,12 +19,12 @@ import it.unimi.dsi.fastutil.objects.Object2IntAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -74,17 +74,12 @@ public class MapDigraph<V> implements Digraph<V> {
 		Object2IntMap<V> create(V source);
 	}
 
-	private static <V> VertexMapFactory<V> getDefaultVertexMapFactory(final Comparator<? super V> comparator) {
-		return new VertexMapFactory<V>() {
-			@Override
-			public Map<V, Object2IntMap<V>> create() {
-				if (comparator == null) {
-					return new LinkedHashMap<>(16);
-				} else {
-					return new TreeMap<>(comparator);
-				}
-			}
-		};
+    /**
+     * Create de.odysseus.ithaka.digraph.
+     * Vertices and edge targets retain insertion order.
+     */
+    public MapDigraph() {
+        this(null);
 	}
 
 	private static <V> EdgeMapFactory<V> getDefaultEdgeMapFactory(final Comparator<? super V> comparator) {
@@ -116,13 +111,17 @@ public class MapDigraph<V> implements Digraph<V> {
 
 	private int edgeCount;
 
-	/**
-	 * Create de.odysseus.ithaka.digraph.
-	 * {@link LinkedHashMap}s will be used as vertex/edge maps.
-	 * Vertices and edge targets will be iterated in no particular order.
-	 */
-	public MapDigraph() {
-		this(null);
+    private static <V> VertexMapFactory<V> getDefaultVertexMapFactory(final Comparator<? super V> comparator) {
+        return new VertexMapFactory<V>() {
+            @Override
+            public Map<V, Object2IntMap<V>> create() {
+                if (comparator == null) {
+                    return new Object2ObjectLinkedOpenHashMap<>(16);
+                } else {
+                    return new TreeMap<>(comparator);
+                }
+            }
+        };
 	}
 
 	/**

@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.glsm.threading;
 
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -26,7 +26,7 @@ public final class AngelicaWorkers {
     private static final long IDLE_TIMEOUT_SECONDS = 120;
 
     private static final Object lock = new Object();
-    private static final List<Runnable> idleShutdownHooks = new ArrayList<>();
+    private static final ObjectArrayList<Runnable> idleShutdownHooks = new ObjectArrayList<>();
     private static ExecutorService executor;
     private static ScheduledExecutorService scheduler;
     private static volatile long lastActivityTime;
@@ -161,7 +161,7 @@ public final class AngelicaWorkers {
     public static <T> List<T> invokeAll(List<? extends Supplier<? extends T>> tasks) {
         final int count = tasks.size();
         final Object[] results = new Object[count];
-        if (count == 0) return new ArrayList<>();
+        if (count == 0) return new ObjectArrayList<>();
         final AtomicInteger next = new AtomicInteger();
         final CountDownLatch finished = new CountDownLatch(count);
         final AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -192,7 +192,7 @@ public final class AngelicaWorkers {
         if (t instanceof RuntimeException re) throw re;
         if (t instanceof Error err) throw err;
         if (t != null) throw new IllegalStateException(t);
-        final List<T> out = new ArrayList<>(count);
+        final ObjectArrayList<T> out = new ObjectArrayList<>(count);
         for (Object result : results) {
             @SuppressWarnings("unchecked") final T typed = (T) result;
             out.add(typed);
@@ -222,8 +222,10 @@ public final class AngelicaWorkers {
                 scheduler = null;
                 idleCheckScheduled = false;
 
-                for (int i = 0; i < idleShutdownHooks.size(); i++) {
-                    idleShutdownHooks.get(i).run();
+                final var size = idleShutdownHooks.size();
+                final Object[] array = idleShutdownHooks.elements();
+                for (int i = 0; i < size; i++) {
+                    ((Runnable) array[i]).run();
                 }
             } else {
                 scheduleIdleCheck(Math.max(1, IDLE_TIMEOUT_SECONDS - idleSeconds + 1));

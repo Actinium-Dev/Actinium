@@ -1,8 +1,12 @@
 package net.coderbot.iris.pipeline;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
@@ -10,15 +14,11 @@ import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
 import org.joml.Vector2i;
 import org.joml.Vector4f;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 
 public class ClearPassCreator {
 	public static ImmutableList<ClearPass> createClearPasses(RenderTargets renderTargets, boolean fullClear,
@@ -26,11 +26,12 @@ public class ClearPassCreator {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
 
 		// Sort buffers by their clear color so we can group up glClear calls.
-		Map<Vector2i, Map<ClearPassInformation, IntList>> clearByColor = new HashMap<>();
+        Map<Vector2i, Map<ClearPassInformation, IntList>> clearByColor = new Object2ObjectOpenHashMap<>();
 
-		renderTargetDirectives.getRenderTargetSettings().forEach((bufferI, settings) -> {
-			// unboxed
-			final int buffer = bufferI;
+        for (var iterator = FastutilIterators.fastIterator(renderTargetDirectives.getRenderTargetSettings()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            final int buffer = entry.getIntKey();
+            PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
 
 			if (fullClear || settings.shouldClear()) {
 				Vector4f defaultClearColor;
@@ -48,11 +49,11 @@ public class ClearPassCreator {
 
 				RenderTarget target = renderTargets.get(buffer);
 				Vector4f clearColor = settings.getClearColor().orElse(defaultClearColor);
-				clearByColor.computeIfAbsent(new Vector2i(target.getWidth(), target.getHeight()), size -> new HashMap<>()).computeIfAbsent(new ClearPassInformation(clearColor, target.getWidth(), target.getHeight()), color -> new IntArrayList()).add(buffer);
+                clearByColor.computeIfAbsent(new Vector2i(target.getWidth(), target.getHeight()), size -> new Object2ObjectOpenHashMap<>()).computeIfAbsent(new ClearPassInformation(clearColor, target.getWidth(), target.getHeight()), color -> new IntArrayList()).add(buffer);
 			}
-		});
+        }
 
-		List<ClearPass> clearPasses = new ArrayList<>();
+        List<ClearPass> clearPasses = new ObjectArrayList<>();
 
 		clearByColor.forEach((passSize, vector4fIntListMap) -> {
 			vector4fIntListMap.forEach((clearInfo, buffers) -> {
@@ -86,7 +87,7 @@ public class ClearPassCreator {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
 
 		// Sort buffers by their clear color so we can group up glClear calls.
-		Map<Vector4f, IntList> clearByColor = new HashMap<>();
+        Map<Vector4f, IntList> clearByColor = new Object2ObjectOpenHashMap<>();
 
 		for (int i = 0; i < Math.min(renderTargetDirectives.getColorSamplingSettings().size(), renderTargets.getNumColorTextures()); i++) {
 			// unboxed
@@ -98,7 +99,7 @@ public class ClearPassCreator {
 			}
 		}
 
-		List<ClearPass> clearPasses = new ArrayList<>();
+        List<ClearPass> clearPasses = new ObjectArrayList<>();
 
 
 		clearByColor.forEach((clearColor, buffers) -> {

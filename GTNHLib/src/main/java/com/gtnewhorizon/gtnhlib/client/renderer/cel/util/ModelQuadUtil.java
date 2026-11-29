@@ -1,5 +1,14 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.cel.util;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.api.util.NormI8;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuad;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadView;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadViewMutable;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+import java.util.List;
+
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing.NEG_X;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing.NEG_Y;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing.NEG_Z;
@@ -8,15 +17,6 @@ import static com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing.POS_Z;
 import static java.lang.Math.abs;
 import static java.lang.Math.max;
-
-import java.util.ArrayList;
-import java.util.List;
-
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.api.util.NormI8;
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuad;
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadView;
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuadViewMutable;
-import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.properties.ModelQuadFacing;
 
 /// Provides some utilities and constants for interacting with vanilla's model quad vertex format.
 /// This is the vertex format used by Minecraft 7.10 for chunk meshes and model quads. Internally, it uses integer
@@ -143,7 +143,7 @@ public class ModelQuadUtil {
      */
     public static List<ModelQuadViewMutable> deepCopyQuads(List<ModelQuadViewMutable> sourceQuads) {
         final int size = sourceQuads.size();
-        final List<ModelQuadViewMutable> quadCopies = new ArrayList<>(size);
+        final List<ModelQuadViewMutable> quadCopies = new ObjectArrayList<>(size);
         // noinspection ForLoopReplaceableByForEach
         for (int i = 0; i < size; i++) {
             quadCopies.add(new ModelQuad(sourceQuads.get(i)));

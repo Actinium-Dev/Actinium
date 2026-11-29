@@ -1,34 +1,29 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.GLContextState;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.CowDispatch;
 import com.gtnewhorizons.angelica.glsm.stacks.CowStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.RetainedState;
-import java.util.List;
-import org.lwjgl.opengl.GL15;
-import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
-import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.CLIENT_ATTRIB_STACK_DEPTH;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAX_ATTRIB_STACK_DEPTH;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.restorePixelStore;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.RETAINED_SLOT;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.applyHintState;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.applyPointState;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.applyPolygonOffset;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.applyRetainedChanges;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.cullFace;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.glUseProgram;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.issueBlendFunc;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.lineWidthMax;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.lineWidthMin;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.programLifetimeGeneration;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.restorePixelStore;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMAttribStack {
@@ -177,9 +172,11 @@ public final class GLSMAttribStack {
         rejectExitCapture();
             final GLContextState glCtx = ctx();
 
-            final List<BooleanStateStack> booleanStates = glCtx.allBooleanStates;
-            for (int i = 0; i < booleanStates.size(); i++) {
-                booleanStates.get(i).applyToBackend();
+        final var booleanStates = glCtx.allBooleanStates;
+        final var booleanStateCount = booleanStates.size();
+        final Object[] booleanStateArray = booleanStates.elements();
+        for (int i = 0; i < booleanStateCount; i++) {
+            ((BooleanStateStack) booleanStateArray[i]).applyToBackend();
             }
 
             RENDER_BACKEND.bindVertexArray(glCtx.boundVAO != 0 ? glCtx.boundVAO : glCtx.defaultVAO);

@@ -1,13 +1,13 @@
 package com.dhj.actinium.render.frame;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.stream.Stream;
 
 import static com.dhj.actinium.render.frame.PacerTestClock.MS;
@@ -23,77 +23,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PacerCoreTest {
 
-    private static final class Rig {
-        final PacerTestClock time = new PacerTestClock();
-        final PacerCore core;
-        final List<Long> presents = new ArrayList<>();
+    @Test
+    void aStallIsWalkedOffAtOneEighthOfAPeriodPerFrameInsteadOfBunching() {
+        final Rig rig = new Rig(P60, false, 60);
+        final long cadence = 1_000_000_000L / 60;
+        for (int i = 0; i < 200; i++) rig.frame(4 * MS);
+        final int stallIndex = rig.presents.size();
+        rig.frame(208 * MS);
+        for (int i = 0; i < 200; i++) rig.frame(4 * MS);
 
-        Rig(long refreshPeriodNanos, boolean fifo, int capHz) {
-            this(refreshPeriodNanos, fifo, fifo, capHz);
+        long min = Long.MAX_VALUE;
+        for (int i = stallIndex + 1; i < rig.presents.size(); i++) {
+            min = Math.min(min, rig.presents.getLong(i) - rig.presents.getLong(i - 1));
         }
-
-        Rig(long refreshPeriodNanos, boolean fifo, boolean vsyncOn, int capHz) {
-            final PacerSleeper sleeper = new PacerSleeper(time.clock(), time.parker(), false);
-            core = new PacerCore(time.clock(), sleeper);
-            core.setRefreshPeriodNanos(refreshPeriodNanos);
-            core.setFifo(fifo);
-            core.setVsyncOn(vsyncOn);
-            core.setCap(capHz);
-        }
-
-        long frameWithFirstClear(long blockNanos, long workNanos) {
-            if (blockNanos > 0L) {
-                core.onGateSample(blockNanos, time.now);
-            }
-            time.now = core.beginFrame(time.now);
-            core.markFrameStart(time.now);
-            time.now += blockNanos + workNanos;
-            final long present = core.beforePresent(time.now, blockNanos);
-            time.now = present;
-            presents.add(present);
-            return present;
-        }
-
-        long frame(long workNanos) {
-            time.now = core.beginFrame(time.now);
-            core.markFrameStart(time.now);
-            time.now += workNanos;
-            final long present = core.beforePresent(time.now, 0L);
-            time.now = present;
-            presents.add(present);
-            return present;
-        }
-
-        void feed(long gateEndNanos, long durationNanos, long atNanos) {
-            if (durationNanos > 0L) core.onGateSample(durationNanos, gateEndNanos);
-            time.now = Math.max(time.now, atNanos);
-            time.now = core.beginFrame(time.now);
-        }
-
-        long feedRun(int count, long firstEndNanos, long durationNanos, long strideNanos) {
-            long end = firstEndNanos;
-            for (int i = 0; i < count; i++) {
-                feed(end, durationNanos, end);
-                end += strideNanos;
-            }
-            return end;
-        }
-
-        long feedOffGrid(long endNanos, int count) {
-            long end = endNanos;
-            for (int i = 0; i < count; i++) {
-                end += P60 / 2;
-                feed(end, 5 * MS, end);
-            }
-            return end;
-        }
-
-        void idleFrames(int count, long atNanos) {
-            for (int i = 0; i < count; i++) {
-                time.now = Math.max(time.now, atNanos + i);
-                core.beginFrame(time.now);
-            }
-        }
+        final long floor = cadence - cadence / 8 - PacerSleeper.MIN_SPIN_FLOOR_NANOS;
+        assertTrue(min >= floor, "shortest post-stall interval was " + min + "ns, floor is " + floor);
+        assertTrue(min < cadence, "the pacer must actually claw back the stall, min interval was " + min);
     }
 
     static Stream<Arguments> cadencePeriods() {
@@ -249,21 +194,13 @@ class PacerCoreTest {
     }
 
     @Test
-    void aStallIsWalkedOffAtOneEighthOfAPeriodPerFrameInsteadOfBunching() {
-        final Rig rig = new Rig(P60, false, 60);
-        final long cadence = 1_000_000_000L / 60;
-        for (int i = 0; i < 200; i++) rig.frame(4 * MS);
-        final int stallIndex = rig.presents.size();
-        rig.frame(208 * MS);
-        for (int i = 0; i < 200; i++) rig.frame(4 * MS);
+    void theProbeRunsAheadOfThePanelOnlyUntilItHasGainedTwoPeriods() {
+        final Rig rig = new Rig(P60, true, 0);
+        for (int i = 0; i < 400; i++) rig.frame(4 * MS);
+        final long lead = P60 / PacerCore.PROBE_LEAD_DIVISOR;
 
-        long min = Long.MAX_VALUE;
-        for (int i = stallIndex + 1; i < rig.presents.size(); i++) {
-            min = Math.min(min, rig.presents.get(i) - rig.presents.get(i - 1));
-        }
-        final long floor = cadence - cadence / 8 - PacerSleeper.MIN_SPIN_FLOOR_NANOS;
-        assertTrue(min >= floor, "shortest post-stall interval was " + min + "ns, floor is " + floor);
-        assertTrue(min < cadence, "the pacer must actually claw back the stall, min interval was " + min);
+        assertEquals(P60 - lead, rig.presents.getLong(10) - rig.presents.getLong(9), "the probe must present ahead of the panel");
+        assertEquals(P60, rig.presents.getLong(300) - rig.presents.getLong(299), "an expired probe must fall back to the exact cadence");
     }
 
     @Test
@@ -367,14 +304,77 @@ class PacerCoreTest {
         assertEquals(P144 / 4, PacerCore.clampMargin(3 * MS, P144), "a short cadence caps the margin below its own minimum");
     }
 
-    @Test
-    void theProbeRunsAheadOfThePanelOnlyUntilItHasGainedTwoPeriods() {
-        final Rig rig = new Rig(P60, true, 0);
-        for (int i = 0; i < 400; i++) rig.frame(4 * MS);
-        final long lead = P60 / PacerCore.PROBE_LEAD_DIVISOR;
+    private static final class Rig {
+        final PacerTestClock time = new PacerTestClock();
+        final PacerCore core;
+        final LongList presents = new LongArrayList();
 
-        assertEquals(P60 - lead, rig.presents.get(10) - rig.presents.get(9), "the probe must present ahead of the panel");
-        assertEquals(P60, rig.presents.get(300) - rig.presents.get(299), "an expired probe must fall back to the exact cadence");
+        Rig(long refreshPeriodNanos, boolean fifo, int capHz) {
+            this(refreshPeriodNanos, fifo, fifo, capHz);
+        }
+
+        Rig(long refreshPeriodNanos, boolean fifo, boolean vsyncOn, int capHz) {
+            final PacerSleeper sleeper = new PacerSleeper(time.clock(), time.parker(), false);
+            core = new PacerCore(time.clock(), sleeper);
+            core.setRefreshPeriodNanos(refreshPeriodNanos);
+            core.setFifo(fifo);
+            core.setVsyncOn(vsyncOn);
+            core.setCap(capHz);
+        }
+
+        long frameWithFirstClear(long blockNanos, long workNanos) {
+            if (blockNanos > 0L) {
+                core.onGateSample(blockNanos, time.now);
+            }
+            time.now = core.beginFrame(time.now);
+            core.markFrameStart(time.now);
+            time.now += blockNanos + workNanos;
+            final long present = core.beforePresent(time.now, blockNanos);
+            time.now = present;
+            presents.add(present);
+            return present;
+        }
+
+        long frame(long workNanos) {
+            time.now = core.beginFrame(time.now);
+            core.markFrameStart(time.now);
+            time.now += workNanos;
+            final long present = core.beforePresent(time.now, 0L);
+            time.now = present;
+            presents.add(present);
+            return present;
+        }
+
+        void feed(long gateEndNanos, long durationNanos, long atNanos) {
+            if (durationNanos > 0L) core.onGateSample(durationNanos, gateEndNanos);
+            time.now = Math.max(time.now, atNanos);
+            time.now = core.beginFrame(time.now);
+        }
+
+        long feedRun(int count, long firstEndNanos, long durationNanos, long strideNanos) {
+            long end = firstEndNanos;
+            for (int i = 0; i < count; i++) {
+                feed(end, durationNanos, end);
+                end += strideNanos;
+            }
+            return end;
+        }
+
+        long feedOffGrid(long endNanos, int count) {
+            long end = endNanos;
+            for (int i = 0; i < count; i++) {
+                end += P60 / 2;
+                feed(end, 5 * MS, end);
+            }
+            return end;
+        }
+
+        void idleFrames(int count, long atNanos) {
+            for (int i = 0; i < count; i++) {
+                time.now = Math.max(time.now, atNanos + i);
+                core.beginFrame(time.now);
+            }
+        }
     }
 
     @Test

@@ -9,11 +9,12 @@
 
 package com.dhj.actinium.render.dynamiclights;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.math.BlockPos;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /** An immutable section index of light samples, safe to share with chunk workers. */
@@ -33,7 +34,7 @@ public final class LightSnapshot implements DynamicLightSampler {
         var buckets = new Long2ObjectOpenHashMap<List<LightSample>>();
         for (LightSample source : sources) {
             source.forEachSection(0, (x, y, z) -> buckets
-                    .computeIfAbsent(PositionUtil.packSection(x, y, z), key -> new ArrayList<>())
+                .computeIfAbsent(PositionUtil.packSection(x, y, z), key -> new ObjectArrayList<>())
                     .add(source));
         }
 
@@ -42,7 +43,8 @@ public final class LightSnapshot implements DynamicLightSampler {
         }
 
         var index = new Long2ObjectOpenHashMap<LightSample[]>(buckets.size());
-        for (var entry : buckets.long2ObjectEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(buckets); iterator.hasNext(); ) {
+            var entry = iterator.next();
             index.put(entry.getLongKey(), entry.getValue().toArray(LightSample[]::new));
         }
         return new LightSnapshot(index);

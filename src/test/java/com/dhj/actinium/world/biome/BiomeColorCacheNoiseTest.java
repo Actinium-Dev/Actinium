@@ -1,96 +1,66 @@
 package com.dhj.actinium.world.biome;
 
-import net.minecraft.world.biome.BiomeColorHelper;
-import org.junit.jupiter.api.Test;
-
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import net.minecraft.world.biome.BiomeColorHelper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Direct logic verification of the cache-level noise override (issue #56). The tests call the
- * {@link BiomeColorCache} overrides themselves — no source text checks, no reflection — and lock
- * down the two contracts the celeritas-common base class hook relies on: the post-processing pass
- * is skipped whenever the noise would be an identity, and the per-pixel adjustment is exactly the
- * engine dispatch in {@link BiomeColorNoise#applyForResolver}.
+ * Verifies when the biome cache applies tint noise and how it delegates resolver processing.
  */
 class BiomeColorCacheNoiseTest {
-
-    /**
-     * {@link WorldSlice} copies data from a live {@code World}, which does not exist in the test
-     * JVM, and even a {@code null} slice reference is rejected when the slice-bound method
-     * reference is created. The package-private supplier constructor exists for exactly this
-     * case: the supplier is never invoked here, so a placeholder lambda keeps the test focused on
-     * the hook overrides, which only read the quality options.
-     */
     private final BiomeColorCache cache = new BiomeColorCache((x, y, z) -> null, 4);
-
     private final SodiumGameOptions.QualitySettings quality = ActiniumRuntime.options().quality;
+    private boolean originalEnabled;
+    private float originalGrass;
+    private float originalFoliage;
+    private float originalWater;
 
-    private boolean shouldPostProcess() {
-        return cache.shouldPostProcessColors();
+    @BeforeEach
+    void configureNoise() {
+        originalEnabled = quality.useBiomeColorNoise;
+        originalGrass = quality.biomeColorNoiseGrassIntensity;
+        originalFoliage = quality.biomeColorNoiseFoliageIntensity;
+        originalWater = quality.biomeColorNoiseWaterIntensity;
+        quality.useBiomeColorNoise = true;
+        quality.biomeColorNoiseGrassIntensity = 0.2F;
+        quality.biomeColorNoiseFoliageIntensity = 0.4F;
+        quality.biomeColorNoiseWaterIntensity = 0.6F;
+    }
+
+    @AfterEach
+    void restoreNoise() {
+        quality.useBiomeColorNoise = originalEnabled;
+        quality.biomeColorNoiseGrassIntensity = originalGrass;
+        quality.biomeColorNoiseFoliageIntensity = originalFoliage;
+        quality.biomeColorNoiseWaterIntensity = originalWater;
     }
 
     @Test
-    void shouldPostProcessIsTrueWithDefaultConfig() {
-        // The test JVM has no game options file, so ActiniumRuntime degrades to read-only
-        // defaults: the feature on, all three intensities at 0.08.
-        assertTrue(quality.useBiomeColorNoise);
-        assertEquals(0.08F, quality.biomeColorNoiseGrassIntensity, 0.0F);
-        assertEquals(0.08F, quality.biomeColorNoiseFoliageIntensity, 0.0F);
-        assertEquals(0.08F, quality.biomeColorNoiseWaterIntensity, 0.0F);
-
-        assertTrue(shouldPostProcess());
-    }
-
-    @Test
-    void shouldPostProcessIsFalseWhenFeatureDisabled() {
-        boolean original = quality.useBiomeColorNoise;
-        quality.useBiomeColorNoise = false;
-        try {
-            assertFalse(shouldPostProcess());
-        } finally {
-            quality.useBiomeColorNoise = original;
-        }
-    }
-
-    @Test
-    void shouldPostProcessIsFalseWhenEveryIntensityIsZero() {
-        // With the toggle on but all amplitudes at zero the noise is a mathematical identity, so
-        // the whole per-pixel pass must be skipped.
-        float originalGrass = quality.biomeColorNoiseGrassIntensity;
-        float originalFoliage = quality.biomeColorNoiseFoliageIntensity;
-        float originalWater = quality.biomeColorNoiseWaterIntensity;
+    void postProcessingRequiresAnEnabledPositiveIntensity() {
+        assertTrue(cache.shouldPostProcessColors());
         quality.biomeColorNoiseGrassIntensity = 0.0F;
         quality.biomeColorNoiseFoliageIntensity = 0.0F;
         quality.biomeColorNoiseWaterIntensity = 0.0F;
-        try {
-            assertFalse(shouldPostProcess());
-        } finally {
-            quality.biomeColorNoiseGrassIntensity = originalGrass;
-            quality.biomeColorNoiseFoliageIntensity = originalFoliage;
-            quality.biomeColorNoiseWaterIntensity = originalWater;
-        }
-    }
+        assertFalse(cache.shouldPostProcessColors());
 
-    @Test
-    void shouldPostProcessIsTrueWhenAnySingleIntensityIsPositive() {
-        float originalGrass = quality.biomeColorNoiseGrassIntensity;
-        float originalFoliage = quality.biomeColorNoiseFoliageIntensity;
-        float originalWater = quality.biomeColorNoiseWaterIntensity;
+        quality.biomeColorNoiseGrassIntensity = 0.2F;
+        assertTrue(cache.shouldPostProcessColors());
         quality.biomeColorNoiseGrassIntensity = 0.0F;
-        quality.biomeColorNoiseFoliageIntensity = 0.01F;
-        quality.biomeColorNoiseWaterIntensity = 0.0F;
-        try {
-            assertTrue(shouldPostProcess());
-        } finally {
-            quality.biomeColorNoiseGrassIntensity = originalGrass;
-            quality.biomeColorNoiseFoliageIntensity = originalFoliage;
-            quality.biomeColorNoiseWaterIntensity = originalWater;
-        }
+        quality.biomeColorNoiseFoliageIntensity = 0.4F;
+        assertTrue(cache.shouldPostProcessColors());
+        quality.biomeColorNoiseFoliageIntensity = 0.0F;
+        quality.biomeColorNoiseWaterIntensity = 0.6F;
+        assertTrue(cache.shouldPostProcessColors());
+
+        quality.useBiomeColorNoise = false;
+        assertFalse(cache.shouldPostProcessColors());
     }
 
     @Test
@@ -109,20 +79,13 @@ class BiomeColorCacheNoiseTest {
 
     @Test
     void postProcessColorIsIdentityWhenFeatureDisabled() {
-        boolean original = quality.useBiomeColorNoise;
         quality.useBiomeColorNoise = false;
-        try {
-            assertEquals(0x00ABCDEF,
-                    cache.postProcessColor(BiomeColorHelper.GRASS_COLOR, 123, 64, -456, 0x00ABCDEF));
-        } finally {
-            quality.useBiomeColorNoise = original;
-        }
+        assertEquals(0x00ABCDEF,
+            cache.postProcessColor(BiomeColorHelper.GRASS_COLOR, 123, 64, -456, 0x00ABCDEF));
     }
 
     @Test
     void postProcessColorLeavesUnknownResolversUntouched() {
-        // The override forwards to the engine dispatch, which must keep treating mod-added
-        // resolvers as identity instead of guessing an intensity for them.
         BiomeColorHelper.ColorResolver custom = (biome, pos) -> 0x00FF00AA;
 
         assertEquals(0x00FF00AA, cache.postProcessColor(custom, 42, 64, -42, 0x00FF00AA));

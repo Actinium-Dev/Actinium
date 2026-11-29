@@ -2,8 +2,9 @@ package net.coderbot.iris.uniforms;
 
 import it.unimi.dsi.fastutil.ints.Int2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntFunction;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.block_rendering.NbtConditionalIdMap;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
@@ -11,14 +12,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
 import net.minecraft.entity.effect.EntityLightningBolt;
-import net.minecraft.entity.monster.EntityZombie;
 import net.minecraft.entity.monster.EntityZombieVillager;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 
-import java.util.IdentityHashMap;
-import java.util.Map;
 
 /**
  * Resolves shader entity IDs with legacy-name, special-case and NBT support.
@@ -29,8 +27,8 @@ public final class EntityIdHelper {
     private static final NamespacedId PLAYER_ID = new NamespacedId("minecraft", "player");
     private static final NamespacedId LIGHTNING_BOLT_ID = new NamespacedId("minecraft", "lightning_bolt");
 
-    private static final Object2IntMap<Class<?>> ENTITY_ID_CACHE = new Object2IntOpenHashMap<>();
-    private static final Map<Class<?>, NamespacedId> ENTITY_NAME_CACHE = new IdentityHashMap<>();
+    private static final Reference2IntMap<Class<?>> ENTITY_ID_CACHE = new Reference2IntOpenHashMap<>();
+    private static final Reference2ObjectOpenHashMap<Class<?>, NamespacedId> ENTITY_NAME_CACHE = new Reference2ObjectOpenHashMap<>();
     private static Object2IntFunction<NamespacedId> cachedEntityIdMap;
 
     private static final Int2LongLinkedOpenHashMap ENTITY_NBT_CACHE = new Int2LongLinkedOpenHashMap();

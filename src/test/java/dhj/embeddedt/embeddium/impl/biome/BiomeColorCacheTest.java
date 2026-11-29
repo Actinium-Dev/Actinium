@@ -2,14 +2,13 @@ package dhj.embeddedt.embeddium.impl.biome;
 
 import dhj.embeddedt.embeddium.impl.util.position.PositionalSupplier;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.junit.jupiter.api.Test;
-
-import java.util.HashMap;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BiomeColorCacheTest {
     private static final Object BIOME = new Object();
@@ -77,7 +76,7 @@ class BiomeColorCacheTest {
 
     @Test
     void postProcessRunsAfterBlur() {
-        Map<Long, Integer> postProcessInputs = new HashMap<>();
+        Long2IntMap postProcessInputs = new Long2IntOpenHashMap();
 
         var cache = new BiomeColorCache<Object, Integer>((x, y, z) -> BIOME, 2) {
             @Override
@@ -108,12 +107,12 @@ class BiomeColorCacheTest {
 
         int cachedColor = cache.getColor(RESOLVER, probeX, probeY, probeZ);
 
-        Integer colorSeenByHook = postProcessInputs.get(key(probeX, probeY, probeZ));
-        assertNotNull(colorSeenByHook);
+        assertTrue(postProcessInputs.containsKey(key(probeX, probeY, probeZ)));
+        int colorSeenByHook = postProcessInputs.get(key(probeX, probeY, probeZ));
         // The hook must observe the blurred color, not the directly resolved one
-        assertNotEquals(rawColor, colorSeenByHook.intValue());
+        assertNotEquals(rawColor, colorSeenByHook);
         // ...and the cached color is exactly the blurred color transformed by the hook
-        assertEquals(colorSeenByHook.intValue() ^ 0x00FF0000, cachedColor);
+        assertEquals(colorSeenByHook ^ 0x00FF0000, cachedColor);
         assertNotEquals(rawColor ^ 0x00FF0000, cachedColor);
     }
 

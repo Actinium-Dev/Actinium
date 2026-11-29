@@ -1,25 +1,27 @@
 package com.dhj.actinium.render.terrain;
 
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableListMultimap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.client.renderer.texture.TextureMap;
-import net.minecraft.util.BlockRenderLayer;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
-import com.dhj.actinium.runtime.ActiniumRuntime;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.util.BlockRenderLayer;
 
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 public class VintageRenderPassConfigurationBuilder {
+    private static final BlockRenderLayer[] SOURCE_LAYERS = BlockRenderLayer.values();
+
 
     private static TerrainRenderPass.PipelineState blocksTextureState(boolean mipped) {
         return new TerrainRenderPass.PipelineState() {
@@ -42,7 +44,7 @@ public class VintageRenderPassConfigurationBuilder {
     }
 
     private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType, ChunkVertexType vertexType, boolean mipped) {
-        var extraDefines = new HashMap<String, String>();
+        var extraDefines = new Object2ObjectOpenHashMap<String, String>();
 
         if (ActiniumRuntime.options().quality.chunkFadeInDuration > 0) {
             extraDefines.put("CHUNK_FADE_IN_DURATION_MS", String.valueOf(ActiniumRuntime.options().quality.chunkFadeInDuration));
@@ -139,7 +141,7 @@ public class VintageRenderPassConfigurationBuilder {
         renderTypeToMaterialMap.put(BlockRenderLayer.CUTOUT_MIPPED, cutoutMippedMaterial);
         renderTypeToMaterialMap.put(BlockRenderLayer.TRANSLUCENT, translucentMaterial);
 
-        for (BlockRenderLayer layer : BlockRenderLayer.values()) {
+        for (BlockRenderLayer layer : SOURCE_LAYERS) {
             if (!renderTypeToMaterialMap.containsKey(layer)) {
                 ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
                 TerrainRenderPass pass = builderForRenderType(layer, vertexType, mipEnabled).name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true).useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();

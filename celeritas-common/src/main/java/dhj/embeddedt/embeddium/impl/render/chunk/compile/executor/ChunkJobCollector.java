@@ -1,10 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -12,7 +11,7 @@ import java.util.function.Consumer;
 public class ChunkJobCollector {
     private final Semaphore semaphore = new Semaphore(0);
     private final Consumer<ChunkJobResult<? extends ChunkTaskOutput>> collector;
-    private final List<ChunkJob> submitted = new ArrayList<>();
+    private final ObjectArrayList<ChunkJob> submitted = new ObjectArrayList<>();
 
     private final int budget;
 
@@ -44,7 +43,10 @@ public class ChunkJobCollector {
             return;
         }
 
-        for (var job : this.submitted) {
+        final var jobCount = this.submitted.size();
+        final Object[] jobArray = this.submitted.elements();
+        for (int i = 0; i < jobCount; i++) {
+            ChunkJob job = (ChunkJob) jobArray[i];
             // Don't try to steal jobs that already started (cancelled jobs are harmless to steal)
             if (job.isStarted()) {
                 continue;

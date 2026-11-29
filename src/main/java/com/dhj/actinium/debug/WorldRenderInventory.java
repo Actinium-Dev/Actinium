@@ -6,8 +6,10 @@ import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.RenderingState;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2IntAVLTreeMap;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -25,8 +27,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -45,8 +45,8 @@ public final class WorldRenderInventory {
     private final Path directory;
     private final IntOpenHashSet entities = new IntOpenHashSet();
     private final LongOpenHashSet blockEntities = new LongOpenHashSet();
-    private final Map<String, Integer> entityTypes = new TreeMap<>();
-    private final Map<String, Integer> blockEntityTypes = new TreeMap<>();
+    private final Object2IntAVLTreeMap<String> entityTypes = new Object2IntAVLTreeMap<>();
+    private final Object2IntAVLTreeMap<String> blockEntityTypes = new Object2IntAVLTreeMap<>();
     // Only the writer accesses the report path.
     private @Nullable Path report;
     private volatile boolean writeFailed;
@@ -98,7 +98,7 @@ public final class WorldRenderInventory {
         if (inventory != null && inventory.blockEntities.add(tile.getPos().toLong())) {
             String key = tile.getBlockType().getRegistryName() + "\t" + tile.getClass().getName()
                     + "\t" + renderer.getClass().getName();
-            inventory.blockEntityTypes.merge(key, 1, Integer::sum);
+            inventory.blockEntityTypes.addTo(key, 1);
             inventory.dirty = true;
         }
     }
@@ -123,7 +123,7 @@ public final class WorldRenderInventory {
         if (renderer != null && this.entities.add(entity.getEntityId())) {
             var id = EntityList.getKey(entity);
             String type = id == null ? entity.getClass().getName() : id.toString();
-            this.entityTypes.merge(type + "\t\t" + renderer.getClass().getName(), 1, Integer::sum);
+            this.entityTypes.addTo(type + "\t\t" + renderer.getClass().getName(), 1);
             this.dirty = true;
         }
     }
@@ -164,8 +164,14 @@ public final class WorldRenderInventory {
                 .append(" entities=").append(this.entities.size())
                 .append(" blockEntities=").append(this.blockEntities.size())
                 .append(' ').append(this.terrain.export()).append('\n');
-        this.entityTypes.forEach((key, count) -> snapshot.append("ENTITY\t").append(count).append('\t').append(key).append('\n'));
-        this.blockEntityTypes.forEach((key, count) -> snapshot.append("TESR\t").append(count).append('\t').append(key).append('\n'));
+        for (var iterator = FastutilIterators.fastIterator(this.entityTypes); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            snapshot.append("ENTITY\t").append(entry.getIntValue()).append('\t').append(entry.getKey()).append('\n');
+        }
+        for (var iterator = FastutilIterators.fastIterator(this.blockEntityTypes); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            snapshot.append("TESR\t").append(entry.getIntValue()).append('\t').append(entry.getKey()).append('\n');
+        }
         return snapshot.toString();
     }
 

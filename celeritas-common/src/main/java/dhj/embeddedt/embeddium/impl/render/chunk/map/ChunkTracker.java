@@ -1,17 +1,21 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.map;
 
-import it.unimi.dsi.fastutil.longs.*;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.Set;
 
 public class ChunkTracker implements ClientChunkEventListener {
     private final Long2IntOpenHashMap chunkStatus = new Long2IntOpenHashMap();
     private final LongOpenHashSet chunkReady = new LongOpenHashSet();
 
-    private final Set<Subscription> subscriptions = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Subscription> subscriptions = new ReferenceOpenHashSet<>();
 
     private int requiredNeighborRadius;
 
@@ -143,7 +147,7 @@ public class ChunkTracker implements ClientChunkEventListener {
 
         // Collect the diff first: replaying the events mutates chunkStatus, which must not
         // happen while either set is being iterated.
-        LongList missingFromTracker = null;
+        LongArrayList missingFromTracker = null;
         var loadedIterator = actuallyLoadedChunkKeys.iterator();
         while (loadedIterator.hasNext()) {
             long key = loadedIterator.nextLong();
@@ -155,7 +159,7 @@ public class ChunkTracker implements ClientChunkEventListener {
             }
         }
 
-        LongList missingFromWorld = null;
+        LongArrayList missingFromWorld = null;
         var trackedIterator = this.chunkStatus.keySet().iterator();
         while (trackedIterator.hasNext()) {
             long key = trackedIterator.nextLong();
@@ -168,15 +172,19 @@ public class ChunkTracker implements ClientChunkEventListener {
         }
 
         if (missingFromTracker != null) {
-            for (int i = 0; i < missingFromTracker.size(); i++) {
-                long key = missingFromTracker.getLong(i);
+            final var size = missingFromTracker.size();
+            final var array = missingFromTracker.elements();
+            for (int i = 0; i < size; i++) {
+                long key = array[i];
                 this.onChunkStatusAdded(PositionUtil.unpackChunkX(key), PositionUtil.unpackChunkZ(key), ChunkStatus.FLAG_ALL);
             }
         }
 
         if (missingFromWorld != null) {
-            for (int i = 0; i < missingFromWorld.size(); i++) {
-                long key = missingFromWorld.getLong(i);
+            final var size = missingFromWorld.size();
+            final var array = missingFromWorld.elements();
+            for (int i = 0; i < size; i++) {
+                long key = array[i];
                 this.onChunkStatusRemoved(PositionUtil.unpackChunkX(key), PositionUtil.unpackChunkZ(key), ChunkStatus.FLAG_ALL);
             }
         }

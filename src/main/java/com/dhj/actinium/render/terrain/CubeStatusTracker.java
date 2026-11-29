@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.config.ActiniumConfig;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSectionManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.map.ChunkTracker;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
@@ -142,7 +143,8 @@ public class CubeStatusTracker extends ChunkTracker {
     public void forEachEvent(RenderSectionManager renderSectionManager) {
         syncFastMode();
 
-        for (Long2ByteMap.Entry entry : this.changedCubes.long2ByteEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(this.changedCubes); iterator.hasNext(); ) {
+            Long2ByteMap.Entry entry = iterator.next();
             long key = entry.getLongKey();
             int x = unpackX(key);
             int y = unpackY(key);
@@ -173,7 +175,8 @@ public class CubeStatusTracker extends ChunkTracker {
     }
 
     private void applyPendingChanges() {
-        for (Long2ByteMap.Entry entry : this.changedCubes.long2ByteEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(this.changedCubes); iterator.hasNext(); ) {
+            Long2ByteMap.Entry entry = iterator.next();
             if (entry.getByteValue() == PENDING_ADD) {
                 this.validCubes.add(entry.getLongKey());
             } else {
