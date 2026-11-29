@@ -14,6 +14,24 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 `mipmap.properties` 可按路径配置独立纹理。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
+## 四种资源包格式的代码覆盖
+
+以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。
+
+启动时，`Actinium` 注册地形、物品、颜色、实体、天空和 HD 纹理六组重载模块。已有代码处理连接纹理、方块图层、Better Grass、CIT、发光贴图、随机实体、自定义颜色与光照图、天空、动画和字体。内置动态光源在初始化时另行注册资源重载监听器。下表记录能从上下游代码对应到具体资源文件的差异。[模块注册](../../src/main/java/com/dhj/actinium/Actinium.java) · [动态光源初始化](../../src/main/java/com/dhj/actinium/render/dynamiclights/DynamicLights.java)
+
+| 对照版本 | 资源包写法 | 当前分支的行为 |
+| --- | --- | --- |
+| OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm`，`optifine/gui/container/*.properties` | 缺少 CEM 模型和容器 GUI 规则加载器。资源包可以替换基础贴图，但自定义模型几何、动画和按容器条件替换界面的规则不会生效。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/natural.properties`、`optifine/gui/background<N>/`、`optifine/gui/loading/background<维度>.png` 与同目录的 `loading.properties` | 缺少按规则旋转或翻转方块纹理、选择主菜单全景和按维度选择加载背景的入口。 |
+| OptiFine 1.12.2 HD U G5 | 已加载模组命名空间下的 `optifine/dynamic_lights.properties`，其中的 `entities` 和 `items` 指定光源亮度 | 合入 `main` 后具有内置动态光源。资源包通过覆盖 `assets/celeritasdynamiclights/dynamiclights/item/` 下固定列出的十个 JSON 文件配置物品光源，新增文件名不会被自动枚举。OptiFine 的 `.properties` 配置仍缺少读取器。[资源读取入口](../../src/main/java/com/dhj/actinium/render/dynamiclights/rules/ItemLightDefinitions.java) · [资源规则发布与查询](../../src/main/java/com/dhj/actinium/api/dynamiclights/ItemLightSources.java) |
+| OptiFine 1.12.2 HD U G5 | 标准 `method=overlay` 省略 `layer` | G5 默认使用 `cutout_mipped`。Actinium 将叠层放进 `CUTOUT`。包中显式写 `layer=cutout_mipped` 时，Actinium 会选中该层。[叠层属性](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/overlay/StandardOverlayCtmProperties.java) |
+| 旧 MCPatcher，以 Angelica `996fb54c` 的移植为对照 | Better Glass 的 `renderPass` 和 `mcpatcher/renderpass.properties`，CTM 规则的 `weight`，以及省略 `tiles` 的连续编号贴图 | 缺少 Better Glass 的额外绘制阶段。规则排序比较 `prioritize`、包优先级和资源名，忽略单条规则的 `weight`。例如同目录下提供 `0.png` 的 `method=fixed` 规则，旧实现可自动找到贴图，当前分支因缺少 `tiles` 跳过规则。[本地属性解析与排序](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/BaseCtmProperties.java) · [上游规则](https://github.com/GTNewHorizons/Angelica/blob/996fb54c/src/main/java/com/prupe/mcpatcher/ctm/TileOverride.java) · [上游绘制阶段](https://github.com/GTNewHorizons/Angelica/blob/996fb54c/src/main/java/com/prupe/mcpatcher/renderpass/RenderPass.java) |
+| Forge ConnectedTexturesMod 1.12 | 纹理旁的 `.png.mcmeta`，以及模型 JSON 内的 `ctm_version: 1` 和 `ctm_overrides` | 单装 Actinium 时能读取纹理元数据、`proxy` 和清单声明的连接逻辑。模型内按面的 `tintindex` 替换纹理或 CTM 元数据需要独立 CTM 的模型加载器。检测到 `ctm` 或 `ctm_vintage` 时，Actinium 将纹理元数据也交给相应模组。[本地加载入口](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) · [上游模型解析](https://github.com/Chisel-Team/ConnectedTexturesMod/blob/8b4f74a575e3eb4bb93cea359b31759c61a04da0/src/main/java/team/chisel/ctm/client/model/parsing/ModelParserV1.java) · [上游按面烘焙](https://github.com/Chisel-Team/ConnectedTexturesMod/blob/8b4f74a575e3eb4bb93cea359b31759c61a04da0/src/main/java/team/chisel/ctm/client/model/ModelCTM.java) |
+| Continuity 上游 `1.20.1/dev`，`e283f6e5` | `overlay_horizontal`、`overlay_vertical`、`overlay_horizontal+vertical`、`overlay_vertical+horizontal`，以及别名 `overlay_h+v`、`overlay_v+h` | Actinium 注册了普通水平、垂直和组合方法，也注册了 `overlay`、`overlay_ctm`、`overlay_fixed`、`overlay_random`、`overlay_repeat`。上述四种方向叠层和两个别名会触发 `Unknown method`，该条规则被跳过。[本地方法注册](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/CtmRuleTypes.java) · [上游方法注册](https://github.com/PepperCode1/Continuity/blob/e283f6e5ba2972d943be28809d80061974f0a6c4/src/main/java/me/pepperbell/continuity/client/ContinuityClient.java) |
+
+OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
+
 ## 实测清单
 
 在 Cleanroom OpenGL 和 Outlands SDL-GPU 上分别运行无光影模式与该后端支持的光影包。使用同一存档与资源包，同一场景分别启用和关闭快速方块渲染。选择用户已经安装的光影包，并记录具体版本。用同一版本的无规则资源包作为画面对照。
