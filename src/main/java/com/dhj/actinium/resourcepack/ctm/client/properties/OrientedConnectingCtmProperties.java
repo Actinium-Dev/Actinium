@@ -17,7 +17,8 @@ public class OrientedConnectingCtmProperties extends ConnectingCtmProperties {
 	}
 
 	public OrientedConnectingCtmProperties(Properties properties, ResourceLocation resourceId, String pack, int packPriority, IResourceManager resourceManager, String method) {
-		this(properties, resourceId, pack, packPriority, resourceManager, method, OrientationMode.TEXTURE);
+		this(properties, resourceId, pack, packPriority, resourceManager, method,
+				method.startsWith("overlay_") ? OrientationMode.NONE : OrientationMode.TEXTURE);
 	}
 
 	@Override

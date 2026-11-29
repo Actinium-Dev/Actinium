@@ -5,7 +5,6 @@ import com.dhj.actinium.resourcepack.ctm.api.client.CtmLoader;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor.ProcessingResult;
-import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.overlay.StandardOverlayCtmProperties;
 
@@ -24,13 +23,16 @@ public record ReplacementOverlayLoader<T extends BaseCtmProperties>(CtmLoader<T>
                     properties.getPackId(), 0, null, properties.getMethod());
             overlay.parseOverlayOptions();
             return (quad, sprite, world, pos, appearance, state, seed, pass, context) -> {
-                if (quad.getFace() == null) {
+                if (!StandardOverlayQuadProcessor.supportsOverlay(quad, state)) {
                     return ProcessingResult.NEXT_PROCESSOR;
                 }
+                var generated = context.getExtraQuads();
+                int start = generated.size();
                 processor.processQuad(quad, sprite, world, pos, appearance, state, seed, pass, context);
-                context.getExtraQuads().replaceAll(out -> new OverlayBakedQuad(out.getVertexData(),
-                        overlay.getTintIndex(), out.getFace(), out.getSprite(), out.shouldApplyDiffuseLighting(),
-                        out.getFormat(), overlay.getLayer(), overlay.getTintBlock()));
+                for (int i = start; i < generated.size(); i++) {
+                    var out = generated.get(i);
+                    generated.set(i, StandardOverlayQuadProcessor.createOverlay(quad, out.getSprite(), state, overlay));
+                }
                 return ProcessingResult.NEXT_PROCESSOR;
             };
         };

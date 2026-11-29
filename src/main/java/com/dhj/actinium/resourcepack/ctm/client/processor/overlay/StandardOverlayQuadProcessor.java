@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.processor.overlay;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -20,6 +21,7 @@ import com.dhj.actinium.resourcepack.ctm.client.processor.ProcessingDataKeys;
 import com.dhj.actinium.resourcepack.ctm.client.processor.ProcessingPredicate;
 import com.dhj.actinium.resourcepack.ctm.client.properties.overlay.StandardOverlayCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
+import com.dhj.actinium.resourcepack.ctm.client.util.RenderUtil;
 import net.minecraft.init.Blocks;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -61,9 +63,8 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 		this.connectBlocksPredicate = properties.getConnectBlocksPredicate();
 		this.connectionPredicate = properties.getConnectionPredicate();
 
-		// A skipped or missing overlay tile has no corresponding quad to emit.
 		for (int i = 0; i < sprites.length; i++) {
-			if (sprites[i] != null && sprites[i] == Minecraft.getMinecraft().getTextureMapBlocks().getMissingSprite()) {
+			if (sprites[i] != null && RenderUtil.isMissingSprite(sprites[i])) {
 				sprites[i] = null;
 			}
 		}
@@ -83,18 +84,21 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 		getSprites(level, pos, appearanceState, state, face, sprite,
 				DirectionMaps.getMap(face)[0], context, collector);
 		if (collector.spriteAmount != 0) {
-			int tintIndex = properties.getTintIndex();
 			for (int i = 0; i < collector.spriteAmount; i++) {
-				TextureAtlasSprite overlaySprite = collector.sprites[i];
-				int[] vertexData = quad.getVertexData().clone();
-				writeCanonicalFaceUvs(vertexData, quad, overlaySprite, state.getBlock() == Blocks.GRASS_PATH);
-				writeWhiteVertexColors(vertexData, quad.getFormat());
-				context.getExtraQuads().add(new OverlayBakedQuad(vertexData, tintIndex, face, overlaySprite,
-						quad.shouldApplyDiffuseLighting(), quad.getFormat(), properties.getLayer(), properties.getTintBlock()));
+				context.getExtraQuads().add(createOverlay(quad, collector.sprites[i], state, properties));
 			}
 			collector.clear();
 		}
 		return ProcessingResult.NEXT_PROCESSOR;
+	}
+
+	static OverlayBakedQuad createOverlay(BakedQuad quad, TextureAtlasSprite sprite, IBlockState state,
+			StandardOverlayCtmProperties properties) {
+		int[] vertexData = quad.getVertexData().clone();
+		writeCanonicalFaceUvs(vertexData, quad, sprite, state.getBlock() == Blocks.GRASS_PATH);
+		writeWhiteVertexColors(vertexData, quad.getFormat());
+		return new OverlayBakedQuad(vertexData, properties.getTintIndex(), quad.getFace(), sprite,
+				quad.shouldApplyDiffuseLighting(), quad.getFormat(), properties.getLayer(), properties.getTintBlock());
 	}
 
 	/**
@@ -440,7 +444,7 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 		}
 
 		private void clear() {
-			java.util.Arrays.fill(sprites, null);
+			Arrays.fill(sprites, null);
 			spriteAmount = 0;
 		}
 	}

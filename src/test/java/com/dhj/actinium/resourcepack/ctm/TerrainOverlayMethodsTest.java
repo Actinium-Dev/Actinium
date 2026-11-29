@@ -1,0 +1,284 @@
+package com.dhj.actinium.resourcepack.ctm;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.function.Function;
+
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import com.dhj.actinium.resourcepack.ctm.api.client.CtmLoader;
+import com.dhj.actinium.resourcepack.ctm.api.client.CtmLoaderRegistry;
+import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
+import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
+import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.BlockRenderLayer;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.WorldType;
+import net.minecraft.world.biome.Biome;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TerrainOverlayMethodsTest {
+    private static final BlockPos POSITION = new BlockPos(5, 70, 8);
+    private static final TextureAtlasSprite STONE = new Sprite("minecraft:blocks/stone");
+    private static final String TILE_PREFIX = "minecraft:actinium_ctm/ctm/overlay/";
+
+    @TempDir Path directory;
+
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+        CtmRuleTypes.registerLoaders();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "overlay_horizontal, 0-3, EAST, 0",
+            "overlay_vertical, 0-3, UP, 0",
+            "overlay_horizontal+vertical, 0-6, UP, 4",
+            "overlay_h+v, 0-6, UP, 4",
+            "overlay_vertical+horizontal, 0-6, EAST, 4",
+            "overlay_v+h, 0-6, EAST, 4"
+    })
+    void directionMethodsKeepBaseAndChooseTheConnectedTile(String method, String tiles,
+            EnumFacing neighbor, int selectedTile) {
+        Properties properties = properties(method, tiles);
+        var rule = rule(properties);
+        BakedQuad input = southFace(1);
+        int[] originalData = input.getVertexData().clone();
+        var result = transform(List.of(rule), input, Set.of(POSITION.offset(neighbor)));
+
+        assertNotNull(result);
+        assertEquals(2, result.size());
+        assertSame(input, result.getFirst().quad());
+        assertFalse(result.getFirst().appended());
+        var overlay = result.getLast();
+        assertEquals(TILE_PREFIX + selectedTile, overlay.quad().getSprite().getIconName());
+        assertSame(BlockRenderLayer.CUTOUT_MIPPED, overlay.layer());
+        assertTrue(overlay.appended());
+        assertArrayEquals(originalData, input.getVertexData());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"overlay_h+v, UP, EAST", "overlay_v+h, EAST, UP"})
+    void combinedMethodsStopSecondaryStripsAtDiagonalConnections(String method,
+            EnumFacing secondary, EnumFacing primary) {
+        var rule = rule(properties(method, "0-6"));
+        var neighbor = POSITION.offset(secondary);
+        var result = transform(List.of(rule), southFace(1), Set.of(neighbor, neighbor.offset(primary)));
+        assertEquals(TILE_PREFIX + 3, result.getLast().quad().getSprite().getIconName());
+
+        var bothSecondary = transform(List.of(rule), southFace(1),
+                Set.of(neighbor, POSITION.offset(secondary.getOpposite())));
+        assertEquals(TILE_PREFIX + 5, bothSecondary.getLast().quad().getSprite().getIconName());
+
+        var primaryConnection = transform(List.of(rule), southFace(1), Set.of(neighbor, POSITION.offset(primary)));
+        assertEquals(TILE_PREFIX + 0, primaryConnection.getLast().quad().getSprite().getIconName());
+    }
+
+    @Test
+    void defaultOrientationIgnoresBaseUvRotationAndExplicitOrientationApplies() {
+        BakedQuad rotated = southFace(1);
+        int[] vertices = rotated.getVertexData();
+        int stride = rotated.getFormat().getIntegerSize();
+        int offset = rotated.getFormat().getUvOffsetById(0) / 4;
+        for (int vertex = 0; vertex < 4; vertex++) {
+            float u = QuadUtil.getU(rotated, vertex);
+            float v = QuadUtil.getV(rotated, vertex);
+            vertices[vertex * stride + offset] = Float.floatToRawIntBits(v);
+            vertices[vertex * stride + offset + 1] = Float.floatToRawIntBits(1 - u);
+        }
+        Properties properties = properties("overlay_horizontal", "0-3");
+        Set<BlockPos> neighbors = Set.of(POSITION.east());
+        var result = transform(List.of(rule(properties)), rotated, neighbors);
+        assertEquals(TILE_PREFIX + 0, result.getLast().quad().getSprite().getIconName());
+        BakedQuad overlay = result.getLast().quad();
+        assertEquals(overlay.getSprite().getInterpolatedU(0), QuadUtil.getU(overlay, 0), 0.0001);
+        assertEquals(overlay.getSprite().getInterpolatedV(16), QuadUtil.getV(overlay, 0), 0.0001);
+
+        properties.setProperty("orient", "texture");
+        result = transform(List.of(rule(properties)), rotated, neighbors);
+        assertEquals(TILE_PREFIX + 3, result.getLast().quad().getSprite().getIconName());
+    }
+
+    @Test
+    void distinctOverlayLayersAndTintsSurviveTogether() {
+        Properties first = properties("overlay_horizontal", "0-3");
+        first.setProperty("layer", "translucent");
+        first.setProperty("tintIndex", "1");
+        first.setProperty("tintBlock", "grass");
+        Properties second = properties("overlay_vertical", "0-3");
+        second.setProperty("layer", "cutout");
+        second.setProperty("tintIndex", "2");
+        second.setProperty("tintBlock", "leaves");
+        var result = transform(List.of(rule(first), rule(second)), southFace(1), Set.of());
+
+        assertEquals(3, result.size());
+        assertSame(BlockRenderLayer.TRANSLUCENT, result.get(1).layer());
+        assertSame(Blocks.GRASS.getDefaultState(), result.get(1).tintState());
+        assertEquals(1, result.get(1).tintIndex());
+        assertSame(BlockRenderLayer.CUTOUT, result.get(2).layer());
+        assertSame(Blocks.LEAVES.getDefaultState(), result.get(2).tintState());
+        assertEquals(2, result.get(2).tintIndex());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<skip>", "<default>", "minecraft:textures/missingno"})
+    void emptyOverlayTilesAllowFollowingRules(String tile) {
+        var empty = rule(properties("overlay_fixed", tile));
+        var visible = rule(properties("overlay_fixed", "0"));
+        BakedQuad input = southFace(1);
+        assertNull(transform(List.of(empty), input, Set.of()));
+        var result = transform(List.of(empty, visible), input, Set.of());
+        assertEquals(2, result.size());
+        assertSame(input, result.getFirst().quad());
+        assertEquals(TILE_PREFIX + 0, result.getLast().quad().getSprite().getIconName());
+    }
+
+    @Test
+    void partialFacesAndUnmatchedConditionsDoNotEmitAnOverlay() {
+        Properties properties = properties("overlay_fixed", "0");
+        assertNull(transform(List.of(rule(properties)), southFace(.5f), Set.of()));
+        properties.setProperty("faces", "north");
+        assertNull(transform(List.of(rule(properties)), southFace(1), Set.of()));
+    }
+
+    @Test
+    void resourceReloadBakesDirectionalOverlayAndReleasesRemovedRules() throws Exception {
+        Path rules = directory.resolve("assets/minecraft/optifine/ctm/overlay");
+        Files.createDirectories(rules);
+        Path file = rules.resolve("rule.properties");
+        Files.writeString(file, "method=overlay_h+v\nmatchBlocks=stone\nconnect=block\ntiles=0-6\n");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResourcePack(pack);
+        var index = ResourcePackTestSupport.index(manager, List.of(pack));
+        var module = new TerrainCtmModule();
+        var atlas = new TextureMap("") {
+            @Override
+            public TextureAtlasSprite getAtlasSprite(String name) {
+                return new Sprite(name);
+            }
+        };
+        var settings = ActiniumRuntime.options().resourcePacks;
+        boolean ctmModTextures = settings.ctmModTextures;
+        settings.ctmModTextures = false;
+        try {
+            var snapshot = module.finish(module.prepare(index), index, atlas);
+            var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(),
+                    new NeighborWorld(Set.of(POSITION.up())), POSITION, BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+            assertEquals(TILE_PREFIX + 4, result.getLast().quad().getSprite().getIconName());
+
+            Files.delete(file);
+            var reloaded = ResourcePackTestSupport.index(manager, List.of(pack));
+            assertTrue(module.prepare(reloaded).rules().isEmpty());
+        } finally {
+            settings.ctmModTextures = ctmModTextures;
+        }
+    }
+
+    private static Properties properties(String method, String tiles) {
+        var properties = new Properties();
+        properties.setProperty("method", method);
+        properties.setProperty("matchBlocks", "stone");
+        properties.setProperty("connect", "block");
+        properties.setProperty("tiles", tiles);
+        return properties;
+    }
+
+    private static TerrainPackRules.Rule rule(Properties values) {
+        return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
+    }
+
+    private static <T extends CtmProperties> TerrainPackRules.Rule rule(CtmLoader<T> loader, Properties values) {
+        assertNotNull(loader);
+        T properties = loader.getPropertiesFactory().createProperties(values,
+                new ResourceLocation("optifine/ctm/overlay/rule.properties"), "Overlay test", 0, null,
+                values.getProperty("method"));
+        assertNotNull(properties);
+        Map<ResourceLocation, TextureAtlasSprite> sprites = new HashMap<>();
+        Function<ResourceLocation, TextureAtlasSprite> getter = id -> sprites.computeIfAbsent(id,
+                key -> new Sprite(key.toString()));
+        return new TerrainPackRules.Rule(loader.getProcessorFactory().createProcessor(properties, getter),
+                loader.getPredicatesFactory().createPredicates(properties, getter), null, null, false);
+    }
+
+    private static List<TerrainPackRules.OutputQuad> transform(List<TerrainPackRules.Rule> rules,
+            BakedQuad input, Set<BlockPos> neighbors) {
+        return TerrainPackRules.transformQuads(new TerrainPackRules.Snapshot(rules, List.of()),
+                Blocks.STONE.getDefaultState(), new NeighborWorld(neighbors), POSITION,
+                BlockRenderLayer.SOLID, 0, List.of(input));
+    }
+
+    private static BakedQuad southFace(float width) {
+        var format = DefaultVertexFormats.BLOCK;
+        int stride = format.getIntegerSize();
+        int uv = format.getUvOffsetById(0) / 4;
+        float[][] positions = {{0, 0, 1}, {width, 0, 1}, {width, 1, 1}, {0, 1, 1}};
+        int[] data = new int[stride * 4];
+        for (int vertex = 0; vertex < 4; vertex++) {
+            for (int axis = 0; axis < 3; axis++) {
+                data[vertex * stride + axis] = Float.floatToRawIntBits(positions[vertex][axis]);
+            }
+            data[vertex * stride + uv] = Float.floatToRawIntBits(STONE.getInterpolatedU(positions[vertex][0] * 16));
+            data[vertex * stride + uv + 1] = Float.floatToRawIntBits(STONE.getInterpolatedV((1 - positions[vertex][1]) * 16));
+        }
+        return new BakedQuad(data, -1, EnumFacing.SOUTH, STONE, true, format);
+    }
+
+    private static final class Sprite extends TextureAtlasSprite {
+        private Sprite(String name) {
+            super(name);
+            setIconWidth(16);
+            setIconHeight(16);
+            initSprite(16, 16, 0, 0, false);
+        }
+    }
+
+    private record NeighborWorld(Set<BlockPos> neighbors) implements IBlockAccess {
+        @Override
+        public IBlockState getBlockState(BlockPos pos) {
+            return pos.equals(POSITION) || neighbors.contains(pos)
+                    ? Blocks.STONE.getDefaultState() : Blocks.AIR.getDefaultState();
+        }
+
+        @Override public boolean isAirBlock(BlockPos pos) { return getBlockState(pos).getBlock() == Blocks.AIR; }
+        @Override public TileEntity getTileEntity(BlockPos pos) { throw new UnsupportedOperationException(); }
+        @Override public int getCombinedLight(BlockPos pos, int lightValue) { throw new UnsupportedOperationException(); }
+        @Override public Biome getBiome(BlockPos pos) { throw new UnsupportedOperationException(); }
+        @Override public int getStrongPower(BlockPos pos, EnumFacing direction) { throw new UnsupportedOperationException(); }
+        @Override public WorldType getWorldType() { throw new UnsupportedOperationException(); }
+        @Override public boolean isSideSolid(BlockPos pos, EnumFacing side, boolean defaultValue) { return false; }
+    }
+}

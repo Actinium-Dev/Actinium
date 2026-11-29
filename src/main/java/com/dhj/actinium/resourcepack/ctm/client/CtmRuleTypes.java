@@ -126,7 +126,7 @@ public final class CtmRuleTypes {
 		CtmLoader<BaseCtmProperties> fixedLoader = new CtmLoader<>() {
 			@Override
 			public CtmProperties.Factory<BaseCtmProperties> getPropertiesFactory() {
-				return BaseCtmProperties::new;
+				return TileAmountValidator.wrapFactory(BaseCtmProperties.wrapFactory(BaseCtmProperties::new), new TileAmountValidator.Exactly<>(1));
 			}
 
 			@Override
@@ -201,12 +201,20 @@ public final class CtmRuleTypes {
 		registry.registerLoader("overlay_fixed", new ReplacementOverlayLoader<>(fixedLoader));
 		registry.registerLoader("overlay_random", new ReplacementOverlayLoader<>(randomLoader));
 		registry.registerLoader("overlay_repeat", new ReplacementOverlayLoader<>(repeatLoader));
+		registry.registerLoader("overlay_horizontal", new ReplacementOverlayLoader<>(horizontalLoader));
+		registry.registerLoader("overlay_vertical", new ReplacementOverlayLoader<>(verticalLoader));
 		CtmLoader<OrientedConnectingCtmProperties> horizontalVertical = combined(true);
 		CtmLoader<OrientedConnectingCtmProperties> verticalHorizontal = combined(false);
 		registry.registerLoader("horizontal+vertical", horizontalVertical);
 		registry.registerLoader("h+v", horizontalVertical);
 		registry.registerLoader("vertical+horizontal", verticalHorizontal);
 		registry.registerLoader("v+h", verticalHorizontal);
+		CtmLoader<OrientedConnectingCtmProperties> overlayHorizontalVertical = new ReplacementOverlayLoader<>(horizontalVertical);
+		CtmLoader<OrientedConnectingCtmProperties> overlayVerticalHorizontal = new ReplacementOverlayLoader<>(verticalHorizontal);
+		registry.registerLoader("overlay_horizontal+vertical", overlayHorizontalVertical);
+		registry.registerLoader("overlay_h+v", overlayHorizontalVertical);
+		registry.registerLoader("overlay_vertical+horizontal", overlayVerticalHorizontal);
+		registry.registerLoader("overlay_v+h", overlayVerticalHorizontal);
 		CtmLoader<OrientedConnectingCtmProperties> compact = new CtmLoader<>() {
 			@Override
 			public CtmProperties.Factory<OrientedConnectingCtmProperties> getPropertiesFactory() {
@@ -231,7 +239,7 @@ public final class CtmRuleTypes {
 		return new CtmLoader<>() {
 			@Override
 			public CtmProperties.Factory<OrientedConnectingCtmProperties> getPropertiesFactory() {
-				return TileAmountValidator.wrapFactory(BaseCtmProperties.wrapFactory(OrientedConnectingCtmProperties::new), new TileAmountValidator.AtLeast<>(7));
+				return TileAmountValidator.wrapFactory(BaseCtmProperties.wrapFactory(OrientedConnectingCtmProperties::new), new TileAmountValidator.Exactly<>(7));
 			}
 
 			@Override

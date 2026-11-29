@@ -10,7 +10,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 
-/** Selects the secondary strip only when neither neighbor on the primary axis connects. */
+/** Secondary strips end at diagonally connected blocks, as in Continuity's combined methods. */
 public final class CombinedSpriteProvider extends HorizontalSpriteProvider {
     private final boolean horizontalFirst;
 
@@ -37,8 +37,22 @@ public final class CombinedSpriteProvider extends HorizontalSpriteProvider {
         }
         int secondary = 0;
         for (int i = 0; i < 2; i++) {
-            scratch.setPos(pos).move(directions[1 - first + 2 * i]);
-            if (connectionPredicate.shouldConnect(level, pos, appearance, state, scratch, quad.getFace(), sprite, innerSeams)) {
+            var direction = directions[1 - first + 2 * i];
+            scratch.setPos(pos).move(direction);
+            boolean connected = connectionPredicate.shouldConnect(level, pos, appearance, state, scratch,
+                    quad.getFace(), sprite, innerSeams);
+            if (!connected) {
+                continue;
+            }
+            for (int j = 0; j < 2; j++) {
+                scratch.setPos(pos).move(direction).move(directions[first + 2 * j]);
+                if (connectionPredicate.shouldConnect(level, pos, appearance, state, scratch,
+                        quad.getFace(), sprite, innerSeams)) {
+                    connected = false;
+                    break;
+                }
+            }
+            if (connected) {
                 secondary |= 1 << i;
             }
         }

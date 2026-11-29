@@ -28,7 +28,7 @@ public class StandardOverlayCtmProperties extends BasicConnectingCtmProperties {
 	protected int tintIndex = -1;
 	@Nullable
 	protected IBlockState tintBlock;
-	protected BlockRenderLayer layer = BlockRenderLayer.CUTOUT;
+	protected BlockRenderLayer layer = BlockRenderLayer.CUTOUT_MIPPED;
 
 	public StandardOverlayCtmProperties(Properties properties, ResourceLocation resourceId, String pack, int packPriority, IResourceManager resourceManager, String method) {
 		super(properties, resourceId, pack, packPriority, resourceManager, method);
