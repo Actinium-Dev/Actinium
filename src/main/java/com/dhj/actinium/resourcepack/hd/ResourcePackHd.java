@@ -40,7 +40,7 @@ public final class ResourcePackHd {
     /** Resolves the mip chain size before a named PNG is uploaded. */
     public static int standaloneMipmapLevels(ResourceLocation path, int width, int height) {
         Snapshot prepared = handle == null ? null : handle.getDuringReload();
-        if (prepared == null || prepared.mipmaps == null || !prepared.mipmaps.textureEnabled(path)) return 0;
+        if (prepared == null || !prepared.mipmaps.textureEnabled(path)) return 0;
         return HdMipmapRules.imageLevels(width, height, Minecraft.getMinecraft().gameSettings.mipmapLevels);
     }
 
@@ -53,7 +53,7 @@ public final class ResourcePackHd {
     /** Tests whether the current pack disables mipmaps on the combined block and item atlas. */
     public static boolean disablesAtlasMipmaps(TextureMap atlas) {
         Snapshot prepared = handle == null ? null : handle.getDuringReload();
-        return prepared != null && prepared.mipmaps != null && atlas == Minecraft.getMinecraft().getTextureMapBlocks()
+        return prepared != null && atlas == Minecraft.getMinecraft().getTextureMapBlocks()
             && !prepared.mipmaps.atlasEnabled();
     }
 

@@ -12,7 +12,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 随机实体以客户端首次收到实体时的位置和群系执行出生条件。村民子职业可从集成服务端读取；远程服务器未下发子职业时，只按客户端可用的职业信息匹配。`mcpatcher/line/fishingline.png` 和 `mcpatcher/line/lead.png` 由随机实体开关控制。
 
-`mipmap.properties` 可按路径配置独立纹理。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
+扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
 ## 四种资源包格式的代码覆盖
 
@@ -39,6 +39,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，独立纹理规则在缺少 `mipmap.properties` 时原先返回空值，使默认启用的实体纹理也关闭 mipmap。现在缺省配置发布完整默认规则，显式 PNG 规则继续覆盖目录默认值。真实资源模块回归覆盖缺省配置、目录包与 ZIP 优先级、共享图集规则、包移除后恢复默认过滤。实机待验证无 `mipmap.properties` 的实体纹理远景，以及切换扩展纹理、mipmap 层数和资源包后的过滤状态。[规则与加载测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdMipmapRulesTest.java)
 
 2026-11-29，Fancy Dial 修正图层 Y 偏移与旋转方向、`add` / `dodge` 混合差异和半透明 RGB 计算，并按目标物品 PNG 的尺寸及动画元数据生成图像。自动化回归验证相对路径和旧前缀、目录包与 ZIP 优先级、资源移除、零缩放与负缩放、alpha 阈值，以及资源模块注册的全部 96 帧与原版模型 JSON 的对应关系。13 组离屏 OpenGL 绘制覆盖混合方式、非等比缩放、镜像、旋转与偏移，CPU 生成图像与 framebuffer 每通道误差最多 1。实机待验证主副手、物品栏、掉落与展示框的时间和朝向，切换资源包与 F3+T 后确认图集更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdDialTest.java) · [离屏绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdDialGLTest.java)
 

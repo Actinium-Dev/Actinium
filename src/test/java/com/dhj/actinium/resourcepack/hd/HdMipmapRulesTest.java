@@ -1,13 +1,25 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.client.resources.FileResourcePack;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,6 +27,55 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class HdMipmapRulesTest {
+    @TempDir Path directory;
+
+    @Test
+    void resourceModuleAppliesDefaultsWithoutAnOptionalPropertiesFile() {
+        var rules = load();
+        assertTrue(rules.textureEnabled(new ResourceLocation("textures/entity/pig/pig.png")));
+        assertTrue(rules.textureEnabled(new ResourceLocation("example:textures/models/armor/helmet.png")));
+        assertFalse(rules.textureEnabled(new ResourceLocation("textures/gui/title/minecraft.png")));
+        assertFalse(rules.textureEnabled(new ResourceLocation("textures/items/clock_00.png")));
+        assertFalse(rules.textureEnabled(new ResourceLocation("mcpatcher/dial/needle.png")));
+        assertTrue(rules.atlasEnabled());
+    }
+
+    @Test
+    void resourcePriorityAndRemovalRestoreDefaultTextureFiltering() throws Exception {
+        Path base = directory.resolve("base/assets/minecraft/optifine");
+        Files.createDirectories(base);
+        Files.writeString(base.resolve("mipmap.properties"), "textures/entity/pig/pig.png=false\nterrain.png=false\n");
+        var basePack = new FolderResourcePack(directory.resolve("base").toFile());
+        var pig = new ResourceLocation("textures/entity/pig/pig.png");
+        var menu = new ResourceLocation("textures/gui/menu.png");
+        assertFalse(load(basePack).textureEnabled(pig));
+        assertFalse(load(basePack).atlasEnabled());
+        Path archive = directory.resolve("override.zip");
+        try (var output = new ZipOutputStream(Files.newOutputStream(archive))) {
+            output.putNextEntry(new ZipEntry("assets/minecraft/mcpatcher/mipmap.properties"));
+            output.write("textures/entity/pig/pig.png=true\ntextures/gui/menu.png=true\n".getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+        try (var zip = new FileResourcePack(archive.toFile())) {
+            assertTrue(load(basePack, zip).textureEnabled(pig));
+            assertTrue(load(basePack, zip).textureEnabled(menu));
+            assertTrue(load(basePack, zip).atlasEnabled());
+            assertFalse(load(zip, basePack).textureEnabled(pig));
+            assertFalse(load(zip, basePack).textureEnabled(menu));
+            assertFalse(load(basePack).textureEnabled(pig));
+            assertTrue(load().textureEnabled(pig));
+            assertFalse(load().textureEnabled(menu));
+        }
+    }
+
+    private static HdMipmapRules load(IResourcePack... packs) {
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(packs));
+        var module = new ResourcePackHd.Module();
+        var index = ResourcePackTestSupport.index(manager, List.of(packs));
+        return module.finish(module.prepare(index), index, null).mipmaps();
+    }
+
     @Test
     void pngOverridesTakePrecedenceOverDirectoryDefaults() {
         var rules = rules(Map.of("/textures/gui/menu.png", " TRUE ",

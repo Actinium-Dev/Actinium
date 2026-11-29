@@ -15,6 +15,7 @@ import java.util.function.BiConsumer;
 
 /** Resolves MCPatcher mipmap switches for PNG resources and the shared block atlas. */
 record HdMipmapRules(Map<ResourceLocation, Boolean> overrides) {
+    private static final HdMipmapRules DEFAULT = new HdMipmapRules(Map.of());
     private static final ResourceLocation LEGACY_FILE = new ResourceLocation("mcpatcher/mipmap.properties");
     private static final ResourceLocation OPTIFINE_FILE = new ResourceLocation("optifine/mipmap.properties");
     private static final ResourceLocation LEGACY_TERRAIN = new ResourceLocation("terrain.png");
@@ -29,14 +30,14 @@ record HdMipmapRules(Map<ResourceLocation, Boolean> overrides) {
         } else if (index.exists(LEGACY_FILE)) {
             file = LEGACY_FILE;
         } else {
-            return null;
+            return DEFAULT;
         }
         try {
             return parse(index.readProperties(file), (key, value) ->
                 logger.warn("Invalid mipmap rule {}={} in {} from {}", key, value, file, index.packName(file)));
         } catch (IOException | IllegalArgumentException e) {
             logger.warn("Cannot read {} from {}", file, index.packName(file), e);
-            return null;
+            return DEFAULT;
         }
     }
 
