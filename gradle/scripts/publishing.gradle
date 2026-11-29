@@ -2,6 +2,18 @@ apply from: 'gradle/scripts/helpers.gradle'
 
 setDefaultProperty 'publish_to_maven', true, false
 
+def productionJar = tasks.named('downgradeJar')
+['apiElements', 'runtimeElements'].each { configurationName ->
+    configurations.named(configurationName) {
+        outgoing.artifacts.clear()
+        outgoing.artifact(productionJar)
+    }
+}
+
+components.java.withVariantsFromConfiguration(configurations.shadowRuntimeElements) {
+    skip()
+}
+
 publishing {
     publications {
         mavenJava(MavenPublication) {
@@ -11,18 +23,6 @@ publishing {
             setArtifactId('Actinium')
         }
     }
-}
-
-tasks.named('generateMetadataFileForMavenJavaPublication') {
-    dependsOn tasks.named('remapJar')
-}
-
-// The published jar path (build/libs/<archivesName>-<version>.jar with an empty classifier) is
-// written by both 'jar' (raw namespace output) and 'shadowRemapJar' (the production shadow-layout
-// jar, which wins by running later). Publish tasks consume that file, and Gradle 9 fails the build
-// on its implicit-dependency validation unless the producing task is declared here.
-tasks.matching { it.name.startsWith('publishMavenJavaPublicationTo') }.configureEach {
-    dependsOn tasks.named('shadowRemapJar')
 }
 
 if (propertyBool('publish_to_maven')) {

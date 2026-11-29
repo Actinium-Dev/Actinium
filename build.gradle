@@ -1,6 +1,8 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import org.jetbrains.gradle.ext.Gradle
 import java.util.Locale
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import xyz.wagyourtail.jvmdg.gradle.task.DowngradeJar
 
 plugins {
@@ -117,6 +119,7 @@ configurations {
 }
 
 ext.lwjglVersion = '3.4.3'
+ext.fastutilVersion = '8.5.18'
 
 def embeddedLibraryProjects = [
     project(':GTNHLib'),
@@ -129,9 +132,11 @@ def embeddedLibraryProjects = [
 
 def mergedEmbeddedLibraryClassesDir = layout.buildDirectory.dir('embedded-library-classes/main')
 
-ext.sharedMinecraftCompileClasspath = {
+ext.sharedMinecraftCompileClasspath = { List<String> excludedFilePrefixes = [] ->
     rootProject.files(rootProject.provider {
-        rootProject.tasks.named('compileJava', JavaCompile).get().classpath.files.findAll { it.isFile() }
+        rootProject.tasks.named('compileJava', JavaCompile).get().classpath.files.findAll { file ->
+            file.isFile() && !excludedFilePrefixes.any { prefix -> file.name.startsWith(prefix) }
+        }
     })
 }
 
@@ -162,7 +167,7 @@ subprojects {
     }
 
     dependencies {
-        compileOnly rootProject.ext.sharedMinecraftCompileClasspath()
+        compileOnly rootProject.ext.sharedMinecraftCompileClasspath(project.name == 'sdl-gpu' ? ['lwjglx-'] : [])
         annotationProcessor rootProject.files(rootProject.provider {
             rootProject.configurations.annotationProcessor.files.findAll { it.isFile() }
         })
@@ -368,17 +373,37 @@ def shadowRemapJar = tasks.register('shadowRemapJar', ShadowJar) {
     destinationDirectory.set(layout.buildDirectory.dir('intermediates/shadow-remapped'))
 }
 
+def jvmDowngradeLwjglClasspath = configurations.detachedConfiguration(
+    dependencies.create("org.lwjgl:lwjgl:${lwjglVersion}")
+)
+jvmDowngradeLwjglClasspath.transitive = false
+
+// LWJGLX exposes org.lwjgl3 types supplied by the launcher at runtime.
+def prepareJvmDowngradeLwjglMetadata = tasks.register('prepareJvmDowngradeLwjglMetadata', ShadowJar) {
+    group = 'build'
+    description = 'Prepares relocated LWJGL Java types for JVM downgrade dependency analysis.'
+    configurations.set([jvmDowngradeLwjglClasspath])
+    relocate('org.lwjgl', 'org.lwjgl3')
+    archiveFileName.set('lwjgl-metadata.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/jvm-downgrade'))
+}
+
 def java8Jar = tasks.named('downgradeJar', DowngradeJar)
 java8Jar.configure {
     group = 'build'
     description = 'Builds the Java 8 compatible production mod jar.'
     dependsOn shadowRemapJar
+    dependsOn prepareJvmDowngradeLwjglMetadata
     inputFile.set(shadowRemapJar.flatMap { it.archiveFile })
     archiveBaseName.set(propertyString('mod_name'))
     archiveVersion.set(finalVersion)
     archiveClassifier.set('')
     destinationDirectory.set(layout.buildDirectory.dir('libs'))
-    classpath = sourceSets.main.runtimeClasspath
+    classpath = files(
+        sourceSets.main.compileClasspath,
+        sourceSets.main.runtimeClasspath,
+        prepareJvmDowngradeLwjglMetadata.flatMap { it.archiveFile }
+    )
     downgradeTo.set(JavaVersion.VERSION_1_8)
     multiReleaseOriginal.set(false)
     multiReleaseVersions.set([] as Set)
@@ -626,11 +651,8 @@ idea {
 }
 
 jar {
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/unmapped'))
     duplicatesStrategy = DuplicatesStrategy.FAIL
-
-    // The manifest is written in doFirst, so Gradle snapshots the (empty) manifest before the version is applied.
-    // Declare the version explicitly or the build cache can restore a jar whose Implementation-Version is stale.
-    inputs.property('finalVersion', finalVersion)
 
     if (configurations.contain.size() > 0) {
         into('/') {
@@ -638,30 +660,28 @@ jar {
         }
     }
 
-    doFirst {
-        manifest {
-            def attributeMap = [
-                // FML is understood by Forge, Cleanroom and Outlands. CRL-only ModType values
-                // make Forge skip the coremod before it can discover the FMLCorePlugin entry.
-                ModType: 'FML',
-                'Implementation-Version': finalVersion,
-            ]
-            if (configurations.contain.size() > 0) {
-                attributeMap['ContainedDeps'] = configurations.contain.collect { it.name }.join(' ')
-                attributeMap['NonModDeps'] = true
-            }
-            if (propertyBool('is_coremod')) {
-                attributeMap['FMLCorePlugin'] = propertyString('coremod_plugin_class_name')
-                attributeMap['ForceLoadAsMod'] = 'true'
-                if (propertyBool('coremod_includes_mod')) {
-                    attributeMap['FMLCorePluginContainsFMLMod'] = true
-                }
-            }
-            if (propertyBool('use_access_transformer')) {
-                attributeMap['FMLAT'] = propertyString('access_transformer_locations').tokenize('/\\').last()
-            }
-            attributes(attributeMap)
+    manifest {
+        def attributeMap = [
+            // FML is understood by Forge, Cleanroom and Outlands. CRL-only ModType values
+            // make Forge skip the coremod before it can discover the FMLCorePlugin entry.
+            ModType: 'FML',
+            'Implementation-Version': finalVersion,
+        ]
+        if (configurations.contain.size() > 0) {
+            attributeMap['ContainedDeps'] = configurations.contain.collect { it.name }.join(' ')
+            attributeMap['NonModDeps'] = true
         }
+        if (propertyBool('is_coremod')) {
+            attributeMap['FMLCorePlugin'] = propertyString('coremod_plugin_class_name')
+            attributeMap['ForceLoadAsMod'] = 'true'
+            if (propertyBool('coremod_includes_mod')) {
+                attributeMap['FMLCorePluginContainsFMLMod'] = true
+            }
+        }
+        if (propertyBool('use_access_transformer')) {
+            attributeMap['FMLAT'] = propertyString('access_transformer_locations').tokenize('/\\').last()
+        }
+        attributes(attributeMap)
     }
 
     finalizedBy tasks.named('remapJar')
@@ -691,7 +711,11 @@ tasks.named('compileJava', JavaCompile).configure {
     options.forkOptions.jvmArgs.add('--sun-misc-unsafe-memory-access=allow')
 }
 
-def testRunDirectory = layout.projectDirectory.dir('run/test')
+// Keep configuration tests on the Gradle cache filesystem, isolated by checkout.
+def testCheckoutId = MessageDigest.getInstance('SHA-256')
+    .digest(rootProject.projectDir.canonicalPath.getBytes(StandardCharsets.UTF_8))
+    .encodeHex().toString()
+def testRunDirectory = new File(gradle.gradleUserHomeDir, "actinium-test-runs/${testCheckoutId}")
 
 def prepareTestRunDirectory = tasks.register('prepareTestRunDirectory') {
     outputs.dir(testRunDirectory)
@@ -706,7 +730,7 @@ test {
     jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
     dependsOn prepareTestRunDirectory
     useJUnitPlatform()
-    workingDir = testRunDirectory.asFile
+    workingDir = testRunDirectory
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
     }
