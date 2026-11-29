@@ -32,6 +32,7 @@ public final class ResourcePackOptionPage {
                 .add(toggle(options, "random_entities", true, s -> s.randomEntities, (s, v) -> s.randomEntities = v))
                 .add(toggle(options, "custom_sky", true, s -> s.customSky, (s, v) -> s.customSky = v))
                 .add(toggle(options, "extended_textures", true, s -> s.extendedTextures, (s, v) -> s.extendedTextures = v))
+                .add(toggle(options, "custom_guis", true, s -> s.customGuis, (s, v) -> s.customGuis = v))
                 .build();
         return new OptionPage(OptionIdentifier.create("actinium", "resource_packs"),
                 TextComponent.translatable("options.actinium.resource_packs"), ImmutableList.of(group));

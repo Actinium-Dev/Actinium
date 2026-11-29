@@ -9,7 +9,8 @@ import net.minecraftforge.fml.common.registry.VillagerRegistry.VillagerProfessio
 import java.util.Map;
 import java.util.concurrent.Future;
 
-final class VillagerCareers {
+/** Reads assigned careers from client state or the integrated server without creating trades. */
+public final class VillagerCareers {
     private static final Map<EntityVillager, Lookup> LOOKUPS = new MapMaker().weakKeys().makeMap();
 
     private static final class Lookup {
@@ -23,7 +24,8 @@ final class VillagerCareers {
 
     private VillagerCareers() {}
 
-    static int read(EntityVillager villager) {
+    /** Returns a known career ID, or zero when the server has not supplied it. */
+    public static int read(EntityVillager villager) {
         int local = ((VillagerCareerAccess) villager).actinium$getCareerId();
         if (local > 0) return local;
 

@@ -1,6 +1,6 @@
 # 内置资源包功能
 
-Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Continuity-For-Actinium `4281538`、Angelica `996fb54c` 和 OptiFine 1.12.2 HD U G5 为基线。旧 MCPatcher 扩展 `renderPass`、自定义实体模型和自定义容器 GUI 仍待实现。
+Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Continuity-For-Actinium `4281538`、Angelica `996fb54c` 和 OptiFine 1.12.2 HD U G5 为基线。旧 MCPatcher 扩展 `renderPass` 和自定义实体模型仍待实现。
 
 升级时先卸载独立 `continuity`。Actinium 从 `config/continuity.json` 导入开关，不改写原配置文件或已选资源包列表。资源包选择菜单中可单独启用默认连接纹理和玻璃板修复。CTM Mod 存在时由它处理 `.png.mcmeta` 等 CTM 元数据；CleanSkyboxes 存在时由它处理天空层。OptiFine 本体不属于此验证组合。
 
@@ -18,11 +18,12 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。
 
-启动时，`Actinium` 注册地形、物品、颜色、实体、天空、HD 纹理、加载背景和主菜单全景的重载模块。已有代码处理连接纹理、方块图层、Better Grass、自然纹理、CIT、发光贴图、随机实体、自定义颜色与光照图、天空、动画、字体、按维度加载背景和主菜单全景。内置动态光源在初始化时另行注册资源重载监听器。下表记录能从上下游代码对应到具体资源文件的差异。[模块注册](../../src/main/java/com/dhj/actinium/Actinium.java) · [动态光源初始化](../../src/main/java/com/dhj/actinium/render/dynamiclights/DynamicLights.java)
+启动时，`Actinium` 注册地形、物品、颜色、实体、天空、HD 纹理、加载背景、主菜单全景和容器 GUI 的重载模块。已有代码处理连接纹理、方块图层、Better Grass、自然纹理、CIT、发光贴图、随机实体、自定义颜色与光照图、天空、动画、字体、按维度加载背景、主菜单全景和自定义容器界面。内置动态光源在初始化时另行注册资源重载监听器。下表记录能从上下游代码对应到具体资源文件的差异。[模块注册](../../src/main/java/com/dhj/actinium/Actinium.java) · [动态光源初始化](../../src/main/java/com/dhj/actinium/render/dynamiclights/DynamicLights.java)
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
-| OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm`，`optifine/gui/container/*.properties` | 缺少 CEM 模型和容器 GUI 规则加载器。资源包可以替换基础贴图，但自定义模型几何、动画和按容器条件替换界面的规则不会生效。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm` | 自定义实体模型几何与动画待实现。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/gui/container/*.properties` | 已支持 14 种原版容器、默认与逐纹理映射、名称模式、群系和高度、大小箱子、陷阱箱、圣诞箱、末影箱、信标等级、村民职业与子职业、马匹与投掷器种类、潜影盒及羊驼颜色。按包优先级与文件名选取首条匹配规则，骑乘时打开马匹背包使用窗口绑定的实体。资源包页提供独立开关及中、英、俄、日文翻译。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/gui/ContainerPack.java) · [容器与纹理入口](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackGuis.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/natural.properties` | 已支持 `2`、`4`、`F`、`2F`、`4F`，按方块坐标与面方向稳定选择旋转和翻转。裁切 UV 保留旋转，仅应用规则允许的翻转。CTM 替换结果优先，普通面与仅追加叠层的基础面应用自然纹理。资源包页提供独立开关。[规则与变换](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/gui/background<N>/` | 已支持 `background0` 至 `background99` 的六面全景、默认全景参与的权重选择、全局与目录配置、`blur1/2/3` 和两层渐变颜色。每次资源重载选择一次，由扩展纹理开关控制。[资源选择](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackPanorama.java) · [绘制](../../src/main/java/com/gtnewhorizons/angelica/render/PanoramaRenderer.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/gui/loading/background<维度>.png` 与同目录的 `loading.properties` | 已支持按目标维度选择背景，覆盖地形下载、工作进度界面和世界加载进度条。支持 `scaleMode=fixed/full/stretch`、`scale`、`center` 及 `dim<维度>.*` 覆盖，由扩展纹理开关控制。[资源与绘制入口](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackLoadingScreens.java) |
@@ -49,6 +50,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 2026-11-29，主菜单全景回归覆盖目录包与 ZIP 优先级、默认全景的权重、超过 int 范围的总权重、全局与目录配置、无效参数、全零权重及规则移除。离屏 OpenGL 使用 NVIDIA GeForce RTX 5070 Laptop GPU，以 G5 的逐采样绘制和模糊顺序为对照，验证 `blur1=0/1/16/64/100` 及 `blur2=0/1/3/5`、`blur3=0/1/3` 的最终纹理，逐像素一致。GLSL 编译链接通过，两处渐变调用已核对 1.12.2 字节码。实机待验证菜单渐变、资源重载后的选择和 SDL-GPU 绘制。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/PanoramaTest.java)
 
 2026-11-29，CTM 模型回归覆盖按面隔离、父模型上的多个源纹理、字符串与内联元数据优先级、重贴图变量、旋转、代理与资源重载、模型规则独立发布、功能开关，以及物品预览 UV 和亮度。自定义逻辑实际参与连接处理，单面更换纹理后保留目标层和亮度。实机待验证 Chisel 风格模型的世界连接、跨层面、物品栏和手持预览，以及 F3+T 后的模型更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)
+
+2026-11-29，容器 GUI 自动化覆盖 14 种容器的纹理映射、名称匹配、群系和高度、容器专用条件、职业规则、真实方块实体属性、目录包与 ZIP 优先级、首条匹配规则及资源移除。四处 Mixin 通过 Minecraft Dev 1.12.2 校验。实机待验证铁砧命名后的大小箱子、信标等级、各色潜影盒与羊驼地毯、交易界面、骑乘时打开马匹背包、创造模式页签，以及切换开关与 F3+T 后的纹理更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
 在 Cleanroom OpenGL 和 Outlands SDL-GPU 上分别运行无光影模式与该后端支持的光影包。使用同一存档与资源包，同一场景分别启用和关闭快速方块渲染。选择用户已经安装的光影包，并记录具体版本。用同一版本的无规则资源包作为画面对照。
 

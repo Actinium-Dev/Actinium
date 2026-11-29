@@ -25,6 +25,7 @@ import com.dhj.actinium.resourcepack.color.ResourcePackColors;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
+import com.dhj.actinium.resourcepack.gui.ResourcePackGuis;
 import com.dhj.actinium.resourcepack.gui.ResourcePackLoadingScreens;
 import com.dhj.actinium.resourcepack.gui.ResourcePackPanorama;
 import com.dhj.actinium.resourcepack.item.ResourcePackItemFeatures;
@@ -105,6 +106,7 @@ public class Actinium {
         ResourcePackHd.register();
         ResourcePackLoadingScreens.register();
         ResourcePackPanorama.register();
+        ResourcePackGuis.register();
         ResourcePackReload.install();
         GLSMConfig.workerThreadCount = ActiniumConfig.workerThreadCount;
 

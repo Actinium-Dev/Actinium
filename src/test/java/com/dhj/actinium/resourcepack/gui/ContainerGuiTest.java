@@ -1,0 +1,300 @@
+package com.dhj.actinium.resourcepack.gui;
+
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.inventory.GuiDispenser;
+import net.minecraft.client.resources.FileResourcePack;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.init.Biomes;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.item.EnumDyeColor;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.tileentity.TileEntityBeacon;
+import net.minecraft.tileentity.TileEntityChest;
+import net.minecraft.tileentity.TileEntityDropper;
+import net.minecraft.tileentity.TileEntityEnderChest;
+import net.minecraft.tileentity.TileEntityShulkerBox;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.WorldType;
+import net.minecraft.world.biome.Biome;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ContainerGuiTest {
+    private static final ResourceLocation RULE = new ResourceLocation("optifine/gui/container/test.properties");
+    private static final ResourceLocation PLAINS = new ResourceLocation("plains");
+
+    @TempDir
+    Path directory;
+
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
+
+    @Test
+    void everyContainerHasItsOwnTextureMappingAndCreativeUsesExplicitPaths() throws Exception {
+        for (ContainerGui container : ContainerGui.values()) {
+            String texture = container == ContainerGui.CREATIVE ? "texture.container/creative_inventory/tab_items" : "texture";
+            var rule = parse("container=" + container.name() + "\n" + texture + "=replacement");
+            ResourceLocation original = container == ContainerGui.CREATIVE
+                    ? new ResourceLocation("textures/gui/container/creative_inventory/tab_items.png") : container.texture();
+            assertEquals(Map.of(original, new ResourceLocation("optifine/gui/container/replacement.png")), rule.textures());
+        }
+        assertThrows(IllegalArgumentException.class, () -> parse("container=creative\ntexture=unused"));
+        var dispenser = new GuiDispenser(new InventoryPlayer(null), new TileEntityDropper());
+        assertEquals(ContainerGui.DISPENSER, ContainerGui.of(dispenser));
+        assertNull(ContainerGui.of(new GuiScreen() {}));
+    }
+
+    @Test
+    void texturePathsResolveRelativeNamesNamespacesAndPerTextureOverrides() throws Exception {
+        var rule = parse("""
+                container=chest
+                texture=base
+                texture.container/generic_54.png=./nested/../selected.png
+                texture.container/inventory=~/shared/inventory
+                texture.container/beacon=test:textures/custom/beacon
+                texture.container/anvil=/shared/anvil
+                """);
+        assertEquals(new ResourceLocation("optifine/gui/container/selected.png"), rule.textures().get(ContainerGui.CHEST.texture()));
+        assertEquals(new ResourceLocation("optifine/shared/inventory.png"), rule.textures().get(ContainerGui.INVENTORY.texture()));
+        assertEquals(new ResourceLocation("test:textures/custom/beacon.png"), rule.textures().get(ContainerGui.BEACON.texture()));
+        assertEquals(new ResourceLocation("optifine/shared/anvil.png"), rule.textures().get(ContainerGui.ANVIL.texture()));
+        assertThrows(IllegalArgumentException.class, () -> parse("container=chest\ntexture=../../../../escape"));
+    }
+
+    @Test
+    void generalConditionsUseTheScreenNameBiomeAndCurrentContainerHeight() throws Exception {
+        var rule = parse("""
+                container=furnace
+                texture=furnace
+                name=ipattern:Forge *?
+                biomes=IcePlains minecraft:plains
+                heights=10-30 64 90-110
+                """);
+        assertTrue(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "forge A1", null)));
+        assertTrue(rule.matches(new ContainerSubject(ContainerGui.FURNACE, Biomes.ICE_PLAINS.getRegistryName(), 30, "Forge AB", null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 63, "Forge AB", null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, new ResourceLocation("desert"), 64, "Forge AB", null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Forge ", null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, null, null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.ANVIL, PLAINS, 64, "Forge AB", null)));
+        assertTrue(parse("container=furnace\ntexture=furnace\nname=regex:Forge [0-9]+")
+                .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Forge 19", null)));
+        assertTrue(parse("container=furnace\ntexture=furnace\nname=iregex:FORGE [a-z]+")
+                .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "forge name", null)));
+        assertTrue(parse("container=furnace\ntexture=furnace\nname=!pattern:Secret*\nbiomes=!desert")
+                .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Public furnace", null)));
+        var literal = parse("container=furnace\ntexture=furnace\nname=Custom: Furnace");
+        assertTrue(literal.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Custom: Furnace", null)));
+        assertFalse(literal.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "custom: Furnace", null)));
+    }
+
+    @Test
+    void chestFlagsAndBeaconLevelsFilterOnlyTheCorrespondingContainer() throws Exception {
+        var chest = parse("container=chest\ntexture=chest\nlarge=true\ntrapped=true\nchristmas=false\nender=false");
+        assertTrue(chest.matches(subject(ContainerGui.CHEST, new ContainerSubject.Chest(true, true, false, false))));
+        for (var details : List.of(new ContainerSubject.Chest(false, true, false, false),
+                new ContainerSubject.Chest(true, false, false, false), new ContainerSubject.Chest(true, true, true, false),
+                new ContainerSubject.Chest(true, true, false, true))) {
+            assertFalse(chest.matches(subject(ContainerGui.CHEST, details)));
+        }
+        assertFalse(chest.matches(subject(ContainerGui.CHEST, null)));
+        var beacon = parse("container=beacon\ntexture=beacon\nlevels=2-4");
+        assertTrue(beacon.matches(subject(ContainerGui.BEACON, new ContainerSubject.Beacon(3))));
+        assertFalse(beacon.matches(subject(ContainerGui.BEACON, new ContainerSubject.Beacon(1))));
+        assertFalse(beacon.matches(subject(ContainerGui.BEACON, null)));
+        assertTrue(ResourcePackGuis.christmas(LocalDate.of(2026, 12, 24)));
+        assertTrue(ResourcePackGuis.christmas(LocalDate.of(2026, 12, 26)));
+        assertFalse(ResourcePackGuis.christmas(LocalDate.of(2026, 12, 23)));
+        assertFalse(ResourcePackGuis.christmas(LocalDate.of(2026, 12, 27)));
+    }
+
+    @Test
+    void horseDispenserAndShulkerConditionsUseVariantsAndDyeNames() throws Exception {
+        var horse = parse("container=horse\ntexture=horse\nvariants=horse donkey mule llama\ncolors=red lightBlue");
+        assertTrue(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse("llama", EnumDyeColor.RED))));
+        assertTrue(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse("llama", EnumDyeColor.LIGHT_BLUE))));
+        assertFalse(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse("llama", EnumDyeColor.BLACK))));
+        assertFalse(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse("llama", null))));
+        for (String variant : List.of("horse", "donkey", "mule")) {
+            assertTrue(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse(variant, null))));
+        }
+        assertFalse(horse.matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse(null, null))));
+        assertTrue(parse("container=horse\ntexture=horse").matches(subject(ContainerGui.HORSE, new ContainerSubject.Horse(null, null))));
+        var dispenser = parse("container=dispenser\ntexture=dropper\nvariants=dropper");
+        assertTrue(dispenser.matches(subject(ContainerGui.DISPENSER, new ContainerSubject.Dispenser("dropper"))));
+        assertFalse(dispenser.matches(subject(ContainerGui.DISPENSER, new ContainerSubject.Dispenser("dispenser"))));
+        var shulker = parse("container=shulker_box\ntexture=box\ncolors=silver");
+        assertTrue(shulker.matches(subject(ContainerGui.SHULKER_BOX, new ContainerSubject.Shulker(EnumDyeColor.SILVER))));
+        assertFalse(shulker.matches(subject(ContainerGui.SHULKER_BOX, new ContainerSubject.Shulker(EnumDyeColor.WHITE))));
+    }
+
+    @Test
+    void professionRulesMatchVanillaAliasesNamedCareersAndModdedRegistries() throws Exception {
+        var rule = parse("container=villager\ntexture=trades\nprofessions=farmer:fisherman 1:2 blacksmith:armor,tool test:merchant:2");
+        assertTrue(rule.usesCareer());
+        assertTrue(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("farmer"), 2))));
+        assertTrue(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("librarian"), 2))));
+        assertTrue(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("smith"), 3))));
+        assertTrue(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("test:merchant"), 2))));
+        assertFalse(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("farmer"), 1))));
+        assertFalse(rule.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("farmer"), 0))));
+        var professionOnly = parse("container=villager\ntexture=trades\nprofessions=minecraft:farmer");
+        assertFalse(professionOnly.usesCareer());
+        assertTrue(professionOnly.matches(subject(ContainerGui.VILLAGER, new ContainerSubject.Villager(new ResourceLocation("farmer"), 0))));
+    }
+
+    @Test
+    void blockSubjectsReadActualTilePropertiesAndPreserveContainerCoordinates() throws Exception {
+        var position = new BlockPos(7, 89, -4);
+        var beacon = new TileEntityBeacon();
+        var tag = new NBTTagCompound();
+        tag.setInteger("Levels", 3);
+        beacon.readFromNBT(tag);
+        var access = new BlockAccess(beacon);
+        var subject = ContainerSubject.block(ContainerGui.BEACON, access, position, "Beacon title", false);
+        assertEquals(89, subject.height());
+        assertEquals(Biomes.PLAINS.getRegistryName(), subject.biome());
+        assertEquals("Beacon title", subject.name());
+        assertTrue(parse("container=beacon\ntexture=beacon\nlevels=3").matches(subject));
+        var chest = new TileEntityChest();
+        chest.adjacentChestXPos = new TileEntityChest();
+        assertTrue(parse("container=chest\ntexture=chest\nlarge=true\nchristmas=true")
+                .matches(ContainerSubject.block(ContainerGui.CHEST, new BlockAccess(chest), position, "Chest", true)));
+        assertTrue(parse("container=chest\ntexture=ender\nender=true\nlarge=false\nchristmas=false")
+                .matches(ContainerSubject.block(ContainerGui.CHEST, new BlockAccess(new TileEntityEnderChest()), position, "Ender", true)));
+        assertTrue(parse("container=dispenser\ntexture=dropper\nvariants=dropper")
+                .matches(ContainerSubject.block(ContainerGui.DISPENSER, new BlockAccess(new TileEntityDropper()), position, null, false)));
+        assertTrue(parse("container=shulker_box\ntexture=box\ncolors=red")
+                .matches(ContainerSubject.block(ContainerGui.SHULKER_BOX, new BlockAccess(new TileEntityShulkerBox(EnumDyeColor.RED)), position, null, false)));
+    }
+
+    @Test
+    void packPriorityFilenameOrderAndReloadsDetermineTheSelectedTexture() throws Exception {
+        Path base = directory.resolve("base");
+        write(base, "optifine/gui/container/a.properties", "container=furnace\ntexture=first");
+        write(base, "optifine/gui/container/z.properties", "container=furnace\ntexture=last");
+        write(base, "optifine/gui/container/first.png", "image");
+        write(base, "optifine/gui/container/last.png", "image");
+        write(base, "optifine/gui/container/top.png", "image");
+        Path zip = directory.resolve("top.zip");
+        try (var output = new ZipOutputStream(Files.newOutputStream(zip))) {
+            output.putNextEntry(new ZipEntry("assets/minecraft/optifine/gui/container/zz.properties"));
+            output.write("container=furnace\ntexture=top".getBytes(StandardCharsets.ISO_8859_1));
+            output.closeEntry();
+        }
+        var folder = new FolderResourcePack(base.toFile());
+        var zipped = new FileResourcePack(zip.toFile());
+        var module = new ResourcePackGuis.Module();
+        var index = index(List.of(folder, zipped));
+        ContainerPack top = module.finish(module.prepare(index), index, null);
+        var subject = subject(ContainerGui.FURNACE, null);
+        var original = ContainerGui.FURNACE.texture();
+        assertEquals(new ResourceLocation("optifine/gui/container/top.png"), top.select(original, subject));
+        ContainerPack bottom = ContainerPack.load(index(List.of(folder)));
+        assertEquals(new ResourceLocation("optifine/gui/container/first.png"), bottom.select(original, subject));
+        assertSame(original, top.select(original, subject(ContainerGui.INVENTORY, null)));
+        Files.delete(base.resolve("assets/minecraft/optifine/gui/container/a.properties"));
+        Files.delete(base.resolve("assets/minecraft/optifine/gui/container/z.properties"));
+        ContainerPack removed = ContainerPack.load(index(List.of(folder)));
+        assertSame(original, removed.select(original, subject));
+        assertEquals(new ResourceLocation("optifine/gui/container/first.png"), bottom.select(original, subject));
+        zipped.close();
+    }
+
+    @Test
+    void theFirstMatchingRuleOwnsAllMappingsForItsContainer() throws Exception {
+        Path base = directory.resolve("base");
+        write(base, "optifine/gui/container/a.properties", "container=chest\ntexture.container/inventory=inventory");
+        write(base, "optifine/gui/container/z.properties", "container=chest\ntexture=chest");
+        write(base, "optifine/gui/container/inventory.png", "image");
+        write(base, "optifine/gui/container/chest.png", "image");
+        ContainerPack pack = ContainerPack.load(index(List.of(new FolderResourcePack(base.toFile()))));
+        var subject = subject(ContainerGui.CHEST, new ContainerSubject.Chest(false, false, false, false));
+        assertSame(ContainerGui.CHEST.texture(), pack.select(ContainerGui.CHEST.texture(), subject));
+        assertEquals(new ResourceLocation("optifine/gui/container/inventory.png"), pack.select(ContainerGui.INVENTORY.texture(), subject));
+    }
+
+    @Test
+    void invalidRulesFailParsingAndAreLoggedWithoutBlockingOtherResources() throws Exception {
+        for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
+                "container=chest\ntexture=image\nlarge=yes", "container=chest\ntexture=image\nheights=90-20",
+                "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
+                "container=chest\ntexture=image\nbiomes=unknown",
+                "container=villager\ntexture=image\nprofessions=farmer:unknown", "container=furnace\ntexture=image\nname=regex:[")) {
+            assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
+        }
+        Path base = directory.resolve("base");
+        write(base, "optifine/gui/container/a.properties", "container=chest\ntexture=missing");
+        write(base, "optifine/gui/container/b.properties", "container=chest\ntexture=valid");
+        write(base, "optifine/gui/container/valid.png", "image");
+        ContainerPack pack = ContainerPack.load(index(List.of(new FolderResourcePack(base.toFile()))));
+        assertEquals(new ResourceLocation("optifine/gui/container/valid.png"), pack.select(ContainerGui.CHEST.texture(),
+                subject(ContainerGui.CHEST, new ContainerSubject.Chest(false, false, false, false))));
+    }
+
+    private static ContainerRule parse(String text) throws Exception {
+        var properties = new Properties();
+        properties.load(new StringReader(text));
+        return ContainerRule.parse(RULE, properties);
+    }
+
+    private static ContainerSubject subject(ContainerGui gui, ContainerSubject.Details details) {
+        return new ContainerSubject(gui, PLAINS, 64, "Container", details);
+    }
+
+    private static void write(Path pack, String path, String content) throws Exception {
+        Path file = pack.resolve("assets/minecraft/" + path);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
+    }
+
+    private static ResourcePackIndex index(List<IResourcePack> packs) {
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(packs);
+        return ResourcePackTestSupport.index(manager, packs);
+    }
+
+    private record BlockAccess(TileEntity tile) implements IBlockAccess {
+        @Override public TileEntity getTileEntity(BlockPos pos) { return tile; }
+        @Override public int getCombinedLight(BlockPos pos, int minimum) { return 0; }
+        @Override public IBlockState getBlockState(BlockPos pos) { return Blocks.AIR.getDefaultState(); }
+        @Override public boolean isAirBlock(BlockPos pos) { return true; }
+        @Override public Biome getBiome(BlockPos pos) { return Biomes.PLAINS; }
+        @Override public int getStrongPower(BlockPos pos, EnumFacing direction) { return 0; }
+        @Override public WorldType getWorldType() { return WorldType.DEFAULT; }
+        @Override public boolean isSideSolid(BlockPos pos, EnumFacing side, boolean fallback) { return false; }
+    }
+}

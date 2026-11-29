@@ -34,3 +34,5 @@ actinium.dynamic_lights.max_wait_ticks=再構築の最大待機時間
 actinium.dynamic_lights.max_wait_ticks.desc=視野外で動的光源による再構築を待機できる最大時間です。
 actinium.dynamic_lights.blocks=%s ブロック
 actinium.dynamic_lights.ticks=%s ティック
+options.actinium.resource_packs.custom_guis=カスタムコンテナー画面
+options.actinium.resource_packs.custom_guis.tooltip=リソースパックの名前、場所、コンテナーの属性のルールに応じて画面のテクスチャを選択します。
