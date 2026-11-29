@@ -14,6 +14,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
+天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。
+
 ## 四种资源包格式的代码覆盖
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。
@@ -40,6 +42,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，天空渐变补齐 `fade=false` 的无时段规则和显式 `fade=true` 的 MCPatcher 余弦曲线。旧曲线保留秒级时间精度和帧插值，先乘天气权重再截取亮度，避免雨天的平台期过暗。自动化回归覆盖全天显示、跨午夜、日循环、雨量、负亮度、超出 1 的原始强度、秒字段、帧插值，以及 ZIP 包内无时段规则的实际加载。实机待验证晴雨切换时的旧天空亮度、无渐变全天层、日循环边界与 F3+T。[渐变回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyFadeTest.java) · [资源模块回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 
 2026-11-29，自定义天空修正小数转速在清晨跨天时跳变、条件读取眼睛高度、空间渐变按游戏 tick 线性推进，以及雷雨权重重复乘雨量的问题。补齐 `ExtremeHills`、`IcePlains`、`Nether` 等旧群系名、`!` 排除列表、瞬时淡入淡出和省略 `startFadeOut` 时的重叠修正。资源模块测试覆盖正午与跨天旋转连续性、空间平滑反转、天数循环、天气组合、目录包与 ZIP 优先级、路径与资源移除，以及外部天空模组存在时保留烟花设置。裸文件名优先选择 G5 的命名空间根目录文件，缺失时选择 MCPatcher 的配置相邻文件；绝对路径沿用动画模块的根目录优先规则。实机待验证慢速天空经过正午、跨群系与高度边界、雨转雷暴、暂停后恢复和 F3+T。[规则回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java) · [渐变时段回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyFadeTest.java)
 

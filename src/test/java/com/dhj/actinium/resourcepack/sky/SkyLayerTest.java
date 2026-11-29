@@ -67,24 +67,58 @@ class SkyLayerTest {
 
     @Test
     void weatherUsesTheThunderStrengthBeforeRainMultiplication() throws Exception {
-        assertEquals(0.6F, layer("weather=clear").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
-        assertEquals(0, layer("weather=rain").brightness(3000, 0.4F, 0.3F, 1));
-        assertEquals(0.75F, layer("weather=thunder").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
-        assertEquals(0.4F, layer("weather=rain thunder").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
-        assertEquals(0.5F, layer("weather=clear rain thunder").brightness(3000, 0.4F, 0.3F, 0.5F), 0.00001);
-        assertEquals(1, layer("weather=clear").brightness(3000, 0, 0, 1));
+        assertEquals(0.6F, layer("weather=clear").brightness(3000, 0, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0, layer("weather=rain").brightness(3000, 0, 0.4F, 0.3F, 1));
+        assertEquals(0.75F, layer("weather=thunder").brightness(3000, 0, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0.4F, layer("weather=rain thunder").brightness(3000, 0, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0.5F, layer("weather=clear rain thunder").brightness(3000, 0, 0.4F, 0.3F, 0.5F), 0.00001);
+        assertEquals(1, layer("weather=clear").brightness(3000, 0, 0, 0, 1));
     }
 
     @Test
     void dayCycleUsesFadeStartAndSkipsTheInactivePartOfTheDay() throws Exception {
         var layer = layer("startFadeIn=18:00\nendFadeIn=19:00\nstartFadeOut=5:00\nendFadeOut=6:00\ndays=0 2\ndaysLoop=3\n");
-        assertFalse(layer.active(6000));
-        assertTrue(layer.active(13000));
-        assertFalse(layer.active(37000));
-        assertTrue(layer.active(61000));
-        assertTrue(layer.active(85000));
-        assertFalse(layer.active(109000));
-        assertTrue(layer.active(-11000));
+        assertFalse(layer.active(6000, 0));
+        assertTrue(layer.active(13000, 0));
+        assertFalse(layer.active(37000, 0));
+        assertTrue(layer.active(61000, 0));
+        assertTrue(layer.active(85000, 0));
+        assertFalse(layer.active(109000, 0));
+        assertTrue(layer.active(-11000, 0));
+    }
+
+    @Test
+    void legacyFadingClampsAfterApplyingWeatherAndInterpolatesTheCurrentFrame() throws Exception {
+        var layer = layer("fade=true\nstartFadeIn=06:00\nendFadeIn=08:00\nendFadeOut=18:00\n");
+        assertEquals(1, layer.brightness(6000, 0, 0.5F, 0, 1));
+        assertEquals(0.5F, layer.brightness(6000, 0, 0.75F, 0, 1), 0.000001);
+        assertEquals(0, layer.brightness(18000, 0, 0, 0, 1));
+        assertTrue(layer.active(0, 0.5F));
+        assertTrue(layer.brightness(0, 0.5F, 0, 0, 1) > 0);
+    }
+
+    @Test
+    void loadsUntimedLegacyLayersFromArchivesAndStillAppliesDayWeatherAndPositionConditions() throws Exception {
+        Path archive = directory.resolve("sky.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            zip.putNextEntry(new ZipEntry("assets/minecraft/mcpatcher/sky/world0/sky1.png"));
+            ImageIO.write(new BufferedImage(6, 4, BufferedImage.TYPE_INT_ARGB), "png", zip);
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("assets/minecraft/mcpatcher/sky/world0/sky1.properties"));
+            zip.write("fade=false\ndays=1\ndaysLoop=2\nbiomes=plains\nheights=60-80\n".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        try (var pack = new FileResourcePack(archive.toFile())) {
+            var layer = load(pack).dimensions().get(0).layers().getFirst();
+            assertFalse(layer.active(0, 0));
+            assertTrue(layer.active(24000, 0));
+            assertTrue(layer.active(47999, 0.5F));
+            assertFalse(layer.active(48000, 0));
+            assertEquals(0.6F, layer.brightness(24000, 0, 0.4F, 0, 1));
+            assertTrue(layer.matchesPosition(Biomes.PLAINS, 70));
+            assertFalse(layer.matchesPosition(Biomes.DESERT, 70));
+            assertFalse(layer.matchesPosition(Biomes.PLAINS, 59));
+        }
     }
 
     @Test

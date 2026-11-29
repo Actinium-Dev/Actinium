@@ -84,11 +84,11 @@ public final class ResourcePackSky {
             GlStateManager.depthMask(false);
             GLStateManager.disableDepthTest();
             for (Layer layer : sky.layers) {
-                if (!layer.active(mc.world.getWorldTime())) continue;
+                if (!layer.active(mc.world.getWorldTime(), partialTicks)) continue;
                 float spatial = layer.biomes == null && layer.heights.isEmpty() ? 1
                         : visibility.computeIfAbsent(layer, ignored -> new Visibility()).update(now,
                             layer.matchesPosition(mc.world.getBiome(pos), pos.getY()), layer.transition);
-                float brightness = layer.brightness(mc.world.getWorldTime(), mc.world.getRainStrength(partialTicks),
+                float brightness = layer.brightness(mc.world.getWorldTime(), partialTicks, mc.world.getRainStrength(partialTicks),
                         mc.world.getThunderStrength(partialTicks), spatial);
                 if (brightness < 1.0E-4F) continue;
                 mc.getTextureManager().bindTexture(layer.texture);
@@ -240,16 +240,16 @@ public final class ResourcePackSky {
             return Range.matches(heights, height) && (biomes == null || biomes.test(biome));
         }
 
-        boolean active(long time) {
+        boolean active(long time, float partialTicks) {
             long day = Math.floorDiv(time - fade.startIn(), SkyFade.DAY);
-            return fade.active(time) && Range.matches(days, Math.floorMod(day, dayLoop));
+            return fade.active(time, partialTicks) && Range.matches(days, Math.floorMod(day, dayLoop));
         }
 
-        float brightness(long time, float rain, float thunder, float spatial) {
+        float brightness(long time, float partialTicks, float rain, float thunder, float spatial) {
             if (rain > 0) thunder /= rain;
             float weight = (weather.contains("clear") ? 1 - rain : 0) + (weather.contains("rain") ? rain - thunder : 0)
                 + (weather.contains("thunder") ? thunder : 0);
-            return MathHelper.clamp(fade.brightness(time, 0) * MathHelper.clamp(weight, 0, 1) * spatial, 0, 1);
+            return MathHelper.clamp(fade.brightness(time, partialTicks) * MathHelper.clamp(weight, 0, 1) * spatial, 0, 1);
         }
     }
 
