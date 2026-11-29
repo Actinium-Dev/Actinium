@@ -35,4 +35,6 @@ actinium.dynamic_lights.max_wait_ticks.desc=視野外で動的光源による再
 actinium.dynamic_lights.blocks=%s ブロック
 actinium.dynamic_lights.ticks=%s ティック
 options.actinium.resource_packs.custom_guis=カスタムコンテナー画面
+options.actinium.resource_packs.custom_entity_models=カスタムエンティティモデル
+options.actinium.resource_packs.custom_entity_models.tooltip=リソースパックからエンティティとブロックエンティティのモデル、テクスチャ、アニメーションを読み込みます。
 options.actinium.resource_packs.custom_guis.tooltip=リソースパックの名前、場所、コンテナーの属性のルールに応じて画面のテクスチャを選択します。

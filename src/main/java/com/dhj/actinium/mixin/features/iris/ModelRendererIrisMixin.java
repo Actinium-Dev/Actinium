@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
+import com.dhj.actinium.resourcepack.cem.CemDraw;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
 import com.dhj.actinium.mixinterface.features.iris.ModelRenderState;
@@ -60,8 +61,17 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
         return this.actinium$hasRenderedModel;
     }
 
+    @Override
+    public void actinium$markRenderedModel() {
+        this.actinium$hasRenderedModel = true;
+    }
+
     @Inject(method = "render(F)V", at = @At("HEAD"), cancellable = true)
     private void actinium$renderWithoutDisplayList(float scale, CallbackInfo ci) {
+        if (CemDraw.render((ModelRenderer) (Object) this, scale, false)) {
+            ci.cancel();
+            return;
+        }
         if (!ModelPartBatcher.isBatchingActive()
             && (IrisApi.getInstance().isShaderPackInUse() || !ActiniumRuntimeOptions.useModelRendererBatching())) {
             return;
@@ -96,6 +106,10 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
 
     @Inject(method = "renderWithRotation(F)V", at = @At("HEAD"), cancellable = true)
     private void actinium$renderWithRotationWithoutDisplayList(float scale, CallbackInfo ci) {
+        if (CemDraw.render((ModelRenderer) (Object) this, scale, true)) {
+            ci.cancel();
+            return;
+        }
         if (!ModelPartBatcher.isBatchingActive()
             && (IrisApi.getInstance().isShaderPackInUse() || !ActiniumRuntimeOptions.useModelRendererBatching())) {
             return;

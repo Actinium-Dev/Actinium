@@ -9,4 +9,7 @@ public interface ModelRenderState {
      * Geometry consumers need this history without treating a missing vanilla display list as compiled.
      */
     boolean actinium$hasRenderedModel();
+
+    /** Marks custom geometry rendered through a resource pack model entry point. */
+    void actinium$markRenderedModel();
 }

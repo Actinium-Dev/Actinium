@@ -1,6 +1,6 @@
 # 内置资源包功能
 
-Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Continuity-For-Actinium `4281538`、Angelica `996fb54c` 和 OptiFine 1.12.2 HD U G5 为基线。旧 MCPatcher 的 Better Glass 已接入地形构建与绘制，自定义实体模型几何与动画仍待实现。
+Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Continuity-For-Actinium `4281538`、Angelica `996fb54c` 和 OptiFine 1.12.2 HD U G5 为基线。旧 MCPatcher 的 Better Glass 已接入地形构建与绘制，CEM 自定义实体模型与动画接入实体、方块实体及其物品模型。
 
 升级时先卸载独立 `continuity`。Actinium 从 `config/continuity.json` 导入开关，不改写原配置文件或已选资源包列表。资源包选择菜单中可单独启用默认连接纹理和玻璃板修复。CTM Mod 存在时由它处理 `.png.mcmeta` 等 CTM 元数据；CleanSkyboxes 存在时由它处理天空层。OptiFine 本体不属于此验证组合。
 
@@ -22,7 +22,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
-| OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm` | 自定义实体模型几何与动画待实现。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm` | 已支持 G5 注册的实体与方块实体模型名称、顺序继承、外部模型、替换与追加部件、盒体与逐面 UV、sprite、嵌套部件、独立纹理及动画表达式。资源包页提供独立开关和中、英、俄、日文翻译。[加载与模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemPack.java) · [动画表达式](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemExpressionCompiler.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/gui/container/*.properties` | 已支持 14 种原版容器、默认与逐纹理映射、名称模式、群系和高度、大小箱子、陷阱箱、圣诞箱、末影箱、信标等级、村民职业与子职业、马匹与投掷器种类、潜影盒及羊驼颜色。按包优先级与文件名选取首条匹配规则，骑乘时打开马匹背包使用窗口绑定的实体。资源包页提供独立开关及中、英、俄、日文翻译。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/gui/ContainerPack.java) · [容器与纹理入口](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackGuis.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/natural.properties` | 已支持 `2`、`4`、`F`、`2F`、`4F`，按方块坐标与面方向稳定选择旋转和翻转。裁切 UV 保留旋转，仅应用规则允许的翻转。CTM 替换结果优先，普通面与仅追加叠层的基础面应用自然纹理。资源包页提供独立开关。[规则与变换](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/gui/background<N>/` | 已支持 `background0` 至 `background99` 的六面全景、默认全景参与的权重选择、全局与目录配置、`blur1/2/3` 和两层渐变颜色。每次资源重载选择一次，由扩展纹理开关控制。[资源选择](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackPanorama.java) · [绘制](../../src/main/java/com/gtnewhorizons/angelica/render/PanoramaRenderer.java) |
@@ -36,6 +36,10 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，CEM 自动化回归覆盖目录包和 ZIP 的跨包 JPM 引用、顺序继承、部件替换与追加、嵌套名称、动画赋值顺序、表达式类型和短路、共享平滑状态、逐面 UV、镜像 sprite 与不同绘制比例，以及渲染器继承缓存的安装和恢复。离屏 OpenGL 验证所有注册模型及渲染器构造、共享羊毛和末地水晶模型、头颅模型、动画与矩阵顺序、子部件异常后的矩阵恢复、眼睛叠层和嵌套纹理恢复。新增注入与访问字段按 1.12.2 源码核对，泛型方法及眼睛层调用通过字节码签名测试验证。[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemModelTest.java) · [表达式测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java) · [离屏测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/cem/CemModelsGLTest.java)
+
+CEM 使用 G5 的模型名称和部件名称。`partial_ticks` 保持 G5 的零值行为，`swing_progress` 使用当前绘制的插值时间。显式 `smooth` ID 在同一资源快照内共享，资源重载后重建。`sheep_wool.jem` 的整体纹理按 G5 作用于羊的实体基础纹理，羊毛部件可使用自己的局部纹理。方块实体 JEM 的整体纹理应用于该模型的根部件，破坏叠层保留破坏纹理。末地水晶的整体纹理接入模型绘制前的首次纹理绑定，光束使用独立的绑定调用。实机待验证幼年与成年实体动画、羊毛染色、船桨、水晶底座与整体纹理、大小箱子与头颅物品、局部发光及眼睛叠层，并交叉切换实体批处理、光影和 SDL-GPU。切换资源包开关与 F3+T 后检查模型和原版渲染器恢复。
 
 2026-11-29，方向叠层补齐后的自动化回归覆盖方法注册、邻块与斜角选择、基础面保留、多叠层图层与染色、旋转 UV、特殊贴图标记、局部几何和资源重载。实机待验证的场景包括旋转模型上的水平与垂直叠层、组合条带连接拐角，以及远距离默认 mipmap 叠层。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 

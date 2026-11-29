@@ -32,6 +32,7 @@ public final class ResourcePackOptions {
             case "customSky" -> settings.customSky;
             case "extendedTextures" -> settings.extendedTextures;
             case "customGuis" -> settings.customGuis;
+            case "customEntityModels" -> settings.customEntityModels;
             default -> throw new IllegalArgumentException("Unknown resource pack option: " + option);
         };
     }

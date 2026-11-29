@@ -24,6 +24,7 @@ import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.color.ResourcePackColors;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
+import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.resourcepack.gui.ResourcePackGuis;
 import com.dhj.actinium.resourcepack.gui.ResourcePackLoadingScreens;
@@ -102,6 +103,7 @@ public class Actinium {
         ResourcePackItemFeatures.register();
         ResourcePackColors.register();
         ResourcePackEntities.register();
+        ResourcePackModels.register();
         ResourcePackSky.register();
         ResourcePackHd.register();
         ResourcePackLoadingScreens.register();

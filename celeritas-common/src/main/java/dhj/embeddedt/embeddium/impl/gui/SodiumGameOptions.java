@@ -62,6 +62,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean customSky = true;
         public boolean extendedTextures = true;
         public boolean customGuis = true;
+        public boolean customEntityModels = true;
         public boolean continuityOptionsImported;
     }
 
