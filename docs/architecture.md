@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-11-28。
+最后更新：2026-11-29。
 
 ## 概述
 
@@ -41,19 +41,23 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 ### 打包
 
-- 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进主 jar
-  （`DuplicatesStrategy.FAIL`），`remapJar` 生成可安装的 SRG 产物。
+- 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
+- 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
+- `apiElements`、`runtimeElements` 与 Maven publication 的主归档统一引用 `downgradeJar` 的输出及任务依赖。已禁用的 `shadowJar` 不提供发布变体；sources 和 javadocs 按原开关保留。
+- SDL 的外部 Minecraft 编译文件通过 `sharedMinecraftCompileClasspath(excludedFilePrefixes)` 获取，生产与测试均传入 `['lwjglx-']` 排除相应外部文件。必须在提取外部文件时应用排除规则，禁止过滤整个 `JavaCompile.classpath`；否则会丢失标准项目依赖并使 IDE 模块引用消失。
 - `moltenvk` 通过自己的 `distJar` 生成独立分发产物，不进入主 jar。
+
+CPU 测试使用 Gradle 用户目录下的 `actinium-test-runs/<checkout SHA-256>` 作为工作目录，按工作树规范路径隔离。Gradle 缓存位于 D 盘 NTFS 时，配置序列化测试也在该文件系统执行，避免 F 盘 ReFS 的原子替换操作触发 `AccessDeniedException`。
 
 开发约束：
 
-- 子项目不得引用 `com.dhj.actinium` 实现类（`DependencyDirectionTest` 在字节码层兜底）；
+- 子项目不得引用 `com.dhj.actinium` 实现类（`DependencyDirectionTest` 在字节码层检查）；
   跨边界行为通过 bridge、provider 或小接口注入（约定见 `docs/bridges.md`）。
 - 新增 render pass 必须明确 framebuffer、program、texture unit、viewport 与混合/深度状态归属。
 - 新增 Mixin 必须加入 `MixinConfigurationTest` 覆盖的配置文件。
 - 发布前运行 `build`；`check` 会验证自动化测试及 remap jar 结构。
 
-渲染选项的持久化字段、注册页面与实现落点见 `docs/options.md`。
+渲染选项的持久化字段、注册页面与实现位置见 `docs/options.md`。
 
 ## SDL-GPU 后端
 
@@ -425,7 +429,7 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
 都释放镜像、暂存区和 GL 缓冲。切回 `CPU_ONLY` 后再次选择 `COMPUTE` 时，`GpuCulling.culler()`
 重建 compute 程序与缓冲，镜像从空表重新分配槽位。
 
-### 遮挡搜索的并发契约
+### 遮挡搜索的并发调用规则
 
 地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 与单条搜索线程
 （`lists.SectionGraph` 的单线程 executor）。一次可见性搜索会读写 lattice 的平行数组
@@ -748,12 +752,15 @@ Mixin 组织约定：
   `net.irisshaders.iris.*`（shaderpack 解析、pipeline transform、uniforms、阴影）。
 - `net/minecraft/client/renderer/culling/ClippingHelperImpl.java` 为测试用 stub。
 
-普通单元测试适合覆盖属性解析、GLSL 变换、ID 映射、fallback 和打包契约。
+普通单元测试适合覆盖属性解析、GLSL 变换、ID 映射、fallback 和打包要求。
 OpenGL 状态恢复、画面正确性、驱动差异和性能仍需运行客户端验证，记录到兼容矩阵
 （`docs/compatibility-matrix.md`）。
 
 ## 文档索引
 
+- `docs/collection-audit.md`：枚举、集合与 Optional 替换及保留依据。
+- `docs/accelerated-rendering-research.md`：上游 mesh 缓存、compute、物品、字体和 GUI 与 0.1.1 的路径对照。
+- `docs/rendering-baseline-cleanup.md`：未提交批处理实验清理与构建验证记录。
 - `docs/bridges.md`：跨模块桥的登记与新增约定。
 - `docs/compatibility-matrix.md`：光影包/模组兼容现状。
 - `docs/roadmap.md`：当前路线图。

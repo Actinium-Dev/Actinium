@@ -1,0 +1,99 @@
+{
+  "baseline_commit": "140749f91e83cb116ac5033e9d4997cb67cb75a5",
+  "baseline_tag": "beta-0.1.1",
+  "verification_date": "2026-11-29",
+  "artifact": {
+    "path": "F:/clone/Actinium/build/libs/Actinium-beta-0.1.1-baseline-cleanup.jar",
+    "bytes": 18306762,
+    "sha256": "708c0d952510e19818ba711dfdd8123f48b3d914a3af51f0f855d9dfc79b2e8a",
+    "duplicate_entries": [],
+    "cancelled_experiment_entries": [],
+    "analysis_only_metadata_embedded": false
+  },
+  "tests": {
+    ":test": {
+      "suites": 325,
+      "tests": 1763,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 4,
+      "skipped_cases": [
+        "com.dhj.actinium.debug.CoreProfileContextAttributesTest.createsGl46WithoutTrippingLegacyConstructorLimit()",
+        "dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafeTest.writesAndRebasesCompactMetadata()",
+        "dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafeTest.writesAndRebasesFullMetadata()",
+        "dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafeTest.clearsMultiDrawStateAndReleasesNativeArrays()"
+      ]
+    },
+    ":GTNHLib:test": {
+      "suites": 4,
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "skipped_cases": []
+    },
+    ":sdl-gpu:test": {
+      "suites": 36,
+      "tests": 304,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "skipped_cases": []
+    },
+    ":glIntegrationTest": {
+      "suites": 81,
+      "tests": 451,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "skipped_cases": []
+    },
+    ":sdl-gpu:gpuTest": {
+      "suites": 3,
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "skipped_cases": []
+    }
+  },
+  "validation_command": "./gradlew -Pversion=beta-0.1.1-baseline-cleanup check build glIntegrationTest :sdl-gpu:gpuTest -PsdlGpuTestDriver=vulkan --no-build-cache --no-daemon",
+  "final_run_status": "BUILD SUCCESSFUL",
+  "precommit_verification": {
+    "source_input_files_checked": 2724,
+    "source_changes_during_validation": [],
+    "missing_staged_additions": [],
+    "cancelled_experiment_entries_in_index": [],
+    "excluded_runtime_configuration": "config/actinium-options.json"
+  },
+  "game_frametime_validation": "待在同一设备与游戏场景比较 beta-0.1.1 和清理包的帧时间。",
+  "post_fix_validation": {
+    "command": "./gradlew -Pversion=beta-0.1.1-baseline-cleanup check build glIntegrationTest --tests *Ffp* --tests *ModelPartCaptureGLTest --tests *RetainedTesrGroupsGLTest --tests *FastLitItemDisplayListCacheGLTest :sdl-gpu:gpuTest -PsdlGpuTestDriver=vulkan --no-build-cache --no-daemon",
+    "opengl_aggregation": "全套结果合并 FFP、模型捕获、retained group 与显示列表缓存的定点复测结果。",
+    "corrections": [
+      "删除无生产调用的实验 VertexFormat boolean 构造入口及专属测试。",
+      "修正 APIUtil 对外部 primitive map 缺席键的读取，并加入两项行为测试。"
+    ],
+    "focused_opengl_tests": 23
+  },
+  "vulkan_environment": {
+    "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "driver": "566.26",
+    "sdl": "3.4.14",
+    "selected_backend": "vulkan"
+  },
+  "checkpoint_commits": [
+    {
+      "group": "build",
+      "commit": "3127b976ed7bb2e1e9715f34cdf8480d5276297c",
+      "files": 5,
+      "subject": "fix(build): isolate artifacts and repair dependency classpaths"
+    },
+    {
+      "group": "source",
+      "commit": "b888131c3881e7370f259ad9b3c748b38de34388",
+      "files": 486,
+      "subject": "refactor(render): preserve collection semantics and compatibility"
+    }
+  ]
+}
