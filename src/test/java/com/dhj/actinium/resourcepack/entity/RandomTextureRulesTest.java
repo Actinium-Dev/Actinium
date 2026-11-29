@@ -7,6 +7,8 @@ import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -137,6 +139,40 @@ class RandomTextureRulesTest {
         var result = new Properties();
         result.load(new StringReader(content));
         return result;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mcpatcher/mob", "optifine/random/entity"})
+    void dependentTexturesResolveParentRulesAgainstTheirOwnVariants(String prefix, @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path vanilla = Files.createDirectories(assets.resolve("textures/entity/wolf"));
+        Files.createFile(vanilla.resolve("wolf.png"));
+        Files.createFile(vanilla.resolve("wolf_eyes.png"));
+        Path variants = Files.createDirectories(assets.resolve(prefix).resolve("wolf"));
+        Files.createFile(variants.resolve("wolf3.png"));
+        Files.createFile(variants.resolve("wolf_eyes2.png"));
+        Path parent = variants.resolve("wolf.properties");
+        Path child = variants.resolve("wolf_eyes.properties");
+        Files.writeString(parent, "textures.1=2\ntextures.2=3");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var base = new ResourceLocation("textures/entity/wolf/wolf.png");
+        var eyes = new ResourceLocation("textures/entity/wolf/wolf_eyes.png");
+        var numberedEyes = new ResourceLocation(prefix + "/wolf/wolf_eyes2.png");
+        var subject = subject(0, "minecraft:plains", 70, null, 20, "clear");
+        var inherited = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(new ResourceLocation(prefix + "/wolf/wolf3.png"), inherited.select(base, subject));
+        assertEquals(numberedEyes, inherited.select(eyes, subject));
+
+        Files.writeString(child, "textures.1=1");
+        var overridden = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(eyes, overridden.select(eyes, subject));
+        Files.delete(child);
+        Files.delete(parent);
+        var implicit = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(numberedEyes, implicit.select(eyes, subject(1, "minecraft:plains", 70, null, 20, "clear")));
+        assertEquals(numberedEyes, inherited.select(eyes, subject));
     }
 
     private static RandomTextureRules.Subject subject(int seed, String biome, int y, String name, float health, String weather) {

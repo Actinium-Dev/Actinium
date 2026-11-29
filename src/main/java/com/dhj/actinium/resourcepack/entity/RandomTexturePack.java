@@ -22,8 +22,7 @@ final class RandomTexturePack {
 
     private record Source(String prefix, ResourceLocation texture) {}
 
-    private record Variants(Map<Integer, ResourceLocation> textures, RandomTextureRules rules, ResourceLocation parent,
-                            int priority) {}
+    private record Variants(Map<Integer, ResourceLocation> textures, RandomTextureRules rules, int priority) {}
 
     private final Map<ResourceLocation, Variants> materials;
     private final boolean usesCareer;
@@ -68,7 +67,10 @@ final class RandomTexturePack {
                 if (!source.prefix.equals(prefix)) return;
                 int priority = textures.values().stream().mapToInt(index::priority).max().orElse(-1);
                 ResourceLocation file = properties.get(source);
-                ResourceLocation parent = parent(source.texture);
+                if (file == null) {
+                    ResourceLocation parent = parent(source.texture);
+                    if (parent != null) file = properties.get(new Source(prefix, parent));
+                }
                 if (file != null) priority = Math.max(priority, index.priority(file));
                 if (result.containsKey(source.texture) && result.get(source.texture).priority > priority) return;
                 textures.put(1, source.texture);
@@ -82,12 +84,9 @@ final class RandomTexturePack {
                 ResourceLocation ruleFile = file;
                 var rules = RandomTextureRules.parse(config, textures.navigableKeySet(), prefix.equals(LEGACY),
                     message -> LOGGER.warn("{} in {}: {}", ruleFile, index.packName(ruleFile), message));
-                result.put(source.texture, new Variants(Map.copyOf(textures), rules, config == null ? parent : null, priority));
+                result.put(source.texture, new Variants(Map.copyOf(textures), rules, priority));
             });
         }
-        Map<ResourceLocation, Variants> independent = Map.copyOf(result);
-        result.replaceAll((texture, variants) -> variants.parent != null && independent.containsKey(variants.parent)
-            ? new Variants(variants.textures, independent.get(variants.parent).rules, null, variants.priority) : variants);
         return new RandomTexturePack(result);
     }
 
