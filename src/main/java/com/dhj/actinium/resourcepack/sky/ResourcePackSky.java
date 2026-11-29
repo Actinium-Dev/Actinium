@@ -2,6 +2,7 @@ package com.dhj.actinium.resourcepack.sky;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
+import com.dhj.actinium.resourcepack.LegacyTextureResources;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -14,9 +15,11 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.entity.Entity;
+import net.minecraft.init.Biomes;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fml.common.Loader;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -26,11 +29,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 /** Loads resource-pack skies independently of the vanilla sky geometry. */
@@ -49,7 +56,7 @@ public final class ResourcePackSky {
     private ResourcePackSky() {}
 
     public static void register() {
-        handle = ResourcePackReload.register(new Module());
+        handle = ResourcePackReload.register(new Module(() -> Loader.isModLoaded("neoforgeskyboxes")));
     }
 
     public static void render(float partialTicks) {
@@ -64,7 +71,8 @@ public final class ResourcePackSky {
             lastWorld = mc.world;
             lastSnapshot = snapshot;
         }
-        BlockPos pos = new BlockPos(camera.getPositionEyes(partialTicks));
+        BlockPos pos = camera.getPosition();
+        long now = System.currentTimeMillis();
         WorldRenderingPipeline pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
         WorldRenderingPhase prior = pipeline == null ? null : pipeline.getPhase();
         GLStateManager.pushState(STATE);
@@ -76,9 +84,13 @@ public final class ResourcePackSky {
             GlStateManager.depthMask(false);
             GLStateManager.disableDepthTest();
             for (Layer layer : sky.layers) {
-                float brightness = layer.brightness(mc.world, pos, partialTicks,
-                    visibility.computeIfAbsent(layer, ignored -> new Visibility()));
-                if (brightness <= 0) continue;
+                if (!layer.active(mc.world.getWorldTime())) continue;
+                float spatial = layer.biomes == null && layer.heights.isEmpty() ? 1
+                        : visibility.computeIfAbsent(layer, ignored -> new Visibility()).update(now,
+                            layer.matchesPosition(mc.world.getBiome(pos), pos.getY()), layer.transition);
+                float brightness = layer.brightness(mc.world.getWorldTime(), mc.world.getRainStrength(partialTicks),
+                        mc.world.getThunderStrength(partialTicks), spatial);
+                if (brightness < 1.0E-4F) continue;
                 mc.getTextureManager().bindTexture(layer.texture);
                 layer.blend.apply(brightness);
                 drawLayer(layer, mc.world, partialTicks);
@@ -137,8 +149,8 @@ public final class ResourcePackSky {
         GlStateManager.pushMatrix();
         try {
             if (layer.rotate) {
-                double phase = world.getCelestialAngle(partialTicks) + Math.floorDiv(world.getWorldTime(), SkyFade.DAY);
-                GlStateManager.rotate((float) ((phase * layer.speed % 1) * 360), layer.axisX, layer.axisY, layer.axisZ);
+                GlStateManager.rotate(layer.rotation(world.getWorldTime(), world.getCelestialAngle(partialTicks)),
+                        layer.axisX, layer.axisY, layer.axisZ);
             }
             GlStateManager.rotate(90, 1, 0, 0);
             GlStateManager.rotate(-90, 0, 0, 1);
@@ -177,24 +189,26 @@ public final class ResourcePackSky {
         tessellator.draw();
     }
 
-    private static ResourceLocation resolveTexture(ResourceLocation file, String source) {
+    private static ResourceLocation resolveTexture(ResourcePackIndex index, ResourceLocation file, String source) {
         if (source == null) return new ResourceLocation(file.getNamespace(), file.getPath().replace(".properties", ".png"));
         String value = source.trim();
-        if (value.startsWith("./")) value = file.getPath().substring(0, file.getPath().lastIndexOf('/') + 1) + value.substring(2);
-        if (value.startsWith("~/")) value = file.getPath().substring(0, file.getPath().indexOf('/') + 1) + value.substring(2);
-        return value.contains(":") ? new ResourceLocation(value) : new ResourceLocation(file.getNamespace(), value.replaceFirst("^/", ""));
+        if (!value.contains("/") && !value.contains(":")) {
+            var root = new ResourceLocation(file.getNamespace(), value);
+            if (index.exists(root)) return root;
+        }
+        return LegacyTextureResources.path(index, file, value);
     }
 
-    private record Snapshot(Map<Integer, Dimension> dimensions, SkyBlend fireworks) {}
-    private record Dimension(List<Layer> layers, Layer sun, Layer moon) {}
+    record Snapshot(Map<Integer, Dimension> dimensions, SkyBlend fireworks) {}
+    record Dimension(List<Layer> layers, Layer sun, Layer moon) {}
     private record Slot(int dimension, String name) {}
 
-    private record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, boolean rotate, float speed,
-                         float axisX, float axisY, float axisZ, Set<String> weather, List<String> biomes,
+    record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, boolean rotate, float speed,
+                         float axisX, float axisY, float axisZ, Set<String> weather, Predicate<Biome> biomes,
                          List<Range> heights, List<Range> days, int dayLoop, float transition) {
         static Layer parse(ResourcePackIndex index, ResourceLocation file, boolean celestial) throws IOException {
             Properties p = index.readProperties(file);
-            ResourceLocation texture = resolveTexture(file, p.getProperty("source"));
+            ResourceLocation texture = resolveTexture(index, file, p.getProperty("source"));
             if (!index.exists(texture)) throw new IOException("Missing sky texture " + texture);
             String[] axis = p.getProperty("axis", "0 0 1").trim().split("\\s+");
             if (axis.length != 3) throw new IllegalArgumentException("Expected three rotation axis coordinates");
@@ -210,43 +224,83 @@ public final class ResourcePackSky {
             if (transition < 0) throw new IllegalArgumentException("Negative sky transition time");
             return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add")), celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
-                words(p.getProperty("biomes", "")), Range.parse(p.getProperty("heights", "")), Range.parse(p.getProperty("days", "")), loop, transition);
+                parseBiomes(p.getProperty("biomes"), file), Range.parse(p.getProperty("heights", "")), Range.parse(p.getProperty("days", "")), loop, transition);
         }
 
-        float brightness(WorldClient world, BlockPos pos, float partialTicks, Visibility visibility) {
-            boolean allowed = Range.matches(heights, pos.getY());
-            if (!biomes.isEmpty()) {
-                ResourceLocation biome = world.getBiome(pos).getRegistryName();
-                String path = biome == null ? "" : biome.getPath().replace("_", "");
-                allowed &= biomes.stream().anyMatch(b -> b.equalsIgnoreCase(String.valueOf(biome)) || b.replace("_", "").equalsIgnoreCase(path));
+        float rotation(long time, float celestialAngle) {
+            float dayStart = 0;
+            if (speed != Math.round(speed)) {
+                long day = (time + 18000L) / SkyFade.DAY;
+                dayStart = (float) ((day * (double) (speed % 1F)) % 1);
             }
-            float spatial = visibility.update(world.getTotalWorldTime() + (double) partialTicks, allowed, transition);
-            long time = world.getWorldTime();
+            return 360F * (dayStart + celestialAngle * speed);
+        }
+
+        boolean matchesPosition(Biome biome, int height) {
+            return Range.matches(heights, height) && (biomes == null || biomes.test(biome));
+        }
+
+        boolean active(long time) {
             long day = Math.floorDiv(time - fade.startIn(), SkyFade.DAY);
-            if (!Range.matches(days, Math.floorMod(day, dayLoop))) return 0;
-            float rain = world.getRainStrength(partialTicks);
-            float thunder = MathHelper.clamp(world.getThunderStrength(partialTicks), 0, rain);
+            return fade.active(time) && Range.matches(days, Math.floorMod(day, dayLoop));
+        }
+
+        float brightness(long time, float rain, float thunder, float spatial) {
+            if (rain > 0) thunder /= rain;
             float weight = (weather.contains("clear") ? 1 - rain : 0) + (weather.contains("rain") ? rain - thunder : 0)
                 + (weather.contains("thunder") ? thunder : 0);
-            return fade.brightness(time, partialTicks) * weight * spatial;
+            return MathHelper.clamp(fade.brightness(time, 0) * MathHelper.clamp(weight, 0, 1) * spatial, 0, 1);
         }
     }
 
-    private static final class Visibility {
-        private double lastTick = Double.NaN;
+    static final class Visibility {
+        private boolean initialized;
+        private long lastMillis;
         private float level;
 
-        float update(double tick, boolean visible, float seconds) {
+        float update(long millis, boolean visible, float seconds) {
             float target = visible ? 1 : 0;
-            if (Double.isNaN(lastTick) || seconds == 0 || tick < lastTick) {
+            if (!initialized) {
+                initialized = true;
                 level = target;
             } else {
-                float delta = (float) ((tick - lastTick) / (seconds * 20));
-                level = visible ? Math.min(target, level + delta) : Math.max(target, level - delta);
+                float elapsed = (millis - lastMillis) / 1000F;
+                if (elapsed > 0) {
+                    float weight = 1;
+                    if (seconds > elapsed && Math.abs(target - level) > 1.0E-6F) {
+                        weight = MathHelper.clamp(elapsed / seconds * (4.61F - 1 / (0.13F + seconds / elapsed / 10)), 0, 1);
+                    }
+                    level += (target - level) * weight;
+                }
             }
-            lastTick = tick;
+            lastMillis = millis;
             return level;
         }
+    }
+
+    private static Predicate<Biome> parseBiomes(String value, ResourceLocation file) {
+        if (value == null) return null;
+        value = value.trim();
+        boolean inverted = value.startsWith("!");
+        if (inverted) value = value.substring(1);
+        Set<Biome> biomes = new HashSet<>();
+        for (String word : words(value)) {
+            var id = new ResourceLocation(word.toLowerCase(Locale.ROOT));
+            Biome biome = word.equalsIgnoreCase("nether") ? Biomes.HELL : Biome.REGISTRY.getObject(id);
+            if (biome == null && id.getNamespace().equals("minecraft")) {
+                String legacy = id.getPath().replace("_", "");
+                for (Biome candidate : Biome.REGISTRY) {
+                    if (candidate.getBiomeName().replace(" ", "").toLowerCase(Locale.ROOT).equals(legacy)) {
+                        biome = candidate;
+                        break;
+                    }
+                }
+            }
+            if (biome == null) LOGGER.warn("Unknown sky biome {} in {}", word, file);
+            else biomes.add(biome);
+        }
+        Predicate<Biome> result = Set.copyOf(biomes)::contains;
+        return inverted ? result.negate() : result;
     }
 
     private static List<String> words(String value) {
@@ -259,7 +313,7 @@ public final class ResourcePackSky {
         return number;
     }
 
-    private record Range(int first, int last) {
+    record Range(int first, int last) {
         private static final Pattern SYNTAX = Pattern.compile("(-?\\d+)(?:-(-?\\d+))?");
 
         static List<Range> parse(String input) {
@@ -277,13 +331,19 @@ public final class ResourcePackSky {
         }
     }
 
-    private static final class Module implements ResourcePackReload.Module<Snapshot, Snapshot> {
+    static final class Module implements ResourcePackReload.Module<Snapshot, Snapshot> {
+        private final BooleanSupplier externalSky;
+
+        Module(BooleanSupplier externalSky) {
+            this.externalSky = externalSky;
+        }
+
         @Override public String option() { return "customSky"; }
 
         @Override
         public Snapshot prepare(ResourcePackIndex index) {
             Map<Slot, ResourceLocation> selected = new HashMap<>();
-            if (!Loader.isModLoaded("neoforgeskyboxes")) {
+            if (!externalSky.getAsBoolean()) {
                 for (ResourceLocation file : index.find(id -> FILE.matcher(id.getPath()).matches())) {
                     var match = FILE.matcher(file.getPath());
                     if (!match.matches()) continue;

@@ -1,18 +1,18 @@
-package com.dhj.actinium.resourcepack.hd;
+package com.dhj.actinium.resourcepack;
 
-import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import net.minecraft.util.ResourceLocation;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 
-/** Resolves images shared by legacy HD animations and layered item dials. */
-final class HdResource {
-    private HdResource() {}
+/** Resolves the legacy texture paths shared by HD animations, dials and skies. */
+public final class LegacyTextureResources {
+    private LegacyTextureResources() {}
 
-    static ResourceLocation path(ResourcePackIndex index, ResourceLocation config, String path) {
-        if (path == null || path.isBlank()) throw new IllegalArgumentException("Missing HD texture path");
+    /** Resolves a texture relative to its configuration and the active resource namespace. */
+    public static ResourceLocation path(ResourcePackIndex index, ResourceLocation config, String path) {
+        if (path == null || path.isBlank()) throw new IllegalArgumentException("Missing texture path");
         String value = path.trim();
         if (value.startsWith("%blur%")) value = value.substring(6);
         if (value.startsWith("%clamp%")) value = value.substring(7);
@@ -34,10 +34,11 @@ final class HdResource {
         return new ResourceLocation(config.getNamespace(), value);
     }
 
-    static BufferedImage image(ResourcePackIndex index, ResourceLocation location) throws IOException {
+    /** Reads one selected PNG while closing the resource stream. */
+    public static BufferedImage image(ResourcePackIndex index, ResourceLocation location) throws IOException {
         try (var input = index.open(location)) {
             BufferedImage image = ImageIO.read(input);
-            if (image == null) throw new IOException("Invalid HD PNG " + location);
+            if (image == null) throw new IOException("Invalid PNG " + location);
             return image;
         }
     }

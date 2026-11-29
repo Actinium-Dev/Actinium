@@ -12,9 +12,10 @@ record SkyFade(int startIn, int in, int full, int out) {
         int in = Math.floorMod(endIn - start, DAY);
         String value = properties.getProperty("startFadeOut");
         int startOut = value == null ? Math.floorMod(end - in, DAY) : time(value);
+        if (value == null && Math.floorMod(startOut - start, DAY) <= in) startOut = endIn;
         int full = Math.floorMod(startOut - endIn, DAY);
         int out = Math.floorMod(end - startOut, DAY);
-        if (in == 0 || out == 0 || in + full + out > DAY) {
+        if (in + full + out + Math.floorMod(start - end, DAY) != DAY) {
             throw new IllegalArgumentException("Invalid sky fade intervals");
         }
         return new SkyFade(start, in, full, out);
@@ -25,11 +26,17 @@ record SkyFade(int startIn, int in, int full, int out) {
         if (elapsed < in) return elapsed / in;
         elapsed -= in;
         if (elapsed < full) return 1;
-        return Math.max(0, 1 - (elapsed - full) / out);
+        return out == 0 ? 0 : Math.max(0, 1 - (elapsed - full) / out);
+    }
+
+    boolean active(long time) {
+        int elapsed = Math.floorMod(time - startIn, DAY);
+        return elapsed > 0 && elapsed < in + full + out;
     }
 
     private static int time(String value) {
-        if (value == null || !value.matches("\\d{1,2}:\\d{2}(:\\d{2})?")) {
+        if (value != null) value = value.trim();
+        if (value == null || !value.matches("\\d{1,2}:\\d{1,2}(:\\d{1,2})?")) {
             throw new IllegalArgumentException("Expected sky time hh:mm[:ss], got " + value);
         }
         String[] parts = value.split(":");

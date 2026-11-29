@@ -22,6 +22,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
+| OptiFine 1.12.2 HD U G5、MCPatcher 路径 | `mcpatcher/sky/world<维度>/sky<N>.properties`，同时支持 `optifine/sky` | 支持六面天空、时段与天数循环、天气、群系及排除条件、高度和空间平滑。小数 `speed` 按 G5 的正午边界推进累计旋转，群系与高度取实体脚下位置，`transition` 使用实时时钟。支持命名空间、相对路径、扩展目录和旧纹理前缀。[天空规则与绘制](../../src/main/java/com/dhj/actinium/resourcepack/sky/ResourcePackSky.java) |
 | MCPatcher Fancy Dial | `mcpatcher/dial/clock.properties`、`compass.properties`，同时支持 `optifine/dial` | 支持从 `source.0` 或 `source.1` 起的连续图层、缩放与镜像、偏移、旋转速度和初始角度。九种命名混合方式、`color` / `none` 别名及数字因子按上游 OpenGL 公式合成，使用 `alpha > 0.01`。按目标纹理尺寸生成 64 张时钟帧和 32 张指南针帧，由原版模型属性选择。包优先级相同时选择 `optifine` 配置。[分层绘制](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdDial.java) · [图集加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/DialSprite.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/anim/*.properties` 和 `optifine/anim/*.properties` | 独立纹理动画支持按目标宽度双线性缩放源图、帧重排、逐帧时长和 RGBA 插值。`skip=0/1` 每 tick 插值，较大值按计数倍数更新，帧切换始终上传。支持命名空间、相对路径、`~/`、`assets/minecraft/` 与旧绝对路径。独立纹理及 mipmap 动画均应用红蓝立体转换。[加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimation.java) · [帧播放](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdAnimation.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/font/*.png` 与相邻 `.properties`，同时支持 `optifine/font` 和 `textures/font` | 已支持非负小数字宽 `width.<glyph>`、`offsetBold` 和 `blend=true/on/false/off`。普通与批处理绘制共享小数度量，测量、裁剪、换行和粗体间距对应实际绘制。Unicode 页面可独立替换，重载同步 `glyph_sizes.bin`。同一路径的属性按包优先级继承，同优先级纹理按 `optifine`、`mcpatcher`、`textures` 选择。[字体加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFont.java) · [文本布局](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFontLayout.java) |
@@ -39,6 +40,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，自定义天空修正小数转速在清晨跨天时跳变、条件读取眼睛高度、空间渐变按游戏 tick 线性推进，以及雷雨权重重复乘雨量的问题。补齐 `ExtremeHills`、`IcePlains`、`Nether` 等旧群系名、`!` 排除列表、瞬时淡入淡出和省略 `startFadeOut` 时的重叠修正。资源模块测试覆盖正午与跨天旋转连续性、空间平滑反转、天数循环、天气组合、目录包与 ZIP 优先级、路径与资源移除，以及外部天空模组存在时保留烟花设置。裸文件名优先选择 G5 的命名空间根目录文件，缺失时选择 MCPatcher 的配置相邻文件；绝对路径沿用动画模块的根目录优先规则。实机待验证慢速天空经过正午、跨群系与高度边界、雨转雷暴、暂停后恢复和 F3+T。[规则回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java) · [渐变时段回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyFadeTest.java)
 
 2026-11-29，独立纹理规则在缺少 `mipmap.properties` 时原先返回空值，使默认启用的实体纹理也关闭 mipmap。现在缺省配置发布完整默认规则，显式 PNG 规则继续覆盖目录默认值。真实资源模块回归覆盖缺省配置、目录包与 ZIP 优先级、共享图集规则、包移除后恢复默认过滤。实机待验证无 `mipmap.properties` 的实体纹理远景，以及切换扩展纹理、mipmap 层数和资源包后的过滤状态。[规则与加载测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdMipmapRulesTest.java)
 

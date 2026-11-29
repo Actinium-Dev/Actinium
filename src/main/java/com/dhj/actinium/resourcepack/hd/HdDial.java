@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
+import com.dhj.actinium.resourcepack.LegacyTextureResources;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Blend;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
@@ -43,7 +44,7 @@ record HdDial(List<Layer> layers, int outputFrames) {
             if (selected == null) continue;
             ResourceLocation file = selected;
             try {
-                dials.put(name, parse(index.readProperties(file), value -> HdResource.image(index, HdResource.path(index, file, value))));
+                dials.put(name, parse(index.readProperties(file), value -> LegacyTextureResources.image(index, LegacyTextureResources.path(index, file, value))));
             } catch (IOException | IllegalArgumentException exception) {
                 LOGGER.warn("Skipping dial {} from {}: {}", file, index.packName(file), exception.getMessage());
             }

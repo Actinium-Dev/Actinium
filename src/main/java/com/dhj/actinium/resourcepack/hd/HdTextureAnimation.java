@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
+import com.dhj.actinium.resourcepack.LegacyTextureResources;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,10 +26,10 @@ record HdTextureAnimation(ResourceLocation target, HdAnimation frames) {
         for (ResourceLocation file : configurations) {
             try {
                 Properties properties = index.readProperties(file);
-                ResourceLocation target = HdResource.path(index, file, properties.getProperty("to"));
+                ResourceLocation target = LegacyTextureResources.path(index, file, properties.getProperty("to"));
                 if (index.priority(target) > index.priority(file)) continue;
-                ResourceLocation source = HdResource.path(index, file, properties.getProperty("from"));
-                HdAnimation frames = HdAnimation.parse(properties, HdResource.image(index, source), HdResource.image(index, target));
+                ResourceLocation source = LegacyTextureResources.path(index, file, properties.getProperty("from"));
+                HdAnimation frames = HdAnimation.parse(properties, LegacyTextureResources.image(index, source), LegacyTextureResources.image(index, target));
                 if (animations.stream().noneMatch(animation -> animation.target.equals(target) && animation.frames.overlaps(frames))) {
                     animations.add(new HdTextureAnimation(target, frames));
                 }

@@ -1,0 +1,185 @@
+package com.dhj.actinium.resourcepack.sky;
+
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.client.resources.FileResourcePack;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.init.Biomes;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.WorldProviderSurface;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SkyLayerTest {
+    @TempDir Path directory;
+
+    @BeforeAll
+    static void bootstrap() { Bootstrap.register(); }
+
+    @ParameterizedTest
+    @ValueSource(floats = {0.5F, 1.5F, 2F, 5.5F})
+    void fractionalRotationRemainsContinuousAcrossNoonAndTheWorldDayBoundary(float speed) throws Exception {
+        var layer = layer("speed=" + speed);
+        var provider = new WorldProviderSurface();
+        for (long time : new long[]{6000, 24000, 30000, 48000, 2400000}) {
+            float before = layer.rotation(time - 1, provider.calculateCelestialAngle(time - 1, 0));
+            float after = layer.rotation(time, provider.calculateCelestialAngle(time, 0));
+            assertEquals(Math.sin(Math.toRadians(before)), Math.sin(Math.toRadians(after)), 0.002, "sin at " + time);
+            assertEquals(Math.cos(Math.toRadians(before)), Math.cos(Math.toRadians(after)), 0.002, "cos at " + time);
+        }
+    }
+
+    @Test
+    void positionConditionsResolveLegacyNamesNegationAndHeightBoundaries() throws Exception {
+        var layer = layer("biomes=ExtremeHills IcePlains Nether\nheights=64-80\n");
+        assertTrue(layer.matchesPosition(Biomes.EXTREME_HILLS, 64));
+        assertTrue(layer.matchesPosition(Biomes.ICE_PLAINS, 80));
+        assertTrue(layer.matchesPosition(Biomes.HELL, 70));
+        assertFalse(layer.matchesPosition(Biomes.EXTREME_HILLS, 63));
+        assertFalse(layer.matchesPosition(Biomes.EXTREME_HILLS, 81));
+        assertFalse(layer.matchesPosition(Biomes.PLAINS, 70));
+        var inverted = layer("biomes=!minecraft:plains IcePlains\n");
+        assertFalse(inverted.matchesPosition(Biomes.PLAINS, 70));
+        assertFalse(inverted.matchesPosition(Biomes.ICE_PLAINS, 70));
+        assertTrue(inverted.matchesPosition(Biomes.EXTREME_HILLS, 70));
+        assertFalse(layer("biomes=\n").matchesPosition(Biomes.PLAINS, 70));
+        assertTrue(layer("biomes=unknown minecraft:plains\n").matchesPosition(Biomes.PLAINS, 70));
+    }
+
+    @Test
+    void weatherUsesTheThunderStrengthBeforeRainMultiplication() throws Exception {
+        assertEquals(0.6F, layer("weather=clear").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0, layer("weather=rain").brightness(3000, 0.4F, 0.3F, 1));
+        assertEquals(0.75F, layer("weather=thunder").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0.4F, layer("weather=rain thunder").brightness(3000, 0.4F, 0.3F, 1), 0.00001);
+        assertEquals(0.5F, layer("weather=clear rain thunder").brightness(3000, 0.4F, 0.3F, 0.5F), 0.00001);
+        assertEquals(1, layer("weather=clear").brightness(3000, 0, 0, 1));
+    }
+
+    @Test
+    void dayCycleUsesFadeStartAndSkipsTheInactivePartOfTheDay() throws Exception {
+        var layer = layer("startFadeIn=18:00\nendFadeIn=19:00\nstartFadeOut=5:00\nendFadeOut=6:00\ndays=0 2\ndaysLoop=3\n");
+        assertFalse(layer.active(6000));
+        assertTrue(layer.active(13000));
+        assertFalse(layer.active(37000));
+        assertTrue(layer.active(61000));
+        assertTrue(layer.active(85000));
+        assertFalse(layer.active(109000));
+        assertTrue(layer.active(-11000));
+    }
+
+    @Test
+    void spatialTransitionUsesElapsedRealTimeAndHandlesDirectionChanges() {
+        var visibility = new ResourcePackSky.Visibility();
+        assertEquals(0, visibility.update(1000, false, 1));
+        assertEquals(0, visibility.update(1000, true, 1));
+        float first = visibility.update(1100, true, 1);
+        assertEquals(0.37250444F, first, 0.000001);
+        float second = visibility.update(1200, false, 1);
+        assertEquals(0.23374487F, second, 0.000001);
+        assertEquals(second, visibility.update(1200, true, 1));
+        assertEquals(1, visibility.update(2200, true, 1));
+        assertEquals(0, visibility.update(2201, false, 0));
+        assertEquals(1, new ResourcePackSky.Visibility().update(2201, true, 1));
+    }
+
+    @Test
+    void acceptsLegacyPathsDirectoryAndArchiveOverridesAndRemoval() throws Exception {
+        Path base = directory.resolve("base/assets/minecraft");
+        for (String source : List.of("sky/world-1/night.png", "mcpatcher/sky/world-1/night.png", "night.png")) {
+            writeImage(base.resolve(source));
+        }
+        Path rule = base.resolve("mcpatcher/sky/world-1/sky1.properties");
+        String[][] cases = {
+                {"night.png", "night.png"},
+                {"./night.png", "mcpatcher/sky/world-1/night.png"},
+                {"~/sky/world-1/night.png", "mcpatcher/sky/world-1/night.png"},
+                {"/~/sky/world-1/night.png", "mcpatcher/sky/world-1/night.png"},
+                {"assets/minecraft/sky/world-1/night.png", "sky/world-1/night.png"},
+                {"/sky/world-1/night.png", "sky/world-1/night.png"},
+                {"minecraft:mcpatcher/sky/world-1/night.png", "mcpatcher/sky/world-1/night.png"},
+                {"%blur%%clamp%./night.png", "mcpatcher/sky/world-1/night.png"}
+        };
+        var pack = new FolderResourcePack(directory.resolve("base").toFile());
+        for (String[] item : cases) {
+            Files.writeString(rule, times() + "source=" + item[0]);
+            assertEquals(new ResourceLocation(item[1]), load(pack).dimensions().get(-1).layers().getFirst().texture());
+        }
+        Files.delete(base.resolve("night.png"));
+        Files.writeString(rule, times() + "source=night.png");
+        assertEquals(new ResourceLocation("mcpatcher/sky/world-1/night.png"), load(pack).dimensions().get(-1).layers().getFirst().texture());
+        Files.delete(base.resolve("sky/world-1/night.png"));
+        Files.writeString(rule, times() + "source=/sky/world-1/night.png");
+        assertEquals(new ResourceLocation("mcpatcher/sky/world-1/night.png"), load(pack).dimensions().get(-1).layers().getFirst().texture());
+        writeImage(base.resolve("night.png"));
+        Files.writeString(rule, times() + "source=./night.png");
+        Path zipPath = directory.resolve("override.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(zipPath))) {
+            zip.putNextEntry(new ZipEntry("assets/minecraft/optifine/sky/world-1/sky1.properties"));
+            zip.write((times() + "source=minecraft:night.png").getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        try (var zip = new FileResourcePack(zipPath.toFile())) {
+            assertEquals(new ResourceLocation("night.png"), load(pack, zip).dimensions().get(-1).layers().getFirst().texture());
+            assertEquals(new ResourceLocation("mcpatcher/sky/world-1/night.png"), load(zip, pack).dimensions().get(-1).layers().getFirst().texture());
+            assertTrue(load().dimensions().isEmpty());
+        }
+    }
+
+    @Test
+    void externalSkyRendererKeepsItsLayersAndStillLoadsFireworkSettings() throws Exception {
+        layer("");
+        Path properties = directory.resolve("layer/assets/minecraft/optifine/particle.properties");
+        Files.writeString(properties, "blend.4=alpha\n");
+        var pack = new FolderResourcePack(directory.resolve("layer").toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var index = ResourcePackTestSupport.index(manager, List.of(pack));
+        var snapshot = new ResourcePackSky.Module(() -> true).prepare(index);
+        assertTrue(snapshot.dimensions().isEmpty());
+        assertEquals(SkyBlend.ALPHA, snapshot.fireworks());
+    }
+
+    private ResourcePackSky.Layer layer(String properties) throws Exception {
+        Path source = directory.resolve("layer/assets/minecraft/optifine/sky/world0/sky1.png");
+        writeImage(source);
+        Files.writeString(source.resolveSibling("sky1.properties"), times() + properties);
+        return load(new FolderResourcePack(directory.resolve("layer").toFile())).dimensions().get(0).layers().getFirst();
+    }
+
+    private static String times() {
+        return "startFadeIn=06:00\nendFadeIn=07:00\nstartFadeOut=18:00\nendFadeOut=19:00\n";
+    }
+
+    private static void writeImage(Path path) throws Exception {
+        Files.createDirectories(path.getParent());
+        ImageIO.write(new BufferedImage(6, 4, BufferedImage.TYPE_INT_ARGB), "png", path.toFile());
+    }
+
+    private static ResourcePackSky.Snapshot load(IResourcePack... packs) {
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(packs));
+        var index = ResourcePackTestSupport.index(manager, List.of(packs));
+        var module = new ResourcePackSky.Module(() -> false);
+        return module.finish(module.prepare(index), index, null);
+    }
+}
