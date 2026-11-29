@@ -16,6 +16,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。
 
+天空混合支持九种命名方式、`color` / `none` 别名及两个十进制 OpenGL 因子。显式 `fade`、太阳与月亮配置、烟花配置，以及别名和数字写法使用 MCPatcher 的独立 alpha 混合因子 `ONE, ONE_MINUS_SRC_ALPHA`。其余天空层沿用 G5 的两因子混合，RGB 与 alpha 共用所选因子。`replace` 将亮度乘入纹理 alpha，MCPatcher 模式使用 `alpha > 0.01`，G5 模式沿用调用方的 alpha 阈值。
+
 ## 四种资源包格式的代码覆盖
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。
@@ -42,6 +44,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，天空混合补齐 `color` / `none` 和数字因子，修正 `replace` 未随亮度变化的 alpha，以及混合目标 alpha 固定使用 `ONE, ZERO` 的差异。真实资源模块回归覆盖天空、太阳和烟花配置的混合选择。26 项离屏 OpenGL 测试通过 GLSM 固定管线着色器验证实际 RGBA、亮度与 alpha 阈值、混合状态保存恢复及绘制异常后的恢复。实机待验证日出日落的半透明天空、多层叠加、太阳与月亮、烟花，并交叉切换光影和 SDL-GPU 后端。[资源模块回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java) · [离屏混合回归](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/sky/SkyBlendGLTest.java)
 
 2026-11-29，天空渐变补齐 `fade=false` 的无时段规则和显式 `fade=true` 的 MCPatcher 余弦曲线。旧曲线保留秒级时间精度和帧插值，先乘天气权重再截取亮度，避免雨天的平台期过暗。自动化回归覆盖全天显示、跨午夜、日循环、雨量、负亮度、超出 1 的原始强度、秒字段、帧插值，以及 ZIP 包内无时段规则的实际加载。实机待验证晴雨切换时的旧天空亮度、无渐变全天层、日循环边界与 F3+T。[渐变回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyFadeTest.java) · [资源模块回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 

@@ -1,48 +1,34 @@
 package com.dhj.actinium.resourcepack.sky;
 
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Blend;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import net.minecraft.client.renderer.GlStateManager;
 import org.lwjgl.opengl.GL11;
 
 import java.util.Locale;
 
-enum SkyBlend {
-    ALPHA(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, false, true),
-    ADD(GL11.GL_SRC_ALPHA, GL11.GL_ONE, false, true),
-    SUBTRACT(GL11.GL_ONE_MINUS_DST_COLOR, GL11.GL_ZERO, true, false),
-    MULTIPLY(GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_SRC_ALPHA, true, true),
-    DODGE(GL11.GL_ONE, GL11.GL_ONE, true, false),
-    BURN(GL11.GL_ZERO, GL11.GL_ONE_MINUS_SRC_COLOR, true, false),
-    SCREEN(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR, true, false),
-    OVERLAY(GL11.GL_DST_COLOR, GL11.GL_SRC_COLOR, true, false),
-    REPLACE(GL11.GL_ONE, GL11.GL_ZERO, false, false);
-
-    private final int source;
-    private final int destination;
-    private final boolean fadeRgb;
-    private final boolean fadeAlpha;
-
-    SkyBlend(int source, int destination, boolean fadeRgb, boolean fadeAlpha) {
-        this.source = source;
-        this.destination = destination;
-        this.fadeRgb = fadeRgb;
-        this.fadeAlpha = fadeAlpha;
-    }
-
-    static SkyBlend parse(String value) {
-        return valueOf(value.trim().toUpperCase(Locale.ROOT));
+record SkyBlend(Blend factors, boolean fadeAlpha, boolean legacy) {
+    static SkyBlend parse(String value, boolean legacy) {
+        value = value.trim().toLowerCase(Locale.ROOT);
+        Blend factors = Blend.parse(value);
+        boolean legacySyntax = value.equals("color") || value.equals("none") || !value.matches("[a-z]+");
+        return new SkyBlend(factors, !factors.colorBased() || value.equals("multiply"), legacy || legacySyntax);
     }
 
     void apply(float brightness) {
-        if (this == REPLACE) {
+        if (!factors.enabled()) {
             GLStateManager.disableBlend();
-            GlStateManager.enableAlpha();
+            GLStateManager.enableAlphaTest();
+            if (legacy) GLStateManager.glAlphaFunc(GL11.GL_GREATER, 0.01F);
         } else {
-            GlStateManager.disableAlpha();
+            GLStateManager.disableAlphaTest();
             GLStateManager.enableBlend();
-            GLStateManager.glBlendFuncSeparate(source, destination, GL11.GL_ONE, GL11.GL_ZERO);
+            if (legacy) {
+                GLStateManager.glBlendFuncSeparate(factors.source(), factors.destination(), GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            } else {
+                GLStateManager.glBlendFunc(factors.source(), factors.destination());
+            }
         }
-        float rgb = fadeRgb ? brightness : 1;
+        float rgb = factors.colorBased() ? brightness : 1;
         GLStateManager.glColor4f(rgb, rgb, rgb, fadeAlpha ? brightness : 1);
     }
 }

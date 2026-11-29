@@ -222,7 +222,8 @@ public final class ResourcePackSky {
             if (loop <= 0) throw new IllegalArgumentException("daysLoop must be positive");
             float transition = number(p.getProperty("transition", "1"));
             if (transition < 0) throw new IllegalArgumentException("Negative sky transition time");
-            return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add")), celestial ? null : SkyFade.parse(p),
+            return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), celestial || p.containsKey("fade")),
+                celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
                 parseBiomes(p.getProperty("biomes"), file), Range.parse(p.getProperty("heights", "")), Range.parse(p.getProperty("days", "")), loop, transition);
         }
@@ -379,7 +380,7 @@ public final class ResourcePackSky {
             SkyBlend fireworkBlend = null;
             if (index.exists(fireworks)) {
                 try {
-                    fireworkBlend = SkyBlend.parse(index.readProperties(fireworks).getProperty("blend.4", "add"));
+                    fireworkBlend = SkyBlend.parse(index.readProperties(fireworks).getProperty("blend.4", "add"), true);
                 } catch (IOException | IllegalArgumentException e) {
                     warn(index, fireworks, e);
                 }

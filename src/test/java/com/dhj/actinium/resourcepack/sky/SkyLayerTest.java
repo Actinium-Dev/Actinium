@@ -190,7 +190,25 @@ class SkyLayerTest {
         var index = ResourcePackTestSupport.index(manager, List.of(pack));
         var snapshot = new ResourcePackSky.Module(() -> true).prepare(index);
         assertTrue(snapshot.dimensions().isEmpty());
-        assertEquals(SkyBlend.ALPHA, snapshot.fireworks());
+        assertEquals(SkyBlend.parse("alpha", true), snapshot.fireworks());
+    }
+
+    @Test
+    void selectsLegacyBlendingForExplicitFadeFlagsCelestialLayersAndParticles() throws Exception {
+        assertFalse(layer("blend=alpha").blend().legacy());
+        assertTrue(layer("blend=alpha\nfade=false").blend().legacy());
+        assertTrue(layer("blend=alpha\nfade=true").blend().legacy());
+        assertTrue(layer("blend=color").blend().legacy());
+        assertTrue(layer("blend=770 771").blend().legacy());
+        Path assets = directory.resolve("layer/assets/minecraft/optifine");
+        Path sun = assets.resolve("sky/world0/sun.png");
+        writeImage(sun);
+        Files.writeString(sun.resolveSibling("sun.properties"), "blend=none\n");
+        Files.writeString(assets.resolve("particle.properties"), "blend.4=774 771\n");
+        var snapshot = load(new FolderResourcePack(directory.resolve("layer").toFile()));
+        assertEquals(SkyBlend.parse("replace", true), snapshot.dimensions().get(0).sun().blend());
+        assertEquals(SkyBlend.parse("774 771", true), snapshot.fireworks());
+        assertFalse(snapshot.fireworks().fadeAlpha());
     }
 
     private ResourcePackSky.Layer layer(String properties) throws Exception {
