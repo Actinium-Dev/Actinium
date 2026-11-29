@@ -1,8 +1,11 @@
 pluginManagement {
     repositories {
-        maven {
-            name = 'OutlandsMirror'
-            url = 'https://nexus.jsdu.cn/repository/'
+        def mirror = providers.gradleProperty('unimined.mirror').getOrElse('').trim()
+        if (!mirror.isEmpty()) {
+            maven {
+                name = 'OutlandsMirror'
+                url = mirror
+            }
         }
         maven {
             name = 'Outlands'
