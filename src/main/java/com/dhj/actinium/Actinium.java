@@ -13,6 +13,7 @@ import com.dhj.actinium.debug.ActiniumDiagnostics;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderer;
+import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
@@ -109,7 +110,6 @@ public class Actinium {
         RuntimeOptionsBridge.setAllowDirectMemoryAccess(ActiniumRuntimeOptions::allowDirectMemoryAccess);
         FogDistanceModeBridge.setCircularFogEnabledProvider(() -> ActiniumRuntime.options().quality.circularFog);
         EmbeddiumRuntimeOptions.setChunkMultiDrawMode(() -> ActiniumRuntime.options().advanced.multiDrawMode);
-        GpuCullingSettings.apply(ActiniumRuntime.options());
         PostProcessingBridge.setDepthTextureProvider(framebuffer -> ((IRenderTargetExt) framebuffer).iris$getDepthTextureId());
         PostProcessingBridge.setLightmapColorAccessor(renderer -> ((AccessorEntityRenderer) renderer).getLightmapColors());
         PostProcessingBridge.setLightmapTextureAccessor(renderer -> ((AccessorEntityRenderer) renderer).getLightmapTexture());
@@ -210,6 +210,7 @@ public class Actinium {
 
     @EventHandler
     public void onInit(FMLInitializationEvent event) {
+        GpuCullingSettings.initialize(ActiniumRuntime.options());
         if (Mods.NEOFONTRENDER) {
             NeoFontRenderCompat.initialize();
         }
@@ -218,6 +219,7 @@ public class Actinium {
         NeverEnoughAnimationsAlphaOverride.install();
         ClientProxy.configureShaderDiskCache();
         FpsReducer.init();
+        DynamicLights.initialize((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager());
 
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
                 .registerReloadListener(resourceManager -> MissingModelCompat.onResourceManagerReload());
@@ -310,6 +312,13 @@ public class Actinium {
             GLSMPerfDebug.pollCounters();
         }
         PerformanceIndicators.onRenderTick(event);
+    }
+
+    @SubscribeEvent
+    public void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && !Minecraft.getMinecraft().isGamePaused()) {
+            DynamicLights.tick();
+        }
     }
 
     @SubscribeEvent

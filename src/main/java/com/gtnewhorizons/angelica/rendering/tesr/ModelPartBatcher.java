@@ -351,13 +351,66 @@ public final class ModelPartBatcher {
         }
     }
 
+    void drawOpaque() {
+        if (active && mode == Mode.BLOCK_ENTITIES && !shadow) activeSource.endBatchWithType(TransparencyType.OPAQUE, activeGroups);
+    }
+
+    boolean beginPeel() {
+        if (!active || mode != Mode.BLOCK_ENTITIES || shadow) return false;
+        if (!activeSource.hasPendingLayers()) return false;
+        activeSource.openDrawState();
+        return true;
+    }
+
+    void drawPeeled(boolean replay) {
+        activeGroups.setPeelReplay(!replay, replay);
+        activeSource.drawPending(activeGroups);
+    }
+
+    void endPeel() {
+        if (!active || mode != Mode.BLOCK_ENTITIES || shadow) return;
+        try {
+            activeGroups.setPeelReplay(false, false);
+        } finally {
+            activeSource.discard();
+        }
+    }
+
     void flushForStateChange() {
         if (!active) return;
+        if (shadow && mode == Mode.BLOCK_ENTITIES) {
+            if (!hasQueuedGeometry()) return;
+            active = false;
+            try {
+                drawBatches(false);
+            } finally {
+                active = true;
+                continueSegment();
+            }
+            return;
+        }
         flushNow(false);
         active = true;
+        continueSegment();
+    }
+
+    boolean hasQueuedShadowGeometry() {
+        return shadow && mode == Mode.BLOCK_ENTITIES && hasQueuedGeometry();
+    }
+
+    void discardShadowSegment() {
+        if (!active || !shadow || mode != Mode.BLOCK_ENTITIES) return;
+        try {
+            activeSource.discard();
+        } finally {
+            continueSegment();
+        }
+    }
+
+    private void continueSegment() {
         mvCaptured = false;
         texCaptured = false;
-        activeGroups.beginPass(identity, 0, 0, 0, instancedThisCycle ? TesrBatchRenderer.INSTANCE.instancedRenderer : null, shaderPipeline);
+        activeGroups.continuePass(identity, 0, 0, 0, instancedThisCycle ? TesrBatchRenderer.INSTANCE.instancedRenderer : null, shaderPipeline);
     }
 
     private void flushNow(boolean allowHold) {
@@ -939,6 +992,7 @@ public final class ModelPartBatcher {
                 return consumeTessellator(tess);
             }
             case DRAW_NOW_EXPECTED -> {
+                BatchStateGuard.beforeDraw();
                 BatchEligibility.beginExpectedDraws(GLSMDraws.drawCalls);
                 try {
                     return TessellatorStreamingDrawer.draw(tess);
@@ -947,6 +1001,7 @@ public final class ModelPartBatcher {
                 }
             }
             default -> {
+                BatchStateGuard.beforeDraw();
                 return TessellatorStreamingDrawer.draw(tess);
             }
         }

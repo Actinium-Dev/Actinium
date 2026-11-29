@@ -66,15 +66,21 @@ DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、�
 | 选项 | 字段 | 实现落点 |
 | --- | --- | --- |
 | 释放过大的区块构建缓冲（`actinium:trim_chunk_build_scratch`，默认开） | `performance.trimChunkBuildScratch` | `ScratchRetentionWindow`（开关 + 连续两个 64 任务窗口低负载才释放的判定）、`ChunkMeshBufferBuilder.finishTask` 与 `TranslucentQuadRecorder.finishTask`（释放点，分别回收原生顶点缓冲与半透明排序暂存数组）、`ActiniumRuntime.loadConfig`（配置装载出口统一同步开关） |
+| 异步遮挡剔除（默认全部） | `performance.asyncOcclusionMode` | `RenderListManager` 按 `AsyncOcclusionMode.EVERYTHING` 为主地形和阴影启用异步搜索，`SectionGraph` 提供共享搜索线程 |
 
 释放后容量不丢：后续构建任务需要更大缓冲时按原有扩容路径重新分配。关闭选项只停用
 释放判定，不影响已保留缓冲的复用。
+
+异步遮挡剔除的新配置默认值和 GUI「恢复默认」均为「全部」。配置文件中的字段为
+`performance.async_occlusion_mode`；已有配置保留已保存的选择，缺失该字段时使用新默认值。
+在 GUI 中更改此选项并应用后，会重载渲染器以切换搜索模式。
 
 ## 质量页 → DETAILS 分组
 
 | 选项 | 字段 | 实现落点 |
 | --- | --- | --- |
-| 天气质量 | `quality.weatherQuality` | `mixin.vintage.features.options.MixinEntityRenderer`（`renderRainSnow` 与 `addRainParticles` 重定向 `fancyGraphics`） |
+| 天气质量 | `quality.weatherQuality` | `WeatherRenderer` 决定实例化雨雪范围。原版雨雪和粒子使用 `mixin.vintage.features.options.MixinEntityRenderer` 对 `fancyGraphics` 的重定向 |
+| 天气实例化 | `advanced.useInstancedWeather`，默认 `true` | `WeatherRenderer` 控制原版雨雪和模组降水列的实例化。关闭后执行原有 `renderRainSnow` |
 | 树叶质量 | `quality.leavesQuality` | `render/terrain/LeafRenderQuality`（由 `MixinRenderGlobal.onReload` 在 `loadRenderers` 返回后套用） |
 | 生物群系颜色噪声 | `quality.useBiomeColorNoise` 等 | 生物群系染色计算 |
 | 暗角 | `quality.enableVignette` | `mixin.vintage.features.options.MixinGuiIngameForge` |
@@ -179,6 +185,10 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 - `GBUFFER_CUTOUT` 与 `SHADOW_CUTOUT` 的源码与阈值保持不变，继续按包的 `alphaTest` 指令剪纸。
 - 非 alpha 的 `discard`、含其它语句的分支、带非 discard `else` 的选择语句都不改动。
 
+## 动态光源
+
+视频设置的「动态光源」页沿用 `config/celeritasdynamiclights.cfg` 的 `general` 类别。更新模式控制最低采样间隔，`adaptiveTicking` 按距离和朝向进一步降低采样频率；`frustumCulling` 延迟视野外的地形更新，`maxWaitTicks` 限制等待时间。安装独立附属时由附属提供设置页。完整配置与验证场景见[动态光源](compat/celeritas-dynamic-lights.md)。
+
 ## 动态视野（`quality.dynamicFov`）
 
 默认开启；关闭后视野锁定在 `fovSetting`。
@@ -211,15 +221,13 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 ## GPU 剔除模式（`performance.gpuCullingMode`）
 
 高级页的 `actinium:gpu_culling_mode` 绑定 `SodiumGameOptions.performance.gpuCullingMode`
-（枚举 `dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode`：`CPU_ONLY` 默认、
-`COMPUTE`），标签键为 `options.actinium.gpuCullingMode` 与
+（枚举 `dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode`）。新配置和缺少该项的配置默认使用
+`COMPUTE`，已有的 `CPU_ONLY` 设置会保留。标签键为 `options.actinium.gpuCullingMode` 与
 `options.actinium.gpuCullingMode.{tooltip,cpu_only,compute}`，六份 lang 文件均已登记。
 
-选项只影响写入点，两条路径共用同一份持久化字段：`Actinium.onConstruct` 在
-`EmbeddiumRuntimeOptions.setChunkMultiDrawMode` 之后调用 `GpuCullingSettings.apply`，高级页的
-binding 写入字段后同样调用该方法。两者都把模式推给 `GpuCulling.setMode`，因此配置装载与 GUI
-切换不会出现两处状态不一致。选项带 `REQUIRES_RENDERER_RELOAD`，切换后重载区块渲染器让
-`VintageRenderSectionManager.ChunkRenderer` 重新决定是否创建 `GpuTerrainCuller`。
+`Actinium.onInit` 在图形上下文就绪后检查后端能力。缺少间接多重绘制时，配置中的 `INDIRECT` 改为
+`DIRECT`；缺少 GPU 剔除所需能力时，`COMPUTE` 改为 `CPU_ONLY`。值有变化且配置可写时保存到
+`config/actinium-options.json`。高级页恢复默认时同样检查设备能力。临时指定多重绘制模式的系统属性只影响本次运行。
 
 选项的可选性由 `GpuCulling::isAvailable` 决定：间接多重绘制、计算着色器与 SSBO 任一缺失时
 整项禁用，`CPU_ONLY` 不受影响。`CPU_ONLY` 下 `getRegionBatch` 仍走

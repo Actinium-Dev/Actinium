@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizons.angelica.glsm.GLDebug;
+import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import lombok.Getter;
@@ -39,6 +40,10 @@ public class Program {
 
     // Current state defaults
     public int locCurrentNormal = -1;
+    int locWeatherParams0 = -1;
+    int locWeatherParams1 = -1;
+    int locWeatherParams2 = -1;
+    int locWeatherParams3 = -1;
     public int locCurrentColor = -1;
     public int locCurrentTexCoord = -1;
     public int locCurrentTexCoord2 = -1;
@@ -106,12 +111,38 @@ public class Program {
     public int locSecondaryColor = -1;
     public int locFogParams = -1;
     public int locFogColor = -1;
+    private final int locPeelDepth;
+    private final int locPeelScene;
+    private final int locPeelMode;
+    private int peelMode = -1;
+    private final int locCoverMode;
+    private int coverMode = -1;
 
     Program(int programId, VertexKey vertexKey, FragmentKey fragmentKey) {
         this.programId = programId;
         this.vertexKey = vertexKey;
         this.fragmentKey = fragmentKey;
         resolveLocations();
+        locPeelDepth = fragmentKey.depthPeel() ? loc("u_PeelDepth") : -1;
+        locPeelScene = fragmentKey.depthPeel() ? loc("u_PeelScene") : -1;
+        locPeelMode = fragmentKey.depthPeel() ? loc("u_PeelMode") : -1;
+        locCoverMode = fragmentKey.coverageDiscard() ? loc("u_CoverMode") : -1;
+    }
+
+    void syncPeelMode(int mode) {
+        if (locPeelMode == -1 || peelMode == mode) return;
+        RENDER_BACKEND.uniform1i(locPeelMode, mode);
+        peelMode = mode;
+    }
+
+    boolean hasCoverMode() {
+        return locCoverMode != -1;
+    }
+
+    void syncCoverMode(int mode) {
+        if (locCoverMode == -1 || coverMode == mode) return;
+        RENDER_BACKEND.uniform1i(locCoverMode, mode);
+        coverMode = mode;
     }
 
     private void resolveLocations() {
@@ -124,6 +155,10 @@ public class Program {
         locTextureMatrix3 = loc("u_TextureMatrix3");
 
         locCurrentNormal = loc("u_CurrentNormal");
+        locWeatherParams0 = loc("u_WeatherParams0");
+        locWeatherParams1 = loc("u_WeatherParams1");
+        locWeatherParams2 = loc("u_WeatherParams2");
+        locWeatherParams3 = loc("u_WeatherParams3");
         locCurrentColor = loc("u_CurrentColor");
         locCurrentTexCoord = loc("u_CurrentTexCoord");
         locCurrentTexCoord2 = loc("u_CurrentTexCoord2");
@@ -253,6 +288,8 @@ public class Program {
             for (int i = 0; i < 4; i++) {
                 if (ffpProgram.locSampler[i] != -1) backend.uniform1i(ffpProgram.locSampler[i], i);
             }
+            if (ffpProgram.locPeelDepth != -1) backend.uniform1i(ffpProgram.locPeelDepth, DepthPeel.TEXTURE_UNIT);
+            if (ffpProgram.locPeelScene != -1) backend.uniform1i(ffpProgram.locPeelScene, DepthPeel.SCENE_TEXTURE_UNIT);
             backend.useProgram(previousProgram);
 
             return ffpProgram;

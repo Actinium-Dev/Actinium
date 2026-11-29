@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLESFormatRemap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
@@ -429,6 +430,11 @@ public abstract class RenderBackend {
     public abstract void logicOp(int opcode);
     public abstract void hint(int target, int mode);
 
+    /** Submits a native OpenGL draw with the current peel or depth capture state. */
+    protected final void submitOpenGLDraw(Runnable draw) {
+        DepthPeel.submit(draw);
+    }
+
     public abstract void drawArrays(int mode, int first, int count);
     public abstract void drawElements(int mode, int count, int type, long indices);
     public void drawElements(int mode, ByteBuffer indices) {}
@@ -441,6 +447,11 @@ public abstract class RenderBackend {
     public void multiDrawElementsIndirectCount(int mode, int type, long indirect, long drawcount, int maxdrawcount, int stride) { throw new UnsupportedOperationException(getName() + ": indirect draw-count buffers unsupported"); }
     public abstract void copyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size);
     public abstract void drawElementsInstanced(int mode, int count, int type, long indices, int primcount);
+    /** Reports whether the active backend can draw with per-instance vertex attributes. */
+    public boolean supportsInstancedDrawing() {
+        return false;
+    }
+
     public void drawArraysInstanced(int mode, int first, int count, int primcount) {
         throw new UnsupportedOperationException("drawArraysInstanced is only supported by the LWJGL3 backend");
     }

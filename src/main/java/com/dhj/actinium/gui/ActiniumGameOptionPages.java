@@ -17,12 +17,14 @@ import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.fps.FpsReducer;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
+import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -35,12 +37,12 @@ import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
 import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
-import com.mitchej123.lwjgl.GLExtension;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 public class ActiniumGameOptionPages {
     private static final SodiumGameOptions sodiumOpts = ActiniumRuntime.options();
@@ -172,6 +174,18 @@ public class ActiniumGameOptionPages {
                 .setControl(TickBoxControl::new)
                 .setImpact(OptionImpact.MEDIUM)
                 .setBinding(ActiniumGameOptionPages::setFastLitItemDisplayLists, opts -> opts.advanced.useFastLitItemDisplayLists)
+                .setDefaultValue(true)
+                .build();
+    }
+
+    private static OptionImpl<SodiumGameOptions, Boolean> createInstancedWeatherOption() {
+        return OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                .setId(OptionIdentifier.create("actinium", "use_instanced_weather", Boolean.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.instanced_weather.name"))
+                .setTooltip(TextComponent.translatable("sodium.options.actinium.instanced_weather.tooltip"))
+                .setControl(TickBoxControl::new)
+                .setImpact(OptionImpact.MEDIUM)
+                .setBinding((opts, value) -> opts.advanced.useInstancedWeather = value, opts -> opts.advanced.useInstancedWeather)
                 .setDefaultValue(true)
                 .build();
     }
@@ -355,7 +369,7 @@ public class ActiniumGameOptionPages {
                         .setBinding((opts, value) -> opts.quality.legacyBiomeBlendRadius = value, opts -> opts.quality.legacyBiomeBlendRadius)
                         .setImpact(OptionImpact.LOW)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(0)
+                        .setDefaultValue(3)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "biome_color_noise", boolean.class))
@@ -508,14 +522,24 @@ public class ActiniumGameOptionPages {
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.SORTING)
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                .add(OptionImpl.createBuilder(TranslucencyMode.class, sodiumOpts)
                         .setId(StandardOptions.Option.TRANSLUCENT_FACE_SORTING.cast())
-                        .setName(TextComponent.translatable("sodium.options.translucent_face_sorting.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.translucent_face_sorting.tooltip"))
-                        .setControl(TickBoxControl::new)
+                        .setName(TextComponent.translatable("sodium.options.translucency_mode.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.translucency_mode.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option, TranslucencyMode.class))
                         .setImpact(OptionImpact.VARIES)
-                        .setBinding((opts, value) -> opts.performance.useTranslucentFaceSorting = value, opts -> opts.performance.useTranslucentFaceSorting)
+                        .setBinding((opts, value) -> opts.performance.translucencyMode = value,
+                                opts -> opts.performance.translucencyMode)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(TranslucencyMode.FAST)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create("celeritas", "block_entities_before_translucent_terrain", boolean.class))
+                        .setName(TextComponent.translatable("celeritas.options.block_entities_before_translucent_terrain.name"))
+                        .setTooltip(TextComponent.translatable("celeritas.options.block_entities_before_translucent_terrain.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.performance.blockEntitiesBeforeTranslucentTerrain = value,
+                                opts -> opts.performance.blockEntitiesBeforeTranslucentTerrain)
                         .setDefaultValue(true)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
@@ -535,6 +559,12 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage advanced() {
+        return advanced(sodiumOpts, MultiDrawModeResolver::supportsMultiDrawIndirect, GpuCulling::isAvailable,
+                () -> GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
+    }
+
+    static OptionPage advanced(SodiumGameOptions sodiumOpts, BooleanSupplier supportsIndirect,
+                               BooleanSupplier cullingAvailable, BooleanSupplier supportsCulling) {
         List<OptionGroup> groups = new ArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
@@ -553,10 +583,10 @@ public class ActiniumGameOptionPages {
                         .setId(StandardOptions.Option.MULTIDRAW_MODE.cast())
                         .setName(TextComponent.translatable("sodium.options.multidraw_mode.name"))
                         .setTooltip(TextComponent.translatable("sodium.options.multidraw_mode.tooltip"))
-                        .setControl(option -> new CyclingControl<>(option, ActiniumGameOptionPages::allowedMultiDrawModes))
+                        .setControl(option -> new CyclingControl<>(option, () -> allowedMultiDrawModes(supportsIndirect.getAsBoolean())))
                         .setBinding((opts, value) -> opts.advanced.multiDrawMode = value, opts -> opts.advanced.multiDrawMode)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(MultiDrawMode.INDIRECT)
+                        .setDefaultValueSupplier(() -> MultiDrawModeResolver.defaultMode(supportsIndirect.getAsBoolean()))
                         .build()
                 )
                 .add(OptionImpl.createBuilder(GpuCullingMode.class, sodiumOpts)
@@ -569,10 +599,12 @@ public class ActiniumGameOptionPages {
                             opts.performance.gpuCullingMode = value;
                             GpuCullingSettings.apply(opts);
                         }, opts -> opts.performance.gpuCullingMode)
-                        .setEnabledPredicate(GpuCulling::isAvailable)
+                        .setEnabledPredicate(cullingAvailable)
+                        .setDisabledDisplayValue(GpuCullingMode.CPU_ONLY)
                         .setImpact(OptionImpact.HIGH)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(GpuCullingMode.COMPUTE)
+                        .setDefaultValueSupplier(() -> supportsCulling.getAsBoolean()
+                                ? GpuCullingMode.COMPUTE : GpuCullingMode.CPU_ONLY)
                         .build()
                 )
                 .add(OptionImpl.createBuilder(SodiumGameOptions.StreamingUploadStrategy.class, sodiumOpts)
@@ -599,6 +631,7 @@ public class ActiniumGameOptionPages {
                 .add(createModelRendererDisplayListsOption(TextComponent.translatable("sodium.options.model_renderer_display_lists.tooltip")))
                 .add(createFastLitItemRenderingOption(TextComponent.translatable("sodium.options.fast_lit_item_rendering.tooltip")))
                 .add(createFastLitItemDisplayListsOption(TextComponent.translatable("sodium.options.fast_lit_item_display_lists.tooltip")))
+                .add(createInstancedWeatherOption())
                 .build());
 
         groups.add(OptionGroup.createBuilder()
@@ -938,14 +971,10 @@ public class ActiniumGameOptionPages {
         return new OptionPage(StandardOptions.Pages.DEBUG, TextComponent.translatable("sodium.options.pages.debug"), ImmutableList.copyOf(groups));
     }
 
-    private static MultiDrawMode[] allowedMultiDrawModes() {
-        return isIndirectMultiDrawSupported()
+    private static MultiDrawMode[] allowedMultiDrawModes(boolean supportsIndirect) {
+        return supportsIndirect
                 ? MultiDrawMode.values()
                 : new MultiDrawMode[] { MultiDrawMode.DIRECT, MultiDrawMode.INDIVIDUAL };
-    }
-
-    private static boolean isIndirectMultiDrawSupported() {
-        return LWJGL.isOpenGLVersionSupported(4, 3) || LWJGL.isExtensionSupported(GLExtension.ARB_multi_draw_indirect);
     }
 
     public static OptionStorage<GameSettings> getVanillaOpts() {

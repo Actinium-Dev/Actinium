@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-11-17。
+最后更新：2026-11-28。
 
 ## 概述
 
@@ -63,6 +63,8 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 Outlands 管理窗口和输入，并提供与 lwjgl3ify 对应的创建、销毁、能力覆盖及共享 drawable 入口。Actinium 通过回调认领无 GL 窗口，显式 transformer 负责 SDL 专用的呈现与共享 drawable 生命周期。GLSM 继续持有每个 drawable 的逻辑状态，SDL 后端将其应用到自己的 frame/context。退出前必须等待执行中的 GPU 提交并释放窗口认领，再销毁宿主窗口。
 
+GLSM 在初始化时查询设备可用的原生裁剪平面数。少于八个时，固定管线与 Iris 的顶点、片元两阶段属性程序通过插值距离和片元舍弃实现裁剪。SDL Vulkan 在创建设备时协商原生裁剪能力。[裁剪状态与程序变体](mobileglues-clip-cull-distance.md)
+
 ## 初始化链路
 
 1. **`MixinEarly`**（`mixins/` 包，FML plugin 阶段）：实现 `IFMLLoadingPlugin` + `IEarlyMixinLoader`。
@@ -93,6 +95,14 @@ Outlands 管理窗口和输入，并提供与 lwjgl3ify 对应的创建、销毁
    early return；仅当 GLSM 性能调试开启且 SSBO/GLSL 4.30 可用时，
    `DeferredWorldRenderingPipeline` 才分配独立 SSBO 并注入运行期 `atomicAdd` 统计。
 
+启用「在半透明地形前绘制方块实体」时，`MixinRenderGlobal.renderBlockLayer` 在 Iris deferred 和原有延迟批次提交之后、半透明地形之前调度区块的 Forge pass 1 TESR。准备和去重状态按外层 `renderWorldPass` 记录，只有同一视图完成 pass 0 的区块 TESR 绘制后才能提前绘制。原位置继续处理普通实体、模组加入 `setTileEntities` 的方块实体以及兼容回调。
+
+提前绘制使用当前世界 framebuffer 与视口。Iris 在 `BLOCK_ENTITIES` 阶段选择 program 和目标；`EarlyBlockEntityRendering` 在返回前恢复读写 framebuffer、program、视口、纹理单元、光照贴图矩阵与亮度坐标，以及深度和混合状态。半透明地形随后按自己的阶段配置绘制状态。
+
+「半透明渲染模式」设为「精细」时，无光影 OpenGL 外层视图按地形、区块 pass 1 TESR、粒子、雨雪和晚绘制云层分别采集颜色与深度。每个分层目标在首次使用时复制主 framebuffer 的深度，GLSM 在分层目标内累积预乘 alpha。地形 shader 按 TESR 深度把后方片元写入第二个颜色附件。合成在 Forge `RenderWorldLastEvent` 和手部绘制前按像素深度混合各层，并写回最近的有效深度。采集与合成结束时恢复 framebuffer、program、纹理绑定、视口和所用的混合与深度状态。
+
+区块 pass 1 TESR 中开启混合和深度测试、关闭深度写入的发光绘制，由 GLSM 把深度采集到独立 framebuffer。普通 TESR 仅在检测到这类绘制后重放，延迟批次和排除重放的 TESR 在提交几何时直接采集。重放期间暂停粒子和声音提交。TESR 层关闭前将发光深度与原深度逐像素取较近值，供地形拆分和分层合成使用。
+
 TESR 实例化批次不新增 pass：`DeferredWorldRenderingPipeline` 为 `Instancing.TEMPLATE` 与
 `Instancing.CUBE` 从 `Block`、`BlockTrans`、`Entities`、`EntitiesTrans`、`Shadow`、
 `ShadowWater`、`ArmorGlint`、`SpiderEyes` 的程序源码另做一份属性变换，首次查询时链接为
@@ -100,6 +110,16 @@ TESR 实例化批次不新增 pass：`DeferredWorldRenderingPipeline` 为 `Insta
 非顶点阶段会让该来源退回逐实例绘制。变体沿用所属 pass 的 framebuffer、viewport、
 alpha test 与混合覆盖，只替换 program，因此状态归属仍在 `Pass`。CUBE 变体由
 `InstancingSupportProvider` 的宿主开关决定可用性。
+
+阴影方块实体沿 Forge 的 `hasFastRenderer()` 选择普通或 fast 回调。根项目在
+`ShadowRenderer.renderTileEntity` 的 dispatcher 调用范围启用 `ShadowFastTesr`，fast 回调借用
+按嵌套深度复用的独立 `Tessellator`，由 AT 开放的 `batchBuffer`、`drawingBatch` 字段保存并恢复
+父批次。动画模型继续使用全局缓冲，图集顶点在当前方块实体的 NBT 优先 ID 有效时逐个提交。
+提交前恢复阴影入口状态，沿用 Forge `drawBatch(0)` 的图集绑定和绘制状态；覆盖层没有顶点时
+直接关闭空批。模型和 TESR 队列分别检查待绘制内容后提交，并保持阴影 pass 开启。
+子分派前提交父模型，子调用结束后恢复父 ID 和 GL 状态，父图集缓冲保留到父回调结束。
+异常只清理当前调用尚未提交的几何，世界卸载时释放复用缓冲。具体机制与验证场景见
+`docs/compat/thebetweenlands.md`。
 
 变体程序与基程序走同一条 `ProgramBuilder`/`ProgramCreator` 路径，因此
 `ProgramBinaryCache` 会缓存它们。`Iris.compilePackFolder` 为每个 folder 构建一次性
@@ -121,11 +141,15 @@ pipeline 时先调用 `compileInstancedVariants()` 再编译地形程序，使�
 中心、半宽、颜色与 lightmap 来自实例属性，FFP 顶点着色器为 `PARTICLE` 单独声明
 `vec2 a_TexCoord0`，不声明顶点色、lightmap 与法线属性以免与实例属性共用槽位；网格没有法线，
 pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致，不再读取未提供的 location 4。
+
+第 0 至 2 层的自定义粒子直接写入当前批次的 `BufferBuilder`。绘制期间没有提交该缓冲，且新增顶点恰好构成一个可实例化的四边形时，`ParticleQuadDecoder` 从缓冲尾部读取顶点；实例化成功后只撤回这四个顶点。其余几何留在原批次中。粒子主动调用共享 `Tessellator.draw()` 时，`TessellatorDrawRouter` 在提交前绘制此前积累的实例并暂停延迟批处理；粒子按自己的顺序调用 `draw()` 和 `begin()`，返回后恢复批处理。其他缓冲的提交不触发这一处理。
+
 第 3 层（`renderLitParticles`）由各粒子的原渲染方法管理缓冲区和绘制提交。Actinium 保留视锥裁剪和粒子光影阶段，
 为每个可见粒子声明透明度并在调用后恢复。该调用点把原来的 `BufferBuilder` 直接交给粒子；预先开启共享缓冲区
 或捕获缓冲区，会使原版大爆炸粒子及 Dungeon Additions 等模组的自绘粒子在再次调用 `begin()` 时抛出
 `Already building!`。粒子捕获与实例化只在第 0–2 层运行。
 
+主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
 ## 根项目包详解（`com.dhj.actinium`）
 
 ### 顶层与生命周期
@@ -388,9 +412,9 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
 
 ### GPU 地形剔除
 
-`render.culling` 为区块 pass 准备可见条目、section metadata 与间接绘制命令。仅当计算着色器、SSBO、
-GL 4.2、indirect multidraw 与 `MultiDrawMode.INDIRECT` 均可用且选择 `COMPUTE` 时，存储才发布
-section metadata 并执行 compute；`CPU_ONLY` 与能力不足时沿用 `DefaultChunkRenderer` 的 CPU 批次。
+`RenderSystem.supportsCompute()` 在 GLSM 初始化前后都按同一规则检测计算着色器：OpenGL 4.3 及以上提供核心支持，较低版本可通过 `ARB_compute_shader` 提供支持。
+
+地形剔除着色器 `chunk_cull.csh` 声明 `#version 430 core`，因此 `GpuCulling` 要求 OpenGL 4.3 及以上。仅当后端支持计算调度、SSBO 和间接多重绘制，且绘制模式为 `MultiDrawMode.INDIRECT`、剔除模式为 `COMPUTE` 时，区块存储才发布 section metadata 并执行 GPU 剔除。其余情况使用 `DefaultChunkRenderer` 的 CPU 批次。
 系统属性 `actinium.chunkMultiDrawMode` 与 GUI 的 MultiDraw 设置走同一解析路径。
 
 每个地形 pass 都有独立的可见条目与 indirect 命令区间，本地的 `water` 和 `translucent` 排序 pass
@@ -684,7 +708,15 @@ Mixin 组织约定：
 
 连接纹理、叠加面和发光先处理实际烘焙四边形，再按目标层提交。旧玻璃板在处理各朝向前比对整个烘焙模型，使用同一份网格替换各朝向和通用面。地形快速路径和 Forge 模型路径都使用同样的规则；延迟区块构建捕获普通面和跨层追加面。配置与验证场景见 `docs/compat/resource-pack-features.md`。
 
+## 天气渲染
+
+`MixinEntityRendererWeather` 在 1.12.2 `renderRainSnow` 入口调用 `WeatherRenderer`。实例化路径按纹理提交原版雨雪和模组降水列。模组将实现 `WeatherColumnProvider` 的 Forge `IRenderHandler` 注册到维度，由 provider 决定是否保留原版雨雪。自定义列按 provider、revision、维度和相机方块坐标缓存。客户端切换世界时释放天气缓冲和 VAO。
+
+天气沿用调用方的 framebuffer、viewport 与深度写入规则。无光影时使用 GLSM 固定管线天气变体。有光影时在 Iris `RAIN_SNOW` 阶段绑定当前 pass 的天气变体。绘制结束后恢复 pass、纹理、混合及顶点输入。关闭天气实例化、后端不支持实例化或光影缺少天气变体时，由原有入口处理降水和 Forge handler。
+
 ## 兼容层总览
+
+客户端动态光源由根项目的 `render/dynamiclights` 提供。主视图在提交地形构建前按客户端世界 tick 采样光源；每个 `ChunkRenderContext` 在创建时保存一份只读光源快照，工作线程和延迟构建都使用这份快照。模型、粒子、实体、第一人称手持物品和 TESR 只提高方块光分量。光源和区块重建队列随客户端世界释放。设置、上游来源及实测场景见[动态光源](compat/celeritas-dynamic-lights.md)。
 
 - Distant Horizons：API event、framebuffer、depth texture、LOD shader 和条件 Mixin。
 - Fluidlogged API：world slice 中的 fluid state 快照与渲染。

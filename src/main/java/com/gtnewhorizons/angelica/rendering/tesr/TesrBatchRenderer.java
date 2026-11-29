@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
@@ -83,6 +84,9 @@ public final class TesrBatchRenderer {
     private RetainedTesrGroups pendingDeferredHook;
 
     private final Matrix4f modelView = new Matrix4f();
+    private final Matrix4f passBase = new Matrix4f();
+    private double passCamX, passCamY, passCamZ;
+    private InstancedTemplateRenderer passInstanced;
     private final Matrix4f identity = new Matrix4f();
     private final Vector3f scratchVec = new Vector3f();
 
@@ -119,7 +123,12 @@ public final class TesrBatchRenderer {
             // leave the batch bound to a program other than the one it recorded.
             deferred.compileInstancedVariants();
         }
-        retained[passKey].beginPass(baseMV, camX, camY, camZ, instancedCapable() ? instancedRenderer : null, deferred);
+        passBase.set(baseMV);
+        passCamX = camX;
+        passCamY = camY;
+        passCamZ = camZ;
+        passInstanced = instancedCapable() ? instancedRenderer : null;
+        retained[passKey].beginPass(baseMV, camX, camY, camZ, passInstanced, deferred);
         if (passKey == PASS_MAIN_0) {
             instancedRenderer.releaseRetired();
             final long now = System.currentTimeMillis();
@@ -195,15 +204,22 @@ public final class TesrBatchRenderer {
         return hasPendingGeometry() && bufferSource.hasPendingLayers();
     }
 
+    boolean hasQueuedShadowGeometry() {
+        return activePass == PASS_SHADOW && hasQueuedGeometry();
+    }
+
     void retire(TemplateBuffer template) {
         instancedRenderer.retire(template);
     }
 
     public void queue(TemplateBuffer template, ResourceLocation texture, TesrMaterial material) {
+        if (template.vertexCount == 0) return;
+        final boolean replaying = DepthEcho.replaying();
+        if (replaying && !canReplay(material)) return;
         modelView.set(GLSMMatrices.getModelViewMatrix());
         final int packedLight = currentPackedLight(material);
         final int colorABGR = resolveColor(material);
-        if (activePass >= 0) {
+        if (activePass >= 0 && !replaying) {
             final boolean offset = GLSMEnable.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
             final PolygonState polygon = GLSMRasterizer.getPolygonState();
             final PassOverride pass = PassOverride.capture();
@@ -220,6 +236,13 @@ public final class TesrBatchRenderer {
         } else {
             drawImmediate(template, texture, material, packedLight, colorABGR);
         }
+    }
+
+    static boolean canReplay(TesrMaterial material) {
+        if (material == TesrMaterial.CURRENT_STATE) return true;
+        return material.transparency() != TesrMaterial.Transparency.OPAQUE
+            && material.transparency() != TesrMaterial.Transparency.GLINT && !material.special().isGlint()
+            && !material.isDepthEqual() && !material.isDepthOnly();
     }
 
     private static Matrix4f captureTextureMatrix() {
@@ -398,12 +421,66 @@ public final class TesrBatchRenderer {
     }
 
     void flushForStateChange() {
+        if (activePass == PASS_SHADOW) {
+            if (hasQueuedGeometry()) flushAndContinue();
+            return;
+        }
         final RetainedTesrGroups hook = activePass >= 0 ? retained[activePass] : pendingDeferredHook;
         if (!hasPendingGeometry()) return;
         activePass = -1;
         deferredFlushPending = false;
         pendingDeferredHook = null;
         bufferSource.endBatch(hook);
+    }
+
+    void drawOpaque() {
+        if (activePass < 0) return;
+        try {
+            bufferSource.endBatchWithType(TransparencyType.OPAQUE, retained[activePass]);
+        } finally {
+            bufferSource.pauseBatch();
+        }
+    }
+
+    boolean beginPeel() {
+        if (activePass < 0 || !bufferSource.hasPendingLayers()) return false;
+        bufferSource.openDrawState();
+        return true;
+    }
+
+    void drawPeeled(boolean replay) {
+        retained[activePass].setPeelReplay(!replay, replay);
+        bufferSource.drawPending(retained[activePass]);
+    }
+
+    void endPeel() {
+        if (activePass < 0) return;
+        try {
+            retained[activePass].setPeelReplay(false, false);
+        } finally {
+            bufferSource.discard();
+        }
+    }
+
+    void flushAndContinue() {
+        if (activePass < 0 || !hasQueuedGeometry()) return;
+        final RetainedTesrGroups hook = retained[activePass];
+        bufferSource.endBatchWithType(TransparencyType.OPAQUE, hook);
+        bufferSource.endBatch(hook);
+        continueSegment(hook);
+    }
+
+    void discardShadowSegment() {
+        if (activePass != PASS_SHADOW) return;
+        try {
+            bufferSource.discard();
+        } finally {
+            continueSegment(retained[activePass]);
+        }
+    }
+
+    private void continueSegment(RetainedTesrGroups hook) {
+        hook.continuePass(passBase, passCamX, passCamY, passCamZ, passInstanced, deferredPipeline());
     }
 
     private void flushNow() {
@@ -616,6 +693,7 @@ public final class TesrBatchRenderer {
             try {
                 layer.startDrawing();
                 layerStarted = true;
+                BatchStateGuard.beforeDraw();
                 immediateMesh.upload(format, template.drawMode, immediateScratch, vertexCount);
                 immediateMesh.render();
             } catch (Throwable t) {

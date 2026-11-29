@@ -3,6 +3,8 @@ package dhj.embeddedt.embeddium.impl.gui;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.annotations.SerializedName;
 import com.google.gson.JsonSyntaxException;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
@@ -15,8 +17,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.Reader;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -99,8 +101,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean useFogOcclusion = true;
         public boolean useBlockFaceCulling = true;
         public boolean useCompactVertexFormat = true;
-        @SerializedName("use_translucent_face_sorting_v2")
-        public boolean useTranslucentFaceSorting = true;
+        public TranslucencyMode translucencyMode = TranslucencyMode.FAST;
+        public boolean blockEntitiesBeforeTranslucentTerrain = true;
         public boolean useRenderPassOptimization = true;
         public boolean useRenderPassConsolidation = true;
         public boolean useFasterClouds = true;
@@ -121,6 +123,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableEntityShadowReplay = false;
         /** Entity classes that re-run their renderer in the main view instead of replaying shadow pass draws. */
         public List<String> entityShadowReplayExcludedClasses = new ArrayList<>(defaultEntityShadowReplayExcludedClasses());
+        public List<String> glowDepthReplayExcludedClasses = new ArrayList<>();
 
         /**
          * {@return the exclusion list a fresh configuration starts with}. The load path restores the same list when the
@@ -134,7 +137,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         /** Upper bound for cached item meshes; larger values trade memory for fewer rebuilds. */
         public int itemRendererCacheSize = 512;
-        public AsyncOcclusionMode asyncOcclusionMode = AsyncOcclusionMode.ONLY_SHADOW;
+        public AsyncOcclusionMode asyncOcclusionMode = AsyncOcclusionMode.EVERYTHING;
         public boolean useRasterOcclusionCulling = true;
         public GpuCullingMode gpuCullingMode = GpuCullingMode.COMPUTE;
     }
@@ -150,6 +153,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public int sdlGpuFramesInFlight = 2;
         /** Presents GPU frames on a separate executor. */
         public boolean sdlGpuPresenterThread = true;
+        /** Writes zero to shader pack fragment color outputs before running the original shader. */
+        public boolean sdlGpuInitializeFragmentOutputs = false;
         public boolean enableMemoryTracing = false;
         public boolean useAdvancedStagingBuffers = true;
         public boolean disableIncompatibleModWarnings = false;
@@ -159,6 +164,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean useModelRendererDisplayLists = true;
         public boolean useFastLitItemRendering = true;
         public boolean useFastLitItemDisplayLists = true;
+        public boolean useInstancedWeather = true;
 
         public int cpuRenderAheadLimit = 0;
         public MultiDrawMode multiDrawMode = MultiDrawMode.INDIRECT;
@@ -185,7 +191,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public int chunkFadeInDuration = 0;
 
-        public int legacyBiomeBlendRadius = 0;
+        public int legacyBiomeBlendRadius = 3;
 
         // Biome color position noise (issue #56, inspired by Ambient Environment). Applied after
         // biome blending so the per-position variation survives blend averaging, with a
@@ -396,6 +402,28 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             .excludeFieldsWithModifiers(Modifier.PRIVATE)
             .create();
 
+    private static SodiumGameOptions read(Reader reader) {
+        JsonObject json = GSON.fromJson(reader, JsonObject.class);
+        if (json == null) {
+            throw new JsonSyntaxException("Expected a configuration object");
+        }
+
+        SodiumGameOptions config = GSON.fromJson(json, SodiumGameOptions.class);
+        if (json.get("performance") instanceof JsonObject performance && !performance.has("translucency_mode")) {
+            // Prefer the versioned key written by Actinium when both legacy keys are present.
+            var legacy = performance.has("use_translucent_face_sorting_v2")
+                    ? performance.get("use_translucent_face_sorting_v2")
+                    : performance.get("use_translucent_face_sorting");
+            if (legacy instanceof JsonPrimitive value && value.isBoolean()) {
+                config.performance.translucencyMode = value.getAsBoolean() ? TranslucencyMode.FAST : TranslucencyMode.OFF;
+            }
+        }
+        if (config.performance.translucencyMode == null) {
+            config.performance.translucencyMode = TranslucencyMode.FAST;
+        }
+        return config;
+    }
+
     public static SodiumGameOptions load() {
         return load(DEFAULT_FILE_NAME);
     }
@@ -404,17 +432,16 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         Path path = getConfigPath(name);
         Path readPath = getReadPath(name, path);
         SodiumGameOptions config;
-        boolean resaveConfig = true;
 
         if (Files.exists(readPath)) {
-            try (FileReader reader = new FileReader(readPath.toFile())) {
-                config = GSON.fromJson(reader, SodiumGameOptions.class);
+            try (Reader reader = Files.newBufferedReader(readPath)) {
+                config = read(reader);
             } catch (IOException e) {
                 throw new RuntimeException("Could not parse config", e);
             } catch (JsonSyntaxException e) {
-                LOGGER.error("Could not parse config, will fallback to default settings", e);
+                LOGGER.error("Could not parse {}; using read-only default settings", readPath, e);
                 config = new SodiumGameOptions();
-                resaveConfig = false;
+                config.setReadOnly();
             }
         } else {
             config = new SodiumGameOptions();
@@ -437,13 +464,16 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             config.performance.entityShadowReplayExcludedClasses =
                     new ArrayList<>(PerformanceSettings.defaultEntityShadowReplayExcludedClasses());
         }
+        if (config.performance.glowDepthReplayExcludedClasses == null) {
+            config.performance.glowDepthReplayExcludedClasses = new ArrayList<>();
+        }
 
         if (config.performanceIndicator.rows == null) {
             config.performanceIndicator.rows = new ArrayList<>(PerformanceIndicatorSettings.DEFAULT_ROWS);
         }
 
         try {
-            if (resaveConfig || !readPath.equals(path)) {
+            if (!config.isReadOnly()) {
                 config.writeChanges();
                 if (!readPath.equals(path)) {
                     LOGGER.info("Migrated Actinium configuration from {} to {}", readPath.getFileName(), path.getFileName());
@@ -493,12 +523,10 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             throw new IOException("Not a directory: " + dir);
         }
 
-        // Use a temporary location next to the config's final destination
         Path tempPath = config.configPath.resolveSibling(config.configPath.getFileName() + ".tmp");
 
         Files.writeString(tempPath, GSON.toJson(config));
 
-        // Atomically replace the old config file (if it exists) with the temporary file
         Files.move(tempPath, config.configPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 

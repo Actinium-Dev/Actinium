@@ -45,7 +45,7 @@
 | 5 | `87c83f06` | fix asm class dumper following rfb changes (#2123) | 2026-09-21 | 不适用 | — | 修正 RFB `ClassNodeHandle` 转储路径；本地 `AngelicaClassDump` 直接处理字节数组，不经过该 API |
 | 6 | `9dd60f6a` | Render pass and state stack optimizations (#2124) | 2026-09-21 | 分 hunk 同步 | G01 | 取通用 hunks：`StateSet`、`CowStateStack`/`CowDispatch`/`CowDepths`、`StackIdAllocator`、`ClipPlaneBooleanState`、`Feature`、`GLContextState`、`GLStateManager`、各状态栈与 FFP key 类，以及 `glsm/config/SystemProperties`。排除 `sdl-gpu/` 的 30 个文件与 `dependencies.gradle.kts` 的版本号变更 |
 | 7 | `53776684` | Properly handle display lists with the push/pop optimizations (#2126) | 2026-09-22 | 待同步 | G01 | display list 与 push/pop 优化交互，本地 `DisplayListManager` 无 `StateSet` 支撑 |
-| 8 | `f2c07dea` | Weather instancing (#2127) | 2026-09-22 | 部分已同步 | F01 | 本地已有 `Instancing.WEATHER`、`WeatherInstancedAttribs`、`WeatherQuadMesh`，待接入原版雨雪采集、绘制入口及 Iris 程序变体；这是[后续天气 API](sync-angelica-996fb54c.md#逐提交结论)的前置 |
+| 8 | `f2c07dea` | Weather instancing (#2127) | 2026-09-22 | 原版雨雪代码已适配，待实测 | F01 | 原版雨雪列采集及实例化绘制与 [#2364 天气 API](sync-angelica-fbfcafc7.md#天气实例化与模组-api) 一起适配，粒子和声音继续由 1.12.2 原版处理。 |
 | 9 | `a23cefba` | Only enable shader DH compat if DH is enabled (#2130) | 2026-09-24 | 已有等价 | — | `shader/src/main/java/net/coderbot/iris/gl/shader/StandardMacros.java:121` 已用 `DHCompat.hasRenderingEnabled()` 作为 `DISTANT_HORIZONS` 宏门控 |
 | 10 | `888a4de0` | Add Galaxy Space compat and fix culling issues (#2131) | 2026-09-25 | 待同步 | F01 | 银河空间云层兼容与剔除修正，依赖 F01 云层重写 |
 | 11 | `1babfd96` | Properly reset/flush state for crash interceptors (#2133) | 2026-09-25 | 分 hunk 同步 | G05 | 取通用 hunks：`glsm/GLDebug`、`GLStateManager`、`backend/RenderBackend`、`glsm/ffp/ShaderManager`、`client/font/BatchingFontRenderer`、`commands/AngelicaCommand`、`compat/bettercrashes/BetterCrashesCompat`、`hudcaching/HUDCaching`、`rendering/RenderRecovery`、`rendering/tesr/ModelPartBatcher`、`TesrBatchRenderer`、`TesrBlendScope`、`MixinTileEntityRendererDispatcher`。本地缺 `RenderRecovery`、`HUDCaching`、`BetterCrashesCompat`。排除：`sdl-gpu/SDLGPURenderBackend`、`sdl-gpu/frame/ContextState` 两个 SDL 帧状态文件 |
@@ -475,7 +475,7 @@ TESR 批处理簇的完整依赖闭包是 233 个上游文件、26369 行。剔�
 
 1. `DirectTessellator` 在 1.7.10 是 `Tessellator` 子类，1.12.2 不是。`TesrMeshSink`、`ModelPartMeshBuilder` 与 `AngelicaTesrMeshCache.MeshBackend` 已统一使用 `DirectTessellator`，调用方同步调整。
 2. `RenderLivingBase` 没有 1.7.10 的 `renderPassModel` 字段，`DeferredEntityOverlay` 已按 1.12.2 的真实 `LayerRenderer` 实例捕获并重放。
-3. `ParticleCaptureTessellator` 已由 `ParticleCaptureBuffer` 与 `ParticleQuadDecoder` 替代，顶点捕获、解码和溢出的原版顺序回放均按 `BufferBuilder` 实现。
+3. `ParticleCaptureTessellator` 最初适配为独立 `ParticleCaptureBuffer`。现行实现让自定义粒子在共享 `BufferBuilder` 中绘制，再由 `ParticleQuadDecoder` 检查新增顶点，缓冲归属与自绘处理见[渲染执行链路](architecture.md#渲染执行链路)。
 
 ### 第 15 项逐文件依赖链与 GTNHLib/glsm 缺口
 
@@ -492,7 +492,7 @@ TESR 批处理的引入顺序按依赖链固定下来，每一步只需新增文
 
 `DeferredEntityOverlay` 不保存 `renderPassModel`，而是保存 `RenderLivingBase` 与实际 `LayerRenderer`，重放保留模组层和模型状态。`PassOverride` 不存在签名差异：上游当前 HEAD 的 `ModelPartBatcher` 只用 `PassOverride.capture()` 与 `PassOverride.NONE`，没有任何 `PassOverride.of` 调用，三参 `of` 由 `capture()` 内部使用。
 
-粒子实例化与掉落物实例化均已交付。粒子实例化覆盖 `ParticleManager.renderParticles` 的 6 个批次，通过 `ParticleCaptureBuffer` 和 `ParticleQuadDecoder` 捕获并解码顶点，`Instancing.PARTICLE` 提供 FFP 与光影包变体。第 3 层 `renderLitParticles` 交给粒子原有的渲染方法绘制，保留视锥裁剪和光影阶段。1.7.10 的 `Tessellator` 构造器和 `draw()` 返回值在 1.12.2 无对应签名，已按 `BufferBuilder` 重写捕获逻辑。掉落物通过 `RenderItem.renderQuads` 的顶点接入 `DroppedItemInstancer` 和 `ModelPartBatcher`。1.12.2 由 baked model 提供掉落物几何，`BlockRenderListManager` 和 `ItemRenderListManager` 不再移植。
+粒子实例化与掉落物实例化均已交付。粒子实例化覆盖 `ParticleManager.renderParticles` 的 6 个批次，通过 `ParticleQuadDecoder` 解码顶点，`Instancing.PARTICLE` 提供 FFP 与光影包变体。第 3 层 `renderLitParticles` 交给粒子原有的渲染方法绘制，保留视锥裁剪和光影阶段。1.7.10 的 `Tessellator` 构造器和 `draw()` 返回值在 1.12.2 无对应签名，已按 `BufferBuilder` 重写捕获逻辑。掉落物通过 `RenderItem.renderQuads` 的顶点接入 `DroppedItemInstancer` 和 `ModelPartBatcher`。1.12.2 由 baked model 提供掉落物几何，`BlockRenderListManager` 和 `ItemRenderListManager` 不再移植。
 
 ### 批次三第 15 项交付摘要
 
@@ -531,9 +531,7 @@ TESR 批处理的引入顺序按依赖链固定下来，每一步只需新增文
 `MixinRenderItemDroppedInstancing`。一次决策同时处理基础几何与两层 glint，回落时把实际 draw 数
 交给 `BatchEligibility.onPartFallback`。
 
-**动态光源桥**：`compat/celeritasdynamiclights` 的 `DynamicLightProvider`、
-`DynamicLightProviderImpl`、`CeleritasDynamicLightsCompat`，在 `TileEntityLight` 的两处返回与
-`MixinTileEntityRendererDispatcherTesrLight` 的缓存值上各合并一次。
+当时通过 `compat/celeritasdynamiclights` 向独立附属查询 TESR 的动态光。现行实现和 Angelica 的自适应更新、视锥外重建移植记录见[动态光源](compat/celeritas-dynamic-lights.md)。
 
 验证记录（2026-11-17）：
 

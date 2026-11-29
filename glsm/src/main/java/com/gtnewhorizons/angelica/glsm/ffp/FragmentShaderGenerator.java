@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizons.angelica.glsm.CoverageDiscard;
+import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import org.lwjgl.opengl.GL11;
 
 import java.io.IOException;
@@ -35,12 +37,17 @@ public final class FragmentShaderGenerator {
         }
 
         sb.append("void main() {\n");
+        if (key.clipDiscard()) {
+            sb.append(ClipDistanceGlsl.FS_DISCARD);
+        }
         emitLineStipple(sb, key);
         emitTextureSampling(sb, key);
         emitTexEnvChain(sb, key);
         emitSpecularAdd(sb, key);
         emitAlphaTest(sb, key);
         emitFog(sb, key);
+        if (key.depthPeel()) sb.append("  peelTest();\n");
+        if (key.coverageDiscard()) sb.append("  coverageTest(color);\n");
         sb.append("  fragColor = color;\n");
         sb.append("}\n");
 
@@ -62,6 +69,9 @@ public final class FragmentShaderGenerator {
     private static void emitInputs(StringBuilder sb, FragmentKey key) {
         sb.append("// Inputs from vertex shader\n");
         sb.append("in vec4 v_Color;\n");
+        if (key.clipDiscard()) {
+            sb.append(ClipDistanceGlsl.FS_IN_DIST0).append('\n').append(ClipDistanceGlsl.FS_IN_DIST1).append('\n');
+        }
         if (key.overlayInstanced()) {
             sb.append("in vec4 v_Overlay;\n");
         }
@@ -120,6 +130,8 @@ public final class FragmentShaderGenerator {
             sb.append("uniform vec4 u_FogParams;\n");
             sb.append("uniform vec4 u_FogColor;\n");
         }
+        if (key.depthPeel()) sb.append(DepthPeel.GLSL);
+        if (key.coverageDiscard()) sb.append(CoverageDiscard.GLSL);
         sb.append('\n');
     }
 

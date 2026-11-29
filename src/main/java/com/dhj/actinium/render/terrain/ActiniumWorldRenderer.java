@@ -2,16 +2,27 @@ package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.ManagedCodeBoundary;
+import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.dhj.actinium.render.dynamiclights.DynamicLights;
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
+import com.gtnewhorizons.angelica.rendering.tesr.ImmediateDrawOrder;
 import com.gtnewhorizons.angelica.rendering.tesr.PendingTesrDraws;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrGlowReplay;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.WorldRendererCompat;
+import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.DestroyBlockProgress;
+import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.entity.Entity;
 import net.minecraft.tileentity.TileEntity;
@@ -19,6 +30,7 @@ import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraftforge.client.MinecraftForgeClient;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
@@ -36,8 +48,8 @@ import net.coderbot.iris.pipeline.ShadowRenderer;
 import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
 import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import org.joml.Matrix4f;
-import org.joml.Matrix4fc;
+import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.render.translucency.TranslucentLayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
@@ -54,6 +66,10 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
     private @Nullable WorldRenderInventory worldRenderInventory;
+    private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
+    private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
+    private final BlockEntityPassOrder blockEntityPassOrder = new BlockEntityPassOrder();
+    private final EarlyBlockEntityRendering earlyBlockEntityRendering = new EarlyBlockEntityRendering();
 
     /** Returns this renderer's diagnostic session when its terrain meshes carry inventory counts. */
     public @Nullable WorldRenderInventory worldRenderInventory() {
@@ -75,6 +91,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     protected void unloadWorld() {
+        DynamicLights.unload(this.world);
         this.closeRenderInventory();
         super.unloadWorld();
     }
@@ -167,15 +184,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             return Objects.requireNonNull(this.portalMatrices, "Portal matrices must be captured before terrain rendering");
         }
 
-        Matrix4fc modelView = RenderingState.INSTANCE.getModelViewMatrix();
-        Entity view = Minecraft.getMinecraft().getRenderViewEntity();
-        if (view != null) {
-            // Vanilla's model-view is anchored at the player's feet while chunk vertices use that same origin.
-            // Restore the eye-height offset so terrain coordinates match the shader gbufferModelView uniform.
-            modelView = new Matrix4f(modelView).translate(0f, view.getEyeHeight(), 0f);
-        }
-
-        return new ChunkRenderMatrices(RenderingState.INSTANCE.getProjectionMatrix(), modelView);
+        return new ChunkRenderMatrices(RenderingState.INSTANCE.getProjectionMatrix(), Camera.INSTANCE.getModelViewMatrix());
     }
 
     @Override
@@ -187,10 +196,27 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
      * Performs a render pass for the given {@link BlockRenderLayer} and draws all visible chunks for it.
      */
     public void drawChunkLayer(BlockRenderLayer renderLayer, double x, double y, double z) {
+        if (!this.portalCamera) {
+            x = Camera.INSTANCE.getPos().x;
+            y = Camera.INSTANCE.getPos().y;
+            z = Camera.INSTANCE.getPos().z;
+        }
         this.prepareTerrainPasses(createChunkRenderMatrices(), x, y, z);
 
         RenderDebugHooksHolder.check("actinium:draw-chunk-layer:" + renderLayer + ":before-super");
-        super.drawChunkLayer(renderLayer, x, y, z);
+        boolean layered = renderLayer == BlockRenderLayer.TRANSLUCENT && TranslucencyLayers.INSTANCE.active()
+            && this.renderSectionManager.getRenderPassConfiguration().vanillaRenderStages().get(renderLayer).stream()
+                .anyMatch(this.renderSectionManager.getRenderLists()::hasPass);
+        if (layered) {
+            TranslucencyLayers.INSTANCE.begin(TranslucentLayer.TERRAIN);
+        }
+        try {
+            super.drawChunkLayer(renderLayer, x, y, z);
+        } finally {
+            if (layered) {
+                TranslucencyLayers.INSTANCE.end();
+            }
+        }
         RenderDebugHooksHolder.check("actinium:draw-chunk-layer:" + renderLayer + ":after-super");
 
         GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -199,6 +225,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     public void drawChunkLayersDeduplicated(Collection<BlockRenderLayer> renderLayers, double x, double y, double z,
                                             Consumer<BlockRenderLayer> beforePass) {
+        if (!this.portalCamera) {
+            x = Camera.INSTANCE.getPos().x;
+            y = Camera.INSTANCE.getPos().y;
+            z = Camera.INSTANCE.getPos().z;
+        }
         ChunkRenderMatrices matrices = createChunkRenderMatrices();
         this.prepareTerrainPasses(matrices, x, y, z);
         Map<TerrainRenderPass, BlockRenderLayer> passes = new LinkedHashMap<>();
@@ -259,6 +290,10 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public void setupTerrain(Viewport viewport, CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately) {
         this.shadowPassPlayerViewport = null;
+        if (!this.portalCamera && !RenderWorldRecursionGuard.isNested()) {
+            DynamicLights.update(this.world, Minecraft.getMinecraft().player, viewport,
+                    this.renderSectionManager::scheduleRenderOnlyRebuild);
+        }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
         // The first main terrain draw prepares the compute culling ranges of these render lists. Doing it here would
@@ -356,6 +391,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             if(!tileEntity.shouldRenderInPass(pass))
                 continue;
 
+            PendingTesrDraws.beforeTileEntity(tileEntity);
+            TranslucentPeel.beforeBlockEntity();
             try {
                 TileEntityRendererDispatcher.instance.render(tileEntity, partialTicks, -1);
             } catch(RuntimeException e) {
@@ -368,35 +405,129 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
     }
 
+    private int renderSortedBlockEntities(TileEntityRenderContext context) {
+        try {
+            this.forEachVisibleBlockEntity(this.sortedTileEntities::add);
+            this.tileEntityDepthOrder.sortBackToFront(this.sortedTileEntities,
+                    TileEntityRendererDispatcher.staticPlayerX, TileEntityRendererDispatcher.staticPlayerY,
+                    TileEntityRendererDispatcher.staticPlayerZ);
+            this.renderBlockEntityList(this.sortedTileEntities, context);
+            return this.sortedTileEntities.size();
+        } finally {
+            this.sortedTileEntities.clear();
+        }
+    }
+
+    public void renderBlockEntitiesInWorldPass(TileEntityRenderContext context, boolean shadow) {
+        int pass = MinecraftForgeClient.getRenderPass();
+        long view = shadow ? 0 : RenderWorldRecursionGuard.outerPassId();
+        if (pass == 1 && !this.blockEntityPassOrder.shouldDrawLate(view)) {
+            return;
+        }
+
+        this.renderBlockEntitiesInPhase(context, pass, "block-entities-main");
+        if (pass == 0 && view != 0) {
+            this.blockEntityPassOrder.prepare(view);
+        }
+    }
+
+    public void renderBlockEntitiesBeforeTranslucent(Minecraft mc, TileEntityRenderContext context) {
+        boolean layered = TranslucencyLayers.INSTANCE.active();
+        if ((!layered && !ActiniumRuntime.options().performance.blockEntitiesBeforeTranslucentTerrain)
+                || !this.blockEntityPassOrder.claimEarlyDraw(RenderWorldRecursionGuard.outerPassId())) {
+            return;
+        }
+        if (layered && !this.hasPassOneBlockEntities()) {
+            return;
+        }
+
+        this.earlyBlockEntityRendering.render(OpenGlHelper.lightmapTexUnit, () -> {
+            RenderHelper.enableStandardItemLighting();
+            mc.entityRenderer.enableLightmap();
+        }, () -> {
+            if (layered) {
+                TranslucencyLayers.INSTANCE.begin(TranslucentLayer.BLOCK_ENTITIES);
+            }
+            try {
+                if (layered) {
+                    TesrGlowReplay.renderLayer(() -> this.renderBlockEntitiesInPhase(context, 1, "block-entities-main-early"));
+                } else {
+                    this.renderBlockEntitiesInPhase(context, 1, "block-entities-main-early");
+                }
+            } finally {
+                if (layered) {
+                    TranslucencyLayers.INSTANCE.end();
+                }
+            }
+        });
+    }
+
+    private boolean hasPassOneBlockEntities() {
+        Iterator<TileEntity> blockEntities = this.blockEntityIterator();
+        while (blockEntities.hasNext()) {
+            if (blockEntities.next().shouldRenderInPass(1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void renderBlockEntitiesInPhase(TileEntityRenderContext context, int pass, String timingStage) {
+        long startNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
+        boolean iris = Iris.enabled;
+        if (iris) {
+            GbufferPrograms.beginBlockEntities();
+        }
+        try {
+            this.renderBlockEntities(context);
+        } finally {
+            if (iris) {
+                GbufferPrograms.endBlockEntities();
+            }
+            RenderDebugHooksHolder.recordRenderGlobalStageTiming(timingStage, pass, startNanos);
+        }
+    }
+
     @Override
     public int renderBlockEntities(TileEntityRenderContext tileEntityRenderContext) {
         int pass = MinecraftForgeClient.getRenderPass();
-        // TESRs (e.g. HBM-CE machines) are not disciplined about GL state; guard the batch so
-        // leaked depth/blend/texture state cannot reach the translucent pass or the HUD.
+        // TESRs such as HBM-CE machines can leak GL state into translucent terrain and the HUD.
         TileEntityGlStateGuard.push();
-        // The batch brackets own the retained geometry of this pass; the model part batcher records
-        // the parts the block entity renderers draw into it.
-        // -1 means no Forge pass is active; it belongs to the first pass rather than the second.
         TesrBatchRenderer.INSTANCE.beginPass(pass <= 0 ? TesrBatchRenderer.PASS_MAIN_0 : TesrBatchRenderer.PASS_MAIN_1,
             GLSMMatrices.getModelViewMatrix(), TileEntityRendererDispatcher.staticPlayerX,
             TileEntityRendererDispatcher.staticPlayerY, TileEntityRendererDispatcher.staticPlayerZ);
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
+        final boolean orderedPass = !RenderWorldRecursionGuard.isNested() && !ShaderProviderHolder.isShadowPass()
+                && !DepthEcho.replaying();
         PendingTesrDraws.beginPass();
+        if (orderedPass) {
+            TranslucentPeel.beginPass();
+            ImmediateDrawOrder.beginPass();
+        }
         try {
             TileEntityRendererDispatcher.instance.preDrawBatch();
             try {
                 AngelicaTesrMeshCache.INSTANCE.tick();
+                if (ActiniumRuntime.options().performance.translucencyMode.sorts()
+                        && !RenderWorldRecursionGuard.isNested() && !ShaderProviderHolder.isShadowPass()) {
+                    return this.renderSortedBlockEntities(tileEntityRenderContext);
+                }
                 return super.renderBlockEntities(tileEntityRenderContext);
             } finally {
-                // Flush the FastTESR batch with the clean entry state (see TileEntityGlStateGuard.restoreForBatch).
                 TileEntityGlStateGuard.restoreForBatch();
                 TileEntityRendererDispatcher.instance.drawBatch(pass);
             }
         } finally {
-            PendingTesrDraws.endPass();
-            ModelPartBatcher.INSTANCE.flush();
-            TesrBatchRenderer.INSTANCE.flush();
-            TileEntityGlStateGuard.pop();
+            if (orderedPass) ImmediateDrawOrder.endPass();
+            try {
+                PendingTesrDraws.endPass();
+                if (orderedPass) TranslucentPeel.flush();
+                ModelPartBatcher.INSTANCE.flush();
+                TesrBatchRenderer.INSTANCE.flush();
+            } finally {
+                if (orderedPass) TranslucentPeel.endPass();
+                TileEntityGlStateGuard.pop();
+            }
         }
     }
 

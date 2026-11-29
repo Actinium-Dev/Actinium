@@ -235,7 +235,7 @@ public class GLStateManager {
         if (cap == GL11.GL_FOG || cap == GL11.GL_SCISSOR_TEST || cap == GL11.GL_STENCIL_TEST
             || cap == GL11.GL_COLOR_LOGIC_OP || cap == GL14.GL_COLOR_SUM || cap == GL30.GL_RASTERIZER_DISCARD
             || cap == GL13.GL_SAMPLE_ALPHA_TO_COVERAGE || cap == GL13.GL_SAMPLE_ALPHA_TO_ONE || cap == GL13.GL_SAMPLE_COVERAGE
-            || (cap >= GL11.GL_CLIP_PLANE0 && cap < GL11.GL_CLIP_PLANE0 + MAX_CLIP_PLANES)) {
+            || ClipPlaneBooleanState.isClipPlane(cap)) {
             beforeUncapturedStateChange();
         }
     }
@@ -888,6 +888,7 @@ public class GLStateManager {
      * way, so the glGet* variants answer from tracked state instead of forwarding.
      */
     static boolean isEnableCap(int pname) {
+        if (ClipPlaneBooleanState.isClipPlane(pname)) return true;
         return switch (pname) {
             case GL11.GL_ALPHA_TEST, GL11.GL_AUTO_NORMAL, GL11.GL_BLEND, GL11.GL_COLOR_MATERIAL,
                     GL11.GL_COLOR_LOGIC_OP, GL14.GL_COLOR_SUM, GL11.GL_CULL_FACE, GL11.GL_DEPTH_TEST, GL11.GL_DITHER,
@@ -1049,8 +1050,11 @@ public class GLStateManager {
         if (Float.isNaN(maxPointSize)) {
             final FloatBuffer range = ctx().queryScratch;
             range.clear();
-            RENDER_BACKEND.getFloat(GL11.GL_POINT_SIZE_RANGE, range);
-            final float smooth = range.get(1);
+            float smooth = 0.0f;
+            if (!RenderSystem.isGLES()) {
+                RENDER_BACKEND.getFloat(GL11.GL_POINT_SIZE_RANGE, range);
+                smooth = range.get(1);
+            }
             RENDER_BACKEND.getFloat(GL12.GL_ALIASED_POINT_SIZE_RANGE, range);
             maxPointSize = Math.max(smooth, range.get(1));
         }
@@ -1162,19 +1166,28 @@ public class GLStateManager {
     }
 
     static void issueBlendFunc(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
-        if (GLSMConfig.hudCacheOverride) {
-            RENDER_BACKEND.blendFuncSeparate(srcRgb, dstRgb, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            RENDER_BACKEND.blendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
-        }
+        final boolean layer = GLSMBlend.isLayerBlending();
+        RENDER_BACKEND.blendFuncSeparate(srcRgb, dstRgb,
+            emittedBlendSrcAlpha(layer, dstRgb, srcAlpha), emittedBlendDstAlpha(layer, dstRgb, dstAlpha));
+    }
+
+    private static int emittedBlendSrcAlpha(boolean layer, int dstRgb, int srcAlpha) {
+        if (layer && dstRgb == GL11.GL_ONE) return GL11.GL_ZERO;
+        return layer || GLSMConfig.hudCacheOverride ? GL11.GL_ONE : srcAlpha;
+    }
+
+    private static int emittedBlendDstAlpha(boolean layer, int dstRgb, int dstAlpha) {
+        if (layer && dstRgb == GL11.GL_ONE) return GL11.GL_ONE;
+        return layer || GLSMConfig.hudCacheOverride ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
     }
 
     static void postBlendFuncChange(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
         if (GLSMHooks.BLEND_FUNC_CHANGE.hasListeners()) {
+            final boolean layer = GLSMBlend.isLayerBlending();
             GLSMHooks.blendFuncChangeEvent.srcRgb = srcRgb;
             GLSMHooks.blendFuncChangeEvent.dstRgb = dstRgb;
-            GLSMHooks.blendFuncChangeEvent.srcAlpha = srcAlpha;
-            GLSMHooks.blendFuncChangeEvent.dstAlpha = dstAlpha;
+            GLSMHooks.blendFuncChangeEvent.srcAlpha = emittedBlendSrcAlpha(layer, dstRgb, srcAlpha);
+            GLSMHooks.blendFuncChangeEvent.dstAlpha = emittedBlendDstAlpha(layer, dstRgb, dstAlpha);
             GLSMHooks.BLEND_FUNC_CHANGE.post(GLSMHooks.blendFuncChangeEvent);
         }
     }
@@ -1982,7 +1995,9 @@ public class GLStateManager {
         boundDisplayContextHandle = nativeHandle;
         displayContextToken = contextToken;
         synchronized (GLStateManager.class) {
-            drawableContexts.put(contextToken, primaryContext());
+            final GLContextState primary = primaryContext();
+            primary.bindClipDistanceContext(nativeHandle);
+            drawableContexts.put(contextToken, primary);
         }
         if (!splashComplete) drawableGLHolder = Thread.currentThread();
         tlBoundContextHandle.set(nativeHandle);
@@ -1996,6 +2011,7 @@ public class GLStateManager {
             return;
         }
         final GLContextState target = contextFor(contextToken);
+        target.bindClipDistanceContext(nativeHandle);
         if (!target.viewportInitialized) {
             final int width = Display.getWidth();
             final int height = Display.getHeight();
@@ -2049,6 +2065,7 @@ public class GLStateManager {
             if (displayContextToken == contextToken) {
                 displayContextToken = null;
                 boundDisplayContextHandle = 0;
+                primaryContext().nativeClipDistanceLimit = -1;
             }
         }
     }
