@@ -85,7 +85,7 @@ public final class ResourcePackSky {
             GLStateManager.disableDepthTest();
             for (Layer layer : sky.layers) {
                 if (!layer.active(mc.world.getWorldTime(), partialTicks)) continue;
-                float spatial = layer.biomes == null && layer.heights.isEmpty() ? 1
+                float spatial = layer.biomes == null && layer.heights == null ? 1
                         : visibility.computeIfAbsent(layer, ignored -> new Visibility()).update(now,
                             layer.matchesPosition(mc.world.getBiome(pos), pos.getY()), layer.transition);
                 float brightness = layer.brightness(mc.world.getWorldTime(), partialTicks, mc.world.getRainStrength(partialTicks),
@@ -226,7 +226,7 @@ public final class ResourcePackSky {
             return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), celestial || p.containsKey("fade")),
                 celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
-                parseBiomes(p.getProperty("biomes"), file), Range.parse(p.getProperty("heights", "")), Range.parse(p.getProperty("days", "")), loop, transition);
+                parseBiomes(p.getProperty("biomes"), file), Range.parse(p, "heights", file), Range.parse(p, "days", file), loop, transition);
         }
 
         float rotation(long time, float celestialAngle) {
@@ -329,18 +329,27 @@ public final class ResourcePackSky {
     record Range(int first, int last) {
         private static final Pattern SYNTAX = Pattern.compile("(-?\\d+)(?:-(-?\\d+))?");
 
-        static List<Range> parse(String input) {
-            return words(input).stream().map(word -> {
+        static List<Range> parse(Properties properties, String key, ResourceLocation file) {
+            String input = properties.getProperty(key);
+            if (input == null) return null;
+            List<Range> ranges = new ArrayList<>();
+            for (String word : words(input.replace(',', ' '))) {
                 var matcher = SYNTAX.matcher(word);
-                if (!matcher.matches()) throw new IllegalArgumentException("Invalid sky range " + word);
-                int first = Integer.parseInt(matcher.group(1));
-                int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
-                return new Range(Math.min(first, last), Math.max(first, last));
-            }).toList();
+                try {
+                    if (!matcher.matches()) throw new IllegalArgumentException("Expected an integer or interval");
+                    int first = Integer.parseInt(matcher.group(1));
+                    int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
+                    ranges.add(new Range(Math.min(first, last), Math.max(first, last)));
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Ignoring sky {} in {} due to invalid range {}: {}", key, file, word, e.getMessage());
+                    return null;
+                }
+            }
+            return List.copyOf(ranges);
         }
 
         static boolean matches(List<Range> ranges, int value) {
-            return ranges.isEmpty() || ranges.stream().anyMatch(r -> value >= r.first && value <= r.last);
+            return ranges == null || ranges.stream().anyMatch(r -> value >= r.first && value <= r.last);
         }
     }
 

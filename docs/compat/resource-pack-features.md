@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+天空层的 `heights` 和 `days` 接受逗号、空白或两者混用。省略属性时匹配全部值，显式空列表匹配不到任何值。某个范围格式错误时，按 G5 行为记录警告并忽略该属性，另一项条件继续生效。高度范围保留 Actinium 已支持的负数写法。[高度与循环日测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
+
 天空规则按 G5 逐词读取天气条件。`weather=clear snow` 会记录未知词 `snow` 并保留晴天条件。省略 `weather` 时默认为晴天，显式空列表或全部为未知词时，天空层仍加载，所有天气下亮度均为零。非正的 `transition` 会在实时时钟下一次推进时直接应用新的群系与高度匹配结果。可用该混合天气规则切换晴天和雨天，再用负过渡时间跨越群系边界验证。[资源模块测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 
 2026-11-29，修正自定义天空绘制入口早于原版 Y 轴旋转的问题，恢复六面贴图相对于世界方向的朝向，并补齐存在自定义天空层时隐藏原版星星的条件。独立 JVM 使用真实 1.12.2 `RenderGlobal` 字节码同时应用天空与 Iris 的生产 Mixin，验证天空位于第四次旋转之后、光影太阳轨迹旋转之前，星光亮度经过资源包条件处理，太阳和月亮的混合包装继续调用 Iris redirect。Minecraft Dev 的目标检查通过。实机待验证标注东南西北的静态天空、带倾斜太阳轨迹的光影、天空层非活动时段的星星、资源包移除与 F3+T。[联合注入测试](../../src/test/java/com/dhj/actinium/test/sky/SkyMixinProbe.java)

@@ -97,6 +97,25 @@ class SkyLayerTest {
     }
 
     @Test
+    void rangeConditionsAcceptCommaListsAndDistinguishMissingFromEmpty() throws Exception {
+        var mixed = layer("heights=64-80, 96,-4--1\ndays=0,2\ndaysLoop=3");
+        assertTrue(mixed.matchesPosition(Biomes.PLAINS, -2));
+        assertTrue(mixed.matchesPosition(Biomes.PLAINS, 80));
+        assertTrue(mixed.matchesPosition(Biomes.PLAINS, 96));
+        assertFalse(mixed.matchesPosition(Biomes.PLAINS, 81));
+        assertTrue(mixed.active(3000, 0));
+        assertFalse(mixed.active(27000, 0));
+        assertTrue(mixed.active(51000, 0));
+        var empty = layer("heights=\ndays=");
+        assertFalse(empty.matchesPosition(Biomes.PLAINS, 70));
+        assertFalse(empty.active(3000, 0));
+        var malformed = layer("heights=64-80,unknown\ndays=2");
+        assertTrue(malformed.matchesPosition(Biomes.PLAINS, 96));
+        assertFalse(malformed.active(3000, 0));
+        assertTrue(malformed.active(51000, 0));
+    }
+
+    @Test
     void dayCycleUsesFadeStartAndSkipsTheInactivePartOfTheDay() throws Exception {
         var layer = layer("startFadeIn=18:00\nendFadeIn=19:00\nstartFadeOut=5:00\nendFadeOut=6:00\ndays=0 2\ndaysLoop=3\n");
         assertFalse(layer.active(6000, 0));
