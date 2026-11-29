@@ -9,10 +9,21 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.mojang.authlib.properties.PropertyMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.main.GameConfiguration;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.texture.TextureUtil;
+import net.minecraft.client.settings.GameSettings;
+import net.minecraft.util.Session;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -22,6 +33,9 @@ import org.lwjgl.opengl.GL30;
 
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
+import java.net.Proxy;
+import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Properties;
 
@@ -29,10 +43,82 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HdDialGLTest extends GLStateManagerIntegrationFixture {
+    @TempDir static Path directory;
+
     @BeforeAll
     static void initializeGlsm() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
+        var folder = directory.toFile();
+        var client = new Minecraft(new GameConfiguration(
+                new GameConfiguration.UserInformation(new Session("DialTest", "0", "", "legacy"),
+                        new PropertyMap(), new PropertyMap(), Proxy.NO_PROXY),
+                new GameConfiguration.DisplayInformation(64, 64, false, false),
+                new GameConfiguration.FolderInformation(folder, folder, folder, null),
+                new GameConfiguration.GameInformation(false, "1.12.2", "release"),
+                new GameConfiguration.ServerInformation(null, 0)));
+        client.gameSettings = new GameSettings();
+        TextureUtil.MISSING_TEXTURE.getGlTextureId();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void editorReplacesOnlyItsAtlasRectangleAndRegeneratesMipmaps(boolean anaglyph) throws Exception {
+        var properties = new Properties();
+        properties.putAll(Map.of("source.0", "base", "source.1", "needle", "debug.1", "true"));
+        var dial = HdDial.parse(properties, name -> image(name.equals("needle")));
+        var sprite = new DialSprite("minecraft:items/clock_00", dial, 0);
+        sprite.setIconWidth(8);
+        sprite.setIconHeight(8);
+        sprite.initSprite(16, 16, 4, 4, false);
+        sprite.setFramesTextureData(Collections.singletonList(new int[][]{dial.render(8, 8, 0)}));
+        sprite.generateMipmaps(2);
+        var atlas = new TextureMap("textures") {
+            @Override public TextureAtlasSprite getAtlasSprite(String name) {
+                return name.equals(sprite.getIconName()) ? sprite : null;
+            }
+        };
+        var editor = new HdDialEditor("clock", dial);
+        Minecraft.getMinecraft().gameSettings.anaglyph = anaglyph;
+        try {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            TextureUtil.allocateTextureImpl(atlas.getGlTextureId(), 2, 16, 16);
+            for (int level = 0; level <= 2; level++) {
+                int size = 16 >> level;
+                var pixels = BufferUtils.createIntBuffer(size * size);
+                while (pixels.hasRemaining()) pixels.put(0xff123456);
+                pixels.flip();
+                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, level, 0, 0, size, size,
+                        GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+            }
+            for (int press = 0; press < 20; press++) {
+                editor.tick(atlas, directory, key -> key == Keyboard.KEY_RIGHT);
+                editor.tick(atlas, directory, key -> false);
+            }
+            int[][] source = new int[3][];
+            source[0] = editor.current().render(8, 8, 0);
+            int[][] expected = TextureUtil.generateMipmapData(2, 8, source);
+            for (int level = 0; level <= 2; level++) {
+                int size = 16 >> level;
+                int frameSize = 8 >> level;
+                int offset = 4 >> level;
+                var pixels = BufferUtils.createIntBuffer(size * size);
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, level, GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+                assertEquals(0xff123456, pixels.get(0));
+                for (int y = 0; y < frameSize; y++) {
+                    for (int x = 0; x < frameSize; x++) {
+                        int color = expected[level][y * frameSize + x];
+                        assertEquals(anaglyph ? TextureUtil.anaglyphColor(color) : color,
+                                pixels.get((y + offset) * size + x + offset));
+                    }
+                }
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            atlas.deleteGlTexture();
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            Minecraft.getMinecraft().gameSettings.anaglyph = false;
+        }
     }
 
     @ParameterizedTest

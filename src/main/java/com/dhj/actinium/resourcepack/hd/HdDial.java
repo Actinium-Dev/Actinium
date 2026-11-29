@@ -8,15 +8,17 @@ import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
+import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
-record HdDial(List<Layer> layers) {
+record HdDial(List<Layer> layers, int outputFrames) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
 
     /** Loads layer images from the resource paths declared by a dial. */
@@ -26,7 +28,7 @@ record HdDial(List<Layer> layers) {
     }
 
     record Layer(BufferedImage image, double scaleX, double scaleY, double offsetX, double offsetY,
-                 double speed, double rotation, Blend blend) {}
+                 double speed, double rotation, Blend blend, boolean debug) {}
 
     static Map<String, HdDial> load(ResourcePackIndex index) {
         Map<String, HdDial> dials = new HashMap<>();
@@ -57,10 +59,26 @@ record HdDial(List<Layer> layers) {
             layers.add(new Layer(images.load(p.getProperty("source" + suffix)), sx, sy,
                 number(p, "offsetX" + suffix, 0), number(p, "offsetY" + suffix, 0),
                 number(p, "rotationSpeed" + suffix, 0), number(p, "rotationOffset" + suffix, 0),
-                Blend.parse(p.getProperty("blend" + suffix, "alpha"))));
+                Blend.parse(p.getProperty("blend" + suffix, "alpha")), Boolean.parseBoolean(p.getProperty("debug" + suffix, "false").trim())));
         }
         if (layers.size() < 2) throw new IllegalArgumentException("A dial requires at least two consecutive layers starting at source.0 or source.1");
-        return new HdDial(List.copyOf(layers));
+        return new HdDial(List.copyOf(layers), Math.max(0, Integer.parseInt(p.getProperty("outputFrames", "0").trim())));
+    }
+
+    HdDial adjusted(double scaleX, double scaleY, double offsetX, double offsetY) {
+        return new HdDial(layers.stream().map(layer -> layer.debug
+                ? new Layer(layer.image, layer.scaleX + scaleX, layer.scaleY + scaleY,
+                    layer.offsetX + offsetX, layer.offsetY + offsetY, layer.speed, layer.rotation, layer.blend, true)
+                : layer).toList(), outputFrames);
+    }
+
+    void exportFrames(Path output, int width, int height) throws IOException {
+        var image = new BufferedImage(width, Math.multiplyExact(height, outputFrames), BufferedImage.TYPE_INT_ARGB);
+        for (int frame = 0; frame < outputFrames; frame++) {
+            image.setRGB(0, frame * height, width, height, render(width, height, frame * (360.0 / outputFrames)), 0, width);
+        }
+        if (!ImageIO.write(image, "png", output.toFile())) throw new IOException("PNG writer unavailable");
+        LOGGER.info("Wrote {}x{} dial frames to {}", image.getWidth(), image.getHeight(), output);
     }
 
     int[] render(int w, int h, double angle) {

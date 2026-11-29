@@ -42,7 +42,9 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 2026-11-29，Fancy Dial 修正图层 Y 偏移与旋转方向、`add` / `dodge` 混合差异和半透明 RGB 计算，并按目标物品 PNG 的尺寸及动画元数据生成图像。自动化回归验证相对路径和旧前缀、目录包与 ZIP 优先级、资源移除、零缩放与负缩放、alpha 阈值，以及资源模块注册的全部 96 帧与原版模型 JSON 的对应关系。13 组离屏 OpenGL 绘制覆盖混合方式、非等比缩放、镜像、旋转与偏移，CPU 生成图像与 framebuffer 每通道误差最多 1。实机待验证主副手、物品栏、掉落与展示框的时间和朝向，切换资源包与 F3+T 后确认图集更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdDialTest.java) · [离屏绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdDialGLTest.java)
 
-Fancy Dial 的包作者工具 `debug.<图层>` 和 `outputFrames` 尚待补齐。
+Fancy Dial 支持包作者工具 `debug.<图层>=true` 和 `outputFrames=<数量>`。方向键调整调试图层的偏移，数字键盘 2/8 调整纵向缩放，4/6 调整横向缩放，乘号键恢复初始参数，每次按下调整 0.01 并记录日志。`outputFrames` 按实际拼接尺寸导出一整圈的帧条，在游戏目录写入 `custom_clock.png` 或 `custom_compass.png`，每次资源重载导出一次。
+
+2026-11-29，包作者工具回归覆盖按键边沿、组合键优先级、调试图层选择、参数恢复、导出尺寸与帧顺序，以及重复 tick 和资源重载后的文件覆盖。离屏 OpenGL 新增普通与红蓝立体模式的图集区域更新及三级 mipmap 像素验证，表盘离屏测试共 15 项。生成帧的 mip 数组原先只有第 0 级，原版 `TextureUtil.generateMipmapData` 访问下一层时越界；现在在 `DialSprite.generateMipmaps` 中按请求层数扩展数组，首次加载和调试重绘共用该入口。实机待验证按键调整与日志、导出 PNG、开启 mipmap 后的 F3+T，以及 OpenGL、光影模式和 SDL-GPU 下的重绘。[工具与导出测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdDialEditorTest.java)
 
 2026-11-29，自定义动画回归覆盖不同宽度与非方形源图、双线性采样、重排与逐帧时长、插值间隔、游标重置、目录包与 ZIP 优先级、重叠区域选择、目标纹理覆盖和资源移除。以 `/` 开头的路径优先采用 MCPatcher 的命名空间根目录文件，文件缺失时采用 G5 的扩展目录写法。离屏 OpenGL 验证普通纹理和 mipmap 纹理在红蓝立体模式开关下的首帧、插值帧和下一帧像素，并确认目标矩形外的内容及远级 mipmap 更新。实机待验证 GUI、实体与天空的独立动画纹理，切换资源包和 F3+T 后确认动画重新播放。[资源加载回归](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimationTest.java) · [离屏上传测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdAnimationGLTest.java)
 

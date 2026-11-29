@@ -12,9 +12,11 @@ import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +28,7 @@ public final class ResourcePackHd {
     private static ResourcePackReload.Handle<Snapshot> handle;
     private static Snapshot animationSnapshot;
     private static List<Playback> playback = List.of();
+    private static List<HdDialEditor> dialEditors = List.of();
     private static IntBuffer upload = BufferUtils.createIntBuffer(0);
 
     private ResourcePackHd() {}
@@ -59,11 +62,18 @@ public final class ResourcePackHd {
         if (animationSnapshot != current) {
             animationSnapshot = current;
             playback = current == null ? List.of() : current.animations.stream().map(Playback::new).toList();
+            dialEditors = current == null ? List.of() : current.dials.entrySet().stream()
+                    .map(entry -> new HdDialEditor(entry.getKey(), entry.getValue())).filter(HdDialEditor::active)
+                    .collect(Collectors.toCollection(ArrayList::new));
         }
-        if (playback.isEmpty()) return;
+        if (playback.isEmpty() && dialEditors.isEmpty()) return;
         GLStateManager.pushState(GL11.GL_TEXTURE_BIT);
         try {
             for (Playback state : playback) state.tick(manager);
+            if (!dialEditors.isEmpty() && manager.getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE) instanceof TextureMap atlas) {
+                for (HdDialEditor editor : dialEditors) editor.tick(atlas, Minecraft.getMinecraft().gameDir.toPath(), Keyboard::isKeyDown);
+                dialEditors.removeIf(editor -> !editor.active());
+            }
         } finally {
             GLStateManager.popState();
         }
