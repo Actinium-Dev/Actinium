@@ -14,12 +14,7 @@ import org.apache.logging.log4j.Logger;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.IOException;
 import java.nio.IntBuffer;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -124,23 +119,7 @@ public final class ResourcePackHd {
         return snapshot == null ? null : snapshot.fonts.get(original);
     }
 
-    private static BufferedImage image(ResourcePackIndex index, ResourceLocation id) throws IOException {
-        try (var stream = index.open(id)) {
-            BufferedImage image = ImageIO.read(stream);
-            if (image == null) throw new IOException("Invalid PNG " + id);
-            return image;
-        }
-    }
-
-    private static ResourceLocation path(ResourceLocation config, String path) {
-        if (path == null || path.isBlank()) throw new IllegalArgumentException("Missing texture path");
-        String value = path.trim().replaceFirst("^/", "");
-        if (value.startsWith("./")) value = config.getPath().substring(0, config.getPath().lastIndexOf('/') + 1) + value.substring(2);
-        if (value.startsWith("~/")) value = config.getPath().substring(0, config.getPath().indexOf('/') + 1) + value.substring(2);
-        return value.contains(":") ? new ResourceLocation(value) : new ResourceLocation(config.getNamespace(), value);
-    }
-
-    private record Snapshot(List<HdTextureAnimation> animations, Set<ResourceLocation> animationTargets,
+    record Snapshot(List<HdTextureAnimation> animations, Set<ResourceLocation> animationTargets,
                             Map<ResourceLocation, HdFont> fonts, Map<String, HdDial> dials, HdMipmapRules mipmaps) {}
 
     private static final class Playback {
@@ -179,28 +158,14 @@ public final class ResourcePackHd {
         }
     }
 
-    private static final class Module implements ResourcePackReload.Module<Snapshot, Snapshot> {
+    static final class Module implements ResourcePackReload.Module<Snapshot, Snapshot> {
         @Override public String option() { return "extendedTextures"; }
 
         @Override
         public Snapshot prepare(ResourcePackIndex index) {
-            Comparator<ResourceLocation> precedence = Comparator.<ResourceLocation>comparingInt(index::priority)
-                .thenComparing(id -> id.getPath().startsWith("optifine/"))
-                .thenComparing(ResourceLocation::toString);
             List<HdTextureAnimation> animations = HdTextureAnimation.load(index);
-
             Map<ResourceLocation, HdFont> fonts = HdFont.load(index);
-
-            Map<String, HdDial> dials = new HashMap<>();
-            for (String dial : List.of("clock", "compass")) {
-                ResourceLocation file = select(index, precedence, null, "optifine/dial/" + dial + ".properties", "mcpatcher/dial/" + dial + ".properties");
-                if (file == null) continue;
-                try {
-                    dials.put(dial, HdDial.parse(index.readProperties(file), value -> image(index, path(file, value))));
-                } catch (IOException | IllegalArgumentException e) {
-                    warn(index, file, e);
-                }
-            }
+            Map<String, HdDial> dials = HdDial.load(index);
             Set<ResourceLocation> animationTargets = animations.stream().map(HdTextureAnimation::target).collect(Collectors.toUnmodifiableSet());
             return new Snapshot(List.copyOf(animations), animationTargets, Map.copyOf(fonts), Map.copyOf(dials), HdMipmapRules.load(index, LOGGER));
         }
@@ -219,20 +184,5 @@ public final class ResourcePackHd {
         }
 
         @Override public Snapshot finish(Snapshot prepared, ResourcePackIndex index, TextureMap atlas) { return prepared; }
-
-        private static ResourceLocation select(ResourcePackIndex index, Comparator<ResourceLocation> precedence,
-                                               ResourceLocation vanilla, String... alternatives) {
-            String namespace = vanilla == null ? "minecraft" : vanilla.getNamespace();
-            ResourceLocation chosen = vanilla != null && index.exists(vanilla) ? vanilla : null;
-            for (String value : alternatives) {
-                ResourceLocation id = new ResourceLocation(namespace, value);
-                if (index.exists(id) && (chosen == null || precedence.compare(id, chosen) >= 0)) chosen = id;
-            }
-            return chosen;
-        }
-    }
-
-    private static void warn(ResourcePackIndex index, ResourceLocation file, Exception e) {
-        LOGGER.warn("Skipping data in {} from {}: {}", file, index.packName(file), e.getMessage());
     }
 }

@@ -22,6 +22,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
+| MCPatcher Fancy Dial | `mcpatcher/dial/clock.properties`、`compass.properties`，同时支持 `optifine/dial` | 支持从 `source.0` 或 `source.1` 起的连续图层、缩放与镜像、偏移、旋转速度和初始角度。九种命名混合方式、`color` / `none` 别名及数字因子按上游 OpenGL 公式合成，使用 `alpha > 0.01`。按目标纹理尺寸生成 64 张时钟帧和 32 张指南针帧，由原版模型属性选择。包优先级相同时选择 `optifine` 配置。[分层绘制](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdDial.java) · [图集加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/DialSprite.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/anim/*.properties` 和 `optifine/anim/*.properties` | 独立纹理动画支持按目标宽度双线性缩放源图、帧重排、逐帧时长和 RGBA 插值。`skip=0/1` 每 tick 插值，较大值按计数倍数更新，帧切换始终上传。支持命名空间、相对路径、`~/`、`assets/minecraft/` 与旧绝对路径。独立纹理及 mipmap 动画均应用红蓝立体转换。[加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimation.java) · [帧播放](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdAnimation.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/font/*.png` 与相邻 `.properties`，同时支持 `optifine/font` 和 `textures/font` | 已支持非负小数字宽 `width.<glyph>`、`offsetBold` 和 `blend=true/on/false/off`。普通与批处理绘制共享小数度量，测量、裁剪、换行和粗体间距对应实际绘制。Unicode 页面可独立替换，重载同步 `glyph_sizes.bin`。同一路径的属性按包优先级继承，同优先级纹理按 `optifine`、`mcpatcher`、`textures` 选择。[字体加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFont.java) · [文本布局](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFontLayout.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm` | 已支持 G5 注册的实体与方块实体模型名称、顺序继承、外部模型、替换与追加部件、盒体与逐面 UV、sprite、嵌套部件、独立纹理及动画表达式。资源包页提供独立开关和中、英、俄、日文翻译。[加载与模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemPack.java) · [动画表达式](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemExpressionCompiler.java) |
@@ -38,6 +39,10 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，Fancy Dial 修正图层 Y 偏移与旋转方向、`add` / `dodge` 混合差异和半透明 RGB 计算，并按目标物品 PNG 的尺寸及动画元数据生成图像。自动化回归验证相对路径和旧前缀、目录包与 ZIP 优先级、资源移除、零缩放与负缩放、alpha 阈值，以及资源模块注册的全部 96 帧与原版模型 JSON 的对应关系。13 组离屏 OpenGL 绘制覆盖混合方式、非等比缩放、镜像、旋转与偏移，CPU 生成图像与 framebuffer 每通道误差最多 1。实机待验证主副手、物品栏、掉落与展示框的时间和朝向，切换资源包与 F3+T 后确认图集更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdDialTest.java) · [离屏绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdDialGLTest.java)
+
+Fancy Dial 的包作者工具 `debug.<图层>` 和 `outputFrames` 尚待补齐。
 
 2026-11-29，自定义动画回归覆盖不同宽度与非方形源图、双线性采样、重排与逐帧时长、插值间隔、游标重置、目录包与 ZIP 优先级、重叠区域选择、目标纹理覆盖和资源移除。以 `/` 开头的路径优先采用 MCPatcher 的命名空间根目录文件，文件缺失时采用 G5 的扩展目录写法。离屏 OpenGL 验证普通纹理和 mipmap 纹理在红蓝立体模式开关下的首帧、插值帧和下一帧像素，并确认目标矩形外的内容及远级 mipmap 更新。实机待验证 GUI、实体与天空的独立动画纹理，切换资源包和 F3+T 后确认动画重新播放。[资源加载回归](../../src/test/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimationTest.java) · [离屏上传测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdAnimationGLTest.java)
 

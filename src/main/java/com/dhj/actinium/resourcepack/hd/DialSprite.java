@@ -1,13 +1,18 @@
 package com.dhj.actinium.resourcepack.hd;
 
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.PngSizeInfo;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.function.Function;
 
 final class DialSprite extends TextureAtlasSprite {
+    private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
     private final HdDial dial;
     private final double angle;
 
@@ -24,11 +29,13 @@ final class DialSprite extends TextureAtlasSprite {
 
     @Override
     public boolean load(IResourceManager manager, ResourceLocation location, Function<ResourceLocation, TextureAtlasSprite> getter) {
-        int w = dial.layers().getFirst().image().getWidth();
-        int h = dial.layers().getFirst().image().getHeight();
-        setIconWidth(w);
-        setIconHeight(h);
-        setFramesTextureData(Collections.singletonList(new int[][]{dial.render(w, h, angle)}));
+        try (var resource = manager.getResource(location)) {
+            loadSprite(new PngSizeInfo(resource.getInputStream()), resource.getMetadata("animation") != null);
+        } catch (IOException exception) {
+            LOGGER.warn("Cannot load dial target {}", location, exception);
+            return true;
+        }
+        setFramesTextureData(Collections.singletonList(new int[][]{dial.render(getIconWidth(), getIconHeight(), angle)}));
         return false;
     }
 }
