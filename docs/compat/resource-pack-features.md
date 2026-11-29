@@ -22,6 +22,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
+| OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/font/*.png` 与相邻 `.properties`，同时支持 `optifine/font` 和 `textures/font` | 已支持非负小数字宽 `width.<glyph>`、`offsetBold` 和 `blend=true/on/false/off`。普通与批处理绘制共享小数度量，测量、裁剪、换行和粗体间距对应实际绘制。Unicode 页面可独立替换，重载同步 `glyph_sizes.bin`。同一路径的属性按包优先级继承，同优先级纹理按 `optifine`、`mcpatcher`、`textures` 选择。[字体加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFont.java) · [文本布局](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdFontLayout.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm` | 已支持 G5 注册的实体与方块实体模型名称、顺序继承、外部模型、替换与追加部件、盒体与逐面 UV、sprite、嵌套部件、独立纹理及动画表达式。资源包页提供独立开关和中、英、俄、日文翻译。[加载与模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemPack.java) · [动画表达式](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemExpressionCompiler.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/gui/container/*.properties` | 已支持 14 种原版容器、默认与逐纹理映射、名称模式、群系和高度、大小箱子、陷阱箱、圣诞箱、末影箱、信标等级、村民职业与子职业、马匹与投掷器种类、潜影盒及羊驼颜色。按包优先级与文件名选取首条匹配规则，骑乘时打开马匹背包使用窗口绑定的实体。资源包页提供独立开关及中、英、俄、日文翻译。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/gui/ContainerPack.java) · [容器与纹理入口](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackGuis.java) |
 | OptiFine 1.12.2 HD U G5 | `optifine/natural.properties` | 已支持 `2`、`4`、`F`、`2F`、`4F`，按方块坐标与面方向稳定选择旋转和翻转。裁切 UV 保留旋转，仅应用规则允许的翻转。CTM 替换结果优先，普通面与仅追加叠层的基础面应用自然纹理。资源包页提供独立开关。[规则与变换](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java) |
@@ -36,6 +37,10 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
 ## 实测清单
+
+2026-11-29，HD 字体按 G5 的 alpha 阈值、图像尺寸和空格公式计算默认度量，允许超过单元宽度的字距，字形绘制范围保持 G5 的固定 UV。布局使用绘制采用的 `offsetBold`，修正 G5 部分测量和裁剪入口固定增加 1 像素的差异。目录包与 ZIP 回归覆盖相邻属性、命名空间、优先级、无效参数和资源移除。独立测试进程对普通、批处理两条真实 `FontRenderer` 路径验证 Mixin 转换、小数字距、格式、换行、零字宽、空格、强制 Unicode、俄文字形和短读资源流。离屏 OpenGL 验证半透明像素、嵌套调用异常后的混合状态恢复，以及批处理入队后保留 `blend=off` 调用方状态与 `blend=on` 混合因子。[入口回归](../../src/test/java/com/dhj/actinium/test/font/HdFontProbe.java) · [混合绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdFontDrawingGLTest.java) · [批处理状态测试](../../src/glIntegrationTest/java/com/gtnewhorizons/angelica/client/font/FontBlendStateGLTest.java)
+
+字体实机待验证聊天、告示牌、书本和附魔台文字，使用带小数字宽、半透明边缘和自定义俄文 Unicode 页的资源包，切换强制 Unicode 并执行 F3+T。分别确认 OpenGL、光影模式和 SDL-GPU 下的字距、阴影、粗体、裁剪及资源移除后的恢复。
 
 2026-11-29，CEM 自动化回归覆盖目录包和 ZIP 的跨包 JPM 引用、顺序继承、部件替换与追加、嵌套名称、动画赋值顺序、表达式类型和短路、共享平滑状态、逐面 UV、镜像 sprite 与不同绘制比例，以及渲染器继承缓存的安装和恢复。离屏 OpenGL 验证所有注册模型及渲染器构造、共享羊毛和末地水晶模型、头颅模型、动画与矩阵顺序、子部件异常后的矩阵恢复、眼睛叠层和嵌套纹理恢复。新增注入与访问字段按 1.12.2 源码核对，泛型方法及眼睛层调用通过字节码签名测试验证。[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemModelTest.java) · [表达式测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java) · [离屏测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/cem/CemModelsGLTest.java)
 

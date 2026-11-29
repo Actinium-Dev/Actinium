@@ -58,8 +58,6 @@
     "gui.MixinLoadingGui",
     "gui.MixinLoadingNewWorld",
     "gui.MixinLoadingProgress",
-    "hd.MixinHdBatchingFontRenderer",
-    "hd.MixinHdFontProvider",
     "hd.MixinHdFontRenderer",
     "hd.MixinHdSimpleTexture",
     "hd.MixinHdTextureFilter",

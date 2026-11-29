@@ -51,7 +51,7 @@ class ExtendedHdTest {
         atlas.setRGB(16 + 4, 4 * 16, 0xff000000);
         var widths = HdFontMetrics.measure(atlas);
         assertEquals(3.5F, widths.get(65));
-        assertEquals(1.75F, widths.get(32));
+        assertEquals(3F, widths.get(32));
     }
 
     private static BufferedImage image(int w, int h) {

@@ -77,32 +77,52 @@ public final class ResourcePackHd {
     }
 
     public static ResourceLocation fontTexture(ResourceLocation original) {
-        Font font = font(original);
-        return font == null ? original : font.texture;
+        HdFont font = font(original);
+        return font == null ? original : font.texture();
     }
 
     /** Selects the PNG used to compute font metrics inside the reload listener. */
     public static ResourceLocation fontTextureDuringReload(ResourceLocation original) {
         Snapshot prepared = handle == null ? null : handle.getDuringReload();
-        Font font = font(prepared, original);
-        return font == null ? original : font.texture;
+        HdFont font = font(prepared, original);
+        return font == null ? original : font.texture();
     }
 
     public static float fontWidth(ResourceLocation original, int index, float vanilla) {
-        Font font = font(original);
-        return font == null ? vanilla : font.widths.getOrDefault(index, vanilla);
+        HdFont font = font(original);
+        return font == null ? vanilla : font.widths().getOrDefault(index, vanilla);
     }
 
     public static boolean fontBlend(ResourceLocation original) {
-        Font font = font(original);
-        return font != null && font.blend;
+        HdFont font = font(original);
+        return font != null && font.blend();
     }
 
-    private static Font font(ResourceLocation original) {
+    /** Identifies fonts whose layout uses resource-pack metrics. */
+    public static boolean hasFont(ResourceLocation original) {
+        return font(original) != null;
+    }
+
+    /** Returns the horizontal displacement of a bold ASCII glyph. */
+    public static float fontBoldOffset(ResourceLocation original, float vanilla) {
+        HdFont font = font(original);
+        return font == null ? vanilla : font.boldOffset();
+    }
+
+    /** Publishes rounded widths to vanilla callers after the selected PNG has been read. */
+    public static void fontWidthsDuringReload(ResourceLocation original, int[] widths) {
+        Snapshot prepared = handle == null ? null : handle.getDuringReload();
+        HdFont font = font(prepared, original);
+        if (font != null) {
+            font.widths().forEach((glyph, advance) -> widths[glyph] = Math.round(advance));
+        }
+    }
+
+    private static HdFont font(ResourceLocation original) {
         return font(snapshot(), original);
     }
 
-    private static Font font(Snapshot snapshot, ResourceLocation original) {
+    private static HdFont font(Snapshot snapshot, ResourceLocation original) {
         return snapshot == null ? null : snapshot.fonts.get(original);
     }
 
@@ -123,9 +143,8 @@ public final class ResourcePackHd {
     }
 
     private record Animation(ResourceLocation target, HdAnimation frames) {}
-    private record Font(ResourceLocation texture, Map<Integer, Float> widths, boolean blend) {}
     private record Snapshot(List<Animation> animations, Set<ResourceLocation> animationTargets,
-                            Map<ResourceLocation, Font> fonts, Map<String, HdDial> dials, HdMipmapRules mipmaps) {}
+                            Map<ResourceLocation, HdFont> fonts, Map<String, HdDial> dials, HdMipmapRules mipmaps) {}
 
     private static final class Playback {
         private final Animation animation;
@@ -189,53 +208,7 @@ public final class ResourcePackHd {
                 }
             }
 
-            Map<ResourceLocation, Font> fonts = new HashMap<>();
-            for (ResourceLocation file : index.find(id -> id.getPath().matches("(?:optifine|mcpatcher|textures)/font/.+\\.(?:png|properties)"))) {
-                String name = file.getPath().substring(file.getPath().indexOf('/') + 1).replaceFirst("\\.[^.]+$", "");
-                ResourceLocation vanilla = new ResourceLocation(file.getNamespace(), "textures/" + name + ".png");
-                if (fonts.containsKey(vanilla)) continue;
-                ResourceLocation texture = select(index, precedence, vanilla, "optifine/" + name + ".png", "mcpatcher/" + name + ".png");
-                if (texture == null) continue;
-                ResourceLocation config = select(index, precedence, null, "optifine/" + name + ".properties", "mcpatcher/" + name + ".properties",
-                    "textures/" + name + ".properties");
-                boolean hasConfig = config != null && index.priority(config) >= index.priority(texture);
-                Map<Integer, Float> widths = new HashMap<>();
-                boolean blend = false;
-                if (!name.startsWith("font/unicode_page_")) {
-                    try {
-                        BufferedImage bitmap = image(index, texture);
-                        if (texture.equals(vanilla) && !hasConfig && bitmap.getWidth() <= 128 && bitmap.getHeight() <= 128) continue;
-                        widths.putAll(HdFontMetrics.measure(bitmap));
-                    } catch (IOException | IllegalArgumentException e) {
-                        warn(index, texture, e);
-                        continue;
-                    }
-                } else if (texture.equals(vanilla) && !hasConfig) {
-                    continue;
-                }
-                if (hasConfig) {
-                    try {
-                        Properties p = index.readProperties(config);
-                        for (String key : p.stringPropertyNames()) {
-                            if (!key.startsWith("width.")) continue;
-                            try {
-                                int glyph = Integer.parseInt(key.substring(6));
-                                float width = Float.parseFloat(p.getProperty(key));
-                                if (glyph < 0 || glyph >= 256 || !Float.isFinite(width) || width < 0 || width > 8) {
-                                    throw new IllegalArgumentException("Invalid font width " + key);
-                                }
-                                widths.put(glyph, width);
-                            } catch (IllegalArgumentException e) {
-                                warn(index, config, e);
-                            }
-                        }
-                        blend = Boolean.parseBoolean(p.getProperty("blend"));
-                    } catch (IOException | IllegalArgumentException e) {
-                        warn(index, config, e);
-                    }
-                }
-                fonts.put(vanilla, new Font(texture, Map.copyOf(widths), blend));
-            }
+            Map<ResourceLocation, HdFont> fonts = HdFont.load(index);
 
             Map<String, HdDial> dials = new HashMap<>();
             for (String dial : List.of("clock", "compass")) {

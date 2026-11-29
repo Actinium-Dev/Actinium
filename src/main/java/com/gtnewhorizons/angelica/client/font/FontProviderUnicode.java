@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.client.font;
 
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ResourceLocation;
@@ -36,6 +37,11 @@ public final class FontProviderUnicode implements FontProvider {
 
     private static class InstLoader { static final FontProviderUnicode instance = new FontProviderUnicode(); }
     public static FontProviderUnicode get() { return FontProviderUnicode.InstLoader.instance; }
+
+    /** Refreshes glyph_sizes.bin after vanilla finishes a resource reload. */
+    public static void reload(byte[] widths) {
+        System.arraycopy(widths, 0, get().glyphWidth, 0, widths.length);
+    }
 
     private static final ResourceLocation[] unicodePageLocations = new ResourceLocation[256];
     private final byte[] glyphWidth = new byte[65536];
@@ -116,7 +122,7 @@ public final class FontProviderUnicode implements FontProvider {
     @Override
     public ResourceLocation getTexture(char chr) {
         final int uniPage = chr / 256;
-        return getUnicodePageLocation(uniPage);
+        return ResourcePackHd.fontTexture(getUnicodePageLocation(uniPage));
     }
 
     @Override
