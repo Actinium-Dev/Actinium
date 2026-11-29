@@ -69,8 +69,8 @@ final class RandomTextureRules {
         this.variants = variants;
     }
 
-    static RandomTextureRules parse(Properties properties, NavigableSet<Integer> available, Consumer<String> warn) {
-        if (properties == null) return new RandomTextureRules(List.of(), choice(available.stream().mapToInt(Integer::intValue).toArray(), null));
+    static RandomTextureRules parse(Properties properties, NavigableSet<Integer> available, boolean legacy, Consumer<String> warn) {
+        if (properties == null) return new RandomTextureRules(List.of(), new Choice(available.stream().mapToInt(Integer::intValue).toArray(), null, 0));
         var ids = new TreeSet<Integer>();
         for (String key : properties.stringPropertyNames()) {
             var matcher = RULE.matcher(key);
@@ -103,7 +103,7 @@ final class RandomTextureRules {
                 String health = properties.getProperty("health" + suffix, "");
                 String baby = properties.getProperty("baby" + suffix);
                 if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
-                rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix)),
+                rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     biomeNames(biomes.startsWith("!") ? biomes.substring(1) : biomes), biomes.startsWith("!"), height,
                     name == null ? null : namePattern(invertName ? name.substring(1) : name), invertName,
                     professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
@@ -189,19 +189,42 @@ final class RandomTextureRules {
         return result.stream().mapToInt(Integer::intValue).toArray();
     }
 
-    private static Choice choice(int[] textures, String weights) {
+    private static Choice choice(int[] textures, String weights, boolean legacy, Consumer<String> warn) {
         if (textures.length == 0) throw new IllegalArgumentException("Empty texture list");
-        if (weights == null || weights.isBlank()) return new Choice(textures, null, 0);
-        String[] tokens = weights.trim().split("[ ,]+");
+        if (weights == null) return new Choice(textures, null, 0);
         long[] cumulative = new long[textures.length];
-        long sum = 0;
-        int supplied = Math.min(tokens.length, textures.length);
-        for (int i = 0; i < textures.length; i++) {
-            long weight = i < supplied ? Integer.parseInt(tokens[i]) : cumulative[supplied - 1] / supplied;
-            if (weight < 0) throw new IllegalArgumentException("Negative weight");
-            cumulative[i] = sum += weight;
+        int supplied = 0;
+        for (String token : weights.trim().split("[\\s,]+")) {
+            if (supplied == textures.length) break;
+            if (legacy) {
+                cumulative[supplied++] = token.matches("[0-9]+") ? Integer.parseInt(token) : 1;
+            } else if (!token.isEmpty()) {
+                var matcher = RANGE.matcher(token);
+                if (matcher.matches()) {
+                    int first = Integer.parseInt(matcher.group(1));
+                    int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
+                    if (first >= 0 && first <= last) {
+                        for (long value = first; value <= last && supplied < textures.length; value++) {
+                            cumulative[supplied++] = value;
+                        }
+                        continue;
+                    }
+                }
+                warn.accept("Invalid texture weight: " + token);
+            }
         }
-        return sum == 0 ? new Choice(textures, null, 0) : new Choice(textures, cumulative, sum);
+        long missing = legacy ? 1 : supplied == 0 ? 0 : Arrays.stream(cumulative, 0, supplied).sum() / supplied;
+        Arrays.fill(cumulative, supplied, textures.length, missing);
+        if (legacy && Arrays.stream(cumulative).allMatch(weight -> weight == cumulative[0])) {
+            return new Choice(textures, null, 0);
+        }
+        for (int i = 1; i < cumulative.length; i++) cumulative[i] += cumulative[i - 1];
+        long total = cumulative[textures.length - 1];
+        if (total == 0) {
+            warn.accept("Zero sum of texture weights, using first texture");
+            return new Choice(new int[]{textures[0]}, null, 0);
+        }
+        return new Choice(textures, cumulative, total);
     }
 
     private static Set<String> words(String value) {

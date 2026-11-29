@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+随机实体按配置所在目录解释 `weights.N`。在 `optifine/random` 中，`0-2` 展开为三个权重 `0 1 2`，缺项按已给权重的整数平均值补齐，全零时选规则中的首张纹理。在 `mcpatcher/mob` 中，缺项按 1 补齐，所有权重相等或全零时按变体数取模选择。G5 也能读取旧目录，遇到两种上游计算结果相异的配置时，Actinium 为旧目录选择 MCPatcher 行为。目录包回归覆盖这两种来源的范围、等权、全零与缺项配置。[随机实体权重测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 天空层的 `heights` 和 `days` 接受逗号、空白或两者混用。省略属性时匹配全部值，显式空列表匹配不到任何值。某个范围格式错误时，按 G5 行为记录警告并忽略该属性，另一项条件继续生效。高度范围保留 Actinium 已支持的负数写法。[高度与循环日测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 
 天空规则按 G5 逐词读取天气条件。`weather=clear snow` 会记录未知词 `snow` 并保留晴天条件。省略 `weather` 时默认为晴天，显式空列表或全部为未知词时，天空层仍加载，所有天气下亮度均为零。非正的 `transition` 会在实时时钟下一次推进时直接应用新的群系与高度匹配结果。可用该混合天气规则切换晴天和雨天，再用负过渡时间跨越群系边界验证。[资源模块测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)

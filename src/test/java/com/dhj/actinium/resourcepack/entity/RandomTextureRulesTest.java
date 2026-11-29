@@ -1,9 +1,17 @@
 package com.dhj.actinium.resourcepack.entity;
 
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -22,7 +30,7 @@ class RandomTextureRulesTest {
             biomes.2=Forest
             minHeight.2=64
             maxHeight.2=90
-            """), textures(), message -> fail(message));
+            """), textures(), true, message -> fail(message));
         assertEquals(2, rules.select(subject(99, "minecraft:forest", 65, null, 20, "clear")));
         assertEquals(4, rules.select(subject(99, "minecraft:forest", 91, null, 20, "clear")));
         assertEquals(4, rules.select(subject(99, "minecraft:plains", 65, null, 20, "clear")));
@@ -36,7 +44,7 @@ class RandomTextureRulesTest {
             name.1=ipattern:Ash*
             health.1=0-50%
             weather.1=rain thunder
-            """), textures(), message -> fail(message));
+            """), textures(), false, message -> fail(message));
         assertEquals(4, rules.select(subject(19, "minecraft:forest", 70, "ashwolf", 10, "rain")));
         assertEquals(1, rules.select(subject(19, "minecraft:forest", 70, "ashwolf", 10, "clear")));
         assertEquals(1, rules.select(subject(19, "minecraft:forest", 70, "ashwolf", 11, "rain")));
@@ -45,7 +53,7 @@ class RandomTextureRulesTest {
     @Test
     void reportsInvalidRulesAndStillUsesLaterValidRules() throws IOException {
         var diagnostics = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2-4\ntextures.3=4\n"), textures(), diagnostics::add);
+        var rules = RandomTextureRules.parse(props("textures.1=2-4\ntextures.3=4\n"), textures(), false, diagnostics::add);
         assertEquals(4, rules.select(subject(0, "minecraft:forest", 70, null, 20, "clear")));
         assertEquals(1, diagnostics.size());
         assertTrue(diagnostics.getFirst().contains("Missing texture"));
@@ -53,7 +61,7 @@ class RandomTextureRulesTest {
 
     @Test
     void implicitVariantsUseOnlyAvailableIndices() {
-        var rules = RandomTextureRules.parse(null, textures(), message -> fail(message));
+        var rules = RandomTextureRules.parse(null, textures(), false, message -> fail(message));
         assertEquals(1, rules.select(subject(0, "minecraft:forest", 64, null, 20, "clear")));
         assertEquals(4, rules.select(subject(2, "minecraft:forest", 64, null, 20, "clear")));
         assertEquals(4, rules.select(subject(2, "minecraft:plains", 70, "Wolf", 10, "rain")));
@@ -64,8 +72,8 @@ class RandomTextureRulesTest {
     @Test
     void careerNamesAndNumbersSelectTheSameVillagerTexture() throws IOException {
         var named = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=farmer:fisherman,shepherd blacksmith:armor\n"),
-            textures(), message -> fail(message));
-        var numeric = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=0:2,3 3:1\n"), textures(), message -> fail(message));
+            textures(), false, message -> fail(message));
+        var numeric = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=0:2,3 3:1\n"), textures(), false, message -> fail(message));
         for (var rules : List.of(named, numeric)) {
             assertEquals(2, rules.select(villager("farmer", 2)));
             assertEquals(2, rules.select(villager("farmer", 3)));
@@ -82,7 +90,7 @@ class RandomTextureRulesTest {
             professions.1=farmer:fisherman
             textures.2=4
             professions.2=farmer
-            """), textures(), message -> fail(message));
+            """), textures(), false, message -> fail(message));
         assertEquals(4, rules.select(villager("farmer", 0)));
         assertEquals(2, rules.select(villager("farmer", 2)));
         assertEquals(1, rules.select(villager("librarian", 0)));
@@ -91,6 +99,38 @@ class RandomTextureRulesTest {
     private static RandomTextureRules.Subject villager(String profession, int career) {
         return new RandomTextureRules.Subject(0, "minecraft:plains", 70, null, "minecraft:" + profession, career,
             null, 20, 20, 0, 0, "clear", -1, false);
+    }
+
+    @Test
+    void packDirectorySelectsTheWeightFormat(@TempDir Path directory) throws IOException {
+        var assets = directory.resolve("assets/minecraft");
+        var base = new ResourceLocation("textures/entity/test.png");
+        Files.createDirectories(assets.resolve("textures/entity"));
+        Files.createFile(assets.resolve(base.getPath()));
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        for (String prefix : List.of("mcpatcher/mob", "optifine/random/entity")) {
+            boolean legacy = prefix.startsWith("mcpatcher");
+            Path folder = Files.createDirectories(assets.resolve(prefix));
+            for (int n = 2; n <= 4; n++) Files.createFile(folder.resolve("test" + n + ".png"));
+            for (String weights : List.of("0 0 0", "3 3 3", "0 6", "0-2")) {
+                Files.writeString(folder.resolve("test.properties"), "textures.1=2-4\nweights.1=" + weights);
+                manager.reloadResources(List.of(pack));
+                var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+                int[] expected = switch (weights) {
+                    case "0 0 0" -> legacy ? new int[]{2, 3, 4} : new int[]{2, 2, 2};
+                    case "3 3 3" -> legacy ? new int[]{2, 3, 4} : new int[]{2, 2, 2};
+                    case "0 6" -> legacy ? new int[]{4, 3, 3} : new int[]{4, 4, 4};
+                    default -> legacy ? new int[]{2, 3, 4} : new int[]{3, 4, 4};
+                };
+                int firstSeed = weights.equals("0 6") ? 6 : 0;
+                for (int i = 0; i < expected.length; i++) {
+                    assertEquals(new ResourceLocation(prefix + "/test" + expected[i] + ".png"),
+                            rules.select(base, subject(firstSeed + i, "minecraft:plains", 70, null, 20, "clear")),
+                            prefix + " weights=" + weights);
+                }
+            }
+        }
     }
 
     private static Properties props(String content) throws IOException {
