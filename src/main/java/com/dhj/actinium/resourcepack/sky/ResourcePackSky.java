@@ -109,6 +109,11 @@ public final class ResourcePackSky {
         return layer == null ? original : layer.texture;
     }
 
+    public static boolean hasSkyLayers() {
+        Dimension sky = currentDimension();
+        return sky != null && !sky.layers.isEmpty();
+    }
+
     public static void drawCelestial(boolean moon, Runnable draw) {
         Layer layer = celestial(moon);
         if (layer == null) {
