@@ -18,12 +18,10 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -142,24 +140,23 @@ public final class ResourcePackHd {
         return value.contains(":") ? new ResourceLocation(value) : new ResourceLocation(config.getNamespace(), value);
     }
 
-    private record Animation(ResourceLocation target, HdAnimation frames) {}
-    private record Snapshot(List<Animation> animations, Set<ResourceLocation> animationTargets,
+    private record Snapshot(List<HdTextureAnimation> animations, Set<ResourceLocation> animationTargets,
                             Map<ResourceLocation, HdFont> fonts, Map<String, HdDial> dials, HdMipmapRules mipmaps) {}
 
     private static final class Playback {
-        private final Animation animation;
+        private final HdTextureAnimation animation;
         private final HdAnimation.Cursor cursor;
         private ITextureObject texture;
         private int textureId;
         private Object uploadIdentity;
 
-        private Playback(Animation animation) {
+        private Playback(HdTextureAnimation animation) {
             this.animation = animation;
-            this.cursor = animation.frames.cursor();
+            this.cursor = animation.frames().cursor();
         }
 
         private void tick(TextureManager manager) {
-            ITextureObject current = manager.getTexture(animation.target);
+            ITextureObject current = manager.getTexture(animation.target());
             if (current == null) {
                 texture = null;
                 uploadIdentity = null;
@@ -177,8 +174,8 @@ public final class ResourcePackHd {
             int[] pixels = cursor.tick();
             if (pixels == null) return;
             if (upload.capacity() < pixels.length) upload = BufferUtils.createIntBuffer(pixels.length);
-            manager.bindTexture(animation.target);
-            HdMipmapTextures.uploadAnimation(animation.frames, pixels, upload, animatedImage);
+            manager.bindTexture(animation.target());
+            HdMipmapTextures.uploadAnimation(animation.frames(), pixels, upload, animatedImage);
         }
     }
 
@@ -190,23 +187,7 @@ public final class ResourcePackHd {
             Comparator<ResourceLocation> precedence = Comparator.<ResourceLocation>comparingInt(index::priority)
                 .thenComparing(id -> id.getPath().startsWith("optifine/"))
                 .thenComparing(ResourceLocation::toString);
-            List<ResourceLocation> configurations = new ArrayList<>();
-            for (ResourceLocation id : index.find(id -> id.getPath().matches("(?:optifine|mcpatcher)/anim/.+\\.properties"))) configurations.add(id);
-            configurations.sort(precedence.reversed());
-            List<Animation> animations = new ArrayList<>();
-            for (ResourceLocation file : configurations) {
-                try {
-                    Properties p = index.readProperties(file);
-                    ResourceLocation target = path(file, p.getProperty("to"));
-                    if (index.priority(target) > index.priority(file)) continue;
-                    HdAnimation animation = HdAnimation.parse(p, image(index, path(file, p.getProperty("from"))), image(index, target));
-                    if (animations.stream().noneMatch(a -> a.target.equals(target) && a.frames.overlaps(animation))) {
-                        animations.add(new Animation(target, animation));
-                    }
-                } catch (IOException | IllegalArgumentException e) {
-                    warn(index, file, e);
-                }
-            }
+            List<HdTextureAnimation> animations = HdTextureAnimation.load(index);
 
             Map<ResourceLocation, HdFont> fonts = HdFont.load(index);
 
@@ -220,7 +201,7 @@ public final class ResourcePackHd {
                     warn(index, file, e);
                 }
             }
-            Set<ResourceLocation> animationTargets = animations.stream().map(Animation::target).collect(Collectors.toUnmodifiableSet());
+            Set<ResourceLocation> animationTargets = animations.stream().map(HdTextureAnimation::target).collect(Collectors.toUnmodifiableSet());
             return new Snapshot(List.copyOf(animations), animationTargets, Map.copyOf(fonts), Map.copyOf(dials), HdMipmapRules.load(index, LOGGER));
         }
 

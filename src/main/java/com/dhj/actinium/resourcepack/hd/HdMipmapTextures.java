@@ -76,12 +76,17 @@ public final class HdMipmapTextures {
     }
 
     static void uploadAnimation(HdAnimation animation, int[] pixels, IntBuffer buffer, AnimatedImage image) {
+        boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
         if (image == null) {
             buffer.clear();
-            buffer.put(pixels).flip();
+            if (anaglyph) {
+                for (int pixel : pixels) buffer.put(TextureUtil.anaglyphColor(pixel));
+            } else {
+                buffer.put(pixels);
+            }
+            buffer.flip();
             uploadRegion(0, animation.x(), animation.y(), animation.width(), animation.height(), buffer);
         } else {
-            boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
             image.update(animation.x(), animation.y(), animation.width(), animation.height(), pixels,
                 (level, x, y, width, height, data, stride) -> {
                     buffer.clear();

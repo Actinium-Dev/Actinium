@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,9 +13,24 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
     static HdAnimation parse(Properties p, BufferedImage strip, BufferedImage target) {
         int x = integer(p, "x", -1), y = integer(p, "y", -1);
         int w = integer(p, "w", 0), h = integer(p, "h", 0);
-        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > target.getWidth() - w || y > target.getHeight() - h
-            || w != strip.getWidth() || strip.getHeight() % h != 0) {
-            throw new IllegalArgumentException("Invalid animation strip or target rectangle");
+        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > target.getWidth() - w || y > target.getHeight() - h) {
+            throw new IllegalArgumentException("Invalid animation target rectangle");
+        }
+        if (strip.getWidth() != w) {
+            int scaledHeight = Math.toIntExact((long) strip.getHeight() * w / strip.getWidth());
+            if (scaledHeight < h) throw new IllegalArgumentException("Animation strip is smaller than one frame");
+            BufferedImage scaled = new BufferedImage(w, scaledHeight, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D graphics = scaled.createGraphics();
+            try {
+                graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                graphics.drawImage(strip, 0, 0, w, scaledHeight, null);
+            } finally {
+                graphics.dispose();
+            }
+            strip = scaled;
+        }
+        if (strip.getHeight() % h != 0) {
+            throw new IllegalArgumentException("Animation strip does not contain complete frames");
         }
         int count = strip.getHeight() / h;
         int[][] tiles = new int[count][];
@@ -56,9 +73,9 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
             int next = (index + 1) % frames.size();
             if (elapsed == 0) {
                 result = current;
-            } else if (mixed != null && elapsed % (1L + skip) == 0) {
+            } else if (mixed != null && (skip <= 1 || elapsed % skip == 0)) {
                 int[] target = tiles[frames.get(next).tile];
-                float fraction = (float) elapsed / frame.duration;
+                double fraction = (double) elapsed / frame.duration;
                 for (int i = 0; i < mixed.length; i++) mixed[i] = mix(current[i], target[i], fraction);
                 result = mixed;
             }
@@ -70,11 +87,11 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
         }
     }
 
-    private static int mix(int from, int to, float f) {
+    private static int mix(int from, int to, double f) {
         int result = 0;
         for (int bit = 0; bit <= 24; bit += 8) {
             int a = from >>> bit & 255, b = to >>> bit & 255;
-            result |= (int) (a + (b - a) * f) << bit;
+            result |= (int) (a * (1 - f) + b * f) << bit;
         }
         return result;
     }

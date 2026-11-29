@@ -18,7 +18,7 @@ class ExtendedHdTest {
         strip.setRGB(0, 1, 0xffffffff);
         Properties p = new Properties();
         p.putAll(Map.of("x", "1", "y", "0", "w", "1", "h", "1", "tile.0", "1", "tile.1", "0",
-            "duration.0", "4", "interpolate", "true", "skip", "1"));
+            "duration.0", "4", "interpolate", "true", "skip", "2"));
         var cursor = HdAnimation.parse(p, strip, image(2, 1)).cursor();
         assertEquals(0xffffffff, cursor.tick()[0]);
         assertNull(cursor.tick());
