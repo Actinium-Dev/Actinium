@@ -8,8 +8,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourcePack;
+import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.event.ModelBakeEvent;
 import net.minecraftforge.client.event.TextureStitchEvent;
+import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -41,6 +43,11 @@ public final class ResourcePackReload {
 
         /** Contributes models while the result of baking is still mutable. */
         default void modelBake(P prepared, ModelBakeEvent event) {
+        }
+
+        /** Adds pack metadata before Forge applies model variant operations. */
+        default IModel modelLoad(P prepared, ResourceLocation location, IModel model) {
+            return model;
         }
 
         /** Resolves the prepared rules against the stitched atlas and returns renderable state. */
@@ -122,6 +129,19 @@ public final class ResourcePackReload {
         } else {
             runFrame(manager, action, true);
         }
+    }
+
+    /** Retains model-local pack rules through Forge's unbaked model transformations. */
+    public static IModel modelLoad(ResourceLocation location, IModel model) {
+        Frame frame = current;
+        if (frame != null) {
+            for (var prepared : frame.prepared) {
+                if (prepared != null) {
+                    model = prepared.modelLoad(location, model);
+                }
+            }
+        }
+        return model;
     }
 
     private static void runFrame(IResourceManager manager, Runnable action, boolean prepareImmediately) {
@@ -231,6 +251,10 @@ public final class ResourcePackReload {
 
         void modelBake(ModelBakeEvent event) {
             module.modelBake(value, event);
+        }
+
+        IModel modelLoad(ResourceLocation location, IModel model) {
+            return module.modelLoad(value, location, model);
         }
 
         S finish(ResourcePackIndex index, TextureMap atlas) {

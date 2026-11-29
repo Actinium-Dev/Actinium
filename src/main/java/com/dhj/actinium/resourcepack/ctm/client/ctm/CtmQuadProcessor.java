@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.ctm;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -69,18 +70,20 @@ public class CtmQuadProcessor implements QuadProcessor {
 		if (out.isEmpty()) {
 			return ProcessingResult.DISCARD;
 		}
-		return ProcessingResult.NEXT_PASS;
+		return ProcessingResult.STOP;
 	}
 
 	protected void transformQuad(BakedQuad quad, TextureAtlasSprite sprite, IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, long rand, List<BakedQuad> out) {
-		// CTM Vintage proxy metadata replaces the base sprite before the texture implementation
-		// transforms UVs. Mirror that here while keeping the source model's geometry intact.
 		if (sprite != null && sprites.length > 0
 				&& !sprite.getIconName().equals(sprites[0].getIconName())) {
 			quad = QuadClipper.transformUVs(quad, sprite, sprites[0], CtmSubmap.X1);
 			sprite = sprites[0];
 		}
 		EnumFacing face = quad.getFace();
+		if (logic != null) {
+			handleCustomLogic(quad, sprite, level, pos, appearanceState, state, face, out);
+			return;
+		}
 		switch (type) {
 			case NORMAL -> handleNormal(quad, sprite, out);
 			case CTM -> handleCtm(quad, sprite, level, pos, appearanceState, state, face, out);
@@ -90,15 +93,34 @@ public class CtmQuadProcessor implements QuadProcessor {
 			case RANDOM, PATTERN -> handleMap(quad, sprite, level, pos, appearanceState, state, face, rand, out);
 			case EDGES -> handleEdges(quad, sprite, level, pos, appearanceState, state, face, out);
 			case EDGES_FULL -> handleEdgesFull(quad, sprite, level, pos, appearanceState, state, face, out);
-			case ELDRITCH -> handleEldritch(quad, sprite, level, pos, appearanceState, state, rand, out);
-			default -> {
-				if (logic != null) {
-					handleCustomLogic(quad, sprite, level, pos, appearanceState, state, face, out);
-				} else {
-					out.add(quad);
-				}
-			}
+			case ELDRITCH -> handleEldritch(quad, pos, out);
 		}
+	}
+
+	/** Uses the CTM format's preview UVs when no world connection context exists. */
+	public List<BakedQuad> processItemQuad(BakedQuad quad) {
+		TextureAtlasSprite source = quad.getSprite();
+		TextureAtlasSprite base = sprites[0];
+		if (source != base) {
+			quad = QuadClipper.transformUVs(quad, source, base, CtmSubmap.X1);
+		}
+		if (logic != null) {
+			var fallback = logic.getOutput(0);
+			return List.of(QuadClipper.setUVs(quad, sprites[fallback.tex()], fallback.uvs()));
+		}
+		return switch (type) {
+			case SCTM, HORIZONTAL, VERTICAL -> List.of(QuadClipper.transformUVs(quad, base, base, CtmSubmap.x2Grid()[0][0]));
+			case PILLAR -> List.of(quad.getFace().getAxis() == EnumFacing.Axis.Y ? quad
+					: QuadClipper.transformUVs(quad, base, sprites[1], CtmSubmap.x2Grid()[0][0]));
+			case RANDOM, PATTERN -> List.of(QuadClipper.transformUVs(quad, base, base,
+					CtmSubmap.fromUnitScale(1f / properties.getMapWidth(), 1f / properties.getMapHeight(), 0, 0)));
+			case ELDRITCH -> {
+				List<BakedQuad> output = new ArrayList<>();
+				handleEldritch(quad, BlockPos.ORIGIN, output);
+				yield output;
+			}
+			default -> List.of(quad);
+		};
 	}
 
 	protected void handleNormal(BakedQuad quad, TextureAtlasSprite sprite, List<BakedQuad> out) {
@@ -317,7 +339,6 @@ public class CtmQuadProcessor implements QuadProcessor {
 	}
 
 	protected void handleCustomLogic(BakedQuad quad, TextureAtlasSprite sprite, IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, EnumFacing face, List<BakedQuad> out) {
-		// Custom logic: build connection bitmask over the logic's input directions
 		int key = 0;
 		var directions = logic.getDirections();
 		for (int i = 0; i < directions.size(); i++) {
@@ -332,6 +353,9 @@ public class CtmQuadProcessor implements QuadProcessor {
 			CtmCustomLogic.OutputFace output = logic.getOutput(outputId);
 			TextureAtlasSprite target = sprites[output.tex()];
 			BakedQuad clipped = QuadClipper.clip(quad, sprite, output.face());
+			if (clipped == null) {
+				continue;
+			}
 			clipped = QuadClipper.setUVs(clipped, target, output.uvs());
 			out.add(clipped);
 		}
@@ -510,7 +534,7 @@ public class CtmQuadProcessor implements QuadProcessor {
 		return null;
 	}
 
-	protected void handleEldritch(BakedQuad quad, TextureAtlasSprite sprite, IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, long rand, List<BakedQuad> out) {
+	private void handleEldritch(BakedQuad quad, BlockPos pos, List<BakedQuad> out) {
 		// Match CTM Vintage's deterministic Gaussian jitter, seeded by the wrapped 8x8 position
 		// and the face normal. The shared inner corner is the only UV vertex moved in each tile.
 		TextureAtlasSprite base = sprites[0];

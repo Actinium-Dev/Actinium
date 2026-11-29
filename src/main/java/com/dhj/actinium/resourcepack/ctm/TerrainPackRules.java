@@ -14,6 +14,7 @@ import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.ctm.api.client.CachingPredicates;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
+import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmQuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
 import com.dhj.actinium.resourcepack.ctm.impl.client.ProcessingContextImpl;
 import net.minecraft.block.state.IBlockState;
@@ -72,7 +73,8 @@ public final class TerrainPackRules {
     public static List<OutputQuad> transform(@Nullable Snapshot snapshot, IBlockState state, IBlockAccess world,
             BlockPos pos, BlockRenderLayer sourceLayer, BlockRenderLayer targetLayer, @Nullable EnumFacing side,
             long seed, List<BakedQuad> quads, @Nullable PaneReplacement pane) {
-        if (snapshot == null || snapshot.rules.isEmpty() && snapshot.grass == null && snapshot.natural == null || quads.isEmpty()) {
+        if (snapshot == null || snapshot.rules.isEmpty() && snapshot.grass == null && snapshot.natural == null
+                && !snapshot.modelOverrides || quads.isEmpty()) {
             return null;
         }
         if (pane != null && side != null) return List.of();
@@ -183,13 +185,18 @@ public final class TerrainPackRules {
         Set<Rule> used = null;
         for (int pass = 0; pass < MAX_PASSES; pass++) {
             TextureAtlasSprite sprite = current.getSprite();
+            Rule modelRule = current instanceof CtmModelQuad modelQuad ? modelQuad.rule : null;
             BakedQuad next = null;
             context.reset();
-            for (Rule rule : snapshot.rules) {
+            for (int i = 0; i < snapshot.rules.size() + (modelRule == null ? 0 : 1); i++) {
+                Rule rule = i == snapshot.rules.size() ? modelRule : snapshot.rules.get(i);
+                if (modelRule != null && rule != modelRule && rule.processor instanceof CtmQuadProcessor) {
+                    continue;
+                }
                 if (sprite == null || paneRim && rule.legacyPane || used != null && used.contains(rule)) {
                     continue;
                 }
-                if (!rule.matches(state, sprite, pass)) {
+                if (rule != modelRule && !rule.matches(state, sprite, pass)) {
                     continue;
                 }
                 List<BakedQuad> generated = context.getExtraQuads();
@@ -268,6 +275,7 @@ public final class TerrainPackRules {
         private final NaturalTextures natural;
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
+        private final boolean modelOverrides;
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers) {
             this(rules, layers, null);
@@ -279,21 +287,28 @@ public final class TerrainPackRules {
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
                 @Nullable NaturalTextures natural) {
-            this(rules, layers, grass, natural, Set.of());
+            this(rules, layers, grass, natural, false);
+        }
+
+        Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
+                @Nullable NaturalTextures natural, boolean modelOverrides) {
+            this(rules, layers, grass, natural, Set.of(), modelOverrides);
         }
 
         private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
-                @Nullable NaturalTextures natural, Set<String> paneModelOverrides) {
+                @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides) {
             this.rules = List.copyOf(rules);
             this.layers = List.copyOf(layers);
             this.grass = grass;
             this.natural = natural;
             this.paneModelOverrides = paneModelOverrides;
             this.hasLegacyPaneRules = rules.stream().anyMatch(Rule::legacyPane);
+            this.modelOverrides = modelOverrides;
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {
-            return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural, LegacyGlassPane.overriddenModels(index)) : this;
+            return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural,
+                    LegacyGlassPane.overriddenModels(index), modelOverrides) : this;
         }
     }
 

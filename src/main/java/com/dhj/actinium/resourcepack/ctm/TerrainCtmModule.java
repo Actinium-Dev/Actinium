@@ -45,6 +45,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.fml.common.Loader;
 
 final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModule.Prepared, TerrainPackRules.Snapshot> {
@@ -99,10 +100,13 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
             }
         }
         rules.sort((left, right) -> right.properties.compareTo(left.properties));
+        boolean ctm = index.enabled("ctmModTextures") && !Loader.isModLoaded("ctm") && !Loader.isModLoaded("ctm_vintage");
+        Map<String, CtmCustomLogic> logics = ctm ? loadLogics(index) : Map.of();
         return new Prepared(List.copyOf(rules), Set.copyOf(sprites),
-                index.enabled("ctmModTextures") ? loadMetadata(index) : List.of(), connected ? loadLayers(index) : List.of(),
+                ctm ? loadMetadata(index, logics) : List.of(), connected ? loadLayers(index) : List.of(),
                 index.enabled("ctmConnectInside"), connected ? BetterGrass.prepare(index) : null,
-                index.enabled("naturalTextures") ? NaturalTextures.prepare(index) : Map.of());
+                index.enabled("naturalTextures") ? NaturalTextures.prepare(index) : Map.of(),
+                ctm ? new CtmModels(index, logics, index.enabled("ctmConnectInside")) : null);
     }
 
     static boolean isCtmProperties(ResourceLocation id) {
@@ -146,6 +150,11 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     }
 
     @Override
+    public IModel modelLoad(Prepared prepared, ResourceLocation location, IModel model) {
+        return prepared.models == null ? model : prepared.models.wrap(location, model);
+    }
+
+    @Override
     public TerrainPackRules.Snapshot finish(Prepared prepared, ResourcePackIndex index, TextureMap atlas) {
         Function<ResourceLocation, TextureAtlasSprite> spriteGetter = id -> atlas.getAtlasSprite(id.toString());
         List<TerrainPackRules.Rule> rules = new ArrayList<>();
@@ -157,26 +166,28 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                 CtmRuleTypes.LOGGER.warn("Missing atlas sprite for CTM metadata {}", definition.getResourceId());
                 continue;
             }
-            var light = definition.hasLight() ? new TerrainPackRules.Light(definition.getBlocklight(), definition.getSkylight()) : null;
-            boolean bloomFallback = definition.requestsBloom() && definition.hasEmissiveFallback();
-            if (bloomFallback && definition.getLayer() == null) {
-                light = new TerrainPackRules.Light(15, 15);
-            }
-            rules.add(new TerrainPackRules.Rule(new CtmQuadProcessor.Factory(prepared.connectInside).createProcessor(definition, spriteGetter),
-                    new CtmCachingPredicates.Factory<>().createPredicates(definition, spriteGetter),
-                    definition.getLayer(), light, bloomFallback));
+            rules.add(bakeMetadata(definition, spriteGetter, prepared.connectInside));
         }
         var grass = prepared.grass == null ? null : BetterGrass.bake(prepared.grass, atlas);
         var natural = NaturalTextures.bake(prepared.natural, atlas);
-        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null ? null :
-                new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural).withLegacyPaneModelOverrides(index);
+        boolean modelOverrides = prepared.models != null && prepared.models.hasOverrides();
+        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null && !modelOverrides ? null :
+                new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural, modelOverrides).withLegacyPaneModelOverrides(index);
     }
 
-    private static List<CtmDefinition> loadMetadata(ResourcePackIndex index) {
-        if (Loader.isModLoaded("ctm") || Loader.isModLoaded("ctm_vintage")) {
-            return List.of();
+    static TerrainPackRules.Rule bakeMetadata(CtmDefinition definition,
+            Function<ResourceLocation, TextureAtlasSprite> sprites, boolean connectInside) {
+        var light = definition.hasLight() ? new TerrainPackRules.Light(definition.getBlocklight(), definition.getSkylight()) : null;
+        boolean bloomFallback = definition.requestsBloom() && definition.hasEmissiveFallback();
+        if (bloomFallback && definition.getLayer() == null) {
+            light = new TerrainPackRules.Light(15, 15);
         }
-        Map<String, CtmCustomLogic> logics = loadLogics(index);
+        return new TerrainPackRules.Rule(new CtmQuadProcessor.Factory(connectInside).createProcessor(definition, sprites),
+                new CtmCachingPredicates.Factory<>().createPredicates(definition, sprites),
+                definition.getLayer(), light, bloomFallback);
+    }
+
+    private static List<CtmDefinition> loadMetadata(ResourcePackIndex index, Map<String, CtmCustomLogic> logics) {
         List<CtmDefinition> definitions = new ArrayList<>();
         for (ResourceLocation id : index.find(path -> path.getPath().startsWith("textures/") && path.getPath().endsWith(".png.mcmeta"))) {
             String path = id.getPath();
@@ -185,7 +196,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
             }
             ResourceLocation sprite = new ResourceLocation(id.getNamespace(), path.substring(9, path.length() - 11));
             try {
-                CtmDefinition definition = resolveMetadata(index, sprite, id, logics, new HashSet<>());
+                CtmDefinition definition = resolveMetadata(index, sprite, id, logics);
                 if (definition != null) {
                     definitions.add(definition);
                 }
@@ -198,14 +209,18 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     }
 
     @Nullable
-    private static CtmDefinition resolveMetadata(ResourcePackIndex index, ResourceLocation source, ResourceLocation metadata,
-            Map<String, CtmCustomLogic> logics, Set<ResourceLocation> seen) throws IOException {
+    static CtmDefinition resolveMetadata(ResourcePackIndex index, ResourceLocation source, ResourceLocation metadata,
+            Map<String, CtmCustomLogic> logics) throws IOException {
         JsonObject ctm = readCtm(index, metadata);
         if (ctm == null) {
             return null;
         }
-        String pack = index.packName(metadata);
-        int priority = index.priority(metadata);
+        return resolveMetadata(index, source, ctm, index.packName(metadata), index.priority(metadata), logics);
+    }
+
+    static CtmDefinition resolveMetadata(ResourcePackIndex index, ResourceLocation source, JsonObject ctm,
+            String pack, int priority, Map<String, CtmCustomLogic> logics) throws IOException {
+        Set<ResourceLocation> seen = new HashSet<>();
         ResourceLocation current = source;
         while (ctm.has("proxy")) {
             if (!seen.add(current)) {
@@ -302,7 +317,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
 
     record Prepared(List<PropertyRule<?>> rules, Set<ResourceLocation> sprites, List<CtmDefinition> metadata,
             List<LayerRule> layers, boolean connectInside, @Nullable BetterGrass.Settings grass,
-            Map<ResourceLocation, NaturalTextures.Rule> natural) {
+            Map<ResourceLocation, NaturalTextures.Rule> natural, @Nullable CtmModels models) {
     }
 
     record LayerRule(Predicate<IBlockState> matches, BlockRenderLayer layer) {
