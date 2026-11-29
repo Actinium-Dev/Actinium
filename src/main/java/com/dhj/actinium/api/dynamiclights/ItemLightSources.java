@@ -10,6 +10,8 @@
 package com.dhj.actinium.api.dynamiclights;
 
 import com.dhj.actinium.render.dynamiclights.rules.ItemLightDefinitions;
+import com.dhj.actinium.render.dynamiclights.rules.PackLightDefinitions;
+import com.dhj.actinium.resourcepack.ResourcePackReload;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
@@ -26,7 +28,6 @@ import java.util.function.BooleanSupplier;
 public final class ItemLightSources {
     private static final Logger LOGGER = LogManager.getLogger(ItemLightSources.class);
     private static final Map<Item, ItemLightSource> STATIC_SOURCES = new ConcurrentHashMap<>();
-    private static volatile Map<Item, ItemLightSource> packSources = Map.of();
 
     private ItemLightSources() {
     }
@@ -42,7 +43,7 @@ public final class ItemLightSources {
 
     /** Replaces the resource-pack definitions after a client resource reload. */
     public static void reload(IResourceManager resources) {
-        packSources = ItemLightDefinitions.load(resources);
+        PackLightDefinitions.reload(ResourcePackReload.indexFor(resources));
     }
 
     /** Returns the stack's dynamic light level; the liquid check is evaluated only for sensitive sources. */
@@ -54,7 +55,7 @@ public final class ItemLightSources {
         Item item = stack.getItem();
         ItemLightSource source = STATIC_SOURCES.get(item);
         if (source == null) {
-            source = packSources.get(item);
+            source = PackLightDefinitions.item(item);
         }
 
         int luminance = 0;
@@ -65,6 +66,6 @@ public final class ItemLightSources {
         } else if (item instanceof ItemBlock blockItem) {
             luminance = ItemLightDefinitions.blockLuminance(stack, blockItem.getBlock());
         }
-        return MathHelper.clamp(luminance, 0, 14);
+        return MathHelper.clamp(luminance, 0, 15);
     }
 }

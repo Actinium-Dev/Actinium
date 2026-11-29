@@ -8,7 +8,11 @@ Actinium 集成 Celeritas Dynamic Lights 1.2.11（`4b61a0b4`），手持物品�
 
 整合包仍安装独立附属（`celeritasdynamiclights`）时，Actinium 将设置、物品规则加载和光源更新交给独立附属。方块实体渲染保留附属在 `World.getCombinedLight` 调用点设置的最低方块光，包括光影包重算告示牌邻面亮度的分支。独立附属 1.2.11 在 `OFF` 模式下仍会按物品亮度提高第一人称手持模型的亮度。要使用内置的 Angelica 调度优化，移除独立附属并重启游戏。需要原附属 mod ID 或 Java API 的模组仍可配合独立附属运行。
 
-资源包继续使用 `assets/celeritasdynamiclights/dynamiclights/item/` 下的十个同名 JSON；F3+T 重载后生效。其他模组可以通过 `com.dhj.actinium.api.dynamiclights.DynamicLightHandlers` 注册实体和方块实体亮度，通过 `ItemLightSources.registerItemLightSource` 注册物品规则。注册的物品规则优先于资源包。
+资源包可以覆盖 `assets/celeritasdynamiclights/dynamiclights/item/` 下的十个内置 JSON，也可以在任意命名空间的 `dynamiclights/item/` 目录及子目录新增 JSON。`item` 指定完整物品 ID，`luminance` 可以是整数、`block` 或方块 ID，`water_sensitive` 控制浸入液体时是否熄灭。目录包与 ZIP 都会枚举新增规则，F3+T 重载后生效。
+
+支持 `assets/<命名空间>/optifine/dynamic_lights.properties`。`items=物品名:亮度` 和 `entities=实体名:亮度` 按空白分隔多项，名字相对于文件所在命名空间，亮度范围为 0 至 15。实体按注册的精确类型匹配，配置 0 会关闭该类型的内置亮度与装备亮度，燃烧或发光状态仍提供 15 级亮度。无效条目记录警告，同文件其他有效条目继续生效。
+
+资源包优先级决定 JSON 与 `.properties` 的覆盖顺序，同一优先级下 `.properties` 优先。其他模组可以通过 `com.dhj.actinium.api.dynamiclights.DynamicLightHandlers` 注册实体和方块实体亮度，通过 `ItemLightSources.registerItemLightSource` 注册物品规则。注册的物品规则优先于资源包，实体 handler 的较高贡献继续生效。
 
 ## 区块更新
 
@@ -23,9 +27,13 @@ Angelica 的 `ad63d2d6` 提供两项调度优化，`2f1f380e` 修正了区块的
 
 2026 年 11 月 26 日，用户确认实机验证通过，使用的构建产物为 `Actinium-alpha-0.0.14-992ab6742.jar`。`./gradlew check --no-daemon` 通过，包含单元测试和分发 JAR 结构检查。
 
+2026 年 11 月 29 日，新增 OptiFine 资源配置和 JSON 枚举。自动化测试覆盖目录包、ZIP、嵌套目录、包优先级、实体精确类型、0 与 15 级亮度、无效条目和重载移除。该扩展的实机画面待验证。
+
 ## 回归场景
 
 1. 移除独立附属，在无光影的暗处交替使用主手和副手的火把。跨过区块边界后把火把丢下、捡起并收回。检查地面、粒子、邻近实体和箱子，原位置应恢复亮度。
 2. 启用 Complementary Reimagined，靠近告示牌，再关闭自身动态光和整个动态光源选项。比较启用与关闭之间的地形和方块实体亮度。手持活塞或粘性活塞时检查客户端是否正常渲染。
 3. 在镜头背后移动发光实体，转回查看，再切换维度并重进世界。检查区块更新和旧光斑是否消失。用相同场景分别关闭两项调度优化进行比较。
 4. 单独安装 Celeritas Dynamic Lights 1.2.11 后重启，确认只有一页动态光源设置，附属的开关和光影下的告示牌亮度仍然生效。
+5. 为木棍配置 `items=stick:15`，为光灵箭配置 `entities=spectral_arrow:0`。在暗处持有、丢出木棍并射出光灵箭，修改配置后 F3+T，检查原光斑刷新。把配置改为 0，再移除文件并重载，检查内置规则恢复。
+6. 用两个包分别提供同物品的 `.properties` 和新增 JSON，交换包顺序，检查物品亮度与 JSON 的液体敏感性跟随最高优先级规则。

@@ -106,6 +106,15 @@ public final class ResourcePackReload {
         }
     }
 
+    /** Shares the active pack index with reload listeners registered outside the module lifecycle. */
+    public static ResourcePackIndex indexFor(IResourceManager manager) {
+        Frame frame = current;
+        if (frame != null && frame.manager == manager && frame.index != null) {
+            return frame.index;
+        }
+        return new ResourcePackIndex(manager, activePacks, List.of());
+    }
+
     /** Handles the initial model listener registration, which runs outside a full reload. */
     public static void bakeModels(IResourceManager manager, Runnable action) {
         if (current != null) {

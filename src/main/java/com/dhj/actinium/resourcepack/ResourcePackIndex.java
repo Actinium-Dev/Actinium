@@ -211,6 +211,7 @@ public final class ResourcePackIndex {
         String file = path.substring(separator + 1);
         if (file.startsWith("optifine/") || file.startsWith("mcpatcher/") || file.startsWith("ctm_logic/")
                 || file.equals("ctm.json") || file.equals("color.properties") || file.endsWith(".png.mcmeta")
+                || file.startsWith("dynamiclights/item/") && file.endsWith(".json")
                 || file.startsWith("textures/font/") && (file.endsWith(".png") || file.endsWith(".properties"))) {
             return new ResourceLocation(path.substring(0, separator), file);
         }
