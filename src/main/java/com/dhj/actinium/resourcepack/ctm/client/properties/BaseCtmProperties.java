@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.properties;
 
+import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -13,6 +15,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
+import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FilenameUtils;
 
@@ -23,10 +26,8 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
-import com.dhj.actinium.resourcepack.ctm.client.util.MathUtil;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
@@ -63,6 +64,7 @@ public class BaseCtmProperties implements CtmProperties {
 	protected Predicate<String> blockEntityNamePredicate;
 
 	protected boolean prioritized = false;
+	protected int weight;
 
 	protected boolean valid = true;
 
@@ -89,7 +91,11 @@ public class BaseCtmProperties implements CtmProperties {
 			if (!prioritized && o1.prioritized) {
 				return -1;
 			}
-			int c = MathUtil.signum(packPriority - o1.packPriority);
+			int c = Integer.compare(packPriority, o1.packPriority);
+			if (c != 0) {
+				return c;
+			}
+			c = Integer.compare(weight, o1.weight);
 			if (c != 0) {
 				return c;
 			}
@@ -110,6 +116,7 @@ public class BaseCtmProperties implements CtmProperties {
 		parseLegacyHeights();
 		parseName();
 		parsePrioritize();
+		parseWeight();
 		parseResourceCondition();
 	}
 
@@ -159,8 +166,11 @@ public class BaseCtmProperties implements CtmProperties {
 
 	protected void parseTiles() {
 		String tilesStr = properties.getProperty("tiles");
+		if (resourceId.getPath().startsWith("mcpatcher/") && (tilesStr == null || tilesStr.isBlank())) {
+			tilesStr = discoverTiles();
+		}
 		if (tilesStr == null) {
-			CtmRuleTypes.LOGGER.error("No 'tiles' value provided in file '" + resourceId + "' in pack '" + packId + "'");
+			CtmRuleTypes.LOGGER.error("No 'tiles' value provided in file '{}' in pack '{}'", resourceId, packId);
 			valid = false;
 			return;
 		}
@@ -175,10 +185,8 @@ public class BaseCtmProperties implements CtmProperties {
 			if (basePath.startsWith("textures/")) {
 				spriteBasePath = basePath.substring(9);
 			} else if (basePath.startsWith("optifine/")) {
-				// Strip "optifine/" so the redirect maps actinium_ctm/<rest> back to optifine/<rest>
 				spriteBasePath = ResourceRedirectHandler.SPRITE_PATH_START + basePath.substring(9);
 			} else if (basePath.startsWith("mcpatcher/")) {
-				// Keep "mcpatcher/" so the redirect maps actinium_ctm/mcpatcher/<rest> back to mcpatcher/<rest>
 				spriteBasePath = ResourceRedirectHandler.SPRITE_PATH_START + basePath;
 			} else {
 				spriteBasePath = null;
@@ -287,7 +295,28 @@ public class BaseCtmProperties implements CtmProperties {
 		}
 		if (spriteIds.isEmpty()) {
 			CtmRuleTypes.LOGGER.error("CTM file '{}' in pack '{}' has no resolvable tiles", resourceId, packId);
+			valid = false;
 		}
+	}
+
+	private String discoverTiles() {
+		String basePath = FilenameUtils.getPath(resourceId.getPath());
+		int count = 0;
+		while (true) {
+			ResourceLocation tile = new ResourceLocation(resourceId.getNamespace(), basePath + count + ".png");
+			try (IResource resource = resourceManager.getResource(tile)) {
+				if (ImageIO.read(resource.getInputStream()) == null) {
+					throw new IOException("Unsupported image data");
+				}
+			} catch (FileNotFoundException e) {
+				break;
+			} catch (IOException e) {
+				CtmRuleTypes.LOGGER.warn("Failed to read tile '{}' for file '{}' in pack '{}'", tile, resourceId, packId, e);
+				break;
+			}
+			count++;
+		}
+		return count == 0 ? "" : "0-" + (count - 1);
 	}
 
 	protected void parseFaces() {
@@ -569,6 +598,18 @@ public class BaseCtmProperties implements CtmProperties {
 		}
 
 		prioritized = Boolean.parseBoolean(prioritizeStr.trim());
+	}
+
+	protected void parseWeight() {
+		String value = properties.getProperty("weight");
+		if (value == null) {
+			return;
+		}
+		try {
+			weight = Integer.parseInt(value.trim());
+		} catch (NumberFormatException e) {
+			CtmRuleTypes.LOGGER.warn("Invalid 'weight' value '{}' in file '{}' in pack '{}'", value, resourceId, packId);
+		}
 	}
 
 	protected void parseResourceCondition() {
