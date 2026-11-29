@@ -51,6 +51,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 2026-11-29，CTM 模型回归覆盖按面隔离、父模型上的多个源纹理、字符串与内联元数据优先级、重贴图变量、旋转、代理与资源重载、模型规则独立发布、功能开关，以及物品预览 UV 和亮度。自定义逻辑实际参与连接处理，单面更换纹理后保留目标层和亮度。实机待验证 Chisel 风格模型的世界连接、跨层面、物品栏和手持预览，以及 F3+T 后的模型更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)
 
+2026-11-29，全局 CTM 元数据补入最终物品模型。原处理入口只对模型内的 `ctm_overrides` 生成物品预览，普通模型引用的 `.png.mcmeta` 仅参与地形处理。现在全局规则按源纹理匹配物品四边形，保留模型局部覆盖的优先级，并处理视角替代模型。自动化回归覆盖 preview UV、Forge 顶点管线读取光照、普通物品格式转换、委托模型重复包装、proxy、快照隔离和规则移除。含光照数据的模型由 Forge 物品光照分段绘制，普通 UV 预览沿用 ITEM 格式。实机待验证只提供 `.png.mcmeta` 的方块在物品栏、主副手和掉落状态下的贴图与亮度，切换物品实例化与 F3+T 后复查。[物品包装](../../src/main/java/com/dhj/actinium/resourcepack/ctm/CtmBakedModel.java) · [行为测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)
+
 2026-11-29，容器 GUI 自动化覆盖 14 种容器的纹理映射、名称匹配、群系和高度、容器专用条件、职业规则、真实方块实体属性、目录包与 ZIP 优先级、首条匹配规则及资源移除。四处 Mixin 通过 Minecraft Dev 1.12.2 校验。实机待验证铁砧命名后的大小箱子、信标等级、各色潜影盒与羊驼地毯、交易界面、骑乘时打开马匹背包、创造模式页签，以及切换开关与 F3+T 后的纹理更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
 在 Cleanroom OpenGL 和 Outlands SDL-GPU 上分别运行无光影模式与该后端支持的光影包。使用同一存档与资源包，同一场景分别启用和关闭快速方块渲染。选择用户已经安装的光影包，并记录具体版本。用同一版本的无规则资源包作为画面对照。

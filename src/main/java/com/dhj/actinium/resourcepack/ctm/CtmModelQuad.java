@@ -17,7 +17,7 @@ final class CtmModelQuad extends BakedQuad {
     }
 
     static BakedQuad itemLight(BakedQuad quad, @Nullable TerrainPackRules.Light light) {
-        if (light == null) return quad;
+        if (light == null) return new Item(quad.getVertexData(), quad, quad.shouldApplyDiffuseLighting(), quad.getFormat());
         VertexFormat format = quad.getFormat();
         int stride = format.getIntegerSize();
         int[] vertices = quad.getVertexData().clone();
@@ -38,6 +38,13 @@ final class CtmModelQuad extends BakedQuad {
                     | (Math.max(previous >>> 16, light.sky() << 4) << 16);
         }
         boolean shade = quad.shouldApplyDiffuseLighting() && (light.block() != 15 || light.sky() != 15);
-        return new BakedQuad(vertices, quad.getTintIndex(), quad.getFace(), quad.getSprite(), shade, format);
+        return new Item(vertices, quad, shade, format);
+    }
+
+    /** Marks item UVs as processed when another model wrapper delegates to this quad. */
+    static final class Item extends BakedQuad {
+        private Item(int[] vertices, BakedQuad original, boolean shade, VertexFormat format) {
+            super(vertices, original.getTintIndex(), original.getFace(), original.getSprite(), shade, format);
+        }
     }
 }

@@ -10,6 +10,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
+import javax.vecmath.Matrix4f;
+
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmCustomLogic;
@@ -18,6 +21,7 @@ import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmSubmap;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonParser;
+import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.BlockPart;
 import net.minecraft.client.renderer.block.model.FaceBakery;
@@ -41,8 +45,12 @@ import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.model.IModel;
+import net.minecraftforge.client.model.pipeline.LightUtil;
+import net.minecraftforge.client.model.pipeline.VertexBufferConsumer;
 import net.minecraftforge.common.model.IModelState;
+import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -349,6 +357,184 @@ class CtmModelsTest {
         assertSame(original, new CtmModels(index(), Map.of(), false).wrap(MODEL, original));
     }
 
+    @Test
+    void globalTextureMetadataAppliesToItemsAndPreservesTerrainQuads() throws Exception {
+        var sprites = sprites();
+        var plain = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"sctm","extra":{"light":{"block":12,"sky":4}}}
+                """, sprites);
+        IBakedModel wrapped = snapshot.itemModel(plain);
+        assertSame(wrapped, snapshot.itemModel(plain));
+        assertSame(wrapped, snapshot.itemModel(wrapped));
+        assertSame(wrapped, wrapped.handlePerspective(ItemCameraTransforms.TransformType.GUI).getLeft());
+        var source = plain.getQuads(Blocks.STONE.getDefaultState(), null, 0);
+        assertSame(source, wrapped.getQuads(Blocks.STONE.getDefaultState(), null, 0));
+        var items = wrapped.getQuads(null, null, 0);
+        assertEquals(source.size(), items.size());
+        for (int i = 0; i < items.size(); i++) {
+            BakedQuad item = items.get(i);
+            assertUvBounds(item, 0, 8, 0, 8);
+            assertSame(sprites.get(SOURCE), item.getSprite());
+            assertEquals(source.get(i).getTintIndex(), item.getTintIndex());
+            assertTrue(item.shouldApplyDiffuseLighting());
+            assertFalse(FastLitItemDisplayListCache.isItemFormat(item));
+            assertItemLight(item, 12, 4);
+        }
+        assertUvBounds(source.getFirst(), 0, 16, 0, 16);
+        assertSame(items.getFirst(), wrapped.getQuads(null, null, 0).getFirst());
+
+        var buffer = new BufferBuilder(256);
+        buffer.begin(7, DefaultVertexFormats.ITEM);
+        for (BakedQuad item : items) {
+            LightUtil.renderQuadColor(buffer, item, -1);
+        }
+        buffer.finishDrawing();
+        assertEquals(8, buffer.getVertexCount());
+        assertEquals(items.getFirst().getVertexData()[0], buffer.getByteBuffer().getInt(0));
+    }
+
+    @Test
+    void modelOverridesTakePrecedenceOverGlobalTextureMetadataForItems() throws Exception {
+        write("models/block/ctm.json", """
+                {"ctm_version":1,"ctm_overrides":{"3":{"texture":"test:blocks/replacement","extra":{"light":15}}}}
+                """);
+        var sprites = sprites();
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"sctm","extra":{"light":5}}
+                """, sprites);
+        var local = new CtmModels(index(), Map.of(), false).wrap(MODEL, new TestModel(sourceModel()))
+                .bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var items = snapshot.itemModel(local).getQuads(null, null, 0);
+        assertSame(sprites.get(REPLACEMENT), items.getFirst().getSprite());
+        assertUvBounds(items.getFirst(), 0, 16, 0, 16);
+        assertItemLight(items.getFirst(), 15, 15);
+        assertFalse(items.getFirst().shouldApplyDiffuseLighting());
+        assertSame(sprites.get(SOURCE), items.getLast().getSprite());
+        assertUvBounds(items.getLast(), 0, 8, 0, 8);
+        assertItemLight(items.getLast(), 5, 5);
+    }
+
+    @Test
+    void delegatingModelsAndRepeatedWrappingDoNotCropItemUvsAgain() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"sctm\"}", sprites);
+        var plain = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        IBakedModel first = snapshot.itemModel(plain);
+        var item = first.getQuads(null, null, 0).getFirst();
+        var delegating = new BakedModelWrapper<>(first) {};
+        IBakedModel second = snapshot.itemModel(delegating);
+        assertSame(item, second.getQuads(null, null, 0).getFirst());
+        assertUvBounds(item, 0, 8, 0, 8);
+        assertTrue(FastLitItemDisplayListCache.isItemFormat(item));
+        assertArrayEquals(item.getVertexData(), second.getQuads(null, null, 0).getFirst().getVertexData());
+    }
+
+    @Test
+    void perspectiveReplacementReceivesGlobalMetadataAndKeepsItsTransform() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"sctm\"}", sprites);
+        var plain = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var replacement = new TestModel(sourceModel()).bake(ModelRotation.X0_Y90, DefaultVertexFormats.ITEM, sprites::get);
+        var matrix = new Matrix4f();
+        matrix.setIdentity();
+        matrix.m03 = 0.75f;
+        var perspectiveModel = new BakedModelWrapper<>(plain) {
+            @Override
+            public Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.TransformType type) {
+                return Pair.of(replacement, matrix);
+            }
+        };
+        var perspective = snapshot.itemModel(perspectiveModel).handlePerspective(ItemCameraTransforms.TransformType.GUI);
+        assertSame(snapshot.itemModel(replacement), perspective.getLeft());
+        assertSame(matrix, perspective.getRight());
+        BakedQuad item = perspective.getLeft().getQuads(null, null, 0).getFirst();
+        assertEquals(replacement.getQuads(null, null, 0).getFirst().getFace(), item.getFace());
+        assertUvBounds(item, 0, 8, 0, 8);
+    }
+
+    @Test
+    void globalProxyMetadataAndReloadsUseTheirOwnSpritesAndRules() throws Exception {
+        write("textures/blocks/replacement.png", "texture");
+        write("textures/blocks/replacement.png.mcmeta", """
+                {"ctm":{"ctm_version":1,"type":"sctm","extra":{"light":6}}}
+                """);
+        var sprites = sprites();
+        var plain = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var before = globalMetadata("{\"proxy\":\"test:blocks/replacement\"}", sprites);
+        IBakedModel first = before.itemModel(plain);
+        var oldItem = first.getQuads(null, null, 0).getFirst();
+        assertSame(sprites.get(REPLACEMENT), oldItem.getSprite());
+        assertUvBounds(oldItem, 0, 8, 0, 8);
+        assertItemLight(oldItem, 6, 6);
+        write("textures/blocks/replacement.png.mcmeta", """
+                {"ctm":{"ctm_version":1,"extra":{"light":10}}}
+                """);
+        var newSprites = sprites();
+        var after = globalMetadata("{\"proxy\":\"test:blocks/replacement\"}", newSprites);
+        var newItem = after.itemModel(first).getQuads(null, null, 0).getFirst();
+        assertSame(newSprites.get(REPLACEMENT), newItem.getSprite());
+        assertUvBounds(newItem, 0, 16, 0, 16);
+        assertItemLight(newItem, 10, 10);
+        assertSame(oldItem, first.getQuads(null, null, 0).getFirst());
+        assertItemLight(oldItem, 6, 6);
+
+        Files.delete(directory.resolve("assets/test/textures/blocks/source.png.mcmeta"));
+        var index = index();
+        assertNull(TerrainCtmModule.resolveMetadata(index, SOURCE,
+                new ResourceLocation("test:textures/blocks/source.png.mcmeta"), Map.of()));
+        var empty = new TerrainPackRules.Snapshot(List.of(), List.of());
+        assertSame(plain, empty.itemModel(plain));
+    }
+
+    @Test
+    void builtInItemRenderersKeepTheirOwnModels() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"sctm\"}", sprites);
+        var plain = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var builtIn = new BakedModelWrapper<>(plain) {
+            @Override
+            public boolean isBuiltInRenderer() {
+                return true;
+            }
+        };
+        assertSame(builtIn, snapshot.itemModel(builtIn));
+    }
+
+    private TerrainPackRules.Snapshot globalMetadata(String metadata, Map<ResourceLocation, TextureAtlasSprite> sprites)
+            throws Exception {
+        write("textures/blocks/source.png.mcmeta", "{\"ctm\":" + metadata + "}");
+        var index = index();
+        var definition = TerrainCtmModule.resolveMetadata(index, SOURCE,
+                new ResourceLocation("test:textures/blocks/source.png.mcmeta"), Map.of());
+        assertNotNull(definition);
+        var prepared = new TerrainCtmModule.Prepared(List.of(), Set.of(), List.of(definition), List.of(),
+                false, null, Map.of(), null);
+        var atlas = new TextureMap("textures") {
+            @Override
+            public TextureAtlasSprite getAtlasSprite(String name) {
+                return sprites.get(new ResourceLocation(name));
+            }
+        };
+        var snapshot = new TerrainCtmModule().finish(prepared, index, atlas);
+        assertNotNull(snapshot);
+        return snapshot;
+    }
+
+    private static void assertItemLight(BakedQuad quad, int block, int sky) {
+        var format = new VertexFormat().addElement(DefaultVertexFormats.TEX_2F).addElement(DefaultVertexFormats.TEX_2S);
+        var buffer = new BufferBuilder(128);
+        buffer.begin(7, format);
+        quad.pipe(new VertexBufferConsumer(buffer));
+        buffer.finishDrawing();
+        assertEquals(4, buffer.getVertexCount());
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int offset = vertex * format.getSize() + format.getUvOffsetById(1);
+            assertEquals(block * 16, Short.toUnsignedInt(buffer.getByteBuffer().getShort(offset)));
+            assertEquals(sky * 16, Short.toUnsignedInt(buffer.getByteBuffer().getShort(offset + Short.BYTES)));
+        }
+    }
+
     private ResourcePackIndex index() {
         List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
         var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
@@ -371,10 +557,11 @@ class CtmModelsTest {
             actualMinV = Math.min(actualMinV, v);
             actualMaxV = Math.max(actualMaxV, v);
         }
-        assertEquals(minU, actualMinU, 0.01);
-        assertEquals(maxU, actualMaxU, 0.01);
-        assertEquals(minV, actualMinV, 0.01);
-        assertEquals(maxV, actualMaxV, 0.01);
+        // FaceBakery insets full-tile UVs by 0.016 texture units.
+        assertEquals(minU, actualMinU, 0.02);
+        assertEquals(maxU, actualMaxU, 0.02);
+        assertEquals(minV, actualMinV, 0.02);
+        assertEquals(maxV, actualMaxV, 0.02);
     }
 
     private void write(String resource, String content) throws Exception {

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -17,8 +18,10 @@ import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmQuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
 import com.dhj.actinium.resourcepack.ctm.impl.client.ProcessingContextImpl;
+import com.google.common.collect.MapMaker;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.BlockRenderLayer;
@@ -47,6 +50,12 @@ public final class TerrainPackRules {
     public static Snapshot snapshot() {
         var registered = handle;
         return registered == null ? null : registered.get();
+    }
+
+    /** Applies texture metadata to the final item model, including models used for instancing. */
+    public static IBakedModel itemModel(IBakedModel model) {
+        Snapshot snapshot = snapshot();
+        return snapshot == null ? model : snapshot.itemModel(model);
     }
 
     public static BlockRenderLayer targetLayer(@Nullable Snapshot snapshot, IBlockState state, BlockRenderLayer fallback) {
@@ -276,6 +285,8 @@ public final class TerrainPackRules {
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
         private final boolean modelOverrides;
+        final Map<String, CtmBakedModel.FaceOverride> itemRules;
+        private final Map<IBakedModel, IBakedModel> itemModels = new MapMaker().weakKeys().weakValues().makeMap();
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers) {
             this(rules, layers, null);
@@ -292,11 +303,17 @@ public final class TerrainPackRules {
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
                 @Nullable NaturalTextures natural, boolean modelOverrides) {
-            this(rules, layers, grass, natural, Set.of(), modelOverrides);
+            this(rules, layers, grass, natural, modelOverrides, Map.of());
+        }
+
+        Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
+                @Nullable NaturalTextures natural, boolean modelOverrides, Map<String, CtmBakedModel.FaceOverride> itemRules) {
+            this(rules, layers, grass, natural, Set.of(), modelOverrides, itemRules);
         }
 
         private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
-                @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides) {
+                @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides,
+                Map<String, CtmBakedModel.FaceOverride> itemRules) {
             this.rules = List.copyOf(rules);
             this.layers = List.copyOf(layers);
             this.grass = grass;
@@ -304,11 +321,17 @@ public final class TerrainPackRules {
             this.paneModelOverrides = paneModelOverrides;
             this.hasLegacyPaneRules = rules.stream().anyMatch(Rule::legacyPane);
             this.modelOverrides = modelOverrides;
+            this.itemRules = Map.copyOf(itemRules);
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {
             return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural,
-                    LegacyGlassPane.overriddenModels(index), modelOverrides) : this;
+                    LegacyGlassPane.overriddenModels(index), modelOverrides, itemRules) : this;
+        }
+
+        IBakedModel itemModel(IBakedModel model) {
+            if (itemRules.isEmpty() || model.isBuiltInRenderer()) return model;
+            return itemModels.computeIfAbsent(model, original -> CtmBakedModel.forItems(original, this));
         }
     }
 

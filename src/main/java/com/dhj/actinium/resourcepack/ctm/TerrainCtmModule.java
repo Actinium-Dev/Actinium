@@ -158,6 +158,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     public TerrainPackRules.Snapshot finish(Prepared prepared, ResourcePackIndex index, TextureMap atlas) {
         Function<ResourceLocation, TextureAtlasSprite> spriteGetter = id -> atlas.getAtlasSprite(id.toString());
         List<TerrainPackRules.Rule> rules = new ArrayList<>();
+        Map<String, CtmBakedModel.FaceOverride> items = new HashMap<>();
         for (PropertyRule<?> rule : prepared.rules) {
             rules.add(rule.bake(spriteGetter));
         }
@@ -166,13 +167,17 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                 CtmRuleTypes.LOGGER.warn("Missing atlas sprite for CTM metadata {}", definition.getResourceId());
                 continue;
             }
-            rules.add(bakeMetadata(definition, spriteGetter, prepared.connectInside));
+            TerrainPackRules.Rule rule = bakeMetadata(definition, spriteGetter, prepared.connectInside);
+            rules.add(rule);
+            items.put(definition.getResourceId().toString(), new CtmBakedModel.FaceOverride(
+                    spriteGetter.apply(definition.getSpriteIds().getFirst()), rule));
         }
         var grass = prepared.grass == null ? null : BetterGrass.bake(prepared.grass, atlas);
         var natural = NaturalTextures.bake(prepared.natural, atlas);
         boolean modelOverrides = prepared.models != null && prepared.models.hasOverrides();
         return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null && !modelOverrides ? null :
-                new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural, modelOverrides).withLegacyPaneModelOverrides(index);
+                new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural, modelOverrides, items)
+                        .withLegacyPaneModelOverrides(index);
     }
 
     static TerrainPackRules.Rule bakeMetadata(CtmDefinition definition,

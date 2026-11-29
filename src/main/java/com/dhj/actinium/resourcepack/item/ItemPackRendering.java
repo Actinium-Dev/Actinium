@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.dhj.actinium.render.ArmorGlintBatching;
 import com.dhj.actinium.render.GuiGlStateBoundary;
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -107,7 +108,7 @@ public final class ItemPackRendering {
     public static IBakedModel drawModel(ItemStack stack, IBakedModel model) {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         CitRule rule = snapshot == null ? null : snapshot.first(CitRule.Type.ITEM, stack, hand());
-        return drawModel(rule, model, snapshot == null ? Map.of() : snapshot.sprites());
+        return TerrainPackRules.itemModel(drawModel(rule, model, snapshot == null ? Map.of() : snapshot.sprites()));
     }
 
     static IBakedModel drawModel(CitRule rule, IBakedModel model, Map<ResourceLocation, TextureAtlasSprite> sprites) {

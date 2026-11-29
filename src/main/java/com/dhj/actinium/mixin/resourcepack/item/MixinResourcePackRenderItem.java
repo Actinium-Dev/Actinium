@@ -1,7 +1,9 @@
 package com.dhj.actinium.mixin.resourcepack.item;
 
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.resourcepack.item.CitModelState;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -51,6 +53,11 @@ abstract class MixinResourcePackRenderItem {
     private IBakedModel actinium$resolveModelState(ItemOverrideList overrides, IBakedModel base, ItemStack stack,
                                                   World world, EntityLivingBase entity, Operation<IBakedModel> original) {
         return CitModelState.resolve(overrides, base, stack, () -> original.call(overrides, base, stack, world, entity));
+    }
+
+    @ModifyReturnValue(method = "getItemModelWithOverrides", at = @At("RETURN"))
+    private IBakedModel actinium$ctmItemModel(IBakedModel model) {
+        return TerrainPackRules.itemModel(model);
     }
 
     @WrapOperation(method = "renderItem(Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/IBakedModel;)V",

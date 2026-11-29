@@ -24,12 +24,26 @@ import org.apache.commons.lang3.tuple.Pair;
 /** Associates CTM metadata with only the matching faces of one baked model. */
 final class CtmBakedModel extends BakedModelWrapper<IBakedModel> {
     private final Map<Integer, Map<String, FaceOverride>> overrides;
+    @Nullable private final TerrainPackRules.Snapshot items;
     private final Map<BakedQuad, BakedQuad> quads = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<BakedQuad, List<BakedQuad>> itemQuads = Collections.synchronizedMap(new WeakHashMap<>());
 
     CtmBakedModel(IBakedModel original, Map<Integer, Map<String, FaceOverride>> overrides) {
+        this(original, overrides, null);
+    }
+
+    private CtmBakedModel(IBakedModel original, Map<Integer, Map<String, FaceOverride>> overrides,
+                          @Nullable TerrainPackRules.Snapshot items) {
         super(original);
         this.overrides = overrides;
+        this.items = items;
+    }
+
+    static IBakedModel forItems(IBakedModel model, TerrainPackRules.Snapshot snapshot) {
+        if (model instanceof CtmBakedModel ctm) {
+            return ctm.items == snapshot ? ctm : new CtmBakedModel(ctm.originalModel, ctm.overrides, snapshot);
+        }
+        return new CtmBakedModel(model, Map.of(), snapshot);
     }
 
     @Override
@@ -40,6 +54,10 @@ final class CtmBakedModel extends BakedModelWrapper<IBakedModel> {
             BakedQuad quad = source.get(i);
             Map<String, FaceOverride> byTexture = overrides.get(quad.getTintIndex());
             FaceOverride override = byTexture == null ? null : byTexture.get(quad.getSprite().getIconName());
+            if (state == null) {
+                if (quad instanceof CtmModelQuad.Item) override = null;
+                else if (override == null && items != null) override = items.itemRules.get(quad.getSprite().getIconName());
+            }
             if (override != null) {
                 if (result == null) {
                     result = new ArrayList<>(source.subList(0, i));
@@ -59,7 +77,13 @@ final class CtmBakedModel extends BakedModelWrapper<IBakedModel> {
     @Override
     public Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.TransformType type) {
         var perspective = originalModel.handlePerspective(type);
-        return Pair.of(perspective.getLeft() == originalModel ? this : perspective.getLeft(), perspective.getRight());
+        IBakedModel selected = perspective.getLeft();
+        if (selected == originalModel) {
+            selected = this;
+        } else if (items != null) {
+            selected = items.itemModel(selected);
+        }
+        return Pair.of(selected, perspective.getRight());
     }
 
     record FaceOverride(TextureAtlasSprite sprite, TerrainPackRules.Rule rule) {
