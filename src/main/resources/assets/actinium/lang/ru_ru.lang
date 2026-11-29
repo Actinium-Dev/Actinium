@@ -225,4 +225,4 @@ options.actinium.resource_packs.random_entities.tooltip=Выбирает тек�
 options.actinium.resource_packs.custom_sky=Пользовательское небо
 options.actinium.resource_packs.custom_sky.tooltip=Отрисовывает пользовательские слои неба, когда CleanSkyboxes не установлен.
 options.actinium.resource_packs.extended_textures=Расширенные текстуры
-options.actinium.resource_packs.extended_textures.tooltip=Применяет анимации текстур, пользовательские шрифты, циферблаты и фоны загрузки.
+options.actinium.resource_packs.extended_textures.tooltip=Применяет анимации текстур, пользовательские шрифты, циферблаты, панорамы и фоны загрузки.

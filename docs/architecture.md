@@ -710,6 +710,8 @@ Mixin 组织约定：
 
 自然纹理规则随地形快照发布，按方块坐标和面方向选择 UV 变换，缓存随图集重新创建。加载背景使用独立重载快照，登录与重生数据包在主线程记录目标维度。背景沿用调用方的 framebuffer、program 和 viewport，在当前纹理单元绑定资源并绘制四边形，绘制结束恢复纹理、颜色与启用状态。世界加载进度条只替换背景批次，文字与进度条继续由原入口提交。
 
+主菜单全景在资源快照发布时按权重选择。`PanoramaRenderer` 使用自有的两个 256×256 framebuffer 和 program，以一次实例化调用按采样顺序绘制六面立方体。六个纹理单元的绑定在调用后恢复。自定义全景按 `blur2/3` 在两个目标间模糊，随后恢复客户端 framebuffer 与显示视口并提交全屏图像，菜单入口继续绘制配置的两层渐变。全景阶段关闭深度与剔除、保留目标 alpha，并为采样启用颜色混合，提交最终图像后恢复菜单使用的深度、剔除和混合状态。
+
 ## 天气渲染
 
 `MixinEntityRendererWeather` 在 1.12.2 `renderRainSnow` 入口调用 `WeatherRenderer`。实例化路径按纹理提交原版雨雪和模组降水列。模组将实现 `WeatherColumnProvider` 的 Forge `IRenderHandler` 注册到维度，由 provider 决定是否保留原版雨雪。自定义列按 provider、revision、维度和相机方块坐标缓存。客户端切换世界时释放天气缓冲和 VAO。
