@@ -101,7 +101,8 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
         rules.sort((left, right) -> right.properties.compareTo(left.properties));
         return new Prepared(List.copyOf(rules), Set.copyOf(sprites),
                 index.enabled("ctmModTextures") ? loadMetadata(index) : List.of(), connected ? loadLayers(index) : List.of(),
-                index.enabled("ctmConnectInside"), connected ? BetterGrass.prepare(index) : null);
+                index.enabled("ctmConnectInside"), connected ? BetterGrass.prepare(index) : null,
+                index.enabled("naturalTextures") ? NaturalTextures.prepare(index) : Map.of());
     }
 
     static boolean isCtmProperties(ResourceLocation id) {
@@ -166,8 +167,9 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                     definition.getLayer(), light, bloomFallback));
         }
         var grass = prepared.grass == null ? null : BetterGrass.bake(prepared.grass, atlas);
-        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null ? null :
-                new TerrainPackRules.Snapshot(rules, prepared.layers, grass).withLegacyPaneModelOverrides(index);
+        var natural = NaturalTextures.bake(prepared.natural, atlas);
+        return rules.isEmpty() && prepared.layers.isEmpty() && grass == null && natural == null ? null :
+                new TerrainPackRules.Snapshot(rules, prepared.layers, grass, natural).withLegacyPaneModelOverrides(index);
     }
 
     private static List<CtmDefinition> loadMetadata(ResourcePackIndex index) {
@@ -299,7 +301,8 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     }
 
     record Prepared(List<PropertyRule<?>> rules, Set<ResourceLocation> sprites, List<CtmDefinition> metadata,
-            List<LayerRule> layers, boolean connectInside, @Nullable BetterGrass.Settings grass) {
+            List<LayerRule> layers, boolean connectInside, @Nullable BetterGrass.Settings grass,
+            Map<ResourceLocation, NaturalTextures.Rule> natural) {
     }
 
     record LayerRule(Predicate<IBlockState> matches, BlockRenderLayer layer) {

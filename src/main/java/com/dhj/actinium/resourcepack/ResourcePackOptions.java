@@ -20,8 +20,9 @@ public final class ResourcePackOptions {
     public static boolean enabled(String option) {
         ResourcePackSettings settings = ActiniumRuntime.options().resourcePacks;
         return switch (option) {
-            case "terrain" -> settings.connectedTextures || settings.ctmModTextures;
+            case "terrain" -> settings.connectedTextures || settings.ctmModTextures || settings.naturalTextures;
             case "connectedTextures" -> settings.connectedTextures;
+            case "naturalTextures" -> settings.naturalTextures;
             case "ctmModTextures" -> settings.ctmModTextures;
             case "ctmConnectInside" -> settings.ctmConnectInside;
             case "emissive" -> settings.emissive;

@@ -72,7 +72,7 @@ public final class TerrainPackRules {
     public static List<OutputQuad> transform(@Nullable Snapshot snapshot, IBlockState state, IBlockAccess world,
             BlockPos pos, BlockRenderLayer sourceLayer, BlockRenderLayer targetLayer, @Nullable EnumFacing side,
             long seed, List<BakedQuad> quads, @Nullable PaneReplacement pane) {
-        if (snapshot == null || snapshot.rules.isEmpty() && snapshot.grass == null || quads.isEmpty()) {
+        if (snapshot == null || snapshot.rules.isEmpty() && snapshot.grass == null && snapshot.natural == null || quads.isEmpty()) {
             return null;
         }
         if (pane != null && side != null) return List.of();
@@ -176,7 +176,6 @@ public final class TerrainPackRules {
         return output;
     }
 
-    // A rule emitting only overlays can coexist with the first matching replacement.
     private static void apply(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
             BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim) {
         BakedQuad current = input;
@@ -219,6 +218,9 @@ public final class TerrainPackRules {
                 }
                 BlockRenderLayer layer = rule.layer != null ? rule.layer : target;
                 for (BakedQuad quad : generated.isEmpty() ? List.of(current) : generated) {
+                    if (quad == input && snapshot.natural != null) {
+                        quad = snapshot.natural.transform(quad, pos);
+                    }
                     output.add(result(quad, layer, false, rule.light));
                     if (rule.emissiveFallback && layer != target) {
                         output.add(result(quad, target, true, new Light(15, 15)));
@@ -230,6 +232,9 @@ public final class TerrainPackRules {
                 return;
             }
             if (next == null) {
+                if (current == input && snapshot.natural != null) {
+                    current = snapshot.natural.transform(current, pos);
+                }
                 output.add(result(current, target, false, null));
                 if (overlays != null) {
                     output.addAll(overlays);
@@ -260,6 +265,7 @@ public final class TerrainPackRules {
         private final List<Rule> rules;
         private final List<TerrainCtmModule.LayerRule> layers;
         private final BetterGrass grass;
+        private final NaturalTextures natural;
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
 
@@ -268,20 +274,26 @@ public final class TerrainPackRules {
         }
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass) {
-            this(rules, layers, grass, Set.of());
+            this(rules, layers, grass, null);
+        }
+
+        Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
+                @Nullable NaturalTextures natural) {
+            this(rules, layers, grass, natural, Set.of());
         }
 
         private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
-                Set<String> paneModelOverrides) {
+                @Nullable NaturalTextures natural, Set<String> paneModelOverrides) {
             this.rules = List.copyOf(rules);
             this.layers = List.copyOf(layers);
             this.grass = grass;
+            this.natural = natural;
             this.paneModelOverrides = paneModelOverrides;
             this.hasLegacyPaneRules = rules.stream().anyMatch(Rule::legacyPane);
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {
-            return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, LegacyGlassPane.overriddenModels(index)) : this;
+            return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural, LegacyGlassPane.overriddenModels(index)) : this;
         }
     }
 

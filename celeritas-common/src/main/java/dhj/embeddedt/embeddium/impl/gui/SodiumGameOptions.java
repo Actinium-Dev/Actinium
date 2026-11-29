@@ -52,6 +52,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
     public static final class ResourcePackSettings {
         public boolean connectedTextures = true;
+        public boolean naturalTextures = true;
         public boolean ctmModTextures = true;
         public boolean ctmConnectInside;
         public boolean emissive = true;

@@ -23,6 +23,7 @@ public final class ResourcePackOptionPage {
         var group = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create("actinium", "resource_pack_features"))
                 .add(toggle(options, "connected_textures", true, s -> s.connectedTextures, (s, v) -> s.connectedTextures = v))
+                .add(toggle(options, "natural_textures", true, s -> s.naturalTextures, (s, v) -> s.naturalTextures = v))
                 .add(toggle(options, "ctm_mod_textures", true, s -> s.ctmModTextures, (s, v) -> s.ctmModTextures = v))
                 .add(toggle(options, "ctm_connect_inside", false, s -> s.ctmConnectInside, (s, v) -> s.ctmConnectInside = v))
                 .add(toggle(options, "emissive", true, s -> s.emissive, (s, v) -> s.emissive = v))
