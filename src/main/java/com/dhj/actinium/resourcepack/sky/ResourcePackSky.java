@@ -219,14 +219,10 @@ public final class ResourcePackSky {
             if (axis.length != 3) throw new IllegalArgumentException("Expected three rotation axis coordinates");
             float x = number(axis[2]), y = number(axis[1]), z = -number(axis[0]);
             if (x == 0 && y == 0 && z == 0) throw new IllegalArgumentException("Empty rotation axis");
-            Set<String> weather = Set.copyOf(words(p.getProperty("weather", "clear")));
-            if (weather.isEmpty() || !Set.of("clear", "rain", "thunder").containsAll(weather)) {
-                throw new IllegalArgumentException("Invalid sky weather: " + weather);
-            }
+            Set<String> weather = parseWeather(p.getProperty("weather", "clear"), file);
             int loop = Integer.parseInt(p.getProperty("daysLoop", "8"));
             if (loop <= 0) throw new IllegalArgumentException("daysLoop must be positive");
             float transition = number(p.getProperty("transition", "1"));
-            if (transition < 0) throw new IllegalArgumentException("Negative sky transition time");
             return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), celestial || p.containsKey("fade")),
                 celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
@@ -307,6 +303,17 @@ public final class ResourcePackSky {
         }
         Predicate<Biome> result = Set.copyOf(biomes)::contains;
         return inverted ? result.negate() : result;
+    }
+
+    private static Set<String> parseWeather(String value, ResourceLocation file) {
+        Set<String> weather = new HashSet<>();
+        for (String word : words(value)) {
+            switch (word) {
+                case "clear", "rain", "thunder" -> weather.add(word);
+                default -> LOGGER.warn("Unknown sky weather {} in {}", word, file);
+            }
+        }
+        return Set.copyOf(weather);
     }
 
     private static List<String> words(String value) {

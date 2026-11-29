@@ -76,6 +76,27 @@ class SkyLayerTest {
     }
 
     @Test
+    void mixedWeatherRetainsRecognizedTokensAndEmptyWeatherProducesNoLight() throws Exception {
+        var mixed = layer("weather=clear snow clear");
+        assertEquals(1, mixed.brightness(3000, 0, 0, 0, 1));
+        assertEquals(0, mixed.brightness(3000, 0, 1, 0, 1));
+        for (String weather : List.of("", "snow")) {
+            var invisible = layer("weather=" + weather);
+            assertEquals(0, invisible.brightness(3000, 0, 0, 0, 1));
+            assertEquals(0, invisible.brightness(3000, 0, 1, 1, 1));
+        }
+    }
+
+    @Test
+    void negativeTransitionFollowsPositionChangesOnTheNextClockUpdate() throws Exception {
+        var layer = layer("biomes=plains\ntransition=-1");
+        var visibility = new ResourcePackSky.Visibility();
+        assertEquals(0, visibility.update(500, layer.matchesPosition(Biomes.DESERT, 70), layer.transition()));
+        assertEquals(1, visibility.update(501, layer.matchesPosition(Biomes.PLAINS, 70), layer.transition()));
+        assertEquals(0, visibility.update(502, layer.matchesPosition(Biomes.DESERT, 70), layer.transition()));
+    }
+
+    @Test
     void dayCycleUsesFadeStartAndSkipsTheInactivePartOfTheDay() throws Exception {
         var layer = layer("startFadeIn=18:00\nendFadeIn=19:00\nstartFadeOut=5:00\nendFadeOut=6:00\ndays=0 2\ndaysLoop=3\n");
         assertFalse(layer.active(6000, 0));

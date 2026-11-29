@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+天空规则按 G5 逐词读取天气条件。`weather=clear snow` 会记录未知词 `snow` 并保留晴天条件。省略 `weather` 时默认为晴天，显式空列表或全部为未知词时，天空层仍加载，所有天气下亮度均为零。非正的 `transition` 会在实时时钟下一次推进时直接应用新的群系与高度匹配结果。可用该混合天气规则切换晴天和雨天，再用负过渡时间跨越群系边界验证。[资源模块测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
+
 2026-11-29，修正自定义天空绘制入口早于原版 Y 轴旋转的问题，恢复六面贴图相对于世界方向的朝向，并补齐存在自定义天空层时隐藏原版星星的条件。独立 JVM 使用真实 1.12.2 `RenderGlobal` 字节码同时应用天空与 Iris 的生产 Mixin，验证天空位于第四次旋转之后、光影太阳轨迹旋转之前，星光亮度经过资源包条件处理，太阳和月亮的混合包装继续调用 Iris redirect。Minecraft Dev 的目标检查通过。实机待验证标注东南西北的静态天空、带倾斜太阳轨迹的光影、天空层非活动时段的星星、资源包移除与 F3+T。[联合注入测试](../../src/test/java/com/dhj/actinium/test/sky/SkyMixinProbe.java)
 
 2026-11-29，天空混合补齐 `color` / `none` 和数字因子，修正 `replace` 未随亮度变化的 alpha，以及混合目标 alpha 固定使用 `ONE, ZERO` 的差异。真实资源模块回归覆盖天空、太阳和烟花配置的混合选择。26 项离屏 OpenGL 测试通过 GLSM 固定管线着色器验证实际 RGBA、亮度与 alpha 阈值、混合状态保存恢复及绘制异常后的恢复。实机待验证日出日落的半透明天空、多层叠加、太阳与月亮、烟花，并交叉切换光影和 SDL-GPU 后端。[资源模块回归](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java) · [离屏混合回归](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/sky/SkyBlendGLTest.java)
