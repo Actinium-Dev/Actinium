@@ -185,7 +185,7 @@ options.actinium.resource_packs.random_entities.tooltip=Select entity textures u
 options.actinium.resource_packs.custom_sky=Custom Sky
 options.actinium.resource_packs.custom_sky.tooltip=Draw custom sky layers when CleanSkyboxes is absent.
 options.actinium.resource_packs.extended_textures=Extended Textures
-options.actinium.resource_packs.extended_textures.tooltip=Apply texture animations, custom fonts, and custom dials.
+options.actinium.resource_packs.extended_textures.tooltip=Apply texture animations, custom fonts, custom dials, and loading backgrounds.
 
 sodium.options.actinium.instanced_weather.name=Instanced Weather
 sodium.options.actinium.instanced_weather.tooltip=Draw rain, snow and compatible mod weather using instancing. Disable to use the original weather renderer.

@@ -18,13 +18,14 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。
 
-启动时，`Actinium` 注册地形、物品、颜色、实体、天空和 HD 纹理六组重载模块。已有代码处理连接纹理、方块图层、Better Grass、CIT、发光贴图、随机实体、自定义颜色与光照图、天空、动画和字体。内置动态光源在初始化时另行注册资源重载监听器。下表记录能从上下游代码对应到具体资源文件的差异。[模块注册](../../src/main/java/com/dhj/actinium/Actinium.java) · [动态光源初始化](../../src/main/java/com/dhj/actinium/render/dynamiclights/DynamicLights.java)
+启动时，`Actinium` 注册地形、物品、颜色、实体、天空、HD 纹理和加载背景的重载模块。已有代码处理连接纹理、方块图层、Better Grass、自然纹理、CIT、发光贴图、随机实体、自定义颜色与光照图、天空、动画、字体和按维度加载背景。内置动态光源在初始化时另行注册资源重载监听器。下表记录能从上下游代码对应到具体资源文件的差异。[模块注册](../../src/main/java/com/dhj/actinium/Actinium.java) · [动态光源初始化](../../src/main/java/com/dhj/actinium/render/dynamiclights/DynamicLights.java)
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
 | OptiFine 1.12.2 HD U G5 | `optifine/cem/*.jem` 及其引用的 `.jpm`，`optifine/gui/container/*.properties` | 缺少 CEM 模型和容器 GUI 规则加载器。资源包可以替换基础贴图，但自定义模型几何、动画和按容器条件替换界面的规则不会生效。 |
 | OptiFine 1.12.2 HD U G5 | `optifine/natural.properties` | 已支持 `2`、`4`、`F`、`2F`、`4F`，按方块坐标与面方向稳定选择旋转和翻转。裁切 UV 保留旋转，仅应用规则允许的翻转。CTM 替换结果优先，普通面与仅追加叠层的基础面应用自然纹理。资源包页提供独立开关。[规则与变换](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java) |
-| OptiFine 1.12.2 HD U G5 | `optifine/gui/background<N>/`、`optifine/gui/loading/background<维度>.png` 与同目录的 `loading.properties` | 主菜单全景选择和按维度选择加载背景待补齐。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/gui/background<N>/` | 主菜单全景选择待补齐。 |
+| OptiFine 1.12.2 HD U G5 | `optifine/gui/loading/background<维度>.png` 与同目录的 `loading.properties` | 已支持按目标维度选择背景，覆盖地形下载、工作进度界面和世界加载进度条。支持 `scaleMode=fixed/full/stretch`、`scale`、`center` 及 `dim<维度>.*` 覆盖，由扩展纹理开关控制。[资源与绘制入口](../../src/main/java/com/dhj/actinium/resourcepack/gui/ResourcePackLoadingScreens.java) |
 | OptiFine 1.12.2 HD U G5 | 已加载模组命名空间下的 `optifine/dynamic_lights.properties`，其中的 `entities` 和 `items` 指定光源亮度 | 已接入各资源命名空间的 `.properties`，支持 0 至 15 级物品与精确实体类型亮度。JSON 支持任意命名空间和嵌套目录新增文件。两种格式按资源包优先级选择，同优先级下 `.properties` 优先。规则重载后整体替换，移除文件后恢复内置行为。[资源读取入口](../../src/main/java/com/dhj/actinium/render/dynamiclights/rules/PackLightDefinitions.java) · [资源规则查询](../../src/main/java/com/dhj/actinium/api/dynamiclights/ItemLightSources.java) |
 | OptiFine 1.12.2 HD U G5 | 标准 `method=overlay` 省略 `layer` | 已补齐默认 `CUTOUT_MIPPED`，同时应用于 `overlay_*` 方法。显式 `layer` 覆盖默认值。[叠层属性](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/overlay/StandardOverlayCtmProperties.java) |
 | 旧 MCPatcher，以 Angelica `996fb54c` 的移植为对照 | Better Glass 的 `renderPass` 和 `mcpatcher/renderpass.properties`，CTM 规则的 `weight`，以及省略 `tiles` 的连续编号贴图 | `weight` 已参与排序，在 `prioritize` 和包优先级相同的规则中按权重从高到低应用，同权重继续按资源名排序。`mcpatcher/` 规则省略或留空 `tiles` 时，从同目录 `0.png` 起连续发现图片，在缺号或图片读取失败处停止。Better Glass 额外绘制阶段待补齐。[本地属性解析与排序](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/BaseCtmProperties.java) · [上游规则](https://github.com/GTNewHorizons/Angelica/blob/996fb54c/src/main/java/com/prupe/mcpatcher/ctm/TileOverride.java) · [上游绘制阶段](https://github.com/GTNewHorizons/Angelica/blob/996fb54c/src/main/java/com/prupe/mcpatcher/renderpass/RenderPass.java) |
@@ -42,6 +43,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 2026-11-29，动态光源回归覆盖 `.properties` 的物品与实体亮度、无效条目、燃烧优先级、规则移除，以及目录包和 ZIP 中新增 JSON 的发现和跨格式包优先级。实机待验证持有与掉落木棍的 15 级光源、关闭光灵箭亮度，以及 F3+T 后原光斑刷新。[行为测试](../../src/test/java/com/dhj/actinium/render/dynamiclights/DynamicLightRulesTest.java)
 
 2026-11-29，自然纹理回归覆盖五种配置、裁切与完整 UV、面方向与三轴坐标、顶点属性保留、CTM 替换与叠层、目录包和 ZIP 优先级、开关及重载缓存。实机待验证大面积石头的稳定随机旋转、矩形贴图的翻转，以及快速方块渲染与 Forge 模型路径的一致性。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/NaturalTexturesTest.java)
+
+2026-11-29，加载背景回归覆盖三种缩放模式的实际顶点与 UV、居中、逐维度配置、无效参数、目录包和 ZIP 覆盖、稀疏维度 ID 及规则移除。Minecraft Dev 的 1.12.2 Mixin 校验通过。实机待验证进入单人世界、远程登录、跨维度传送和工作进度界面的背景、文字与进度条。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/LoadingBackgroundTest.java)
 
 在 Cleanroom OpenGL 和 Outlands SDL-GPU 上分别运行无光影模式与该后端支持的光影包。使用同一存档与资源包，同一场景分别启用和关闭快速方块渲染。选择用户已经安装的光影包，并记录具体版本。用同一版本的无规则资源包作为画面对照。
 

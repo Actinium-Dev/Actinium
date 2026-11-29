@@ -185,7 +185,7 @@ options.actinium.resource_packs.random_entities.tooltip=按资源包规则选择
 options.actinium.resource_packs.custom_sky=自定义天空
 options.actinium.resource_packs.custom_sky.tooltip=未安装 CleanSkyboxes 时，绘制资源包的自定义天空。
 options.actinium.resource_packs.extended_textures=扩展纹理
-options.actinium.resource_packs.extended_textures.tooltip=应用纹理动画、自定义字体和表盘。
+options.actinium.resource_packs.extended_textures.tooltip=应用纹理动画、自定义字体、表盘和加载背景。
 
 sodium.options.actinium.instanced_weather.name=天气实例化
 sodium.options.actinium.instanced_weather.tooltip=使用实例化绘制雨雪和兼容模组的天气。关闭后使用原有天气渲染器。

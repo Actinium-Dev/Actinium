@@ -708,6 +708,8 @@ Mixin 组织约定：
 
 连接纹理、叠加面和发光先处理实际烘焙四边形，再按目标层提交。旧玻璃板在处理各朝向前比对整个烘焙模型，使用同一份网格替换各朝向和通用面。地形快速路径和 Forge 模型路径都使用同样的规则；延迟区块构建捕获普通面和跨层追加面。配置与验证场景见 `docs/compat/resource-pack-features.md`。
 
+自然纹理规则随地形快照发布，按方块坐标和面方向选择 UV 变换，缓存随图集重新创建。加载背景使用独立重载快照，登录与重生数据包在主线程记录目标维度。背景沿用调用方的 framebuffer、program 和 viewport，在当前纹理单元绑定资源并绘制四边形，绘制结束恢复纹理、颜色与启用状态。世界加载进度条只替换背景批次，文字与进度条继续由原入口提交。
+
 ## 天气渲染
 
 `MixinEntityRendererWeather` 在 1.12.2 `renderRainSnow` 入口调用 `WeatherRenderer`。实例化路径按纹理提交原版雨雪和模组降水列。模组将实现 `WeatherColumnProvider` 的 Forge `IRenderHandler` 注册到维度，由 provider 决定是否保留原版雨雪。自定义列按 provider、revision、维度和相机方块坐标缓存。客户端切换世界时释放天气缓冲和 VAO。
