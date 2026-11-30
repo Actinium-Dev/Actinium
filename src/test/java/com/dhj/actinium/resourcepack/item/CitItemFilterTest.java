@@ -338,6 +338,33 @@ class CitItemFilterTest {
         }
     }
 
+    @Test
+    void selectsG5GlintsOncePerEnchantmentInStackOrder() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        Files.writeString(folder.resolveSibling("cit.properties"), "cap=0\nmethod=cycle");
+        for (String file : List.of("first", "second", "unused")) Files.createFile(folder.resolve(file + ".png"));
+        String base = "type=enchantment\nlayer=2\n";
+        Files.writeString(folder.resolve("first.properties"), base + "texture=first\nenchantmentIDs=sharpness\nweight=2");
+        Files.writeString(folder.resolve("second.properties"), base + "texture=second\nenchantmentIDs=unbreaking");
+        Files.writeString(folder.resolve("other.properties"), base + "texture=unused\nenchantmentIDs=sharpness\nweight=1");
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantments.UNBREAKING, 3);
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        sword.addEnchantment(Enchantments.UNBREAKING, 1);
+        var sharp = new ResourceLocation("optifine/cit/first.png");
+        var durable = new ResourceLocation("optifine/cit/second.png");
+        assertEquals(List.of(durable, sharp), load().glints(sword, CitConditions.Hand.MAIN).stream()
+            .map(layer -> layer.effect().texture()).toList());
+        Files.writeString(folder.resolve("lower.properties"),
+            "type=enchantment\nlayer=1\nweight=-3\ntexture=unused\nenchantmentIDs=sharpness\nstackSize=2");
+        assertEquals(List.of(durable), load().glints(sword, CitConditions.Hand.MAIN).stream()
+            .map(layer -> layer.effect().texture()).toList());
+        Files.writeString(folder.resolve("lower.properties"),
+            "type=enchantment\nlayer=1\ntexture=first\nenchantmentIDs=sharpness unbreaking");
+        assertEquals(List.of(sharp, sharp), load().glints(sword, CitConditions.Hand.MAIN).stream()
+            .map(layer -> layer.effect().texture()).toList());
+    }
+
     private CitSnapshot load() {
         var pack = new FolderResourcePack(directory.toFile());
         var resources = new SimpleReloadableResourceManager(new MetadataSerializer());

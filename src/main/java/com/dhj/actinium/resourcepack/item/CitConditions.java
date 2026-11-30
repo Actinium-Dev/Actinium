@@ -99,9 +99,13 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
         return enchantments != null || levels != null;
     }
 
-    private int enchantmentLevel(ItemStack stack) {
-        NBTTagList entries = stack.getItem() == Items.ENCHANTED_BOOK
+    static NBTTagList enchantmentEntries(ItemStack stack) {
+        return stack.getItem() == Items.ENCHANTED_BOOK
             ? ItemEnchantedBook.getEnchantments(stack) : stack.getEnchantmentTagList();
+    }
+
+    private int enchantmentLevel(ItemStack stack) {
+        NBTTagList entries = enchantmentEntries(stack);
         if (legacy) return legacyEnchantmentLevel(stack, entries);
         boolean idMatch = enchantments == null;
         boolean levelMatch = levels == null;

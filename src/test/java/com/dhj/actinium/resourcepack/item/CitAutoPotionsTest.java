@@ -82,7 +82,7 @@ class CitAutoPotionsTest {
         CitRule other = automatic("mcpatcher", "normal/other", 9);
         CitRule water = automatic("optifine", "normal/water", 5);
         CitSnapshot snapshot = new CitSnapshot(List.of(other, water, explicit).stream().sorted(CitModule.ORDER).toList(),
-            Map.of(), Map.of(), CitGlint.Settings.DEFAULT, Set.of(), Map.of());
+            new CitGlintRules(List.of()), Map.of(), Map.of(), CitGlint.Settings.DEFAULT, Set.of(), Map.of());
         ItemStack waterStack = PotionUtils.addPotionToItemStack(new ItemStack(Items.POTIONITEM), PotionTypes.WATER);
 
         assertSame(water, snapshot.first(CitRule.Type.ITEM, waterStack, CitConditions.Hand.ANY));

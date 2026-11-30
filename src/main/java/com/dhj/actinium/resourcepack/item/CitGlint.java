@@ -20,7 +20,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
 
     record Layer(CitGlint effect, int level, boolean legacy) {
         boolean canFade() {
-            return !legacy || effect.blend.enabled();
+            return legacy && effect.blend.enabled();
         }
 
         float intensity(double denominator) {

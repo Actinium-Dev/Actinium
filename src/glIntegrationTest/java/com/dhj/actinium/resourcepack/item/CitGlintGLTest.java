@@ -71,8 +71,8 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         });
         assertEquals(List.of(List.of(770, 1, 770, 1), List.of(774, 771, 1, 771),
             List.of(774, 768, 1, 771), List.of()), factors);
-        assertEquals(List.of(List.of(1f, 1f, 1f, 0.25f), List.of(0.25f, 0.25f, 0.25f, 1f),
-            List.of(0.5f, 0.5f, 0.5f, 1f), List.of(1f, 1f, 1f, 1f)), colors);
+        assertEquals(List.of(List.of(1f, 1f, 1f, 1f), List.of(1f / 3, 1f / 3, 1f / 3, 1f),
+            List.of(2f / 3, 2f / 3, 2f / 3, 1f), List.of(1f, 1f, 1f, 1f)), colors);
         assertEquals(List.of(false, true, true, true), alphaTests);
     }
 

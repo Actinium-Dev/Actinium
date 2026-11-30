@@ -253,7 +253,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         }
         List<CitRule> available = prepared.rules.stream()
             .filter(rule -> rule.potionImage() == null || prepared.baked.containsKey(rule.source())).toList();
-        return new CitSnapshot(available, Map.copyOf(prepared.baked), Map.copyOf(sprites), prepared.glintSettings,
+        return new CitSnapshot(available, new CitGlintRules(available), Map.copyOf(prepared.baked), Map.copyOf(sprites), prepared.glintSettings,
             prepared.variantItems, prepared.baseLocations);
     }
 }

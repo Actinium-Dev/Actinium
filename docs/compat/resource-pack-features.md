@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+G5 的 CIT 高光按物品附魔列表的顺序绘制，每个不同的附魔 ID（0 至 255）取一条候选规则。候选规则按 `layer` 升序、`weight` 降序、目录名和文件名排序。首条规则条件失配时跳过该 ID。不同 ID 即使选中相同图层或同一张纹理，也分别以全强度绘制。Actinium 同时加载两种目录时，先绘制受 `cap` 和 `method` 控制的旧 MCPatcher 图层，再绘制 G5 高光。[多重附魔目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [混合绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
+
 G5 的 CIT 高光使用所选 PNG 的宽度计算纹理坐标。物品沿 X 轴滚动，两轴按宽度的一半缩放；穿戴盔甲时沿 Y 轴滚动，横纵轴分别按宽度的 1/8 和 1/16 缩放。两种绘制均支持 `rotation`、负 `speed` 和三秒滚动周期。重载不同宽度的同名贴图后会重新计算缩放。[目录包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [离屏矩阵测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
 
 旧 MCPatcher 的 CIT 盔甲高光支持成对设置 `armorScaleX` 和 `armorScaleY`，允许负数镜像和零缩放。省略或只提供一个分量时，默认横向比例为 1，纵向为 0.5。高光 PNG 某一边小于当前资源包铁甲第一层的对应边时，该轴再乘以两者的尺寸比。手持同一装备使用物品高光坐标。[资源包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [离屏纹理矩阵测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
