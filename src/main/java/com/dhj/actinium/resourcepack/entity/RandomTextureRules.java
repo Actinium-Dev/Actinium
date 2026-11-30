@@ -32,7 +32,7 @@ final class RandomTextureRules {
         VILLAGER, WOLF, LIVING, OTHER
     }
 
-    record Subject(int seed, Biome biome, int height, String name, String profession, int career,
+    record Subject(int seed, Biome biome, int height, String name, String profession, int professionId, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
                    String weather, int size, boolean baby, Kind kind) {
         int healthValue(boolean percent) {
@@ -46,9 +46,10 @@ final class RandomTextureRules {
         boolean contains(double value) { return value >= min && value <= max; }
     }
 
-    private record Profession(String id, List<Integer> careers) {
+    private record Profession(String id, int professionId, List<Integer> careers) {
         boolean matches(Subject s) {
-            return id.equals(s.profession) && (careers.isEmpty() || careers.contains(s.career));
+            return (professionId >= 0 ? professionId == s.professionId : id.equals(s.profession))
+                && (careers.isEmpty() || careers.contains(s.career));
         }
     }
 
@@ -161,30 +162,51 @@ final class RandomTextureRules {
         for (String token : words(value)) {
             String entry = token.startsWith("minecraft:") ? token.substring("minecraft:".length()) : token;
             String[] parts = entry.split(":", -1);
+            if (isInteger(parts[0])) {
+                if (parts.length > 2) throw new IllegalArgumentException("Invalid villager profession: " + token);
+                int professionId = Integer.parseInt(parts[0]);
+                if (professionId < 0) throw new IllegalArgumentException("Invalid villager profession: " + token);
+                List<Integer> careers = parts.length == 1 ? List.of() : careerIds(parts[1], professionId, token);
+                result.add(new Profession(null, professionId, careers));
+                continue;
+            }
             String name = parts[0].equals("blacksmith") ? "smith" : parts[0];
-            int id = name.matches("[0-9]+") ? Integer.parseInt(name) : VANILLA_PROFESSIONS.indexOf(name);
-            if (id >= 0 && id < VANILLA_PROFESSIONS.size() && parts.length <= 2) {
-                List<Integer> careers = new ArrayList<>();
-                if (parts.length == 2) {
-                    for (String career : parts[1].split(",", -1)) {
-                        int namedCareer = VANILLA_CAREERS.get(id).indexOf(career);
-                        int careerId = namedCareer >= 0 ? namedCareer + 1 : Integer.parseInt(career);
-                        if (careerId < 0) throw new IllegalArgumentException("Unknown villager career: " + token);
-                        careers.add(careerId);
-                    }
-                }
-                result.add(new Profession("minecraft:" + VANILLA_PROFESSIONS.get(id), List.copyOf(careers)));
+            int vanillaId = VANILLA_PROFESSIONS.indexOf(name);
+            if (vanillaId >= 0 && parts.length <= 2) {
+                List<Integer> careers = parts.length == 1 ? List.of() : careerIds(parts[1], vanillaId, token);
+                result.add(new Profession(null, vanillaId, careers));
             } else if (parts.length >= 2 && parts.length <= 3 && parts[0].matches("[a-z0-9_.-]+")
                     && parts[1].matches("[a-z0-9_./-]+")) {
-                List<Integer> careers = parts.length == 2 ? List.of() : Arrays.stream(parts[2].split(",", -1))
-                    .map(Integer::parseInt).toList();
-                if (careers.stream().anyMatch(career -> career < 0)) throw new IllegalArgumentException("Invalid career ID: " + token);
-                result.add(new Profession(parts[0] + ':' + parts[1], careers));
+                List<Integer> careers = parts.length == 2 ? List.of() : careerIds(parts[2], -1, token);
+                result.add(new Profession(parts[0] + ':' + parts[1], -1, careers));
             } else {
                 throw new IllegalArgumentException("Unknown villager profession: " + token);
             }
         }
         return List.copyOf(result);
+    }
+
+    private static List<Integer> careerIds(String value, int professionId, String token) {
+        List<Integer> result = new ArrayList<>();
+        for (String career : value.split(",", -1)) {
+            int careerId;
+            if (isInteger(career)) {
+                careerId = Integer.parseInt(career);
+            } else if (professionId >= 0 && professionId < VANILLA_CAREERS.size()) {
+                int namedCareer = VANILLA_CAREERS.get(professionId).indexOf(career);
+                if (namedCareer < 0) throw new IllegalArgumentException("Unknown villager career: " + token);
+                careerId = namedCareer + 1;
+            } else {
+                throw new IllegalArgumentException("Unknown villager career: " + token);
+            }
+            if (careerId < 0) throw new IllegalArgumentException("Invalid career ID: " + token);
+            result.add(careerId);
+        }
+        return List.copyOf(result);
+    }
+
+    private static boolean isInteger(String value) {
+        return value.matches("[+-]?\\d+");
     }
 
     private static List<Range> ranges(String value) {

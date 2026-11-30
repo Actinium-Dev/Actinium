@@ -45,10 +45,12 @@ final class RandomTextureSubjects {
         int seed = (int) entity.getUniqueID().getLeastSignificantBits() & Integer.MAX_VALUE;
         EntityLiving mob = entity instanceof EntityLiving value ? value : null;
         String profession = null;
+        int professionId = -1;
         int career = 0;
         if (entity instanceof EntityVillager villager) {
             ResourceLocation id = villager.getProfessionForge().getRegistryName();
             if (id != null) profession = id.toString();
+            professionId = villager.getProfession();
             if (usesCareer) career = VillagerCareers.read(villager);
         }
         EnumDyeColor color = switch (entity) {
@@ -63,7 +65,7 @@ final class RandomTextureSubjects {
             case EntityLivingBase ignored -> RandomTextureRules.Kind.LIVING;
             default -> RandomTextureRules.Kind.OTHER;
         };
-        return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, career, color,
+        return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, professionId, career, color,
             mob == null ? 0 : mob.getHealth(), mob == null ? 0 : mob.getMaxHealth(), entity instanceof EntityLivingBase living && living.isChild(),
             entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1, kind);
     }
@@ -89,14 +91,14 @@ final class RandomTextureSubjects {
             default -> null;
         };
         return subject(world, origin(world, pos), seed, tile instanceof IWorldNameable named && named.hasCustomName() ? named.getName() : null,
-            null, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER);
+            null, -1, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER);
     }
 
     private static RandomTextureRules.Subject subject(World world, Origin origin, int seed, String name,
-                                                       String profession, int career, EnumDyeColor color,
+                                                       String profession, int professionId, int career, EnumDyeColor color,
                                                        float health, float maxHealth, boolean baby, int size, RandomTextureRules.Kind kind) {
         return new RandomTextureRules.Subject(seed, origin.biome, origin.height,
-            name, profession, career, color == null ? null : color.getName(), health,
+            name, profession, professionId, career, color == null ? null : color.getName(), health,
             maxHealth, Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
             world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind);
     }

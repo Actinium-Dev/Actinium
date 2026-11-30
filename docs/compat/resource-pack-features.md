@@ -12,7 +12,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 随机实体以客户端首次收到实体时的位置和群系执行出生条件。村民子职业可从集成服务端读取；远程服务器未下发子职业时，只按客户端可用的职业信息匹配。`mcpatcher/line/fishingline.png` 和 `mcpatcher/line/lead.png` 由随机实体开关控制。
 
-容器 GUI 的 `professions` 和随机实体的 `professions.<序号>` 支持非负子职业编号。`farmer:0` 匹配客户端读到子职业为 0 的农民，命名空间职业也可使用 `test:merchant:0`。客户端尚未收到服务端子职业时，该值同样为 0。未知子职业名称或负编号会记录错误并跳过对应规则。[GUI 规则测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java) · [随机实体规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+容器 GUI 的 `professions` 和随机实体的 `professions.<序号>` 支持非负子职业编号。随机实体也支持 G5 的数字职业编号写法，例如 `6` 匹配职业编号 6，`6:2` 匹配其子职业 2。`farmer:0` 匹配客户端读到子职业为 0 的农民，命名空间职业也可使用 `test:merchant:0`。客户端尚未收到服务端子职业时，该值同样为 0。未知子职业名称或负编号会记录错误并跳过对应规则。[GUI 规则测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java) · [随机实体规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 `optifine/random/entity` 的 `name.<序号>` 与容器 GUI 共用 G5 名称值匹配，支持 Java 转义和跨行通配符。忽略大小写时，先将配置与名称转换为小写再匹配。前导 `!` 在名称值匹配中被去除，例如 `!pattern:Ash*` 匹配以 `Ash` 开头的名称。名称缺失时跳过该规则。`mcpatcher/mob` 的前导 `!` 沿用取反处理。[名称匹配](../../src/main/java/com/dhj/actinium/resourcepack/PackNameMatcher.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
@@ -27,6 +27,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 `optifine/random/entity` 的 `textures` 与 `skins` 列表支持 `0` 和 `1` 指向原始纹理，重复编号保留各自的权重位置。例如 `textures.1=0-2` 配合 `weights.1=0 0 9` 只选择编号 2。列表中的无效词、倒序区间或溢出整数逐项记录警告并跳过，其余有效编号继续参与选择。有效编号引用缺失 PNG 时跳过整条规则。2026-11-30，新增 27 项回归，覆盖编号与权重位置、极大范围的缺图检查、目录包重载及移除规则。实机待验证原图与变体混合、修改权重后执行 F3+T，以及补入缺失 PNG 后规则恢复。[纹理选取回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 `optifine/random/entity` 的 `weights` 与纹理编号共用整数列表解析，接受带正号的整数和区间。无效词和溢出整数逐项记录警告并跳过，例如 `weights.1=0 2147483648 6 0` 按 `0 6 0` 分配权重。缺项按有效权重的整数平均值补齐，全零权重记录警告并选择首张纹理。区间只展开到本规则的纹理数量。2026-11-30，新增 24 项回归，覆盖正号、无效项、补齐、全零、较大累计权重，以及目录包中的实际选图。实机待验证修改带正号或混合无效项的权重后执行 F3+T，以及同条规则的名称条件继续生效。[权重解析与选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
+2026-11-30，随机实体职业筛选补齐 G5 的数字职业编号。任意非负编号都按村民的数值职业 ID 匹配，包含 Forge 新增职业；可附加逗号分隔的子职业编号。负编号和超出整数范围的编号会记录警告并跳过对应规则。回归覆盖扩展职业编号、子职业、正号和无效编号。[规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
