@@ -53,6 +53,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 `random` 和 `overlay_random` 均接受 `randomLoops=0` 至 `9`。`mcpatcher/ctm` 中大于 9 的有效整数会使整条规则失效，负数及无法解析的值使用默认值 0。`optifine/ctm` 中超出范围的整数使用默认值 0。[随机规则加载测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
+`mcpatcher/ctm` 按 G5 的面方向、X、Z、Y 顺序生成随机种子，再执行 `randomLoops` 指定的散列次数。对于 `tiles=0-16`，坐标 `(5, 70, 8)` 的南面在默认设置下选中贴图 `8`，使用 `symmetry=all` 和 `randomLoops=9` 时选中贴图 `3`。`optifine/ctm` 使用 Continuity 的坐标算法。[坐标选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 连接纹理的 `biomes` 支持群系注册名、旧显示名和 G5 的 `Nether` 别名。旧 MCPatcher 的 `mcpatcher/ctm` 还支持 `biomes=Extreme Hills, Ice Plains` 这样的逗号列表，空值表示不限群系。`!Nether minecraft:plains` 会排除下界和平原，未知名称会记录警告并保留列表中的有效项。[群系面片选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 旧 MCPatcher 的 `mcpatcher/ctm` 支持省略高度区间的一端。例如 `heights=-64,192-` 匹配 Y=0 至 64 和 192 至 255，包含端点。非空列表优先于 `minHeight` 和 `maxHeight`，列表为空时读取这两个边界。旧格式中颠倒上下限会匹配不到方块。`optifine/ctm` 保留 Continuity 的有符号高度和 `..` 区间写法。[地形高度选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)

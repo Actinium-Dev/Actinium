@@ -383,6 +383,21 @@ class TerrainOverlayMethodsTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"5,70,8,none,0,8", "-13,65,29,none,2,4", "5,70,8,opposite,1,4", "5,70,8,all,9,3"})
+    void selectsLegacyRandomTilesAtKnownCoordinates(int x, int y, int z, String symmetry, int loops, int tile) {
+        var values = properties("random", "0-16");
+        values.setProperty("symmetry", symmetry);
+        values.setProperty("randomLoops", Integer.toString(loops));
+        var file = new ResourceLocation("mcpatcher/ctm/overlay/rule.properties");
+        var parsed = rule(CtmLoaderRegistry.get().getLoader("random"), values, file);
+        var result = TerrainPackRules.transformQuads(new TerrainPackRules.Snapshot(List.of(parsed), List.of()),
+                Blocks.STONE.getDefaultState(), new NeighborWorld(Set.of()), new BlockPos(x, y, z),
+                BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+        assertNotNull(result);
+        assertEquals("minecraft:actinium_ctm/mcpatcher/ctm/overlay/" + tile, result.getFirst().quad().getSprite().getIconName());
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }

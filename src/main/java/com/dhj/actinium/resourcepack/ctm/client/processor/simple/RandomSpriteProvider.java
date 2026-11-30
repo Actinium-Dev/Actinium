@@ -25,13 +25,19 @@ public class RandomSpriteProvider implements SpriteProvider {
 	protected int randomLoops;
 	protected Symmetry symmetry;
 	protected boolean linked;
+	private final boolean legacy;
 
 	public RandomSpriteProvider(TextureAtlasSprite[] sprites, RandomIndexProvider indexProvider, int randomLoops, Symmetry symmetry, boolean linked) {
+		this(sprites, indexProvider, randomLoops, symmetry, linked, false);
+	}
+
+	private RandomSpriteProvider(TextureAtlasSprite[] sprites, RandomIndexProvider indexProvider, int randomLoops, Symmetry symmetry, boolean linked, boolean legacy) {
 		this.sprites = sprites;
 		this.indexProvider = indexProvider;
 		this.randomLoops = randomLoops;
 		this.symmetry = symmetry;
 		this.linked = linked;
+		this.legacy = legacy;
 	}
 
 	@Override
@@ -58,7 +64,8 @@ public class RandomSpriteProvider implements SpriteProvider {
 			y = mutablePos.getY() + 1;
 		}
 
-		int seed = MathUtil.mix(x, y, z, symmetry.apply(face).ordinal(), randomLoops);
+		int side = symmetry.apply(face).getIndex();
+		int seed = legacy ? MathUtil.legacyRandom(x, y, z, side, randomLoops) : MathUtil.mix(x, y, z, side, randomLoops);
 		return sprites[indexProvider.getRandomIndex(seed)];
 	}
 
@@ -69,11 +76,11 @@ public class RandomSpriteProvider implements SpriteProvider {
 				if (sprites.length == 0) {
 					CtmRuleTypes.LOGGER.error("Random texture '{}' resolved to no sprites (tiles='{}')", properties.getResourceId(), properties.getSpriteIds());
 				}
-				// No sprites to pick from (or a single one): fall back to the fixed provider so the
-				// random index math never divides by zero.
 				return new FixedSpriteProvider(sprites.length == 0 ? null : sprites[0]);
 			}
-			return new RandomSpriteProvider(sprites, properties.getIndexProviderFactory().createIndexProvider(sprites.length), properties.getRandomLoops(), properties.getSymmetry(), properties.getLinked());
+			return new RandomSpriteProvider(sprites, properties.getIndexProviderFactory().createIndexProvider(sprites.length),
+					properties.getRandomLoops(), properties.getSymmetry(), properties.getLinked(),
+					properties.getResourceId().getPath().startsWith("mcpatcher/ctm/"));
 		}
 
 		@Override

@@ -57,4 +57,21 @@ public final class MathUtil {
 	public static int removeSignBit(int value) {
 		return value & 0x7FFFFFFF;
 	}
+
+	public static int legacyRandom(int x, int y, int z, int face, int loops) {
+		int seed = legacyHash(face + 37);
+		seed = legacyHash(seed + x);
+		seed = legacyHash(seed + z);
+		seed = legacyHash(seed + y);
+		for (int i = 0; i < loops; i++) seed = legacyHash(seed);
+		return seed;
+	}
+
+	private static int legacyHash(int value) {
+		value = value ^ 61 ^ value >> 16;
+		value += value << 3;
+		value ^= value >> 4;
+		value *= 0x27d4eb2d;
+		return value ^ value >> 15;
+	}
 }

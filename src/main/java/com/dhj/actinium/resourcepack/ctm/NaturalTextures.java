@@ -12,6 +12,7 @@ import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
+import com.dhj.actinium.resourcepack.ctm.client.util.MathUtil;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -85,19 +86,8 @@ final class NaturalTextures {
         if (rule == null || !quad.getFormat().hasUvOffset(0)) {
             return quad;
         }
-        int random = hash(quad.getFace().getIndex() + 37);
-        random = hash(random + pos.getX());
-        random = hash(random + pos.getZ());
-        random = hash(random + pos.getY());
+        int random = MathUtil.legacyRandom(pos.getX(), pos.getY(), pos.getZ(), quad.getFace().getIndex(), 0);
         return rule.transform(quad, random);
-    }
-
-    private static int hash(int value) {
-        value = value ^ 61 ^ value >> 16;
-        value += value << 3;
-        value ^= value >> 4;
-        value *= 0x27d4eb2d;
-        return value ^ value >> 15;
     }
 
     static final class Rule {
