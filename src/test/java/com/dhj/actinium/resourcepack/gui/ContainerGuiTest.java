@@ -250,7 +250,7 @@ class ContainerGuiTest {
     @Test
     void invalidRulesFailParsingAndAreLoggedWithoutBlockingOtherResources() throws Exception {
         for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
-                "container=chest\ntexture=image\nlarge=yes", "container=chest\ntexture=image\nheights=90-20",
+                "container=chest\ntexture=image\nlarge=yes",
                 "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
                 "container=villager\ntexture=image\nprofessions=farmer:unknown", "container=furnace\ntexture=image\nname=regex:[")) {
             assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
@@ -278,6 +278,26 @@ class ContainerGuiTest {
         assertEquals(new ResourceLocation(root + "cold.png"), pack.select(furnace.texture(),
                 new ContainerSubject(furnace, PLAINS, 64, null, null)));
         assertFalse(parse("container=furnace\ntexture=hot\nbiomes=unknown").matches(subject(furnace, null)));
+    }
+
+    @Test
+    void beaconTextureUsesBothHeightAndLevelRanges() throws Exception {
+        String root = "optifine/gui/container/";
+        Path folder = directory.resolve("beacon");
+        write(folder, root + "beacon.png", "image");
+        var pack = new FolderResourcePack(folder.toFile());
+        var gui = ContainerGui.BEACON;
+        var replacement = new ResourceLocation(root + "beacon.png");
+        for (String heights : List.of("32, 80-64", "64,oops", "")) {
+            write(folder, root + "a.properties", "container=beacon\ntexture=beacon\nlevels=0,4-2\nheights=" + heights);
+            var rules = ContainerPack.load(index(List.of(pack)));
+            assertEquals(heights.isEmpty() ? gui.texture() : replacement, rules.select(gui.texture(),
+                    new ContainerSubject(gui, PLAINS, 80, null, new ContainerSubject.Beacon(2))));
+            assertEquals(heights.equals("64,oops") ? replacement : gui.texture(), rules.select(gui.texture(),
+                    new ContainerSubject(gui, PLAINS, 63, null, new ContainerSubject.Beacon(4))));
+            assertSame(gui.texture(), rules.select(gui.texture(),
+                    new ContainerSubject(gui, PLAINS, 64, null, new ContainerSubject.Beacon(1))));
+        }
     }
 
     private static ContainerRule parse(String text) throws Exception {

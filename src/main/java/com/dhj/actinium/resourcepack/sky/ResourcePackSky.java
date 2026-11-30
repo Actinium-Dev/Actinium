@@ -4,6 +4,7 @@ import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.LegacyTextureResources;
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
+import com.dhj.actinium.resourcepack.LegacyIntRange;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -209,7 +210,7 @@ public final class ResourcePackSky {
 
     record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, boolean rotate, float speed,
                          float axisX, float axisY, float axisZ, Set<String> weather, Predicate<Biome> biomes,
-                         List<Range> heights, List<Range> days, int dayLoop, float transition) {
+                         List<LegacyIntRange> heights, List<LegacyIntRange> days, int dayLoop, float transition) {
         static Layer parse(ResourcePackIndex index, ResourceLocation file, boolean celestial) throws IOException {
             Properties p = index.readProperties(file);
             ResourceLocation texture = resolveTexture(index, file, p.getProperty("source"));
@@ -226,7 +227,7 @@ public final class ResourcePackSky {
                 celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
                 LegacyBiomeConditions.parse(p.getProperty("biomes"), message -> LOGGER.warn("{} in {}", message, file)),
-                Range.parse(p, "heights", file), Range.parse(p, "days", file), loop, transition);
+                LegacyIntRange.parse(p, "heights", file, LOGGER), LegacyIntRange.parse(p, "days", file, LOGGER), loop, transition);
         }
 
         float rotation(long time, float celestialAngle) {
@@ -239,12 +240,12 @@ public final class ResourcePackSky {
         }
 
         boolean matchesPosition(Biome biome, int height) {
-            return Range.matches(heights, height) && (biomes == null || biomes.test(biome));
+            return LegacyIntRange.matches(heights, height) && (biomes == null || biomes.test(biome));
         }
 
         boolean active(long time, float partialTicks) {
             long day = Math.floorDiv(time - fade.startIn(), SkyFade.DAY);
-            return fade.active(time, partialTicks) && Range.matches(days, Math.floorMod(day, dayLoop));
+            return fade.active(time, partialTicks) && LegacyIntRange.matches(days, Math.floorMod(day, dayLoop));
         }
 
         float brightness(long time, float partialTicks, float rain, float thunder, float spatial) {
@@ -299,33 +300,6 @@ public final class ResourcePackSky {
         float number = Float.parseFloat(value);
         if (!Float.isFinite(number)) throw new IllegalArgumentException("Non-finite sky coordinate or speed");
         return number;
-    }
-
-    record Range(int first, int last) {
-        private static final Pattern SYNTAX = Pattern.compile("(-?\\d+)(?:-(-?\\d+))?");
-
-        static List<Range> parse(Properties properties, String key, ResourceLocation file) {
-            String input = properties.getProperty(key);
-            if (input == null) return null;
-            List<Range> ranges = new ArrayList<>();
-            for (String word : words(input.replace(',', ' '))) {
-                var matcher = SYNTAX.matcher(word);
-                try {
-                    if (!matcher.matches()) throw new IllegalArgumentException("Expected an integer or interval");
-                    int first = Integer.parseInt(matcher.group(1));
-                    int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
-                    ranges.add(new Range(Math.min(first, last), Math.max(first, last)));
-                } catch (IllegalArgumentException e) {
-                    LOGGER.warn("Ignoring sky {} in {} due to invalid range {}: {}", key, file, word, e.getMessage());
-                    return null;
-                }
-            }
-            return List.copyOf(ranges);
-        }
-
-        static boolean matches(List<Range> ranges, int value) {
-            return ranges == null || ranges.stream().anyMatch(r -> value >= r.first && value <= r.last);
-        }
     }
 
     static final class Module implements ResourcePackReload.Module<Snapshot, Snapshot> {

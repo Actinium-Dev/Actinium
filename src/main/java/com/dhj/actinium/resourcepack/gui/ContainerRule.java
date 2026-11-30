@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
+import com.dhj.actinium.resourcepack.LegacyIntRange;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
@@ -22,10 +23,9 @@ import org.apache.commons.lang3.StringEscapeUtils;
 
 /** Matches one OptiFine container rule before selecting a texture from its mapping. */
 record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocation> textures, Predicate<String> name,
-                     @Nullable Predicate<Biome> biome, Predicate<Integer> height, Map<String, Boolean> chest,
-                     Predicate<Integer> levels, List<Profession> professions, @Nullable Set<String> variants,
+                     @Nullable Predicate<Biome> biome, @Nullable List<LegacyIntRange> heights, Map<String, Boolean> chest,
+                     @Nullable List<LegacyIntRange> levels, List<Profession> professions, @Nullable Set<String> variants,
                      @Nullable Set<EnumDyeColor> colors) {
-    private static final Pattern RANGE = Pattern.compile("(-?\\d+)(?:-(-?\\d+))?");
     private static final List<String> PROFESSIONS = List.of("farmer", "librarian", "priest", "smith", "butcher", "nitwit");
     private static final List<List<String>> CAREERS = List.of(
             List.of("farmer", "fisherman", "shepherd", "fletcher"), List.of("librarian", "cartographer"), List.of("cleric"),
@@ -76,18 +76,19 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
         }
         return new ContainerRule(container, Map.copyOf(textures), name(properties.getProperty("name")),
                 LegacyBiomeConditions.parse(properties.getProperty("biomes"), message -> ContainerPack.LOGGER.warn("{} in {}", message, file)),
-                ranges(properties.getProperty("heights")), Map.copyOf(chest), ranges(properties.getProperty("levels")),
+                LegacyIntRange.parse(properties, "heights", file, ContainerPack.LOGGER), Map.copyOf(chest),
+                LegacyIntRange.parse(properties, "levels", file, ContainerPack.LOGGER),
                 professions(properties.getProperty("professions", "")), variants, colors);
     }
 
     boolean matches(ContainerSubject subject) {
         if (subject.container() != container || biome != null && !biome.test(subject.biome())
-                || !height.test(subject.height()) || !name.test(subject.name())) return false;
+                || !LegacyIntRange.matches(heights, subject.height()) || !name.test(subject.name())) return false;
         return switch (container) {
             case CHEST -> subject.details() instanceof ContainerSubject.Chest value
                     && flag("large", value.large()) && flag("trapped", value.trapped())
                     && flag("christmas", value.christmas()) && flag("ender", value.ender());
-            case BEACON -> subject.details() instanceof ContainerSubject.Beacon value && levels.test(value.levels());
+            case BEACON -> subject.details() instanceof ContainerSubject.Beacon value && LegacyIntRange.matches(levels, value.levels());
             case DISPENSER -> subject.details() instanceof ContainerSubject.Dispenser value
                     && (variants == null || variants.contains(value.variant()));
             case SHULKER_BOX -> subject.details() instanceof ContainerSubject.Shulker value
@@ -156,20 +157,6 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
         };
         Pattern pattern = Pattern.compile(regex, flags);
         return name -> (name != null && pattern.matcher(name).matches()) != negated;
-    }
-
-    private static Predicate<Integer> ranges(@Nullable String value) {
-        if (value == null) return ignored -> true;
-        List<int[]> ranges = new ArrayList<>();
-        for (String token : words(value)) {
-            var matcher = RANGE.matcher(token);
-            if (!matcher.matches()) throw new IllegalArgumentException("Invalid container range: " + token);
-            int min = Integer.parseInt(matcher.group(1));
-            int max = matcher.group(2) == null ? min : Integer.parseInt(matcher.group(2));
-            if (min > max) throw new IllegalArgumentException("Reversed container range: " + token);
-            ranges.add(new int[] { min, max });
-        }
-        return number -> ranges.stream().anyMatch(range -> number >= range[0] && number <= range[1]);
     }
 
     private static Set<String> words(String value) {
