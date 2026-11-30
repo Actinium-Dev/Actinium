@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.TreeSet;
 
+import net.minecraft.block.BlockChest;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.passive.EntitySheep;
@@ -18,6 +19,8 @@ import net.minecraft.init.Bootstrap;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntityBeacon;
+import net.minecraft.tileentity.TileEntityChest;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.GameType;
@@ -124,6 +127,27 @@ class RandomTextureSubjectsTest {
         sheep.setFleeceColor(EnumDyeColor.RED);
         sheep.setCustomNameTag("Moonlight");
         assertEquals(4, rules.select(RandomTextureSubjects.entity(sheep, false)));
+    }
+
+    @Test
+    void chestTextureUsesItsRenderedPositionAndCurrentFacing() throws IOException {
+        var world = new FixtureWorld();
+        var chest = new TileEntityChest();
+        chest.setWorld(world);
+        var pos = new BlockPos(-3, 64, 11);
+        chest.setPos(pos);
+        var rules = rules("textures.1=1 2 4");
+        world.blocks.put(pos, Blocks.CHEST.getDefaultState().withProperty(BlockChest.FACING, EnumFacing.NORTH));
+        assertEquals(4, rules.select(RandomTextureSubjects.tile(chest)));
+        world.blocks.put(pos, Blocks.CHEST.getDefaultState().withProperty(BlockChest.FACING, EnumFacing.SOUTH));
+        chest.updateContainingBlockInfo();
+        assertEquals(1, rules.select(RandomTextureSubjects.tile(chest)));
+
+        var moved = new BlockPos(9, 65, -12);
+        world.blocks.put(moved, world.getBlockState(pos));
+        chest.setPos(moved);
+        chest.updateContainingBlockInfo();
+        assertEquals(4, rules.select(RandomTextureSubjects.tile(chest)));
     }
 
     @Test

@@ -4,7 +4,7 @@ import com.google.common.cache.Cache;
 import com.google.common.base.Suppliers;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.MapMaker;
-import net.minecraft.block.BlockBed;
+import com.dhj.actinium.resourcepack.ctm.client.util.MathUtil;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLiving;
@@ -18,11 +18,9 @@ import net.minecraft.item.EnumDyeColor;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.tileentity.TileEntityBed;
-import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.tileentity.TileEntityShulkerBox;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.IWorldNameable;
@@ -80,17 +78,7 @@ final class RandomTextureSubjects {
         World world = tile.getWorld();
         if (world == null || !world.isRemote) return null;
         BlockPos pos = tile.getPos();
-        if (tile instanceof TileEntityChest chest) {
-            chest.checkForAdjacentChests();
-            if (chest.adjacentChestXNeg != null) pos = pos.west();
-            if (chest.adjacentChestZNeg != null) pos = pos.north();
-        } else if (tile instanceof TileEntityBed && world.getBlockState(pos).getBlock() instanceof BlockBed) {
-            var state = world.getBlockState(pos);
-            if (state.getValue(BlockBed.PART) == BlockBed.EnumPartType.FOOT) {
-                pos = pos.offset(state.getValue(BlockBed.FACING));
-            }
-        }
-        int seed = (int) MathHelper.getPositionRandom(pos) & Integer.MAX_VALUE;
+        int seed = MathUtil.legacyRandom(pos.getX(), pos.getY(), pos.getZ(), tile.getBlockMetadata(), 0);
         EnumDyeColor color = switch (tile) {
             case TileEntityBed bed -> bed.getColor();
             case TileEntityShulkerBox box -> box.getColor();
