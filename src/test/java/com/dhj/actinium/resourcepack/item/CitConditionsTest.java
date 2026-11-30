@@ -40,7 +40,7 @@ class CitConditionsTest {
     }
 
     @Test
-    void requiresOneEnchantmentToSatisfyBothIdAndLevel() {
+    void selectsEnchantmentsByDirectoryAndHand() {
         Properties props = new Properties();
         props.setProperty("enchantmentIDs", "sharpness");
         props.setProperty("enchantmentLevels", "3-");
@@ -50,10 +50,17 @@ class CitConditionsTest {
         stack.addEnchantment(Enchantments.UNBREAKING, 3);
         CitConditions rule = CitConditions.parse(props, FILE);
 
-        assertFalse(rule.matches(stack, CitConditions.Hand.OFF));
-        stack.addEnchantment(Enchantments.SHARPNESS, 3);
         assertTrue(rule.matches(stack, CitConditions.Hand.OFF));
         assertFalse(rule.matches(stack, CitConditions.Hand.MAIN));
+        var legacyFile = new ResourceLocation("mcpatcher/cit/test.properties");
+        var legacy = CitConditions.parse(props, legacyFile);
+        assertFalse(legacy.matches(stack, CitConditions.Hand.OFF));
+        stack.addEnchantment(Enchantments.SHARPNESS, 2);
+        assertTrue(legacy.matches(stack, CitConditions.Hand.OFF));
+        props.remove("enchantmentIDs");
+        props.setProperty("enchantmentLevels", "6");
+        assertTrue(CitConditions.parse(props, legacyFile).matches(stack, CitConditions.Hand.OFF));
+        assertFalse(CitConditions.parse(props, FILE).matches(stack, CitConditions.Hand.OFF));
     }
 
     @Test
@@ -102,5 +109,11 @@ class CitConditionsTest {
         assertTrue(rule.matches(book, CitConditions.Hand.ANY));
         entry.setShort("id", (short) 82);
         assertTrue(rule.matches(book, CitConditions.Hand.ANY));
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.setTagInfo("StoredEnchantments", entries);
+        assertFalse(rule.matches(sword, CitConditions.Hand.ANY));
+        var otherBook = new ItemStack(Items.ENCHANTED_BOOK);
+        otherBook.setTagInfo("ench", entries);
+        assertFalse(rule.matches(otherBook, CitConditions.Hand.ANY));
     }
 }

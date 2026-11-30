@@ -5,6 +5,7 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Enchantments;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -99,6 +100,30 @@ class CitItemFilterTest {
             else assertNotNull(percent);
             Files.delete(rule);
         }
+    }
+
+    @Test
+    void reloadsEnchantmentFiltersForGlintSelection() throws Exception {
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        sword.addEnchantment(Enchantments.UNBREAKING, 3);
+        String base = "type=enchantment\ntexture=glint\n";
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        Files.createFile(folder.resolve("glint.png"));
+        Path rule = folder.resolve("glint.properties");
+        Files.writeString(rule, base + "enchantmentIDs=sharpness\nenchantmentLevels=3");
+        assertEquals(new ResourceLocation("optifine/cit/glint.png"),
+            load().glints(sword, CitConditions.Hand.MAIN).getFirst().texture());
+        for (String filter : List.of("enchantmentLevels=3", "enchantmentIDs=", "enchantmentIDs=sharpness\nenchantmentLevels=")) {
+            Files.writeString(rule, base + filter);
+            assertEquals(List.of(), load().glints(sword, CitConditions.Hand.MAIN), filter);
+        }
+        Files.delete(rule);
+        Path legacy = Files.createDirectories(directory.resolve("assets/minecraft/mcpatcher/cit"));
+        Files.createFile(legacy.resolve("glint.png"));
+        Files.writeString(legacy.resolve("glint.properties"), base + "enchantmentLevels=4");
+        assertEquals(new ResourceLocation("mcpatcher/cit/glint.png"),
+            load().glints(sword, CitConditions.Hand.MAIN).getFirst().texture());
     }
 
     private CitSnapshot load() {

@@ -7,6 +7,8 @@ import java.util.Properties;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.minecraft.enchantment.Enchantment;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemEnchantedBook;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTPrimitive;
@@ -21,40 +23,27 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
                      Ranges levels, List<NbtMatch> nbt, Hand hand) {
     private static final Pattern NUMERIC_ENCHANTMENT = Pattern.compile("[0-9]+(?:-[0-9]*)?|-[0-9]+");
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
+    private static final int LEGACY_ENCHANTMENT_COUNT = 256;
 
     enum Hand { ANY, MAIN, OFF }
 
     static CitConditions parse(Properties properties, ResourceLocation file) {
         String damage = properties.getProperty("damage");
-        List<Span> enchantments = new ArrayList<>();
-        for (String token : properties.getProperty("enchantmentIDs", "").trim().split("[\\s,]+")) {
-            if (token.isEmpty()) continue;
-            if (NUMERIC_ENCHANTMENT.matcher(token).matches()) {
-                int dash = token.indexOf('-');
-                int min = dash < 0 ? Integer.parseInt(token) : dash == 0 ? 0 : Integer.parseInt(token.substring(0, dash));
-                int max = dash < 0 ? min : dash == token.length() - 1 ? 0xFFFF : Integer.parseInt(token.substring(dash + 1));
-                enchantments.add(new Span(Math.min(min, max), Math.max(min, max)));
-            } else {
-                Enchantment enchantment = Enchantment.REGISTRY.getObject(new ResourceLocation(token));
-                if (enchantment == null) throw new IllegalArgumentException("Unknown enchantment: " + token);
-                int id = Enchantment.getEnchantmentID(enchantment);
-                enchantments.add(new Span(id, id));
-            }
-        }
         List<NbtMatch> nbt = properties.stringPropertyNames().stream().filter(key -> key.startsWith("nbt.")).sorted()
             .map(key -> NbtMatch.parse(key.substring(4), properties.getProperty(key))).toList();
         boolean legacy = file.getPath().startsWith("mcpatcher/");
         return new CitConditions(conditionRange(damage, "damage", file), damage != null && damage.contains("%"),
             damage == null ? 0 : damageMask(properties, file, legacy ? 65535 : 0), legacy,
             conditionRange(properties.getProperty("stackSize"), "stackSize", file),
-            new Ranges(List.copyOf(enchantments)), Ranges.parse(properties.getProperty("enchantmentLevels", "")), nbt,
+            conditionRange(properties.getProperty("enchantmentIDs"), "enchantmentIDs", file),
+            conditionRange(properties.getProperty("enchantmentLevels"), "enchantmentLevels", file), nbt,
             Hand.valueOf(properties.getProperty("hand", "any").trim().toUpperCase(Locale.ROOT)));
     }
 
     private static Ranges conditionRange(String value, String key, ResourceLocation file) {
         if (value == null || value.isBlank() && file.getPath().startsWith("mcpatcher/")) return null;
         try {
-            return Ranges.parse(key.equals("damage") ? value.replace("%", "") : value);
+            return Ranges.parse(key.equals("damage") ? value.replace("%", "") : value, key.equals("enchantmentIDs"));
         } catch (IllegalArgumentException e) {
             LOGGER.warn("Ignoring {}={} in {}: {}", key, value, file, e.getMessage());
             return null;
@@ -89,32 +78,64 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
             if (!damage.contains(value)) return false;
         }
         NBTTagCompound tag = stack.getTagCompound();
-        if (hasEnchantmentFilter()) {
-            if (tag == null || !(matchesEnchantments(tag.getTagList("ench", 10))
-                || matchesEnchantments(tag.getTagList("StoredEnchantments", 10)))) return false;
-        }
+        if (hasEnchantmentFilter() && !matchesEnchantments(stack)) return false;
         for (NbtMatch match : nbt) if (!match.test(tag)) return false;
         return true;
     }
 
     boolean hasEnchantmentFilter() {
-        return !enchantments.spans().isEmpty() || !levels.spans().isEmpty();
+        return enchantments != null || levels != null;
     }
 
-    private boolean matchesEnchantments(NBTTagList entries) {
+    private boolean matchesEnchantments(ItemStack stack) {
+        NBTTagList entries = stack.getItem() == Items.ENCHANTED_BOOK
+            ? ItemEnchantedBook.getEnchantments(stack) : stack.getEnchantmentTagList();
+        if (legacy) return matchesLegacyEnchantments(stack, entries);
+        boolean idMatch = enchantments == null;
+        boolean levelMatch = levels == null;
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
-            if ((enchantments.spans().isEmpty() || enchantments.contains(entry.getShort("id")))
-                && (levels.spans().isEmpty() || levels.contains(entry.getShort("lvl")))) return true;
+            idMatch = idMatch || enchantments.contains(entry.getShort("id"));
+            levelMatch = levelMatch || levels.contains(entry.getShort("lvl"));
+            if (idMatch && levelMatch) return true;
+        }
+        return false;
+    }
+
+    private boolean matchesLegacyEnchantments(ItemStack stack, NBTTagList entries) {
+        int[] byId = null;
+        int total = 0;
+        for (int i = 0; i < entries.tagCount(); i++) {
+            NBTTagCompound entry = entries.getCompoundTagAt(i);
+            int id = entry.getShort("id");
+            int level = entry.getShort("lvl");
+            if (id < 0 || id >= LEGACY_ENCHANTMENT_COUNT || level <= 0) continue;
+            if (enchantments != null) {
+                if (byId == null) byId = new int[LEGACY_ENCHANTMENT_COUNT];
+                byId[id] += level;
+            }
+            total += level;
+        }
+        if (total == 0) return enchantments == null && stack.hasEffect() && levels.contains(1);
+        if (enchantments == null) return levels.contains(total);
+        for (int id = 0; id < byId.length; id++) {
+            if ((levels == null ? byId[id] > 0 : levels.contains(byId[id])) && enchantments.contains(id)) return true;
         }
         return false;
     }
 
     record Ranges(List<Span> spans) {
-        static Ranges parse(String source) {
+        static Ranges parse(String source, boolean namedEnchantments) {
             List<Span> ranges = new ArrayList<>();
             for (String token : source.trim().split("[,\\s]+")) {
                 if (token.isEmpty()) continue;
+                if (namedEnchantments && !NUMERIC_ENCHANTMENT.matcher(token).matches()) {
+                    Enchantment enchantment = Enchantment.REGISTRY.getObject(new ResourceLocation(token));
+                    if (enchantment == null) throw new IllegalArgumentException("Unknown enchantment: " + token);
+                    int id = Enchantment.getEnchantmentID(enchantment);
+                    ranges.add(new Span(id, id));
+                    continue;
+                }
                 int dash = token.indexOf('-');
                 if (dash < 0) {
                     int value = Integer.parseInt(token);
