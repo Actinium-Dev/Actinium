@@ -250,7 +250,6 @@ class ContainerGuiTest {
     @Test
     void invalidRulesFailParsingAndAreLoggedWithoutBlockingOtherResources() throws Exception {
         for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
-                "container=chest\ntexture=image\nlarge=yes",
                 "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
                 "container=villager\ntexture=image\nprofessions=farmer:unknown", "container=furnace\ntexture=image\nname=regex:[")) {
             assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
@@ -262,6 +261,21 @@ class ContainerGuiTest {
         ContainerPack pack = ContainerPack.load(index(List.of(new FolderResourcePack(base.toFile()))));
         assertEquals(new ResourceLocation("optifine/gui/container/valid.png"), pack.select(ContainerGui.CHEST.texture(),
                 subject(ContainerGui.CHEST, new ContainerSubject.Chest(false, false, false, false))));
+    }
+
+    @Test
+    void invalidChestFlagKeepsTheOtherConditionsAndTexture() throws Exception {
+        String root = "optifine/gui/container/";
+        write(directory, root + "a.properties", "container=chest\ntexture=trapped\nlarge=yes\ntrapped=TRUE");
+        write(directory, root + "trapped.png", "image");
+        var pack = ContainerPack.load(index(List.of(new FolderResourcePack(directory.toFile()))));
+        var gui = ContainerGui.CHEST;
+        for (boolean large : List.of(false, true)) {
+            var trapped = subject(gui, new ContainerSubject.Chest(large, true, false, false));
+            var normal = subject(gui, new ContainerSubject.Chest(large, false, false, false));
+            assertEquals(new ResourceLocation(root + "trapped.png"), pack.select(gui.texture(), trapped));
+            assertEquals(gui.texture(), pack.select(gui.texture(), normal));
+        }
     }
 
     @Test

@@ -53,7 +53,8 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
             if (value == null) continue;
             value = value.trim();
             if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
-                throw new IllegalArgumentException("Invalid " + key + ": " + value);
+                ContainerPack.LOGGER.warn("Ignoring invalid chest condition {}='{}' in {}", key, value, file);
+                continue;
             }
             chest.put(key, Boolean.parseBoolean(value));
         }
