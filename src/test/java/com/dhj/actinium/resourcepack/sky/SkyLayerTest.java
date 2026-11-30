@@ -285,6 +285,38 @@ class SkyLayerTest {
         return load(new FolderResourcePack(directory.resolve("layer").toFile())).dimensions().get(0).layers().getFirst();
     }
 
+    @Test
+    void numberedSkiesStopAtTheFirstMissingFileInEachDimension() throws Exception {
+        Path base = directory.resolve("base/assets/minecraft/mcpatcher/sky");
+        for (String name : List.of("sky", "sky0", "sky1", "sky3", "sun", "moon_phases")) {
+            writeImage(base.resolve("world0/" + name + ".png"));
+            Files.writeString(base.resolve("world0/" + name + ".properties"), times());
+        }
+        writeImage(base.resolve("world1/sky2.png"));
+        Files.writeString(base.resolve("world1/sky2.properties"), times());
+        var pack = new FolderResourcePack(directory.resolve("base").toFile());
+        var initial = load(pack);
+        var first = initial.dimensions().get(0);
+        assertEquals(List.of("sky.png", "sky0.png", "sky1.png"), textureNames(first));
+        assertEquals(new ResourceLocation("mcpatcher/sky/world0/sun.png"), first.sun().texture());
+        assertEquals(new ResourceLocation("mcpatcher/sky/world0/moon_phases.png"), first.moon().texture());
+        assertFalse(initial.dimensions().containsKey(1));
+
+        Path second = directory.resolve("patch/assets/minecraft/optifine/sky/world0/sky2.png");
+        writeImage(second);
+        Files.writeString(second.resolveSibling("sky2.properties"), times());
+        var patch = new FolderResourcePack(directory.resolve("patch").toFile());
+        assertEquals(List.of("sky.png", "sky0.png", "sky1.png", "sky2.png", "sky3.png"),
+                textureNames(load(pack, patch).dimensions().get(0)));
+        Files.delete(second);
+        assertEquals(List.of("sky.png", "sky0.png", "sky1.png", "sky3.png"), textureNames(load(pack, patch).dimensions().get(0)));
+        assertEquals(textureNames(first), textureNames(load(pack).dimensions().get(0)));
+    }
+
+    private static List<String> textureNames(ResourcePackSky.Dimension sky) {
+        return sky.layers().stream().map(layer -> Path.of(layer.texture().getPath()).getFileName().toString()).toList();
+    }
+
     private static String times() {
         return "startFadeIn=06:00\nendFadeIn=07:00\nstartFadeOut=18:00\nendFadeOut=19:00\n";
     }

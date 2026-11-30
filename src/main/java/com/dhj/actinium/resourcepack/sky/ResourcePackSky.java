@@ -207,7 +207,6 @@ public final class ResourcePackSky {
 
     record Snapshot(Map<Integer, Dimension> dimensions, SkyBlend fireworks) {}
     record Dimension(List<Layer> layers, Layer sun, Layer moon) {}
-    private record Slot(int dimension, String name) {}
 
     record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, Rotation rotation, Set<String> weather, Predicate<Biome> biomes,
                          List<LegacyIntRange> heights, List<LegacyIntRange> days, int dayLoop, float transition) {
@@ -347,38 +346,34 @@ public final class ResourcePackSky {
 
         @Override
         public Snapshot prepare(ResourcePackIndex index) {
-            Map<Slot, ResourceLocation> selected = new HashMap<>();
+            Map<Integer, Map<String, ResourceLocation>> selected = new HashMap<>();
             if (!externalSky.getAsBoolean()) {
                 for (ResourceLocation file : index.find(id -> FILE.matcher(id.getPath()).matches())) {
                     var match = FILE.matcher(file.getPath());
                     if (!match.matches()) continue;
                     try {
-                        selected.merge(new Slot(Integer.parseInt(match.group(1)), match.group(2)), file,
-                            (left, right) -> precedence(index).compare(left, right) >= 0 ? left : right);
+                        selected.computeIfAbsent(Integer.parseInt(match.group(1)), ignored -> new HashMap<>())
+                                .merge(match.group(2), file, (left, right) -> precedence(index).compare(left, right) >= 0 ? left : right);
                     } catch (IllegalArgumentException e) {
                         warn(index, file, e);
                     }
                 }
             }
-            Map<Integer, List<Layer>> layers = new HashMap<>();
-            Map<Integer, Layer> suns = new HashMap<>(), moons = new HashMap<>();
             Map<Integer, Dimension> dimensions = new HashMap<>();
-            selected.entrySet().stream().sorted(Comparator.comparingInt(e -> order(e.getKey().name))).forEach(entry -> {
-                Slot slot = entry.getKey();
-                ResourceLocation file = entry.getValue();
-                try {
-                    Layer layer = Layer.parse(index, file, !slot.name.startsWith("sky"));
-                    switch (slot.name) {
-                        case "sun" -> suns.put(slot.dimension, layer);
-                        case "moon_phases" -> moons.put(slot.dimension, layer);
-                        default -> layers.computeIfAbsent(slot.dimension, ignored -> new ArrayList<>()).add(layer);
-                    }
-                    dimensions.put(slot.dimension, null);
-                } catch (IOException | IllegalArgumentException e) {
-                    warn(index, file, e);
+            selected.forEach((dimension, files) -> {
+                List<Layer> layers = new ArrayList<>();
+                for (int i = -1; ; i++) {
+                    ResourceLocation file = files.get(i < 0 ? "sky" : "sky" + i);
+                    if (file == null && i > 0) break;
+                    Layer layer = loadLayer(index, file, false);
+                    if (layer != null) layers.add(layer);
+                }
+                Layer sun = loadLayer(index, files.get("sun"), true);
+                Layer moon = loadLayer(index, files.get("moon_phases"), true);
+                if (!layers.isEmpty() || sun != null || moon != null) {
+                    dimensions.put(dimension, new Dimension(List.copyOf(layers), sun, moon));
                 }
             });
-            dimensions.replaceAll((id, unused) -> new Dimension(List.copyOf(layers.getOrDefault(id, List.of())), suns.get(id), moons.get(id)));
             ResourceLocation fireworks = !index.exists(OLD_PARTICLES) || index.exists(PARTICLES)
                 && precedence(index).compare(PARTICLES, OLD_PARTICLES) >= 0 ? PARTICLES : OLD_PARTICLES;
             SkyBlend fireworkBlend = null;
@@ -394,10 +389,14 @@ public final class ResourcePackSky {
 
         @Override public Snapshot finish(Snapshot prepared, ResourcePackIndex index, TextureMap atlas) { return prepared; }
 
-        private static int order(String name) {
-            if (name.length() <= 3 || !name.startsWith("sky")) return -1;
-            String suffix = name.substring(3);
-            return suffix.length() > 9 ? Integer.MAX_VALUE : Integer.parseInt(suffix);
+        private static Layer loadLayer(ResourcePackIndex index, ResourceLocation file, boolean celestial) {
+            if (file == null) return null;
+            try {
+                return Layer.parse(index, file, celestial);
+            } catch (IOException | IllegalArgumentException e) {
+                warn(index, file, e);
+                return null;
+            }
         }
 
         private static Comparator<ResourceLocation> precedence(ResourcePackIndex index) {

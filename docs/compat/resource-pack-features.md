@@ -48,6 +48,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+每个维度的天空层从 `sky1.properties` 开始连续编号。只有 `sky1` 和 `sky3` 时显示第一层；另一资源包提供 `sky2.properties` 后，重载即可显示到第三层。配置存在但纹理缺失时仅跳过该层。MCPatcher 的 `sky.properties`、`sky0.properties`、太阳与月亮独立加载。[天空层重载测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
+
 连接纹理按方块实体的自定义名称匹配。Actinium 在 `mcpatcher/ctm` 使用 G5 的名称语义：读取属性后再解析 Java 转义，前导 `!` 会被移除，随后按正向条件匹配。例如 `name=!ipattern:ore*` 匹配名为 `Ore Box` 的箱子。`optifine/ctm` 沿用 Continuity 语义，`name=!Ore` 匹配字面名称 `!Ore`。未命名的方块实体会跳过名称规则。[命名箱子面片测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 `method=random` 在 `mcpatcher/ctm` 按 OptiFine G5 的顺序读取权重。`tiles=0-2` 配合 `weights=0 1 0` 只显示贴图 `1`，权重全零时显示首张贴图。缺项按已给权重的整数平均值补齐。在 `optifine/ctm` 中，Continuity 会跳过零值，同一配置下三张贴图均可出现。权重区间最多展开到规则的贴图数。[随机贴图选取测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
