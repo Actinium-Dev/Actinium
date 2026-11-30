@@ -34,9 +34,9 @@ class CitConditionsTest {
         display.setInteger("color", 0xAA7733);
         tag.setTag("display", display);
 
-        assertTrue(CitConditions.NbtMatch.parse("display.Lore.*", "ipattern:*moonlight").test(tag));
-        assertTrue(CitConditions.NbtMatch.parse("display.color", "#aa7733").test(tag));
-        assertFalse(CitConditions.NbtMatch.parse("display.Lore.0", "!pattern:Forged*").test(tag));
+        assertTrue(CitNbtRule.parse("display.Lore.*", "ipattern:*moonlight", false).test(tag));
+        assertTrue(CitNbtRule.parse("display.color", "#aa7733", false).test(tag));
+        assertFalse(CitNbtRule.parse("display.Lore.0", "!pattern:Forged*", false).test(tag));
     }
 
     @Test

@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+CIT 的 NBT 条件按目录解释。在 `mcpatcher/cit` 中，数值按标签类型比较，字节值 1 可以匹配 `001`。路径中间的 `*` 可遍历列表或复合标签，字符串通配模式支持反斜杠转义。在 `optifine/cit` 中，`*` 在路径末尾遍历子标签，`count` 读取列表长度，条件值支持 Java 转义和前导 `!` 取反。整数颜色可用六位小写十六进制精确匹配，通配模式按十进制匹配整数。[目录包盔甲纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
+
 CIT 附魔条件对普通物品读取 `ench`，对附魔书读取 `StoredEnchantments`。`optifine/cit` 分别检查 ID 和等级，两条附魔可以各满足一个条件。该目录中的 `type=enchantment` 需要 `enchantmentIDs`。`mcpatcher/cit` 按 ID 累加重复附魔的等级，只指定 `enchantmentLevels` 时检查等级总和。实机可用锋利 I、耐久 III 的剑验证：指定锋利和等级 3 时，G5 规则命中，旧 MCPatcher 规则跳过；旧规则单独指定等级 4 时命中。[附魔条件测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitConditionsTest.java) · [目录包高光选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 CIT 的 `damage` 和 `stackSize` 支持倒序闭区间，`n-` 的另一端为 65535。两个目录都允许省略条件。G5 和旧 MCPatcher 对空值与百分比的处理不同，Actinium 按目录选择：`optifine/cit` 的显式空值匹配不到物品，损伤百分比在应用非零 `damageMask` 后计算；`mcpatcher/cit` 的空值忽略该条件，百分比直接取原始损伤值，最高为 100%。[目录包匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)

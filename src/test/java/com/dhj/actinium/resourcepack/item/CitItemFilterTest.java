@@ -9,6 +9,8 @@ import net.minecraft.init.Enchantments;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -124,6 +126,44 @@ class CitItemFilterTest {
         Files.writeString(legacy.resolve("glint.properties"), base + "enchantmentLevels=4");
         assertEquals(new ResourceLocation("mcpatcher/cit/glint.png"),
             load().glints(sword, CitConditions.Hand.MAIN).getFirst().texture());
+    }
+
+    @Test
+    void selectsArmorUsingTypedLegacyAndTextualModernNbtConditions() throws Exception {
+        ItemStack helmet = new ItemStack(Items.IRON_HELMET);
+        NBTTagCompound tag = new NBTTagCompound();
+        tag.setByte("flag", (byte) 1);
+        tag.setInteger("color", 0xab);
+        tag.setString("name", "!rare*");
+        tag.setString("lines", "a\nb");
+        NBTTagList list = new NBTTagList();
+        NBTTagCompound entry = new NBTTagCompound();
+        entry.setString("label", "metal");
+        list.appendTag(entry);
+        tag.setTag("entries", list);
+        helmet.setTagCompound(tag);
+        for (String root : List.of("mcpatcher", "optifine")) {
+            boolean legacy = root.equals("mcpatcher");
+            Path folder = Files.createDirectories(directory.resolve("assets/minecraft/" + root + "/cit"));
+            Files.createFile(folder.resolve("custom.png"));
+            Path rule = folder.resolve("iron_helmet.properties");
+            for (String condition : List.of("flag=001", "entries.*.label=metal", "name=pattern:!rare\\\\*",
+                "color=#0000ab", "entries.count=1", "lines=a\\\\nb", "color=pattern:#*")) {
+                Files.writeString(rule, "type=armor\ntexture=custom\nnbt." + condition);
+                var selected = load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.MAIN);
+                boolean expected = switch (condition) {
+                    case "flag=001", "entries.*.label=metal" -> legacy;
+                    case "name=pattern:!rare\\\\*" -> true;
+                    case "color=pattern:#*" -> false;
+                    default -> !legacy;
+                };
+                if (expected) {
+                    assertNotNull(selected, root + " " + condition);
+                    assertEquals(new ResourceLocation(root + "/cit/custom.png"), selected.textures().get(""));
+                } else assertNull(selected, root + " " + condition);
+            }
+            Files.delete(rule);
+        }
     }
 
     private CitSnapshot load() {
