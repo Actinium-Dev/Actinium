@@ -5,7 +5,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringEscapeUtils;
 
-/** Compiles direct name conditions used by container GUIs and connected textures. */
+/** Compiles direct name conditions used by resource-pack rules. */
 public final class PackNameMatcher {
     private PackNameMatcher() {}
 

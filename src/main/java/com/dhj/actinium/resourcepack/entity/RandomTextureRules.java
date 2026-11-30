@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.entity;
 
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
+import com.dhj.actinium.resourcepack.PackNameMatcher;
 import net.minecraft.world.biome.Biome;
 
 import java.util.ArrayList;
@@ -55,13 +56,13 @@ final class RandomTextureRules {
     }
 
     private record Rule(Choice choice, Predicate<Biome> biomes, List<Range> heights,
-                        Pattern name, boolean invertName, List<Profession> professions, Set<String> colors,
+                        Predicate<String> name, List<Profession> professions, Set<String> colors,
                         List<Range> health, boolean percent, List<Range> times, List<Range> moons,
                         Set<String> weather, List<Range> sizes, Boolean baby) {
         boolean matches(Subject s) {
             if (biomes != null && !biomes.test(s.biome)) return false;
             if (!contains(heights, s.height)) return false;
-            if (name != null && (s.name != null && name.matcher(s.name).matches()) == invertName) return false;
+            if (name != null && !name.test(s.name)) return false;
             if (!professions.isEmpty() && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
             if (!colors.isEmpty() && (s.color == null || !colors.contains(s.color))) return false;
             if (health != null && (health.isEmpty() || !contains(health, s.healthValue(percent)))) return false;
@@ -108,13 +109,12 @@ final class RandomTextureRules {
                         Integer.parseInt(properties.getProperty("maxHeight" + suffix, "255").trim())));
                 }
                 String name = properties.getProperty("name" + suffix);
-                boolean invertName = name != null && name.startsWith("!");
                 String health = properties.getProperty("health" + suffix);
                 String baby = properties.getProperty("baby" + suffix);
                 if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
                 rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
-                    name == null ? null : namePattern(invertName ? name.substring(1) : name), invertName,
+                    name == null ? null : nameMatcher(name, legacy),
                     professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
                     properties.getProperty("colors" + suffix, ""))), health == null ? null : ranges(health.replace("%", "")), health != null && health.contains("%"),
                     ranges(properties.getProperty("dayTime" + suffix)), ranges(properties.getProperty("moonPhase" + suffix)),
@@ -242,7 +242,14 @@ final class RandomTextureRules {
         return Set.copyOf(Arrays.asList(value.trim().toLowerCase(Locale.ROOT).split("\\s+")));
     }
 
-    private static Pattern namePattern(String value) {
+    private static Predicate<String> nameMatcher(String value, boolean legacy) {
+        if (!legacy) return PackNameMatcher.compile(value, true);
+        boolean inverted = value.startsWith("!");
+        Pattern pattern = legacyNamePattern(inverted ? value.substring(1) : value);
+        return name -> (name != null && pattern.matcher(name).matches()) != inverted;
+    }
+
+    private static Pattern legacyNamePattern(String value) {
         int colon = value.indexOf(':');
         if (colon < 0) return Pattern.compile(Pattern.quote(value));
         String pattern = value.substring(colon + 1);

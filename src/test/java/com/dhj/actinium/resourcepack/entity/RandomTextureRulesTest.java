@@ -12,7 +12,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -23,10 +25,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class RandomTextureRulesTest {
     @BeforeAll
@@ -155,6 +159,42 @@ class RandomTextureRulesTest {
         assertEquals(4, rules.select(villager("farmer", 0)));
         assertEquals(4, rules.select(villager("farmer", 1)));
         assertEquals(1, warnings.size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("packNameConditions")
+    void namesSelectTexturesThroughThePackDirectory(boolean legacy, String filter, String name, int expected,
+                                                    @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path vanilla = Files.createDirectories(assets.resolve("textures/entity"));
+        String prefix = legacy ? "mcpatcher/mob" : "optifine/random/entity";
+        Path variants = Files.createDirectories(assets.resolve(prefix));
+        Files.createFile(vanilla.resolve("wolf.png"));
+        Files.createFile(variants.resolve("wolf2.png"));
+        Files.createFile(variants.resolve("wolf4.png"));
+        Files.writeString(variants.resolve("wolf.properties"), "textures.1=2\nname.1=" + filter + "\ntextures.2=4");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(new ResourceLocation(prefix + "/wolf" + expected + ".png"), rules.select(
+                new ResourceLocation("textures/entity/wolf.png"), subject(0, "minecraft:plains", 64, name, 20, "clear")));
+    }
+
+    private static Stream<Arguments> packNameConditions() {
+        return Stream.of(
+                arguments(false, "!pattern:Ash*", "Ash Wolf", 2),
+                arguments(false, "!pattern:Ash*", "Stone", 4),
+                arguments(false, "!pattern:Ash*", null, 4),
+                arguments(false, "pattern:Ash*", "Ash\nWolf", 2),
+                arguments(false, "ipattern:\\u0422\\u0415\\u0421\\u0422*", "тест\nволк", 2),
+                arguments(false, "Ash\\\\nWolf", "Ash\nWolf", 2),
+                arguments(false, "regex:Ash\\\\\\\\s+Wolf", "Ash Wolf", 2),
+                arguments(false, "!Ash Wolf", "Ash Wolf", 2),
+                arguments(false, "ipattern:ASH?", "Ashİ", 4),
+                arguments(true, "!pattern:Ash*", "Ash Wolf", 4),
+                arguments(true, "!pattern:Ash*", "Stone", 2),
+                arguments(true, "!pattern:Ash*", null, 2));
     }
 
     private static RandomTextureRules.Subject villager(String profession, int career) {
