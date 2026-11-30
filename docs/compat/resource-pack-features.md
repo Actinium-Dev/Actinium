@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+连接纹理的 `biomes` 支持群系注册名、旧显示名和 G5 的 `Nether` 别名。旧 MCPatcher 的 `mcpatcher/ctm` 还支持 `biomes=Extreme Hills, Ice Plains` 这样的逗号列表，空值表示不限群系。`!Nether minecraft:plains` 会排除下界和平原，未知名称会记录警告并保留列表中的有效项。[群系面片选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 旧 MCPatcher 的 `mcpatcher/ctm` 支持省略高度区间的一端。例如 `heights=-64,192-` 匹配 Y=0 至 64 和 192 至 255，包含端点。非空列表优先于 `minHeight` 和 `maxHeight`，列表为空时读取这两个边界。旧格式中颠倒上下限会匹配不到方块。`optifine/ctm` 保留 Continuity 的有符号高度和 `..` 区间写法。[地形高度选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 连接纹理的 `faces` 和 `orient=state_axis` 支持 1.12.2 原木及石英柱的方块状态。横放时，`faces=top` 匹配 X 轴的西端或 Z 轴的北端，`bottom` 匹配另一端，`sides` 匹配其余四面。竖放柱体、全树皮原木与非柱形石英仍以世界上方为顶面。[地形规则面片测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)

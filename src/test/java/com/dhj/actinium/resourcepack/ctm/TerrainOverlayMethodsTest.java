@@ -25,6 +25,7 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.init.Blocks;
+import net.minecraft.init.Biomes;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
@@ -282,6 +283,32 @@ class TerrainOverlayMethodsTest {
         }
     }
 
+    @Test
+    void selectsConnectedTexturesUsingLegacyBiomeNamesAndExclusions() {
+        record Scenario(String root, String filter, Set<Biome> matches) {}
+        Set<Biome> all = Set.of(Biomes.EXTREME_HILLS, Biomes.ICE_PLAINS, Biomes.HELL, Biomes.PLAINS);
+        for (var scenario : List.of(
+                new Scenario("mcpatcher", "Extreme Hills, Ice Plains", Set.of(Biomes.EXTREME_HILLS, Biomes.ICE_PLAINS)),
+                new Scenario("mcpatcher", "", all),
+                new Scenario("optifine", "Nether example:plains", Set.of(Biomes.HELL)),
+                new Scenario("optifine", "!Nether minecraft:plains", Set.of(Biomes.EXTREME_HILLS, Biomes.ICE_PLAINS)))) {
+            Properties values = properties("fixed", "0");
+            values.setProperty("biomes", scenario.filter());
+            var file = new ResourceLocation(scenario.root() + "/ctm/overlay/rule.properties");
+            var parsed = rule(CtmLoaderRegistry.get().getLoader("fixed"), values, file);
+            var snapshot = new TerrainPackRules.Snapshot(List.of(parsed), List.of());
+            for (Biome biome : all) {
+                var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(),
+                        new NeighborWorld(Set.of(), biome), POSITION, BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+                String message = scenario.filter() + " / " + biome.getBiomeName();
+                if (scenario.matches().contains(biome)) {
+                    assertNotNull(result, message);
+                    assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/ctm/overlay/0"), message);
+                } else assertNull(result, message);
+            }
+        }
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
@@ -335,7 +362,8 @@ class TerrainOverlayMethodsTest {
         }
     }
 
-    private record NeighborWorld(Set<BlockPos> neighbors) implements IBlockAccess {
+    private record NeighborWorld(Set<BlockPos> neighbors, Biome biome) implements IBlockAccess {
+        NeighborWorld(Set<BlockPos> neighbors) { this(neighbors, Biomes.PLAINS); }
         @Override
         public IBlockState getBlockState(BlockPos pos) {
             return pos.equals(POSITION) || neighbors.contains(pos)
@@ -345,7 +373,7 @@ class TerrainOverlayMethodsTest {
         @Override public boolean isAirBlock(BlockPos pos) { return getBlockState(pos).getBlock() == Blocks.AIR; }
         @Override public TileEntity getTileEntity(BlockPos pos) { throw new UnsupportedOperationException(); }
         @Override public int getCombinedLight(BlockPos pos, int lightValue) { throw new UnsupportedOperationException(); }
-        @Override public Biome getBiome(BlockPos pos) { throw new UnsupportedOperationException(); }
+        @Override public Biome getBiome(BlockPos pos) { return biome; }
         @Override public int getStrongPower(BlockPos pos, EnumFacing direction) { throw new UnsupportedOperationException(); }
         @Override public WorldType getWorldType() { throw new UnsupportedOperationException(); }
         @Override public boolean isSideSolid(BlockPos pos, EnumFacing side, boolean defaultValue) { return false; }

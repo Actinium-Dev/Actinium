@@ -24,6 +24,7 @@ import com.google.common.collect.Iterators;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
+import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
@@ -390,57 +391,18 @@ public class BaseCtmProperties implements CtmProperties {
 	}
 
 	protected void parseBiomes() {
-		String biomesStr = properties.getProperty("biomes");
-		if (biomesStr == null) {
+		String names = properties.getProperty("biomes");
+		if (names == null) return;
+		boolean legacy = resourceId.getPath().startsWith("mcpatcher/ctm/");
+		if (names.isBlank()) {
+			if (!legacy) valid = false;
 			return;
 		}
-
-		biomesStr = biomesStr.trim();
-		if (!biomesStr.isEmpty()) {
-			boolean negate = false;
-			if (biomesStr.charAt(0) == '!') {
-				negate = true;
-				biomesStr = biomesStr.substring(1);
-			}
-
-			String[] biomeStrs = biomesStr.split(" ");
-			if (biomeStrs.length != 0) {
-				ObjectOpenHashSet<Biome> biomes = new ObjectOpenHashSet<>();
-
-				for (int i = 0; i < biomeStrs.length; i++) {
-					String biomeStr = biomeStrs[i];
-					if (biomeStr.isEmpty()) {
-						continue;
-					}
-
-					ResourceLocation biomeId = new ResourceLocation(biomeStr.toLowerCase(Locale.ROOT));
-					Biome biome = Biome.REGISTRY.getObject(biomeId);
-					if (biome == null && biomeId.getNamespace().equals("minecraft")) {
-						String legacyName = biomeId.getPath().replace("_", "");
-						for (Biome candidate : Biome.REGISTRY) {
-							if (candidate.getBiomeName().toLowerCase(Locale.ROOT).replace(" ", "").equals(legacyName)) {
-								biome = candidate;
-								break;
-							}
-						}
-					}
-					if (biome != null) {
-						biomes.add(biome);
-					} else {
-						CtmRuleTypes.LOGGER.warn("Unknown biome {} in {} ({})", biomeId, resourceId, packId);
-					}
-				}
-
-				biomePredicate = Set.copyOf(biomes)::contains;
-				if (negate) {
-					biomePredicate = biomePredicate.negate();
-				}
-			} else if (!negate) {
-				valid = false;
-			}
-		} else {
-			valid = false;
+		if (legacy && names.indexOf(',') >= 0) {
+			names = names.replace(" ", "").replace(',', ' ');
 		}
+		biomePredicate = LegacyBiomeConditions.parse(names,
+				message -> CtmRuleTypes.LOGGER.warn("{} in {} ({})", message, resourceId, packId));
 	}
 
 	protected void parseHeights() {
