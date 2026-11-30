@@ -155,7 +155,7 @@ public class CtmQuadProcessor implements QuadProcessor {
 			int ctmid = submapIndices[quadrant];
 			// magic indices 16-19 use the base texture's quadrants; 0-15 use the CTM sheet's 4x4 cells
 			TextureAtlasSprite target = CtmCtmLogic.isDefaultTexture(ctmid) ? baseSprite : ctmSheet;
-			q = QuadClipper.grow(q, baseSprite);
+			q = QuadClipper.grow(q, baseSprite, quadrant);
 			q = QuadClipper.transformUVs(q, baseSprite, target, CtmCtmLogic.UVS[ctmid]);
 			out.add(q);
 		}
@@ -430,9 +430,10 @@ public class CtmQuadProcessor implements QuadProcessor {
 		TextureAtlasSprite obscured = sprites.length > 2 ? sprites[2] : base;
 
 		if (result.obscured()) {
-			// Render the whole face from the obscured sprite, subdivided into 4
 			for (BakedQuad q : QuadClipper.subdivide4(quad, base)) {
-				out.add(QuadClipper.transformUVs(q, base, obscured, CtmSubmap.X1));
+				if (q != null) {
+					out.add(QuadClipper.transformUVs(q, base, obscured, CtmSubmap.X1));
+				}
 			}
 			return;
 		}
@@ -543,7 +544,9 @@ public class CtmQuadProcessor implements QuadProcessor {
 		float offsetU = (float) rng.nextGaussian() * 0.08f;
 		float offsetV = (float) rng.nextGaussian() * 0.08f;
 		for (BakedQuad q : QuadClipper.subdivide4(quad, base)) {
-			out.add(QuadClipper.offsetInteriorUv(q, quad, base, offsetU, offsetV));
+			if (q != null) {
+				out.add(QuadClipper.offsetInteriorUv(q, quad, base, offsetU, offsetV));
+			}
 		}
 	}
 

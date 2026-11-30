@@ -27,27 +27,13 @@ public final class QuadClipper {
 	private QuadClipper() {
 	}
 
-	/**
-	 * Splits a quad into the 4 quadrants of its texture (2x2 grid), in the same order as the CTM
-	 * format's {@code Submap.X2} layout: top-left, top-right, bottom-left, bottom-right.
-	 * <p>
-	 * Unlike {@link #clip}, this operates purely in UV space: each quadrant is the corresponding
-	 * quarter of the quad's UV box, and the geometry is the matching sub-rect of the face. No
-	 * face-sign flipping is applied, because here UV quadrant and geometry quadrant coincide.
-	 */
+	/** Returns the intersections with the four sprite quadrants in reading order. */
 	public static BakedQuad[] subdivide4(BakedQuad quad, TextureAtlasSprite sprite) {
-		BakedQuad[] ret = new BakedQuad[4];
-		// sub-regions in UV fraction space: {uMin, vMin, uMax, vMax} per quadrant, top-left first
-		float[][] quadrants = {
-				{0, 0, 0.5f, 0.5f},
-				{0.5f, 0, 1, 0.5f},
-				{0, 0.5f, 0.5f, 1},
-				{0.5f, 0.5f, 1, 1}
-		};
-		for (int i = 0; i < 4; i++) {
-			ret[i] = subdivideUv(quad, sprite, quadrants[i][0], quadrants[i][1], quadrants[i][2], quadrants[i][3]);
+		BakedQuad[] parts = new BakedQuad[4];
+		for (int i = 0; i < parts.length; i++) {
+			parts[i] = clipSpriteQuadrant(quad, sprite, i);
 		}
-		return ret;
+		return parts;
 	}
 
 	/** Clips against sprite quadrants so a model's partial face does not repeat all four tiles. */
@@ -64,13 +50,25 @@ public final class QuadClipper {
 		}
 		float midU = (sprite.getMinU() + sprite.getMaxU()) * 0.5f;
 		float midV = (sprite.getMinV() + sprite.getMaxV()) * 0.5f;
-		float splitU = Math.max(0, Math.min(1, (midU - minU) / (maxU - minU)));
-		float splitV = Math.max(0, Math.min(1, (midV - minV) / (maxV - minV)));
+		float splitU = splitFraction(minU, maxU, midU);
+		float splitV = splitFraction(minV, maxV, midV);
 		float u0 = (quadrant & 1) == 0 ? 0 : splitU;
 		float u1 = (quadrant & 1) == 0 ? splitU : 1;
 		float v0 = quadrant < 2 ? 0 : splitV;
 		float v1 = quadrant < 2 ? splitV : 1;
-		return u0 < u1 && v0 < v1 ? subdivideUv(quad, sprite, u0, v0, u1, v1) : null;
+		if (u0 == u1 || v0 == v1) {
+			return null;
+		}
+		if (u0 == 0 && v0 == 0 && u1 == 1 && v1 == 1) {
+			return quad;
+		}
+		return subdivideUv(quad, sprite, u0, v0, u1, v1);
+	}
+
+	private static float splitFraction(float min, float max, float center) {
+		if (max <= center) return 1;
+		if (min >= center) return 0;
+		return (center - min) / (max - min);
 	}
 
 	/** Clips the quad to a sub-rect of its UV box, expressed in 0..1 fractions of the quad. */
@@ -168,45 +166,11 @@ public final class QuadClipper {
 		}
 	}
 
-	/**
-	 * Expands the UVs of a quadrant quad (produced by {@link #subdivide4}) to fill the entire
-	 * 0..1 range of its sprite, matching the CTM format's "grow" (normalizeQuadrant) step.
-	 * The quad's own UV box (one quadrant of the sprite) is normalized and stretched to the full
-	 * sprite UV range.
-	 */
-	public static BakedQuad grow(BakedQuad quad, TextureAtlasSprite sprite) {
-		VertexFormat format = quad.getFormat();
-		int[] data = quad.getVertexData().clone();
-
-		float quadMinU = Float.MAX_VALUE;
-		float quadMinV = Float.MAX_VALUE;
-		float quadMaxU = -Float.MAX_VALUE;
-		float quadMaxV = -Float.MAX_VALUE;
-		for (int i = 0; i < 4; i++) {
-			quadMinU = Math.min(quadMinU, getU(quad, i));
-			quadMinV = Math.min(quadMinV, getV(quad, i));
-			quadMaxU = Math.max(quadMaxU, getU(quad, i));
-			quadMaxV = Math.max(quadMaxV, getV(quad, i));
-		}
-		float quadUSpan = quadMaxU - quadMinU;
-		float quadVSpan = quadMaxV - quadMinV;
-
-		float srcMinU = sprite.getMinU();
-		float srcMaxU = sprite.getMaxU();
-		float srcMinV = sprite.getMinV();
-		float srcMaxV = sprite.getMaxV();
-		float srcW = srcMaxU - srcMinU;
-		float srcH = srcMaxV - srcMinV;
-
-		for (int i = 0; i < 4; i++) {
-			float u01 = quadUSpan == 0 ? 0.5f : (getU(quad, i) - quadMinU) / quadUSpan;
-			float v01 = quadVSpan == 0 ? 0.5f : (getV(quad, i) - quadMinV) / quadVSpan;
-			int uvIndex = format.getUvOffsetById(0) / 4 + i * format.getIntegerSize();
-			data[uvIndex] = Float.floatToIntBits(srcMinU + u01 * srcW);
-			data[uvIndex + 1] = Float.floatToIntBits(srcMinV + v01 * srcH);
-		}
-
-		return new BakedQuad(data, quad.getTintIndex(), quad.getFace(), sprite, quad.shouldApplyDiffuseLighting(), format);
+	/** Maps a sprite quadrant to the whole sprite, preserving partial UV coverage. */
+	public static BakedQuad grow(BakedQuad quad, TextureAtlasSprite sprite, int quadrant) {
+		float x = quadrant == 1 || quadrant == 2 ? -1 : 0;
+		float y = quadrant < 2 ? -1 : 0;
+		return transformUVs(quad, sprite, sprite, CtmSubmap.fromUnitScale(2, 2, x, y));
 	}
 
 	/**

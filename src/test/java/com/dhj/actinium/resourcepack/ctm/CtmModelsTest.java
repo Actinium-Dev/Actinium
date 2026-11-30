@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.ctm;
 
+import com.dhj.actinium.world.EmptyBlockAccess;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -238,6 +240,43 @@ class CtmModelsTest {
             assertEquals(new TerrainPackRules.Light(13, 13), quad.light());
             assertEquals(BlockRenderLayer.TRANSLUCENT, quad.layer());
         }
+    }
+
+    @Test
+    void eldritchSplitsPartialItemFacesOnlyWhereTheyCrossTheSpriteCenter() throws Exception {
+        var model = ModelBlock.deserialize("""
+                {"textures":{"source":"test:blocks/source"},
+                 "elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+                    "north":{"texture":"#source","uv":[2,1,6,7]},
+                    "south":{"texture":"#source","uv":[6,2,14,6]}}}]}
+                """);
+        var sprites = sprites();
+        var plain = new TestModel(model).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get);
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"eldritch\"}", sprites);
+        var quads = snapshot.itemModel(plain).getQuads(null, null, 0);
+        assertEquals(3, quads.size());
+        assertUvBounds(quads.get(0), 2, 6, 1, 7);
+        assertUvBounds(quads.get(1), 6, 8, 2, 6);
+        assertUvBounds(quads.get(2), 8, 14, 2, 6);
+    }
+
+    @Test
+    void disconnectedCtmPreservesTheUvRectangleInsideOneQuadrant() throws Exception {
+        var model = ModelBlock.deserialize("""
+                {"textures":{"source":"test:blocks/source"},
+                 "elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+                    "north":{"texture":"#source","uv":[10,1,15,6]}}}]}
+                """);
+        var sprites = sprites();
+        var plain = new TestModel(model).bake(ModelRotation.X0_Y0, DefaultVertexFormats.BLOCK, sprites::get);
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"ctm","textures":["test:blocks/replacement"]}
+                """, sprites);
+        var output = TerrainPackRules.transform(snapshot, Blocks.STONE.getDefaultState(), EmptyBlockAccess.INSTANCE, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, BlockRenderLayer.SOLID, null, 0, plain.getQuads(null, null, 0));
+        assertEquals(1, output.size());
+        assertSame(sprites.get(SOURCE), output.getFirst().quad().getSprite());
+        assertUvBounds(output.getFirst().quad(), 10, 15, 1, 6);
     }
 
     @Test
