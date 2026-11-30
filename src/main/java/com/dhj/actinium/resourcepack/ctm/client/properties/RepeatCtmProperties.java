@@ -25,8 +25,14 @@ public class RepeatCtmProperties extends BaseCtmProperties {
 		super.init();
 		parseWidth();
 		parseHeight();
-		parseSymmetry();
-		parseOrient();
+		if (resourceId.getPath().startsWith("mcpatcher/ctm/")) {
+			if (method.equals("repeat") && properties.getProperty("symmetry", "").trim().equals("opposite")) {
+				symmetry = Symmetry.OPPOSITE;
+			}
+		} else {
+			parseSymmetry();
+			parseOrient();
+		}
 	}
 
 	protected void parseWidth() {

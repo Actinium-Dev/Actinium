@@ -57,6 +57,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 `mcpatcher/ctm` 中的 `linked=true` 让竖直相连的同类方块按柱底坐标选图。柱子跨越区段时，区块构建线程从快照读取下方柱底。拆掉柱中一格后，上半段改为按断口上方的坐标选图；补回同种方块后恢复。`optifine/ctm` 沿用 Continuity 向下最多两格的选择范围。实机可用各张贴图颜色不同的 `random` 规则，检查跨越多个区段的石柱。[跨区段拆除与恢复测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
+`mcpatcher/ctm` 的 `repeat` 和 `overlay_repeat` 按实际方块面选择网格坐标，`symmetry=all` 和 `orient` 均不改变投影。普通 `repeat` 显式指定 `symmetry=opposite` 时采用 MCPatcher 的对面分组，`overlay_repeat` 始终使用 G5 的实际面方向。`optifine/ctm` 保留 Continuity 的 `symmetry` 与 `orient`。[负坐标与六面选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 连接纹理的 `biomes` 支持群系注册名、旧显示名和 G5 的 `Nether` 别名。旧 MCPatcher 的 `mcpatcher/ctm` 还支持 `biomes=Extreme Hills, Ice Plains` 这样的逗号列表，空值表示不限群系。`!Nether minecraft:plains` 会排除下界和平原，未知名称会记录警告并保留列表中的有效项。[群系面片选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 旧 MCPatcher 的 `mcpatcher/ctm` 支持省略高度区间的一端。例如 `heights=-64,192-` 匹配 Y=0 至 64 和 192 至 255，包含端点。非空列表优先于 `minHeight` 和 `maxHeight`，列表为空时读取这两个边界。旧格式中颠倒上下限会匹配不到方块。`optifine/ctm` 保留 Continuity 的有符号高度和 `..` 区间写法。[地形高度选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)

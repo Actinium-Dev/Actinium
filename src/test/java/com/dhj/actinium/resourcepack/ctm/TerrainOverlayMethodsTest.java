@@ -469,6 +469,32 @@ class TerrainOverlayMethodsTest {
         return result.getFirst().quad().getSprite().getIconName();
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "mcpatcher,repeat,all,DOWN,11", "mcpatcher,repeat,all,UP,1",
+            "mcpatcher,repeat,all,NORTH,8", "mcpatcher,repeat,all,SOUTH,6",
+            "mcpatcher,repeat,all,WEST,9", "mcpatcher,repeat,all,EAST,5",
+            "mcpatcher,repeat,opposite,SOUTH,8", "mcpatcher,overlay_repeat,opposite,SOUTH,6",
+            "optifine,repeat,all,SOUTH,11", "optifine,overlay_repeat,opposite,SOUTH,8"
+    })
+    void repeatRulesProjectTheGridUsingThePackFaceConvention(String root, String method, String symmetry,
+                                                              EnumFacing face, int tile) {
+        var values = properties(method, "0-14");
+        values.setProperty("width", "5");
+        values.setProperty("height", "3");
+        values.setProperty("symmetry", symmetry);
+        var file = new ResourceLocation(root + "/ctm/overlay/rule.properties");
+        var parsed = rule(CtmLoaderRegistry.get().getLoader(method), values, file);
+        var template = southFace(1);
+        var input = new BakedQuad(template.getVertexData(), -1, face, STONE, true, template.getFormat());
+        var result = TerrainPackRules.transformQuads(new TerrainPackRules.Snapshot(List.of(parsed), List.of()),
+                Blocks.STONE.getDefaultState(), new NeighborWorld(Set.of()), new BlockPos(-9, 11, -6),
+                BlockRenderLayer.SOLID, 0, List.of(input));
+        assertNotNull(result);
+        assertEquals(method.equals("overlay_repeat") ? 2 : 1, result.size());
+        assertTrue(result.getLast().quad().getSprite().getIconName().endsWith("/ctm/overlay/" + tile));
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
