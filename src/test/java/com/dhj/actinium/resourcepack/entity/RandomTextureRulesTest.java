@@ -269,6 +269,58 @@ class RandomTextureRulesTest {
                 arguments("health.1=%", 64, 4, 0));
     }
 
+    @ParameterizedTest
+    @MethodSource("weatherAndAgeConditions")
+    void weatherAndAgeSelectTexturesThroughThePackDirectory(boolean legacy, String condition, String weather,
+                                                            boolean baby, int expected, @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path vanilla = Files.createDirectories(assets.resolve("textures/entity"));
+        String prefix = legacy ? "mcpatcher/mob" : "optifine/random/entity";
+        Path variants = Files.createDirectories(assets.resolve(prefix));
+        Files.createFile(vanilla.resolve("wolf.png"));
+        Files.createFile(variants.resolve("wolf2.png"));
+        Files.createFile(variants.resolve("wolf4.png"));
+        Files.writeString(variants.resolve("wolf.properties"), "textures.1=2\nname.1=Ash Wolf\n" + condition + "\ntextures.2=4");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", null, -1, null,
+                20, 20, 0, 0, weather, -1, baby);
+        assertEquals(new ResourceLocation(prefix + "/wolf" + expected + ".png"), rules.select(
+                new ResourceLocation("textures/entity/wolf.png"), subject));
+        var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, null,
+                20, 20, 0, 0, weather, -1, baby);
+        assertEquals(new ResourceLocation(prefix + "/wolf4.png"), rules.select(
+                new ResourceLocation("textures/entity/wolf.png"), unnamed));
+    }
+
+    private static Stream<Arguments> weatherAndAgeConditions() {
+        return Stream.of(
+                arguments(false, "", "rain", false, 2),
+                arguments(false, "weather.1=", "clear", false, 4),
+                arguments(false, "weather.1=Rain THUNDER", "rain", false, 2),
+                arguments(false, "weather.1=Rain THUNDER", "thunder", false, 2),
+                arguments(false, "weather.1=Rain THUNDER", "clear", false, 4),
+                arguments(false, "weather.1=rain rain", "rain", false, 2),
+                arguments(false, "weather.1=snow", "clear", false, 2),
+                arguments(false, "weather.1=rain snow", "clear", false, 2),
+                arguments(false, "weather.1=rain,snow", "thunder", false, 2),
+                arguments(false, "baby.1=TRUE  ", "clear", true, 2),
+                arguments(false, "baby.1=TRUE  ", "clear", false, 4),
+                arguments(false, "baby.1=FALSE", "clear", false, 2),
+                arguments(false, "baby.1=FALSE", "clear", true, 4),
+                arguments(false, "baby.1=", "clear", true, 2),
+                arguments(false, "baby.1=yes", "clear", false, 2),
+                arguments(false, "weather.1=rain\nbaby.1=yes", "rain", false, 2),
+                arguments(false, "weather.1=rain\nbaby.1=yes", "clear", false, 4),
+                arguments(false, "weather.1=snow\nbaby.1=true", "clear", true, 2),
+                arguments(false, "weather.1=snow\nbaby.1=true", "clear", false, 4),
+                arguments(true, "weather.1=", "clear", false, 2),
+                arguments(true, "weather.1=rain snow", "clear", false, 4),
+                arguments(true, "baby.1=TRUE", "clear", true, 4));
+    }
+
     private static RandomTextureRules.Subject villager(String profession, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "minecraft:" + profession, career,
             null, 20, 20, 0, 0, "clear", -1, false);

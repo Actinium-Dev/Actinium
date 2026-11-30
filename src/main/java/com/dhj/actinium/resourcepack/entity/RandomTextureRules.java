@@ -68,7 +68,7 @@ final class RandomTextureRules {
             if (!colors.isEmpty() && (s.color == null || !colors.contains(s.color))) return false;
             if (!contains(health, s.healthValue(percent))) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
-                && (weather.isEmpty() || weather.contains(s.weather)) && (baby == null || baby == s.baby);
+                && (weather == null || weather.contains(s.weather)) && (baby == null || baby == s.baby);
         }
 
     }
@@ -115,8 +115,6 @@ final class RandomTextureRules {
                 String healthValue = health == null ? null : health.replace("%", "");
                 List<Range> healthRange = legacy && healthValue != null ? ranges(healthValue)
                         : conditionRanges(healthValue, legacy, ruleWarning);
-                String baby = properties.getProperty("baby" + suffix);
-                if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
                 rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
                     name == null ? null : nameMatcher(name, legacy),
@@ -124,9 +122,9 @@ final class RandomTextureRules {
                     properties.getProperty("colors" + suffix, ""))), healthRange, health != null && health.contains("%"),
                     conditionRanges(properties.getProperty("dayTime" + suffix), legacy, ruleWarning),
                     conditionRanges(properties.getProperty("moonPhase" + suffix), legacy, ruleWarning),
-                    words(properties.getProperty("weather" + suffix, "")),
+                    weather(properties.getProperty("weather" + suffix), legacy, ruleWarning),
                     conditionRanges(properties.getProperty("sizes" + suffix), legacy, ruleWarning),
-                    baby == null ? null : Boolean.valueOf(baby)));
+                    baby(properties.getProperty("baby" + suffix), legacy, ruleWarning)));
             } catch (IllegalArgumentException e) {
                 warn.accept("Invalid rule " + id + ": " + e.getMessage());
             }
@@ -269,6 +267,28 @@ final class RandomTextureRules {
     private static Set<String> words(String value) {
         if (value.isBlank()) return Set.of();
         return Set.copyOf(Arrays.asList(value.trim().toLowerCase(Locale.ROOT).split("\\s+")));
+    }
+
+    private static Set<String> weather(String value, boolean legacy, Consumer<String> warn) {
+        if (value == null) return null;
+        Set<String> result = words(value);
+        if (legacy) return result.isEmpty() ? null : result;
+        for (String token : result) {
+            if (!token.equals("clear") && !token.equals("rain") && !token.equals("thunder")) {
+                warn.accept("Invalid weather: " + token);
+                return null;
+            }
+        }
+        return result;
+    }
+
+    private static Boolean baby(String value, boolean legacy, Consumer<String> warn) {
+        if (value == null) return null;
+        String text = legacy ? value : value.trim().toLowerCase(Locale.ROOT);
+        if (text.equals("true") || text.equals("false")) return Boolean.valueOf(text);
+        if (legacy) throw new IllegalArgumentException("Invalid baby condition");
+        warn.accept("Invalid baby condition: " + value);
+        return null;
     }
 
     private static Predicate<String> nameMatcher(String value, boolean legacy) {

@@ -18,6 +18,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 `optifine/random/entity` 的 `heights`、`health`、`dayTime` 和 `moonPhase` 支持逗号与空白分隔，倒序区间按较小端至较大端匹配，显式空列表匹配不到任何值。无效范围记录警告后忽略该属性，同条规则的名称等其他条件继续生效。`heights` 缺省或无效时读取 `minHeight`、`maxHeight`，默认边界为 0 和 256，显式空 `heights` 优先于这两个属性。高度区间支持负数，旧式单独边界属性要求非负整数。[范围解析](../../src/main/java/com/dhj/actinium/resourcepack/LegacyIntRange.java) · [实体选图回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
+`optifine/random/entity` 的 `weather` 省略时匹配所有天气，显式空列表匹配不到任何天气。`clear`、`rain`、`thunder` 忽略大小写，列表包含未知词时记录警告并忽略整个天气条件。`baby` 去除首尾空白后接受大小写不敏感的 `true`、`false`，无效值记录警告并忽略该条件。同条规则的其他条件继续生效，例如 `weather.1=rain` 与 `baby.1=yes` 组合时仍要求雨天。实机待验证命名狼在晴雨切换和成年、幼年状态下的选图，以及 F3+T 后修改条件的更新。[目录包选图回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
 天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。
