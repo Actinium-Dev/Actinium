@@ -153,9 +153,10 @@ public final class ResourcePackSky {
     private static void drawLayer(Layer layer, WorldClient world, float partialTicks) {
         GlStateManager.pushMatrix();
         try {
-            if (layer.rotate) {
-                GlStateManager.rotate(layer.rotation(world.getWorldTime(), world.getCelestialAngle(partialTicks)),
-                        layer.axisX, layer.axisY, layer.axisZ);
+            Rotation rotation = layer.rotation;
+            if (rotation != null) {
+                GlStateManager.rotate(rotation.angle(world.getWorldTime(), world.getCelestialAngle(partialTicks)),
+                        rotation.x, rotation.y, rotation.z);
             }
             GlStateManager.rotate(90, 1, 0, 0);
             GlStateManager.rotate(-90, 0, 0, 1);
@@ -208,35 +209,22 @@ public final class ResourcePackSky {
     record Dimension(List<Layer> layers, Layer sun, Layer moon) {}
     private record Slot(int dimension, String name) {}
 
-    record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, boolean rotate, float speed,
-                         float axisX, float axisY, float axisZ, Set<String> weather, Predicate<Biome> biomes,
+    record Layer(ResourceLocation texture, SkyBlend blend, SkyFade fade, Rotation rotation, Set<String> weather, Predicate<Biome> biomes,
                          List<LegacyIntRange> heights, List<LegacyIntRange> days, int dayLoop, float transition) {
         static Layer parse(ResourcePackIndex index, ResourceLocation file, boolean celestial) throws IOException {
             Properties p = index.readProperties(file);
             ResourceLocation texture = resolveTexture(index, file, p.getProperty("source"));
             if (!index.exists(texture)) throw new IOException("Missing sky texture " + texture);
-            String[] axis = p.getProperty("axis", "0 0 1").trim().split("\\s+");
-            if (axis.length != 3) throw new IllegalArgumentException("Expected three rotation axis coordinates");
-            float x = number(axis[2]), y = number(axis[1]), z = -number(axis[0]);
-            if (x == 0 && y == 0 && z == 0) throw new IllegalArgumentException("Empty rotation axis");
+            boolean legacy = celestial || p.containsKey("fade");
             Set<String> weather = parseWeather(p.getProperty("weather", "clear"), file);
             int loop = Integer.parseInt(p.getProperty("daysLoop", "8"));
             if (loop <= 0) throw new IllegalArgumentException("daysLoop must be positive");
             float transition = number(p.getProperty("transition", "1"));
-            return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), celestial || p.containsKey("fade")),
+            return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), legacy),
                 celestial ? null : SkyFade.parse(p),
-                Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
+                Rotation.parse(p, file, legacy, celestial), weather,
                 LegacyBiomeConditions.parse(p.getProperty("biomes"), message -> LOGGER.warn("{} in {}", message, file)),
                 LegacyIntRange.parse(p, "heights", file, LOGGER), LegacyIntRange.parse(p, "days", file, LOGGER), loop, transition);
-        }
-
-        float rotation(long time, float celestialAngle) {
-            float dayStart = 0;
-            if (speed != Math.round(speed)) {
-                long day = (time + 18000L) / SkyFade.DAY;
-                dayStart = (float) ((day * (double) (speed % 1F)) % 1);
-            }
-            return 360F * (dayStart + celestialAngle * speed);
         }
 
         boolean matchesPosition(Biome biome, int height) {
@@ -253,6 +241,52 @@ public final class ResourcePackSky {
             float weight = (weather.contains("clear") ? 1 - rain : 0) + (weather.contains("rain") ? rain - thunder : 0)
                 + (weather.contains("thunder") ? thunder : 0);
             return MathHelper.clamp(fade.brightness(time, partialTicks) * MathHelper.clamp(weight, 0, 1) * spatial, 0, 1);
+        }
+    }
+
+    record Rotation(float speed, float x, float y, float z, boolean legacy) {
+        static Rotation parse(Properties properties, ResourceLocation file, boolean legacy, boolean celestial) {
+            String flag = properties.getProperty("rotate", "true").trim();
+            boolean enabled = celestial || flag.equalsIgnoreCase("true") || legacy && flag.isEmpty();
+            if (!enabled && !flag.equalsIgnoreCase("false")) {
+                enabled = !legacy;
+                LOGGER.warn("Invalid rotate={} in {}, using {}", flag, file, enabled);
+            }
+            if (legacy && !enabled) return null;
+            float speed;
+            try {
+                speed = number(properties.getProperty("speed", "1"));
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Invalid speed in {}, using 1: {}", file, e.getMessage());
+                speed = 1;
+            }
+            if (!legacy && speed < 0) throw new IllegalArgumentException("Negative sky speed: " + speed);
+            if (!enabled) return null;
+            String axis = properties.getProperty("axis", "0 0 1");
+            try {
+                String[] parts = axis.trim().split("\\s+");
+                if (parts.length != 3) throw new IllegalArgumentException("Expected three rotation axis coordinates");
+                float x = number(parts[2]), y = number(parts[1]), z = -number(parts[0]);
+                float squared = x * x + y * y + z * z;
+                if (squared == 0 || !legacy && (squared < 1.0E-5F || Math.abs(x) > 1 || Math.abs(y) > 1 || Math.abs(z) > 1)) {
+                    throw new IllegalArgumentException("Invalid sky axis: " + axis);
+                }
+                return new Rotation(speed, x, y, z, legacy);
+            } catch (IllegalArgumentException e) {
+                if (legacy) throw e;
+                LOGGER.warn("Invalid sky axis {} in {}, using 0 0 1: {}", axis, file, e.getMessage());
+                return new Rotation(speed, 1, 0, 0, false);
+            }
+        }
+
+        float angle(long time, float celestialAngle) {
+            if (legacy) return celestialAngle * 360F * speed;
+            float dayStart = 0;
+            if (speed != Math.round(speed)) {
+                long day = (time + 18000L) / SkyFade.DAY;
+                dayStart = (float) ((day * (double) (speed % 1F)) % 1);
+            }
+            return 360F * (dayStart + celestialAngle * speed);
         }
     }
 

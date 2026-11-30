@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+显式 `fade` 的 MCPatcher 天空层支持负转速，旋转角由当日天体角度和 `speed` 计算。`rotate=false` 时跳过速度和轴的读取。省略 `fade` 的 G5 天空层使用跨日累计小数角度，负速度会使该层失效，轴无效时记录警告并使用默认轴。两种格式均支持 `axis` 的三个分量。实机可用带方向标记的贴图，分别检查静止层和 `speed=-0.5` 的旧格式层。[资源加载与旋转测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
+
 容器的 `heights` 与信标的 `levels` 支持逗号、空白和倒序区间端点。例如 `levels=0,4-2` 匹配等级 0、2、3、4。显式空列表匹配不到任何值。格式错误会记录配置文件及属性名，并仅忽略该属性。目录包测试按信标位置和等级验证最终选中的 GUI 纹理。[信标范围测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
 容器 GUI 的 `biomes` 支持旧群系名、`Nether` 和排除列表。未知名称会记录警告，其余群系条件继续生效。目录包测试验证 `biomes=unknown Nether` 在下界选择专用熔炉纹理，在平原继续匹配下一条规则。实机可分别在两个维度打开熔炉并重载资源包核对。[容器纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)

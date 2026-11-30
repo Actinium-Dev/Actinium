@@ -27,6 +27,7 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SkyLayerTest {
@@ -41,11 +42,37 @@ class SkyLayerTest {
         var layer = layer("speed=" + speed);
         var provider = new WorldProviderSurface();
         for (long time : new long[]{6000, 24000, 30000, 48000, 2400000}) {
-            float before = layer.rotation(time - 1, provider.calculateCelestialAngle(time - 1, 0));
-            float after = layer.rotation(time, provider.calculateCelestialAngle(time, 0));
+            float before = layer.rotation().angle(time - 1, provider.calculateCelestialAngle(time - 1, 0));
+            float after = layer.rotation().angle(time, provider.calculateCelestialAngle(time, 0));
             assertEquals(Math.sin(Math.toRadians(before)), Math.sin(Math.toRadians(after)), 0.002, "sin at " + time);
             assertEquals(Math.cos(Math.toRadians(before)), Math.cos(Math.toRadians(after)), 0.002, "cos at " + time);
         }
+    }
+
+    @Test
+    void legacyStaticLayerIgnoresRotationParametersAndReverseMotionRepeatsDaily() throws Exception {
+        assertNull(layer("fade=false\nrotate=false\naxis=unused\nspeed=unused").rotation());
+        var rotation = layer("fade=false\nspeed=-0.5\naxis=2 0 1").rotation();
+        assertEquals(-2, rotation.z());
+        assertEquals(-45, rotation.angle(12000, 0.25F));
+        assertEquals(-45, rotation.angle(36000, 0.25F));
+    }
+
+    @Test
+    void g5UsesDefaultAxisForInvalidVectorsAndRejectsNegativeSpeed() throws Exception {
+        for (String axis : List.of("0 2 0", "0.001 0 0", "broken")) {
+            var rotation = layer("axis=" + axis + "\nspeed=2").rotation();
+            assertEquals(1, rotation.x());
+            assertEquals(0, rotation.y());
+            assertEquals(0, rotation.z());
+            assertEquals(180, rotation.angle(6000, 0.25F));
+        }
+        Path root = directory.resolve("layer");
+        Path rule = root.resolve("assets/minecraft/optifine/sky/world0/sky1.properties");
+        Files.writeString(rule, times() + "speed=-1\nrotate=false");
+        assertTrue(load(new FolderResourcePack(root.toFile())).dimensions().isEmpty());
+        Files.writeString(rule, "fade=false\naxis=0 0 0");
+        assertTrue(load(new FolderResourcePack(root.toFile())).dimensions().isEmpty());
     }
 
     @Test
