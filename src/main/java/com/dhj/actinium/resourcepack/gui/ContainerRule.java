@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
 
@@ -19,7 +18,7 @@ import com.dhj.actinium.resourcepack.LegacyIntRange;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
-import org.apache.commons.lang3.StringEscapeUtils;
+import com.dhj.actinium.resourcepack.PackNameMatcher;
 
 /** Matches one OptiFine container rule before selecting a texture from its mapping. */
 record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocation> textures, Predicate<String> name,
@@ -138,26 +137,7 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
 
     private static Predicate<String> name(@Nullable String value) {
         if (value == null) return ignored -> true;
-        boolean negated = value.startsWith("!");
-        String text = negated ? value.substring(1) : value;
-        int colon = text.indexOf(':');
-        String mode = colon < 0 ? "" : text.substring(0, colon);
-        String expression = StringEscapeUtils.unescapeJava(colon < 0 ? text : text.substring(colon + 1));
-        int flags = mode.equals("ipattern") || mode.equals("iregex") ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
-        String regex = switch (mode) {
-            case "regex", "iregex" -> expression;
-            case "pattern", "ipattern" -> {
-                StringBuilder glob = new StringBuilder();
-                for (int i = 0; i < expression.length(); i++) {
-                    char character = expression.charAt(i);
-                    glob.append(character == '*' ? ".*" : character == '?' ? "." : Pattern.quote(String.valueOf(character)));
-                }
-                yield glob.toString();
-            }
-            default -> Pattern.quote(StringEscapeUtils.unescapeJava(text));
-        };
-        Pattern pattern = Pattern.compile(regex, flags);
-        return name -> (name != null && pattern.matcher(name).matches()) != negated;
+        return PackNameMatcher.compile(value, true);
     }
 
     private static Set<String> words(String value) {

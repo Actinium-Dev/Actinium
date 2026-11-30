@@ -18,7 +18,7 @@ import javax.annotation.Nullable;
 import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FilenameUtils;
-import org.apache.commons.lang3.StringEscapeUtils;
+import com.dhj.actinium.resourcepack.PackNameMatcher;
 
 import com.google.common.collect.Iterators;
 
@@ -558,48 +558,7 @@ public class BaseCtmProperties implements CtmProperties {
 			return;
 		}
 
-		boolean g5 = resourceId.getPath().startsWith("mcpatcher/ctm/");
-		if (g5) {
-			if (nameStr.startsWith("!")) nameStr = nameStr.substring(1);
-		} else {
-			nameStr = nameStr.trim();
-		}
-
-		boolean isPattern;
-		boolean caseInsensitive;
-		if (nameStr.startsWith("regex:")) {
-			nameStr = nameStr.substring(6);
-			isPattern = false;
-			caseInsensitive = false;
-		} else if (nameStr.startsWith("iregex:")) {
-			nameStr = nameStr.substring(7);
-			isPattern = false;
-			caseInsensitive = true;
-		} else if (nameStr.startsWith("pattern:")) {
-			nameStr = nameStr.substring(8);
-			isPattern = true;
-			caseInsensitive = false;
-		} else if (nameStr.startsWith("ipattern:")) {
-			nameStr = nameStr.substring(9);
-			isPattern = true;
-			caseInsensitive = true;
-		} else {
-			blockEntityNamePredicate = (g5 ? StringEscapeUtils.unescapeJava(nameStr) : nameStr)::equals;
-			return;
-		}
-
-		if (g5 && caseInsensitive) nameStr = nameStr.toLowerCase(Locale.ROOT);
-		String patternStr = g5 ? StringEscapeUtils.unescapeJava(nameStr) : nameStr;
-		if (isPattern) {
-			patternStr = Pattern.quote(patternStr);
-			patternStr = patternStr.replace("?", "\\E.\\Q");
-			patternStr = patternStr.replace("*", "\\E.*\\Q");
-		}
-		int flags = !g5 && caseInsensitive ? Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE : 0;
-		if (g5 && isPattern) flags |= Pattern.DOTALL;
-		Pattern pattern = Pattern.compile(patternStr, flags);
-		blockEntityNamePredicate = g5 && caseInsensitive
-				? name -> pattern.matcher(name.toLowerCase(Locale.ROOT)).matches() : pattern.asMatchPredicate();
+		blockEntityNamePredicate = PackNameMatcher.compile(nameStr, resourceId.getPath().startsWith("mcpatcher/ctm/"));
 	}
 
 	protected void parsePrioritize() {

@@ -50,6 +50,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 容器规则的 `large`、`trapped`、`christmas`、`ender` 接受大小写不敏感的 `true` 和 `false`。无效值会记录警告并跳过对应条件。例如 `large=yes` 与 `trapped=true` 并用时，大小陷阱箱都显示指定纹理，普通箱子保留原纹理。[箱子纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
+容器 GUI 的 `name` 按显示名称匹配。`name=!ipattern:Secret*` 会移除前导 `!`，匹配以 `Secret` 开头的名称，忽略大小写。通配符可匹配换行。缺少显示名称的容器会跳过这条规则。[容器名称测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
+
 每个维度的天空层从 `sky1.properties` 开始连续编号。只有 `sky1` 和 `sky3` 时显示第一层；另一资源包提供 `sky2.properties` 后，重载即可显示到第三层。配置存在但纹理缺失时仅跳过该层。MCPatcher 的 `sky.properties`、`sky0.properties`、太阳与月亮独立加载。[天空层重载测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 
 连接纹理按方块实体的自定义名称匹配。Actinium 在 `mcpatcher/ctm` 使用 G5 的名称语义：读取属性后再解析 Java 转义，前导 `!` 会被移除，随后按正向条件匹配。例如 `name=!ipattern:ore*` 匹配名为 `Ore Box` 的箱子。`optifine/ctm` 沿用 Continuity 语义，`name=!Ore` 匹配字面名称 `!Ore`。未命名的方块实体会跳过名称规则。[命名箱子面片测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)

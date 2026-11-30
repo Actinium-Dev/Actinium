@@ -114,8 +114,10 @@ class ContainerGuiTest {
                 .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Forge 19", null)));
         assertTrue(parse("container=furnace\ntexture=furnace\nname=iregex:FORGE [a-z]+")
                 .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "forge name", null)));
-        assertTrue(parse("container=furnace\ntexture=furnace\nname=!pattern:Secret*\nbiomes=!desert")
-                .matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Public furnace", null)));
+        var secret = parse("container=furnace\ntexture=furnace\nname=!ipattern:Secret*\nbiomes=!desert");
+        assertTrue(secret.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "SECRET\nFurnace", null)));
+        assertFalse(secret.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Public furnace", null)));
+        assertFalse(secret.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, null, null)));
         var literal = parse("container=furnace\ntexture=furnace\nname=Custom: Furnace");
         assertTrue(literal.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Custom: Furnace", null)));
         assertFalse(literal.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "custom: Furnace", null)));
