@@ -72,45 +72,49 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
     }
 
     boolean matches(ItemStack stack, Hand activeHand) {
-        if (hand != Hand.ANY && hand != activeHand || count != null && !count.contains(stack.getCount())) return false;
+        return matchLevel(stack, activeHand) >= 0;
+    }
+
+    /** A negative level rejects the rule. Unrestricted matches have unit weight. */
+    int matchLevel(ItemStack stack, Hand activeHand) {
+        if (hand != Hand.ANY && hand != activeHand || count != null && !count.contains(stack.getCount())) return -1;
         if (damage != null) {
             int value = CitPotionDamage.of(stack);
-            if (value < 0) return false;
+            if (value < 0) return -1;
             if (legacy && percent) {
-                if (stack.getMaxDamage() == 0) return false;
+                if (stack.getMaxDamage() == 0) return -1;
                 value = Math.min(100, (int) (100.0 * value / stack.getMaxDamage()));
             } else {
                 if (mask != 0 || legacy) value &= mask;
                 if (percent) value = (int) (100.0 * value / stack.getMaxDamage());
             }
-            if (!damage.contains(value)) return false;
+            if (!damage.contains(value)) return -1;
         }
         NBTTagCompound tag = stack.getTagCompound();
-        if (hasEnchantmentFilter() && !matchesEnchantments(stack)) return false;
-        for (CitNbtRule match : nbt) if (!match.test(tag)) return false;
-        return true;
+        for (CitNbtRule match : nbt) if (!match.test(tag)) return -1;
+        return hasEnchantmentFilter() ? enchantmentLevel(stack) : 1;
     }
 
     boolean hasEnchantmentFilter() {
         return enchantments != null || levels != null;
     }
 
-    private boolean matchesEnchantments(ItemStack stack) {
+    private int enchantmentLevel(ItemStack stack) {
         NBTTagList entries = stack.getItem() == Items.ENCHANTED_BOOK
             ? ItemEnchantedBook.getEnchantments(stack) : stack.getEnchantmentTagList();
-        if (legacy) return matchesLegacyEnchantments(stack, entries);
+        if (legacy) return legacyEnchantmentLevel(stack, entries);
         boolean idMatch = enchantments == null;
         boolean levelMatch = levels == null;
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
             idMatch = idMatch || enchantments.contains(entry.getShort("id"));
             levelMatch = levelMatch || levels.contains(entry.getShort("lvl"));
-            if (idMatch && levelMatch) return true;
+            if (idMatch && levelMatch) return 1;
         }
-        return false;
+        return -1;
     }
 
-    private boolean matchesLegacyEnchantments(ItemStack stack, NBTTagList entries) {
+    private int legacyEnchantmentLevel(ItemStack stack, NBTTagList entries) {
         int[] byId = null;
         int total = 0;
         for (int i = 0; i < entries.tagCount(); i++) {
@@ -124,12 +128,15 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
             }
             total += level;
         }
-        if (total == 0) return enchantments == null && stack.hasEffect() && levels.contains(1);
-        if (enchantments == null) return levels.contains(total);
+        if (total == 0) return enchantments == null && stack.hasEffect() && levels.contains(1) ? 1 : -1;
+        if (enchantments == null) return levels.contains(total) ? total : -1;
+        int highest = -1;
         for (int id = 0; id < byId.length; id++) {
-            if ((levels == null ? byId[id] > 0 : levels.contains(byId[id])) && enchantments.contains(id)) return true;
+            if (byId[id] > highest && (levels == null ? byId[id] > 0 : levels.contains(byId[id])) && enchantments.contains(id)) {
+                highest = byId[id];
+            }
         }
-        return false;
+        return highest;
     }
 
     record Ranges(List<Span> spans) {

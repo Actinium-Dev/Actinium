@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.stream.Collectors;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ModelResourceLocation;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -24,10 +23,13 @@ record CitSnapshot(List<CitRule> rules, Map<ResourceLocation, IBakedModel> model
         return null;
     }
 
-    List<CitGlint> glints(ItemStack stack, CitConditions.Hand hand) {
-        return rules.stream().filter(rule -> rule.type() == CitRule.Type.ENCHANTMENT && rule.matches(stack, hand)
-                && (rule.conditions().hasEnchantmentFilter() || stack.hasEffect()))
-            .map(CitRule::glint).collect(Collectors.toMap(CitGlint::layer, effect -> effect, (first, ignored) -> first,
-                TreeMap::new)).descendingMap().values().stream().limit(glintSettings.cap()).toList().reversed();
+    List<CitGlint.Layer> glints(ItemStack stack, CitConditions.Hand hand) {
+        var layers = new TreeMap<Integer, CitGlint.Layer>();
+        for (CitRule rule : rules) {
+            if (rule.type() != CitRule.Type.ENCHANTMENT || layers.containsKey(rule.glint().layer())) continue;
+            int level = rule.matchLevel(stack, hand);
+            if (level >= 0) layers.put(rule.glint().layer(), new CitGlint.Layer(rule.glint(), Math.max(level, 1), rule.conditions().legacy()));
+        }
+        return layers.descendingMap().values().stream().limit(glintSettings.cap()).toList().reversed();
     }
 }

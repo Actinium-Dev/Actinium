@@ -16,8 +16,23 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     enum Method { AVERAGE, LAYERED, CYCLE }
 
+    record Layer(CitGlint effect, int level, boolean legacy) {
+        boolean canFade() {
+            return !legacy || effect.blend != Blend.REPLACE;
+        }
+
+        float intensity(double denominator) {
+            return canFade() && denominator > 0 ? (float) (level / denominator) : 1;
+        }
+    }
+
     record Settings(boolean vanilla, Method method, int cap, float fade) {
         static final Settings DEFAULT = new Settings(true, Method.AVERAGE, 99, 0.5f);
+
+        double denominator(List<Layer> layers) {
+            var levels = layers.stream().filter(Layer::canFade).mapToDouble(Layer::level);
+            return method == Method.LAYERED ? levels.max().orElse(0) : levels.sum();
+        }
 
         static Settings parse(Properties properties, ResourceLocation file) {
             String vanilla = properties.getProperty("useGlint", "").trim();
@@ -80,7 +95,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
         return value;
     }
 
-    static void draw(List<CitGlint> effects, Settings settings, Consumer<ResourceLocation> bind, Runnable render) {
+    static void draw(List<Layer> effects, Settings settings, Consumer<ResourceLocation> bind, Runnable render) {
         if (effects.isEmpty()) return;
         int matrix = GLStateManager.glGetInteger(GL11.GL_MATRIX_MODE);
         GLStateManager.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
@@ -92,19 +107,39 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
             GLStateManager.glDepthMask(false);
             GLStateManager.glDepthFunc(GL11.GL_EQUAL);
             double seconds = GlintClock.millis() / 1000.0;
-            double cycle = effects.stream().mapToDouble(effect -> effect.duration + 2 * settings.fade).sum();
-            double offset = seconds - Math.floor(seconds / cycle) * cycle;
-            for (CitGlint effect : effects) {
-                float intensity = switch (settings.method) {
-                    case AVERAGE -> 1f / effects.size();
-                    case LAYERED -> 1f;
-                    case CYCLE -> cycleIntensity(offset, effect.duration, settings.fade);
-                };
-                offset -= effect.duration + 2 * settings.fade;
+            double denominator = settings.denominator(effects);
+            double cycle = effects.stream().filter(Layer::canFade).mapToDouble(layer -> layer.effect.duration + 2 * settings.fade).sum();
+            double offset = cycle > 0 ? seconds % cycle : 0;
+            for (Layer layer : effects) {
+                CitGlint effect = layer.effect;
+                float intensity = layer.intensity(denominator);
+                if (settings.method == Method.CYCLE && layer.canFade()) {
+                    intensity = cycleIntensity(offset, effect.duration, settings.fade, layer.legacy);
+                    offset -= effect.duration + 2 * settings.fade;
+                }
                 if (intensity <= 0) continue;
                 bind.accept(effect.texture);
-                GLStateManager.glBlendFunc(effect.blend.source, effect.blend.destination);
-                GLStateManager.glColor4f(1, 1, 1, intensity);
+                if (layer.legacy) {
+                    if (effect.blend == Blend.REPLACE) {
+                        GLStateManager.disableBlend();
+                    } else {
+                        GLStateManager.enableBlend();
+                        GLStateManager.glBlendFuncSeparate(effect.blend.source, effect.blend.destination, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    }
+                    float rgb = switch (effect.blend) {
+                        case ALPHA, ADD, REPLACE -> 1;
+                        default -> intensity;
+                    };
+                    float alpha = switch (effect.blend) {
+                        case ALPHA, ADD, MULTIPLY, REPLACE -> intensity;
+                        default -> 1;
+                    };
+                    GLStateManager.glColor4f(rgb, rgb, rgb, alpha);
+                } else {
+                    GLStateManager.enableBlend();
+                    GLStateManager.glBlendFunc(effect.blend.source, effect.blend.destination);
+                    GLStateManager.glColor4f(1, 1, 1, intensity);
+                }
                 GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
                 GLStateManager.glPushMatrix();
                 try {
@@ -126,8 +161,13 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
         }
     }
 
-    private static float cycleIntensity(double offset, float duration, float fade) {
+    private static float cycleIntensity(double offset, float duration, float fade, boolean legacy) {
         if (offset < 0 || offset >= duration + 2 * fade) return 0;
+        if (legacy) {
+            double period = duration + 2.0 * fade;
+            double divisor = Math.sin(Math.PI * fade / period);
+            return (float) Math.min(1, Math.sin(Math.PI * offset / period) / (divisor == 0 ? 1 : divisor));
+        }
         if (fade == 0) return 1;
         return (float) Math.min(1, Math.min(offset, duration + 2 * fade - offset) / fade);
     }

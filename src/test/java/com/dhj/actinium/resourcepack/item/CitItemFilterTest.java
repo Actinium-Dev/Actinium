@@ -118,7 +118,7 @@ class CitItemFilterTest {
         Path rule = folder.resolve("glint.properties");
         Files.writeString(rule, base + "enchantmentIDs=sharpness\nenchantmentLevels=3");
         assertEquals(new ResourceLocation("optifine/cit/glint.png"),
-            load().glints(sword, CitConditions.Hand.MAIN).getFirst().texture());
+            load().glints(sword, CitConditions.Hand.MAIN).getFirst().effect().texture());
         for (String filter : List.of("enchantmentLevels=3", "enchantmentIDs=", "enchantmentIDs=sharpness\nenchantmentLevels=")) {
             Files.writeString(rule, base + filter);
             assertEquals(List.of(), load().glints(sword, CitConditions.Hand.MAIN), filter);
@@ -128,7 +128,7 @@ class CitItemFilterTest {
         Files.createFile(legacy.resolve("glint.png"));
         Files.writeString(legacy.resolve("glint.properties"), base + "enchantmentLevels=4");
         assertEquals(new ResourceLocation("mcpatcher/cit/glint.png"),
-            load().glints(sword, CitConditions.Hand.MAIN).getFirst().texture());
+            load().glints(sword, CitConditions.Hand.MAIN).getFirst().effect().texture());
     }
 
     @Test
@@ -244,8 +244,8 @@ class CitItemFilterTest {
             var layers = snapshot.glints(enchanted, CitConditions.Hand.MAIN);
             if (root.equals("mcpatcher")) {
                 assertEquals(1, layers.size());
-                assertEquals(new ResourceLocation(prefix + "shine.png"), layers.getFirst().texture());
-                assertEquals(2, layers.getFirst().layer());
+                assertEquals(new ResourceLocation(prefix + "shine.png"), layers.getFirst().effect().texture());
+                assertEquals(2, layers.getFirst().effect().layer());
             } else assertEquals(List.of(), layers);
             assertEquals(List.of(), snapshot.glints(plain, CitConditions.Hand.MAIN));
             Files.delete(rule);
@@ -271,9 +271,34 @@ class CitItemFilterTest {
             Files.writeString(settings, "useGlint=false\n" + scenario.options());
             var snapshot = load();
             assertFalse(snapshot.vanillaGlint());
-            List<Integer> layers = snapshot.glints(sword, CitConditions.Hand.MAIN).stream().map(CitGlint::layer).toList();
+            List<Integer> layers = snapshot.glints(sword, CitConditions.Hand.MAIN).stream().map(layer -> layer.effect().layer()).toList();
             assertEquals(scenario.layers(), layers);
             assertEquals(scenario.method(), snapshot.glintSettings().method());
+        }
+    }
+
+    @Test
+    void weightsSelectedLegacyLayersByTheirMatchingEnchantmentLevels() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/mcpatcher/cit"));
+        Path settings = folder.resolveSibling("cit.properties");
+        Files.createFile(folder.resolve("shine.png"));
+        String base = "type=overlay\nsource=shine\n";
+        Files.writeString(folder.resolve("damage.properties"), base + "layer=1\nenchantmentIDs=sharpness");
+        Files.writeString(folder.resolve("both.properties"), base + "layer=2\nenchantmentIDs=sharpness unbreaking");
+        Files.writeString(folder.resolve("replace.properties"), base + "layer=3\nblend=replace\nenchantmentLevels=4");
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        sword.addEnchantment(Enchantments.UNBREAKING, 3);
+        record Scenario(String settings, List<Float> intensities) {}
+        for (var scenario : List.of(
+            new Scenario("method=average", List.of(0.25f, 0.75f, 1f)),
+            new Scenario("method=layered", List.of(1f / 3f, 1f, 1f)),
+            new Scenario("method=average\ncap=2", List.of(1f, 1f)))) {
+            Files.writeString(settings, scenario.settings());
+            var snapshot = load();
+            var layers = snapshot.glints(sword, CitConditions.Hand.MAIN);
+            double denominator = snapshot.glintSettings().denominator(layers);
+            assertEquals(scenario.intensities(), layers.stream().map(layer -> layer.intensity(denominator)).toList());
         }
     }
 

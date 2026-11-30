@@ -184,7 +184,7 @@ public final class ItemPackRendering {
         if (!DroppedItemInstancer.shouldRenderEffect()) return true;
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         if (snapshot == null) return false;
-        List<CitGlint> effects = snapshot.glints(stack, hand());
+        List<CitGlint.Layer> effects = snapshot.glints(stack, hand());
         drawGlintLayers(effects, snapshot.glintSettings(), render, true);
         return !effects.isEmpty() || !snapshot.vanillaGlint();
     }
@@ -193,12 +193,12 @@ public final class ItemPackRendering {
         if (ArmorGlintBatching.isWorldArmor() && !ArmorGlintBatching.isWorldGlintEnabled()) return true;
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         if (snapshot == null) return false;
-        List<CitGlint> effects = snapshot.glints(stack, CitConditions.Hand.MAIN);
+        List<CitGlint.Layer> effects = snapshot.glints(stack, CitConditions.Hand.MAIN);
         drawGlintLayers(effects, snapshot.glintSettings(), render, !GuiGlStateBoundary.isEntityGuiSurface());
         return !effects.isEmpty() || !snapshot.vanillaGlint();
     }
 
-    private static void drawGlintLayers(List<CitGlint> effects, CitGlint.Settings settings, Runnable render, boolean irisScope) {
+    private static void drawGlintLayers(List<CitGlint.Layer> effects, CitGlint.Settings settings, Runnable render, boolean irisScope) {
         if (effects.isEmpty()) return;
         if (irisScope) GbufferPrograms.setupSpecialRenderCondition(SpecialCondition.GLINT);
         try {

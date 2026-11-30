@@ -16,8 +16,13 @@ record CitRule(ResourceLocation source, int priority, int weight, Type type, Set
     }
 
     boolean matches(ItemStack stack, CitConditions.Hand hand) {
-        return !stack.isEmpty() && (items.isEmpty() || items.contains(stack.getItem()))
-            && (potionImage == null ? conditions.matches(stack, hand) : potionImage.matches(stack));
+        return matchLevel(stack, hand) >= 0;
+    }
+
+    int matchLevel(ItemStack stack, CitConditions.Hand hand) {
+        if (stack.isEmpty() || !items.isEmpty() && !items.contains(stack.getItem())) return -1;
+        if (potionImage != null) return potionImage.matches(stack) ? 1 : -1;
+        return conditions.matchLevel(stack, hand);
     }
 
     int selectionGroup() {
