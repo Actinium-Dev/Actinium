@@ -14,15 +14,18 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
-record CitConditions(Ranges damage, boolean percent, int mask, Ranges count, Ranges enchantments,
+record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, Ranges count, Ranges enchantments,
                      Ranges levels, List<NbtMatch> nbt, Hand hand) {
     private static final Pattern NUMERIC_ENCHANTMENT = Pattern.compile("[0-9]+(?:-[0-9]*)?|-[0-9]+");
+    private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
 
     enum Hand { ANY, MAIN, OFF }
 
-    static CitConditions parse(Properties properties) {
-        String damage = properties.getProperty("damage", "");
+    static CitConditions parse(Properties properties, ResourceLocation file) {
+        String damage = properties.getProperty("damage");
         List<Span> enchantments = new ArrayList<>();
         for (String token : properties.getProperty("enchantmentIDs", "").trim().split("[\\s,]+")) {
             if (token.isEmpty()) continue;
@@ -40,19 +43,49 @@ record CitConditions(Ranges damage, boolean percent, int mask, Ranges count, Ran
         }
         List<NbtMatch> nbt = properties.stringPropertyNames().stream().filter(key -> key.startsWith("nbt.")).sorted()
             .map(key -> NbtMatch.parse(key.substring(4), properties.getProperty(key))).toList();
-        return new CitConditions(Ranges.parse(damage.replace("%", "")), damage.contains("%"),
-            Integer.decode(properties.getProperty("damageMask", "-1").trim()), Ranges.parse(properties.getProperty("stackSize", "")),
+        boolean legacy = file.getPath().startsWith("mcpatcher/");
+        return new CitConditions(conditionRange(damage, "damage", file), damage != null && damage.contains("%"),
+            damage == null ? 0 : damageMask(properties, file, legacy ? 65535 : 0), legacy,
+            conditionRange(properties.getProperty("stackSize"), "stackSize", file),
             new Ranges(List.copyOf(enchantments)), Ranges.parse(properties.getProperty("enchantmentLevels", "")), nbt,
             Hand.valueOf(properties.getProperty("hand", "any").trim().toUpperCase(Locale.ROOT)));
     }
 
+    private static Ranges conditionRange(String value, String key, ResourceLocation file) {
+        if (value == null || value.isBlank() && file.getPath().startsWith("mcpatcher/")) return null;
+        try {
+            return Ranges.parse(key.equals("damage") ? value.replace("%", "") : value);
+        } catch (IllegalArgumentException e) {
+            LOGGER.warn("Ignoring {}={} in {}: {}", key, value, file, e.getMessage());
+            return null;
+        }
+    }
+
+    private static int damageMask(Properties properties, ResourceLocation file, int defaultMask) {
+        String value = properties.getProperty("damageMask");
+        if (value == null) return defaultMask;
+        try {
+            String mask = value.trim();
+            return mask.startsWith("0x") || mask.startsWith("0X") || mask.startsWith("#")
+                ? Integer.decode(mask) : Integer.parseInt(mask);
+        } catch (NumberFormatException e) {
+            LOGGER.warn("Ignoring damageMask={} in {}: {}", value, file, e.getMessage());
+            return defaultMask;
+        }
+    }
+
     boolean matches(ItemStack stack, Hand activeHand) {
-        if (hand != Hand.ANY && hand != activeHand || !count.contains(stack.getCount())) return false;
-        if (!damage.spans().isEmpty()) {
+        if (hand != Hand.ANY && hand != activeHand || count != null && !count.contains(stack.getCount())) return false;
+        if (damage != null) {
             int value = CitPotionDamage.of(stack);
             if (value < 0) return false;
-            if (mask != 0) value &= mask;
-            if (percent) value = (int) (100.0 * value / stack.getMaxDamage());
+            if (legacy && percent) {
+                if (stack.getMaxDamage() == 0) return false;
+                value = Math.min(100, (int) (100.0 * value / stack.getMaxDamage()));
+            } else {
+                if (mask != 0 || legacy) value &= mask;
+                if (percent) value = (int) (100.0 * value / stack.getMaxDamage());
+            }
             if (!damage.contains(value)) return false;
         }
         NBTTagCompound tag = stack.getTagCompound();
@@ -71,7 +104,8 @@ record CitConditions(Ranges damage, boolean percent, int mask, Ranges count, Ran
     private boolean matchesEnchantments(NBTTagList entries) {
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
-            if (enchantments.contains(entry.getShort("id")) && levels.contains(entry.getShort("lvl"))) return true;
+            if ((enchantments.spans().isEmpty() || enchantments.contains(entry.getShort("id")))
+                && (levels.spans().isEmpty() || levels.contains(entry.getShort("lvl")))) return true;
         }
         return false;
     }
@@ -79,25 +113,24 @@ record CitConditions(Ranges damage, boolean percent, int mask, Ranges count, Ran
     record Ranges(List<Span> spans) {
         static Ranges parse(String source) {
             List<Span> ranges = new ArrayList<>();
-            for (String token : source.trim().split("[ ,]+")) {
+            for (String token : source.trim().split("[,\\s]+")) {
                 if (token.isEmpty()) continue;
                 int dash = token.indexOf('-');
                 if (dash < 0) {
                     int value = Integer.parseInt(token);
                     ranges.add(new Span(value, value));
                 } else {
-                    if (token.equals("-")) throw new IllegalArgumentException("Empty range");
+                    if (dash != token.lastIndexOf('-') || token.equals("-")) throw new IllegalArgumentException("Invalid interval: " + token);
                     int min = dash == 0 ? 0 : Integer.parseInt(token.substring(0, dash));
-                    int max = dash == token.length() - 1 ? Integer.MAX_VALUE : Integer.parseInt(token.substring(dash + 1));
-                    if (min > max) throw new IllegalArgumentException("Inverted range: " + token);
-                    ranges.add(new Span(min, max));
+                    int max = dash == token.length() - 1 ? 65535 : Integer.parseInt(token.substring(dash + 1));
+                    ranges.add(new Span(Math.min(min, max), Math.max(min, max)));
                 }
             }
             return new Ranges(List.copyOf(ranges));
         }
 
         boolean contains(int value) {
-            return spans.isEmpty() || spans.stream().anyMatch(span -> value >= span.min && value <= span.max);
+            return spans.stream().anyMatch(span -> value >= span.min && value <= span.max);
         }
     }
 

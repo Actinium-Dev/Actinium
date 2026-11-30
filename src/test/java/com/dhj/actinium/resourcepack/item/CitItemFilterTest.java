@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class CitItemFilterTest {
@@ -52,6 +53,52 @@ class CitItemFilterTest {
         assertNull(elytra.first(CitRule.Type.ELYTRA, new ItemStack(Items.IRON_HELMET), CitConditions.Hand.MAIN));
         Files.writeString(rule, "type=enchantment\ntexture=custom\nitems=absent:gear");
         assertNull(load().first(CitRule.Type.ENCHANTMENT, new ItemStack(Items.IRON_HELMET), CitConditions.Hand.MAIN));
+    }
+
+    @Test
+    void selectsArmorByDamageAndStackIntervals() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        Files.createFile(folder.resolve("custom.png"));
+        Path rule = folder.resolve("iron_helmet.properties");
+        String base = "type=armor\ntexture=custom\n";
+        Files.writeString(rule, base + "damage=5-3\ndamageMask=015\nstackSize=2-");
+        var snapshot = load();
+        ItemStack helmet = new ItemStack(Items.IRON_HELMET, 2, 21);
+        assertNotNull(snapshot.first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+        helmet.setItemDamage(18);
+        assertNull(snapshot.first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+        helmet.setItemDamage(19);
+        helmet.setCount(65535);
+        assertNotNull(snapshot.first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+        helmet.setCount(65536);
+        assertNull(snapshot.first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+        helmet.setCount(1);
+        Files.writeString(rule, base + "damageMask=invalid");
+        assertNotNull(load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+        Files.writeString(rule, base + "damage=19\ndamageMask=invalid");
+        assertNotNull(load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY));
+    }
+
+    @Test
+    void interpretsEmptyConditionsUsingTheRuleDirectory() throws Exception {
+        ItemStack helmet = new ItemStack(Items.IRON_HELMET);
+        helmet.setItemDamage(helmet.getMaxDamage());
+        for (String root : List.of("optifine", "mcpatcher")) {
+            Path folder = Files.createDirectories(directory.resolve("assets/minecraft/" + root + "/cit"));
+            Files.createFile(folder.resolve("custom.png"));
+            Path rule = folder.resolve("iron_helmet.properties");
+            for (String property : List.of("damage=", "stackSize=")) {
+                Files.writeString(rule, "type=armor\ntexture=custom\n" + property);
+                var match = load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY);
+                if (root.equals("optifine")) assertNull(match, property);
+                else assertNotNull(match, property);
+            }
+            Files.writeString(rule, "type=armor\ntexture=custom\ndamage=100%\ndamageMask=1");
+            var percent = load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY);
+            if (root.equals("optifine")) assertNull(percent);
+            else assertNotNull(percent);
+            Files.delete(rule);
+        }
     }
 
     private CitSnapshot load() {

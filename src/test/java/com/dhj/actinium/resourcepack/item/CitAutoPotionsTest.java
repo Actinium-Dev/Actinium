@@ -78,7 +78,7 @@ class CitAutoPotionsTest {
         Properties properties = new Properties();
         properties.setProperty("nbt.display.Name", "Special water");
         CitRule explicit = new CitRule(explicitFile, 0, -100, CitRule.Type.ITEM, Set.of(Items.POTIONITEM),
-            CitConditions.parse(properties), Map.of(), Map.of(), null, null);
+            CitConditions.parse(properties, explicitFile), Map.of(), Map.of(), null, null);
         CitRule other = automatic("mcpatcher", "normal/other", 9);
         CitRule water = automatic("optifine", "normal/water", 5);
         CitSnapshot snapshot = new CitSnapshot(List.of(other, water, explicit).stream().sorted(CitModule.ORDER).toList(),

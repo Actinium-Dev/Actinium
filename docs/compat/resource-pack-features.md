@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+CIT 的 `damage` 和 `stackSize` 支持倒序闭区间，`n-` 的另一端为 65535。两个目录都允许省略条件。G5 和旧 MCPatcher 对空值与百分比的处理不同，Actinium 按目录选择：`optifine/cit` 的显式空值匹配不到物品，损伤百分比在应用非零 `damageMask` 后计算；`mcpatcher/cit` 的空值忽略该条件，百分比直接取原始损伤值，最高为 100%。[目录包匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
+
 CIT 的 `items` 和旧名 `matchItems` 可混用物品注册名、数字 ID 和包含端点的数字区间，区间允许倒序。未知物品会记录警告，列表中其余物品继续匹配。显式空列表不选择任何物品。省略列表时，普通物品与盔甲规则按配置文件名推断物品，鞘翅规则默认选择原版鞘翅。[目录包选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 显式 `fade` 的 MCPatcher 天空层支持负转速，旋转角由当日天体角度和 `speed` 计算。`rotate=false` 时跳过速度和轴的读取。省略 `fade` 的 G5 天空层使用跨日累计小数角度，负速度会使该层失效，轴无效时记录警告并使用默认轴。两种格式均支持 `axis` 的三个分量。实机可用带方向标记的贴图，分别检查静止层和 `speed=-0.5` 的旧格式层。[资源加载与旋转测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)

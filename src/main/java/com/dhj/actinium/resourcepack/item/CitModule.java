@@ -107,7 +107,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         if (textures.isEmpty() && models.isEmpty()) throw new IllegalArgumentException("No CIT textures or models");
         CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, textures.get("")) : null;
         return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
-            items, CitConditions.parse(p), textures, models, glint, null);
+            items, CitConditions.parse(p, path), textures, models, glint, null);
     }
 
     private static Set<Item> items(String filter, CitRule.Type type, String stem, ResourceLocation file) {
