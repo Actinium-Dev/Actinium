@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.util;
 
+import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
+
 public interface RandomIndexProvider {
 	int getRandomIndex(int random);
 
@@ -32,24 +34,21 @@ public interface RandomIndexProvider {
 	}
 
 	class Weighted implements RandomIndexProvider {
-		protected int[] weights;
-		protected int weightSum;
-		protected int maxIndex;
+		private final int[] cumulativeWeights;
+		private final int weightSum;
 
-		public Weighted(int[] weights, int weightSum) {
-			this.weights = weights;
-			this.weightSum = weightSum;
-			this.maxIndex = weights.length - 1;
+		public Weighted(int[] cumulativeWeights, int weightSum) {
+			this.cumulativeWeights = cumulativeWeights;
+			this.weightSum = Math.max(1, weightSum);
 		}
 
 		@Override
 		public int getRandomIndex(int random) {
-			int index;
-			int tempWeight = MathUtil.removeSignBit(random) % weightSum;
-			for (index = 0; index < maxIndex && tempWeight >= weights[index]; index++) {
-				tempWeight -= weights[index];
+			int target = MathUtil.removeSignBit(random) % weightSum;
+			for (int index = 0; index < cumulativeWeights.length; index++) {
+				if (target < cumulativeWeights[index]) return index;
 			}
-			return index;
+			return 0;
 		}
 	}
 
@@ -62,24 +61,20 @@ public interface RandomIndexProvider {
 
 		@Override
 		public RandomIndexProvider createIndexProvider(int size) {
-			int[] newWeights = new int[size];
-			int copiedLength = Math.min(weights.length, newWeights.length);
-			System.arraycopy(weights, 0, newWeights, 0, copiedLength);
-
+			int[] cumulativeWeights = new int[size];
+			int copiedLength = Math.min(weights.length, size);
 			int weightSum = 0;
 			for (int i = 0; i < copiedLength; i++) {
 				weightSum += weights[i];
+				cumulativeWeights[i] = weightSum;
 			}
-
-			if (copiedLength < newWeights.length && copiedLength > 0) {
-				int averageWeight = weightSum / copiedLength;
-				for (int i = copiedLength; i < newWeights.length; i++) {
-					newWeights[i] = averageWeight;
-					weightSum += averageWeight;
-				}
+			int averageWeight = copiedLength == 0 ? 0 : weightSum / copiedLength;
+			for (int i = copiedLength; i < size; i++) {
+				weightSum += averageWeight;
+				cumulativeWeights[i] = weightSum;
 			}
-
-			return new Weighted(newWeights, weightSum);
+			if (weightSum <= 0) CtmRuleTypes.LOGGER.warn("Non-positive CTM weight sum {} for {} tiles", weightSum, size);
+			return new Weighted(cumulativeWeights, weightSum);
 		}
 	}
 }

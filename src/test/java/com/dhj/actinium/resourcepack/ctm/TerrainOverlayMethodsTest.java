@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -336,6 +337,36 @@ class TerrainOverlayMethodsTest {
                 assertNotNull(result, scenario.toString());
                 assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/ctm/overlay/0"));
             } else assertNull(result, scenario.toString());
+        }
+    }
+
+    @Test
+    void randomWeightsSelectTheConfiguredTilesAcrossPositions() {
+        record Scenario(String root, String weights, Set<String> tiles) {}
+        for (var scenario : List.of(
+                new Scenario("mcpatcher", "0 1 0", Set.of("1")),
+                new Scenario("mcpatcher", "0 0 0", Set.of("0")),
+                new Scenario("mcpatcher", "0 1", Set.of("1")),
+                new Scenario("mcpatcher", "0 2", Set.of("1", "2")),
+                new Scenario("mcpatcher", "0-2147483647", Set.of("1", "2")),
+                new Scenario("mcpatcher", "0 2147483647-2147483647 1", Set.of("1")),
+                new Scenario("optifine", "0 1 0", Set.of("0", "1", "2")))) {
+            var values = properties("random", "0-2");
+            values.setProperty("weights", scenario.weights());
+            var file = new ResourceLocation(scenario.root() + "/ctm/overlay/rule.properties");
+            var parsed = rule(CtmLoaderRegistry.get().getLoader("random"), values, file);
+            var snapshot = new TerrainPackRules.Snapshot(List.of(parsed), List.of());
+            var world = new NeighborWorld(Set.of());
+            var input = List.of(southFace(1));
+            Set<String> tiles = new HashSet<>();
+            for (int x = -32; x < 32; x++) {
+                var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(), world,
+                        POSITION.add(x, 0, 0), BlockRenderLayer.SOLID, 0, input);
+                assertNotNull(result, scenario.toString());
+                String icon = result.getFirst().quad().getSprite().getIconName();
+                tiles.add(icon.substring(icon.lastIndexOf('/') + 1));
+            }
+            assertEquals(scenario.tiles(), tiles, scenario.toString());
         }
     }
 

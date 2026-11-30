@@ -37,43 +37,29 @@ public class RandomCtmProperties extends BaseCtmProperties {
 			return;
 		}
 
-		String[] weightStrs = weightsStr.trim().split("[ ,]");
-		if (weightStrs.length != 0) {
-			IntList weights = new IntArrayList();
-
-			for (int i = 0; i < weightStrs.length; i++) {
-				String weightStr = weightStrs[i];
-				if (weightStr.isEmpty()) {
+		boolean legacy = resourceId.getPath().startsWith("mcpatcher/ctm/");
+		IntList weights = new IntArrayList();
+		for (String token : weightsStr.trim().split("[ ,]+")) {
+			if (weights.size() == spriteIds.size()) break;
+			if (token.isEmpty()) continue;
+			String[] bounds = token.split("-", 2);
+			try {
+				int first = Integer.parseInt(bounds[0]);
+				int last = bounds.length == 1 ? first : Integer.parseInt(bounds[1]);
+				if (first >= (legacy ? 0 : 1) && last >= first) {
+					for (long value = first; value <= last && weights.size() < spriteIds.size(); value++) {
+						weights.add((int) value);
+					}
 					continue;
 				}
-
-				String[] parts = weightStr.split("-", 2);
-				try {
-					if (parts.length == 2) {
-						int min = Integer.parseInt(parts[0]);
-						int max = Integer.parseInt(parts[1]);
-						if (min > 0 && max > 0 && max >= min) {
-							for (int weight = min; weight <= max; weight++) {
-								weights.add(weight);
-							}
-							continue;
-						}
-					} else if (parts.length == 1) {
-						int weight = Integer.parseInt(parts[0]);
-						if (weight > 0) {
-							weights.add(weight);
-							continue;
-						}
-					}
-				} catch (NumberFormatException e) {
-					// invalid weight, logged below
-				}
-				CtmRuleTypes.LOGGER.warn("Invalid 'weights' element '" + weightStr + "' at index '" + i + "' in file '" + resourceId + "' in pack '" + packId + "'");
+			} catch (NumberFormatException e) {
+				CtmRuleTypes.LOGGER.warn("Invalid weight '{}' in '{}' from '{}'", token, resourceId, packId);
+				continue;
 			}
-
-			if (!weights.isEmpty()) {
-				indexProviderFactory = new RandomIndexProvider.WeightedFactory(weights.toIntArray());
-			}
+			CtmRuleTypes.LOGGER.warn("Invalid weight '{}' in '{}' from '{}'", token, resourceId, packId);
+		}
+		if (legacy || !weights.isEmpty()) {
+			indexProviderFactory = new RandomIndexProvider.WeightedFactory(weights.toIntArray());
 		}
 	}
 
