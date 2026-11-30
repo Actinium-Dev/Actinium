@@ -59,6 +59,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 `mcpatcher/ctm` 的 `repeat` 和 `overlay_repeat` 按实际方块面选择网格坐标，`symmetry=all` 和 `orient` 均不改变投影。普通 `repeat` 显式指定 `symmetry=opposite` 时采用 MCPatcher 的对面分组，`overlay_repeat` 始终使用 G5 的实际面方向。`optifine/ctm` 保留 Continuity 的 `symmetry` 与 `orient`。[负坐标与六面选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
+`tiles` 和 `matchTiles` 中的 `~/` 与 `/` 指向规则所属命名空间下的 `mcpatcher/` 或 `optifine/` 目录。旧版 G5 规则也接受 `/~/`。例如，`assets/example/mcpatcher/ctm/walls/rule.properties` 中的 `tiles=~/ctm/shared/brick.png` 使用 `assets/example/mcpatcher/ctm/shared/brick.png`，后续规则可用同一路径匹配该贴图。[路径重定向与多次匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 连接纹理的 `biomes` 支持群系注册名、旧显示名和 G5 的 `Nether` 别名。旧 MCPatcher 的 `mcpatcher/ctm` 还支持 `biomes=Extreme Hills, Ice Plains` 这样的逗号列表，空值表示不限群系。`!Nether minecraft:plains` 会排除下界和平原，未知名称会记录警告并保留列表中的有效项。[群系面片选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 旧 MCPatcher 的 `mcpatcher/ctm` 支持省略高度区间的一端。例如 `heights=-64,192-` 匹配 Y=0 至 64 和 192 至 255，包含端点。非空列表优先于 `minHeight` 和 `maxHeight`，列表为空时读取这两个边界。旧格式中颠倒上下限会匹配不到方块。`optifine/ctm` 保留 Continuity 的有符号高度和 `..` 区间写法。[地形高度选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)

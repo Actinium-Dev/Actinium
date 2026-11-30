@@ -16,6 +16,7 @@ import com.dhj.actinium.resourcepack.ctm.api.client.CtmLoader;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmLoaderRegistry;
 import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
+import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
@@ -493,6 +494,27 @@ class TerrainOverlayMethodsTest {
         assertNotNull(result);
         assertEquals(method.equals("overlay_repeat") ? 2 : 1, result.size());
         assertTrue(result.getLast().quad().getSprite().getIconName().endsWith("/ctm/overlay/" + tile));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"mcpatcher,~/", "mcpatcher,/", "mcpatcher,/~/", "optifine,~/", "optifine,/"})
+    void rootedTileReferencesReadAndMatchTheSamePackTexture(String root, String prefix) {
+        var file = new ResourceLocation("example", root + "/ctm/walls/rule.properties");
+        var loader = CtmLoaderRegistry.get().getLoader("fixed");
+        String tile = prefix + "ctm/shared/brick.png";
+        var first = rule(loader, properties("fixed", tile), file);
+        var intermediate = transform(List.of(first), southFace(1), Set.of());
+        assertNotNull(intermediate);
+        var sprite = new ResourceLocation(intermediate.getFirst().quad().getSprite().getIconName());
+        var texture = new ResourceLocation(sprite.getNamespace(), "textures/" + sprite.getPath() + ".png");
+        assertEquals(new ResourceLocation("example", root + "/ctm/shared/brick.png"), ResourceRedirectHandler.redirect(texture));
+
+        var next = properties("fixed", "./finish");
+        next.remove("matchBlocks");
+        next.setProperty("matchTiles", tile);
+        var result = transform(List.of(first, rule(loader, next, file)), southFace(1), Set.of());
+        assertNotNull(result);
+        assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/ctm/walls/finish"));
     }
 
     private static TerrainPackRules.Rule rule(Properties values) {

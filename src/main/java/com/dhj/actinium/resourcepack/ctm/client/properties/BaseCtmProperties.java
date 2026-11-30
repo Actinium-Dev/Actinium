@@ -274,15 +274,7 @@ public class BaseCtmProperties implements CtmProperties {
 				}
 
 				if (namespace == null) {
-					if (path.startsWith("assets/minecraft/")) {
-						path = path.substring(17);
-					} else if (path.startsWith("./")) {
-						path = basePath + path.substring(2);
-					} else if (path.startsWith("~/")) {
-						path = "optifine/" + path.substring(2);
-					} else if (path.startsWith("/")) {
-						path = "optifine/" + path.substring(1);
-					}
+					path = PropertiesParsingHelper.resolveTilePath(path, basePath);
 
 					if (!path.startsWith("textures/") && !path.startsWith("optifine/") && !path.startsWith("mcpatcher/")) {
 						path = basePath + path;

@@ -157,6 +157,17 @@ public final class PropertiesParsingHelper {
 		return null;
 	}
 
+	static String resolveTilePath(String path, String basePath) {
+		if (path.startsWith("assets/minecraft/")) return path.substring("assets/minecraft/".length());
+		if (path.startsWith("./")) return basePath + path.substring(2);
+		boolean legacy = basePath.startsWith("mcpatcher/");
+		String root = legacy ? "mcpatcher/" : "optifine/";
+		if (legacy && path.startsWith("/~/")) return root + path.substring(3);
+		if (path.startsWith("~/")) return root + path.substring(2);
+		if (path.startsWith("/")) return root + path.substring(1);
+		return path;
+	}
+
 	@Nullable
 	public static Set<ResourceLocation> parseMatchTiles(Properties properties, String propertyKey, ResourceLocation fileLocation, String packId) {
 		String matchTilesStr = properties.getProperty(propertyKey);
@@ -190,19 +201,7 @@ public final class PropertiesParsingHelper {
 				}
 
 				if (namespace == null) {
-					if (path.startsWith("assets/minecraft/")) {
-						path = path.substring(17);
-					} else if (path.startsWith("./")) {
-						// MCPatcher-style relative matchTiles ("matchTiles=./1.png") name a tile
-						// inside the properties directory. OptiFine resolves these to the tile's own
-						// sprite id (basePath + name), matching CTM tile output; it does NOT infer a
-						// vanilla "blocks/<block>" sprite from the ctm/<block>/ path.
-						path = basePath + path.substring(2);
-					} else if (path.startsWith("~/")) {
-						path = "optifine/" + path.substring(2);
-					} else if (path.startsWith("/")) {
-						path = "optifine/" + path.substring(1);
-					}
+					path = resolveTilePath(path, basePath);
 				}
 
 				if (path.startsWith("textures/")) {
