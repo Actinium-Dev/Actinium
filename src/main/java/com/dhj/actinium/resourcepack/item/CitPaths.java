@@ -11,6 +11,19 @@ public final class CitPaths {
 
     private CitPaths() {}
 
+    static String alternateTextureKey(CitRule.Type type, String key) {
+        if (type != CitRule.Type.ARMOR && type != CitRule.Type.ITEM) return key;
+        if (key.endsWith(".png")) key = key.substring(0, key.length() - 4);
+        ResourceLocation id = new ResourceLocation(key);
+        String path = id.getPath();
+        if (type == CitRule.Type.ARMOR && path.startsWith("./")) path = "textures/models/armor/" + path.substring(2);
+        if (type == CitRule.Type.ITEM && path.startsWith("textures/")) path = path.substring("textures/".length());
+        if (key.contains(":") || type == CitRule.Type.ARMOR && path.contains("/")) {
+            return new ResourceLocation(id.getNamespace(), path).toString();
+        }
+        return path;
+    }
+
     static ResourceLocation file(ResourceLocation rule, String value, String extension) {
         String text = value.trim();
         if (text.isEmpty()) throw new IllegalArgumentException("Empty CIT path");

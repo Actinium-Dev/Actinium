@@ -202,6 +202,32 @@ class CitItemFilterTest {
         }
     }
 
+    @Test
+    void selectsTextureAliasesAndNamespacedEquipmentLayers() throws Exception {
+        ItemStack helmet = new ItemStack(Items.IRON_HELMET);
+        var iron = new ResourceLocation("textures/models/armor/iron_layer_1.png");
+        var modded = new ResourceLocation("other", iron.getPath());
+        for (String root : List.of("mcpatcher", "optifine")) {
+            String prefix = root + "/cit/";
+            Path folder = Files.createDirectories(directory.resolve("assets/minecraft/" + prefix));
+            Path rule = folder.resolve("iron_helmet.properties");
+            for (String image : List.of("base", "old", "layer")) Files.createFile(folder.resolve(image + ".png"));
+            String base = "type=armor\nsource=old\ntexture=base\ntile=missing\n";
+            Files.writeString(rule, base + "source.textures/models/armor/iron_layer_1.png=layer");
+            var selected = load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.MAIN);
+            boolean legacy = root.equals("mcpatcher");
+            assertEquals(new ResourceLocation(prefix + (legacy ? "layer.png" : "base.png")),
+                ItemPackRendering.equipmentTexture(selected, iron));
+            assertEquals(new ResourceLocation(prefix + (legacy ? "old.png" : "base.png")),
+                ItemPackRendering.equipmentTexture(selected, modded));
+            Files.writeString(rule, "type=armor\nsource=\ntile=old\ntile../iron_layer_1=layer");
+            selected = load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.MAIN);
+            assertEquals(new ResourceLocation(prefix + (legacy ? "layer.png" : "old.png")),
+                ItemPackRendering.equipmentTexture(selected, iron));
+            Files.delete(rule);
+        }
+    }
+
     private CitSnapshot load() {
         var pack = new FolderResourcePack(directory.toFile());
         var resources = new SimpleReloadableResourceManager(new MetadataSerializer());

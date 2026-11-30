@@ -98,8 +98,10 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         CitRule.Type type = CitRule.Type.valueOf(p.getProperty("type", "item").trim().toUpperCase(Locale.ROOT));
         String stem = path.getPath().substring(path.getPath().lastIndexOf('/') + 1, path.getPath().length() - 11);
         Set<Item> items = items(p.getProperty("items", p.getProperty("matchItems")), type, stem, path);
-        Map<String, ResourceLocation> textures = assets(index, path, p, "texture", ".png");
-        Map<String, ResourceLocation> models = type == CitRule.Type.ITEM ? assets(index, path, p, "model", ".json") : Map.of();
+        boolean legacy = path.getPath().startsWith("mcpatcher/");
+        List<String> textureKeys = legacy ? List.of("source", "texture", "tile") : List.of("texture", "tile", "source");
+        Map<String, ResourceLocation> textures = assets(index, path, p, textureKeys, legacy, type, ".png");
+        Map<String, ResourceLocation> models = type == CitRule.Type.ITEM ? assets(index, path, p, List.of("model"), false, type, ".json") : Map.of();
         if (textures.isEmpty() && models.isEmpty()) {
             ResourceLocation implicit = CitPaths.file(path, stem, ".png");
             if (index.exists(implicit)) textures = Map.of("", implicit);
@@ -152,22 +154,26 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
     }
 
     private static Map<String, ResourceLocation> assets(ResourcePackIndex index, ResourceLocation rule, Properties properties,
-                                                       String property, String extension) {
-        Map<String, ResourceLocation> result = new HashMap<>();
-        for (String name : properties.stringPropertyNames()) {
-            if (!name.equals(property) && !name.startsWith(property + ".")) continue;
-            ResourceLocation file = CitPaths.file(rule, properties.getProperty(name), extension);
-            if (!index.exists(file)) throw new IllegalArgumentException("Missing " + file);
-            result.put(name.equals(property) ? "" : name.substring(property.length() + 1), file);
-        }
-        if (property.equals("texture") && !result.containsKey("")) {
-            String alias = properties.getProperty("tile", properties.getProperty("source"));
-            if (alias != null) {
-                ResourceLocation file = CitPaths.file(rule, alias, extension);
-                if (!index.exists(file)) throw new IllegalArgumentException("Missing " + file);
-                result.put("", file);
+                                                       List<String> keys, boolean legacy, CitRule.Type type, String extension) {
+        Map<String, String> selected = new HashMap<>();
+        for (String key : keys) {
+            String base = properties.getProperty(key);
+            if (base != null && (!legacy || !base.isBlank())) selected.putIfAbsent("", base);
+            if (!legacy && !key.equals(keys.getFirst())) continue;
+            String prefix = key + ".";
+            for (String name : properties.stringPropertyNames()) {
+                if (!name.startsWith(prefix) || name.length() == prefix.length()) continue;
+                String suffix = name.substring(prefix.length());
+                if (legacy) suffix = CitPaths.alternateTextureKey(type, suffix);
+                selected.putIfAbsent(suffix, properties.getProperty(name));
             }
         }
+        Map<String, ResourceLocation> result = new HashMap<>();
+        selected.forEach((key, value) -> {
+            ResourceLocation file = CitPaths.file(rule, value, extension);
+            if (!index.exists(file)) throw new IllegalArgumentException("Missing " + file);
+            result.put(key, file);
+        });
         return Map.copyOf(result);
     }
 

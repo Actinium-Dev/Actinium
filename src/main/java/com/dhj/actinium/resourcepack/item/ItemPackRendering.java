@@ -237,10 +237,15 @@ public final class ItemPackRendering {
     private static ResourceLocation equipment(CitRule.Type type, ItemStack stack, ResourceLocation texture) {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         CitRule rule = snapshot == null ? null : snapshot.first(type, stack, CitConditions.Hand.MAIN);
-        if (rule == null) return texture;
+        return rule == null ? texture : equipmentTexture(rule, texture);
+    }
+
+    static ResourceLocation equipmentTexture(CitRule rule, ResourceLocation texture) {
         String path = texture.getPath();
+        if (path.endsWith(".png")) path = path.substring(0, path.length() - 4);
+        ResourceLocation exact = rule.textures().get(texture.getNamespace() + ":" + path);
+        if (exact != null) return exact;
         String name = path.substring(path.lastIndexOf('/') + 1);
-        if (name.endsWith(".png")) name = name.substring(0, name.length() - 4);
         return rule.textures().getOrDefault(texture.getNamespace() + ":" + name,
             rule.textures().getOrDefault(name, rule.textures().getOrDefault("", texture)));
     }
