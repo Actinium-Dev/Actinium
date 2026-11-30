@@ -23,7 +23,8 @@ public interface QuadProcessor {
 		NEXT_PROCESSOR,
 		NEXT_PASS,
 		STOP,
-		DISCARD;
+		DISCARD,
+		NEXT_PASS_PER_QUAD;
 	}
 
 	interface Factory<T extends CtmProperties> {

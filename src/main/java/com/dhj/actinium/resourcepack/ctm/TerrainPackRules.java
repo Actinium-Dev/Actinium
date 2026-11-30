@@ -205,7 +205,7 @@ public final class TerrainPackRules {
             BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim) {
         Pass basePass = snapshot.basePass(state);
         int start = output.size();
-        applyBase(snapshot, input, state, world, pos, target, seed, context, output, paneRim, basePass);
+        applyBase(snapshot, input, state, world, pos, target, seed, context, output, paneRim, basePass, 0, null);
         if (basePass != null) {
             for (int i = start; i < output.size(); i++) {
                 OutputQuad quad = output.get(i);
@@ -233,13 +233,13 @@ public final class TerrainPackRules {
 
     private static void applyBase(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
             BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim,
-            @Nullable Pass basePass) {
+            @Nullable Pass basePass, int firstPass, @Nullable Set<Rule> inheritedOverlays) {
         BakedQuad current = input;
         List<OutputQuad> overlays = null;
         Set<Rule> used = null;
         BlockRenderLayer sourceLayer = MinecraftForgeClient.getRenderLayer();
         if (sourceLayer == null) sourceLayer = state.getBlock().getRenderLayer();
-        for (int pass = 0; pass < MAX_PASSES; pass++) {
+        for (int pass = firstPass; pass < MAX_PASSES; pass++) {
             TextureAtlasSprite sprite = current.getSprite();
             Rule modelRule = current instanceof CtmModelQuad modelQuad ? modelQuad.rule : null;
             BakedQuad next = null;
@@ -250,7 +250,8 @@ public final class TerrainPackRules {
                 if (modelRule != null && rule != modelRule && rule.processor instanceof CtmQuadProcessor) {
                     continue;
                 }
-                if (sprite == null || paneRim && rule.legacyPane || used != null && used.contains(rule)) {
+                if (sprite == null || paneRim && rule.legacyPane || used != null && used.contains(rule)
+                        || inheritedOverlays != null && inheritedOverlays.contains(rule)) {
                     continue;
                 }
                 if (rule != modelRule && !rule.matches(state, sprite, pass)) {
@@ -275,6 +276,14 @@ public final class TerrainPackRules {
                 if (action == QuadProcessor.ProcessingResult.DISCARD) {
                     return;
                 }
+                if (action == QuadProcessor.ProcessingResult.NEXT_PASS_PER_QUAD && pass + 1 < MAX_PASSES) {
+                    // Each pass reuses the context's output list, so retain the pieces before processing the first one.
+                    for (BakedQuad piece : List.copyOf(generated)) {
+                        applyBase(snapshot, piece, state, world, pos, target, seed, context, output, paneRim, basePass, pass + 1, used);
+                    }
+                    if (overlays != null) output.addAll(overlays);
+                    return;
+                }
                 if (action == QuadProcessor.ProcessingResult.NEXT_PASS && pass + 1 < MAX_PASSES
                         && generated.size() == 1 && generated.getFirst().getSprite() != sprite) {
                     next = generated.getFirst();
@@ -282,7 +291,7 @@ public final class TerrainPackRules {
                 }
                 BlockRenderLayer layer = rule.layer != null ? rule.layer : target;
                 for (BakedQuad quad : generated.isEmpty() ? List.of(current) : generated) {
-                    if (quad == input && snapshot.natural != null) {
+                    if (firstPass == 0 && quad == input && snapshot.natural != null) {
                         quad = snapshot.natural.transform(quad, pos);
                     }
                     output.add(result(quad, layer, false, rule.light));
@@ -296,7 +305,7 @@ public final class TerrainPackRules {
                 return;
             }
             if (next == null) {
-                if (current == input && snapshot.natural != null) {
+                if (firstPass == 0 && current == input && snapshot.natural != null) {
                     current = snapshot.natural.transform(current, pos);
                 }
                 output.add(result(current, target, false, null));

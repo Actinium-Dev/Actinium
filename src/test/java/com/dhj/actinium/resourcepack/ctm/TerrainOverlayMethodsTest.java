@@ -541,6 +541,20 @@ class TerrainOverlayMethodsTest {
         return rule(CtmLoaderRegistry.get().getLoader("fixed"), values, file);
     }
 
+    @Test
+    void legacyCompactPiecesContinueTheirOwnTileChains() {
+        var file = new ResourceLocation("mcpatcher/ctm/overlay/rule.properties");
+        var compact = rule(CtmLoaderRegistry.get().getLoader("ctm_compact"), properties("ctm_compact", "0-4"), file);
+        var rules = List.of(compact, replaceTile(file, "0", "border"), replaceTile(file, "3", "joined"),
+                replaceTile(file, "joined", "middle"), replaceTile(file, "middle", "end"), replaceTile(file, "end", "extra"));
+        var result = transform(rules, southFace(1), Set.of(POSITION.east()));
+        assertNotNull(result);
+        assertEquals(4, result.size());
+        var sprites = result.stream().map(piece -> piece.quad().getSprite().getIconName()).toList();
+        assertEquals(2, sprites.stream().filter(name -> name.endsWith("/overlay/border")).count());
+        assertEquals(2, sprites.stream().filter(name -> name.endsWith("/overlay/end")).count());
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }

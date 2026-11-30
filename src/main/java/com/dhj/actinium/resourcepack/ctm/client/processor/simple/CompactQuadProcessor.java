@@ -24,10 +24,12 @@ public final class CompactQuadProcessor implements QuadProcessor {
     private final OrientedConnectingCtmProperties properties;
     private final TextureAtlasSprite[] tiles;
     private final BaseProcessingPredicate predicate;
+    private final boolean legacy;
     private final int[] replacements = new int[47];
 
     private CompactQuadProcessor(OrientedConnectingCtmProperties properties, TextureAtlasSprite[] tiles) {
         this.properties = properties;
+        this.legacy = properties.getResourceId().getPath().startsWith("mcpatcher/ctm/");
         this.tiles = tiles;
         this.predicate = BaseProcessingPredicate.fromProperties(properties);
         Arrays.fill(replacements, -1);
@@ -51,7 +53,7 @@ public final class CompactQuadProcessor implements QuadProcessor {
     @Override
     public ProcessingResult processQuad(BakedQuad quad, TextureAtlasSprite sprite, IBlockAccess world, BlockPos pos,
             IBlockState appearance, IBlockState state, long seed, int pass, ProcessingContext context) {
-        if (quad.getFace() == null || !quad.getFormat().hasUvOffset(0)
+        if (legacy && pass > 0 || quad.getFace() == null || !quad.getFormat().hasUvOffset(0)
                 || !predicate.shouldProcessQuad(quad, sprite, world, pos, appearance, state, context)) {
             return ProcessingResult.NEXT_PROCESSOR;
         }
@@ -90,7 +92,7 @@ public final class CompactQuadProcessor implements QuadProcessor {
             if (tile == null && properties.getRenderPass() == Pass.OVERLAY) continue;
             context.getExtraQuads().add(tile == null ? parts[i] : QuadClipper.transformUVs(parts[i], sprite, tile, CtmSubmap.X1));
         }
-        return ProcessingResult.STOP;
+        return legacy && properties.getRenderPass() != Pass.OVERLAY ? ProcessingResult.NEXT_PASS_PER_QUAD : ProcessingResult.STOP;
     }
 
     private static int tileIndex(int bits, int quadrant) {

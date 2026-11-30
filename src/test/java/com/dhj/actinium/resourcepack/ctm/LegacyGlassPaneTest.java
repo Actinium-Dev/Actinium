@@ -176,7 +176,7 @@ class LegacyGlassPaneTest {
                 var context = new ProcessingContextImpl();
                 var result = processor.processQuad(input, GLASS, world, pos, state, state, 0, 0, context);
 
-                assertEquals(QuadProcessor.ProcessingResult.STOP, result);
+                assertEquals(QuadProcessor.ProcessingResult.NEXT_PASS_PER_QUAD, result);
                 var parts = context.getExtraQuads();
                 assertEquals(2, parts.size());
                 for (var part : parts) {
