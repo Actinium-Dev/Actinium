@@ -18,6 +18,7 @@ import javax.annotation.Nullable;
 import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.lang3.StringEscapeUtils;
 
 import com.google.common.collect.Iterators;
 
@@ -565,7 +566,12 @@ public class BaseCtmProperties implements CtmProperties {
 			return;
 		}
 
-		nameStr = nameStr.trim();
+		boolean g5 = resourceId.getPath().startsWith("mcpatcher/ctm/");
+		if (g5) {
+			if (nameStr.startsWith("!")) nameStr = nameStr.substring(1);
+		} else {
+			nameStr = nameStr.trim();
+		}
 
 		boolean isPattern;
 		boolean caseInsensitive;
@@ -586,18 +592,22 @@ public class BaseCtmProperties implements CtmProperties {
 			isPattern = true;
 			caseInsensitive = true;
 		} else {
-			blockEntityNamePredicate = nameStr::equals;
+			blockEntityNamePredicate = (g5 ? StringEscapeUtils.unescapeJava(nameStr) : nameStr)::equals;
 			return;
 		}
 
-		String patternStr = nameStr;
+		if (g5 && caseInsensitive) nameStr = nameStr.toLowerCase(Locale.ROOT);
+		String patternStr = g5 ? StringEscapeUtils.unescapeJava(nameStr) : nameStr;
 		if (isPattern) {
 			patternStr = Pattern.quote(patternStr);
 			patternStr = patternStr.replace("?", "\\E.\\Q");
 			patternStr = patternStr.replace("*", "\\E.*\\Q");
 		}
-		Pattern pattern = Pattern.compile(patternStr, caseInsensitive ? Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE : 0);
-		blockEntityNamePredicate = blockEntityName -> pattern.matcher(blockEntityName).matches();
+		int flags = !g5 && caseInsensitive ? Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE : 0;
+		if (g5 && isPattern) flags |= Pattern.DOTALL;
+		Pattern pattern = Pattern.compile(patternStr, flags);
+		blockEntityNamePredicate = g5 && caseInsensitive
+				? name -> pattern.matcher(name.toLowerCase(Locale.ROOT)).matches() : pattern.asMatchPredicate();
 	}
 
 	protected void parsePrioritize() {

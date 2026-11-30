@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.ctm;
 
 import java.nio.file.Files;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +29,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.init.Biomes;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
@@ -309,6 +311,34 @@ class TerrainOverlayMethodsTest {
         }
     }
 
+    @Test
+    void selectsNamedChestFacesUsingTheRuleDirectorySyntax() throws Exception {
+        record Scenario(String root, String expression, String name, boolean match) {}
+        for (var scenario : List.of(
+                new Scenario("mcpatcher", "!ipattern:ore?*", "Ore Box", true),
+                new Scenario("mcpatcher", "!ipattern:ore?*", "Tools", false),
+                new Scenario("mcpatcher", "Line\\\\nBreak", "Line\nBreak", true),
+                new Scenario("mcpatcher", "pattern:Line*Break", "Line\nBreak", true),
+                new Scenario("mcpatcher", "pattern:*", null, false),
+                new Scenario("optifine", "!Ore", "!Ore", true),
+                new Scenario("optifine", "!Ore", "Ore", false),
+                new Scenario("optifine", "regex:Ore\\\\d+", "Ore12", true))) {
+            Properties values = properties("fixed", "0");
+            values.load(new StringReader("matchBlocks=chest\nname=" + scenario.expression()));
+            var file = new ResourceLocation(scenario.root() + "/ctm/overlay/rule.properties");
+            var parsed = rule(CtmLoaderRegistry.get().getLoader("fixed"), values, file);
+            var snapshot = new TerrainPackRules.Snapshot(List.of(parsed), List.of());
+            var chest = new TileEntityChest();
+            if (scenario.name() != null) chest.setCustomName(scenario.name());
+            var result = TerrainPackRules.transformQuads(snapshot, Blocks.CHEST.getDefaultState(),
+                    new NeighborWorld(Set.of(), Biomes.PLAINS, chest), POSITION, BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+            if (scenario.match()) {
+                assertNotNull(result, scenario.toString());
+                assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/ctm/overlay/0"));
+            } else assertNull(result, scenario.toString());
+        }
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
@@ -362,8 +392,9 @@ class TerrainOverlayMethodsTest {
         }
     }
 
-    private record NeighborWorld(Set<BlockPos> neighbors, Biome biome) implements IBlockAccess {
+    private record NeighborWorld(Set<BlockPos> neighbors, Biome biome, TileEntity tile) implements IBlockAccess {
         NeighborWorld(Set<BlockPos> neighbors) { this(neighbors, Biomes.PLAINS); }
+        NeighborWorld(Set<BlockPos> neighbors, Biome biome) { this(neighbors, biome, null); }
         @Override
         public IBlockState getBlockState(BlockPos pos) {
             return pos.equals(POSITION) || neighbors.contains(pos)
@@ -371,7 +402,7 @@ class TerrainOverlayMethodsTest {
         }
 
         @Override public boolean isAirBlock(BlockPos pos) { return getBlockState(pos).getBlock() == Blocks.AIR; }
-        @Override public TileEntity getTileEntity(BlockPos pos) { throw new UnsupportedOperationException(); }
+        @Override public TileEntity getTileEntity(BlockPos pos) { return POSITION.equals(pos) ? tile : null; }
         @Override public int getCombinedLight(BlockPos pos, int lightValue) { throw new UnsupportedOperationException(); }
         @Override public Biome getBiome(BlockPos pos) { return biome; }
         @Override public int getStrongPower(BlockPos pos, EnumFacing direction) { throw new UnsupportedOperationException(); }
