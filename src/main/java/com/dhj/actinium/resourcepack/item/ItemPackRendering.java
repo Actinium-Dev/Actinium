@@ -35,33 +35,28 @@ import org.lwjgl.opengl.GL11;
 /** Applies pack effects at the final item draw, after model overrides and perspective. */
 public final class ItemPackRendering {
     private static final ThreadLocal<CitConditions.Hand> HAND = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> PERSPECTIVE = new ThreadLocal<>();
 
     private ItemPackRendering() {}
 
     public static void withPerspective(TransformType transform, EnumHandSide primaryHand, Runnable render) {
         CitConditions.Hand previous = HAND.get();
-        Boolean previousPerspective = PERSPECTIVE.get();
         CitConditions.Hand current = switch (transform) {
             case FIRST_PERSON_LEFT_HAND, THIRD_PERSON_LEFT_HAND -> primaryHand == EnumHandSide.LEFT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             case FIRST_PERSON_RIGHT_HAND, THIRD_PERSON_RIGHT_HAND -> primaryHand == EnumHandSide.RIGHT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
-            default -> CitConditions.Hand.ANY;
+            default -> CitConditions.Hand.MAIN;
         };
         HAND.set(current);
-        PERSPECTIVE.set(true);
         try {
             render.run();
         } finally {
             if (previous == null) HAND.remove();
             else HAND.set(previous);
-            if (previousPerspective == null) PERSPECTIVE.remove();
-            else PERSPECTIVE.set(previousPerspective);
         }
     }
 
-    private static CitConditions.Hand hand() {
+    static CitConditions.Hand hand() {
         CitConditions.Hand current = HAND.get();
-        return current == null ? CitConditions.Hand.ANY : current;
+        return current == null ? CitConditions.Hand.MAIN : current;
     }
 
     public static IBakedModel selectModel(ItemStack stack, IBakedModel model) {
@@ -77,7 +72,7 @@ public final class ItemPackRendering {
     }
 
     public static IBakedModel selectModelForDraw(ItemStack stack, IBakedModel model) {
-        return PERSPECTIVE.get() == null ? selectModel(stack, model) : model;
+        return HAND.get() == null ? selectModel(stack, model) : model;
     }
 
     private static ResourceLocation asset(Map<String, ResourceLocation> replacements, TextureAtlasSprite sprite, String fallback) {
@@ -198,7 +193,7 @@ public final class ItemPackRendering {
         if (ArmorGlintBatching.isWorldArmor() && !ArmorGlintBatching.isWorldGlintEnabled()) return true;
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         if (snapshot == null) return false;
-        List<CitGlint> effects = snapshot.glints(stack, CitConditions.Hand.ANY);
+        List<CitGlint> effects = snapshot.glints(stack, CitConditions.Hand.MAIN);
         drawGlintLayers(effects, snapshot.glintSettings(), render, !GuiGlStateBoundary.isEntityGuiSurface());
         return !effects.isEmpty() || !snapshot.vanillaGlint();
     }
@@ -215,7 +210,7 @@ public final class ItemPackRendering {
 
     public static boolean overridesEquipmentGlint(ItemStack stack) {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
-        return snapshot != null && (!snapshot.vanillaGlint() || !snapshot.glints(stack, CitConditions.Hand.ANY).isEmpty());
+        return snapshot != null && (!snapshot.vanillaGlint() || !snapshot.glints(stack, CitConditions.Hand.MAIN).isEmpty());
     }
 
     public static boolean shouldDrawGlint(ItemStack stack, boolean vanilla) {
@@ -223,7 +218,7 @@ public final class ItemPackRendering {
     }
 
     public static boolean shouldDrawEquipmentGlint(ItemStack stack, boolean vanilla) {
-        return shouldDrawGlint(stack, vanilla, CitConditions.Hand.ANY);
+        return shouldDrawGlint(stack, vanilla, CitConditions.Hand.MAIN);
     }
 
     private static boolean shouldDrawGlint(ItemStack stack, boolean vanilla, CitConditions.Hand hand) {
@@ -241,7 +236,7 @@ public final class ItemPackRendering {
 
     private static ResourceLocation equipment(CitRule.Type type, ItemStack stack, ResourceLocation texture) {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
-        CitRule rule = snapshot == null ? null : snapshot.first(type, stack, CitConditions.Hand.ANY);
+        CitRule rule = snapshot == null ? null : snapshot.first(type, stack, CitConditions.Hand.MAIN);
         if (rule == null) return texture;
         String path = texture.getPath();
         String name = path.substring(path.lastIndexOf('/') + 1);

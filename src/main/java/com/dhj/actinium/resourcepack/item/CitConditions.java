@@ -33,7 +33,19 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
             conditionRange(properties.getProperty("stackSize"), "stackSize", file),
             conditionRange(properties.getProperty("enchantmentIDs"), "enchantmentIDs", file),
             conditionRange(properties.getProperty("enchantmentLevels"), "enchantmentLevels", file), nbt,
-            Hand.valueOf(properties.getProperty("hand", "any").trim().toUpperCase(Locale.ROOT)));
+            parseHand(properties.getProperty("hand", "any"), file));
+    }
+
+    private static Hand parseHand(String value, ResourceLocation file) {
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "any" -> Hand.ANY;
+            case "main" -> Hand.MAIN;
+            case "off" -> Hand.OFF;
+            default -> {
+                LOGGER.warn("Ignoring hand={} in {}", value, file);
+                yield Hand.ANY;
+            }
+        };
     }
 
     private static Ranges conditionRange(String value, String key, ResourceLocation file) {

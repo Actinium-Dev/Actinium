@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.item;
 
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
 import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
@@ -11,6 +12,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.EnumHandSide;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -163,6 +165,40 @@ class CitItemFilterTest {
                 } else assertNull(selected, root + " " + condition);
             }
             Files.delete(rule);
+        }
+    }
+
+    @Test
+    void selectsHandTexturesForNestedItemPerspectives() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        String base = "type=armor\nitems=iron_helmet\n";
+        for (String hand : List.of("main", "off")) {
+            Files.createFile(folder.resolve(hand + ".png"));
+            Files.writeString(folder.resolve(hand + ".properties"), base + "texture=" + hand + "\nhand=" + hand);
+        }
+        var snapshot = load();
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        Runnable main = () -> assertEquals(new ResourceLocation("optifine/cit/main.png"),
+            snapshot.first(CitRule.Type.ARMOR, helmet, ItemPackRendering.hand()).textures().get(""));
+        Runnable off = () -> assertEquals(new ResourceLocation("optifine/cit/off.png"),
+            snapshot.first(CitRule.Type.ARMOR, helmet, ItemPackRendering.hand()).textures().get(""));
+        ItemPackRendering.withPerspective(TransformType.THIRD_PERSON_LEFT_HAND, EnumHandSide.LEFT, main);
+        ItemPackRendering.withPerspective(TransformType.FIRST_PERSON_RIGHT_HAND, EnumHandSide.LEFT, () -> {
+            off.run();
+            ItemPackRendering.withPerspective(TransformType.GUI, EnumHandSide.RIGHT, main);
+            off.run();
+        });
+        ItemPackRendering.withPerspective(TransformType.GROUND, EnumHandSide.RIGHT, main);
+        main.run();
+
+        Files.writeString(folder.resolve("off.properties"), base + "texture=off\nhand=unknown\nweight=10\nstackSize=2");
+        var reloaded = load();
+        assertEquals(new ResourceLocation("optifine/cit/main.png"),
+            reloaded.first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.MAIN).textures().get(""));
+        helmet.setCount(2);
+        for (var hand : List.of(CitConditions.Hand.OFF, CitConditions.Hand.MAIN)) {
+            assertEquals(new ResourceLocation("optifine/cit/off.png"),
+                reloaded.first(CitRule.Type.ARMOR, helmet, hand).textures().get(""));
         }
     }
 
