@@ -43,6 +43,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static net.minecraft.init.Biomes.PLAINS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -52,7 +53,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ContainerGuiTest {
     private static final ResourceLocation RULE = new ResourceLocation("optifine/gui/container/test.properties");
-    private static final ResourceLocation PLAINS = new ResourceLocation("plains");
 
     @TempDir
     Path directory;
@@ -104,9 +104,9 @@ class ContainerGuiTest {
                 heights=10-30 64 90-110
                 """);
         assertTrue(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "forge A1", null)));
-        assertTrue(rule.matches(new ContainerSubject(ContainerGui.FURNACE, Biomes.ICE_PLAINS.getRegistryName(), 30, "Forge AB", null)));
+        assertTrue(rule.matches(new ContainerSubject(ContainerGui.FURNACE, Biomes.ICE_PLAINS, 30, "Forge AB", null)));
         assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 63, "Forge AB", null)));
-        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, new ResourceLocation("desert"), 64, "Forge AB", null)));
+        assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, Biomes.DESERT, 64, "Forge AB", null)));
         assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, "Forge ", null)));
         assertFalse(rule.matches(new ContainerSubject(ContainerGui.FURNACE, PLAINS, 64, null, null)));
         assertFalse(rule.matches(new ContainerSubject(ContainerGui.ANVIL, PLAINS, 64, "Forge AB", null)));
@@ -186,7 +186,7 @@ class ContainerGuiTest {
         var access = new BlockAccess(beacon);
         var subject = ContainerSubject.block(ContainerGui.BEACON, access, position, "Beacon title", false);
         assertEquals(89, subject.height());
-        assertEquals(Biomes.PLAINS.getRegistryName(), subject.biome());
+        assertSame(Biomes.PLAINS, subject.biome());
         assertEquals("Beacon title", subject.name());
         assertTrue(parse("container=beacon\ntexture=beacon\nlevels=3").matches(subject));
         var chest = new TileEntityChest();
@@ -252,7 +252,6 @@ class ContainerGuiTest {
         for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
                 "container=chest\ntexture=image\nlarge=yes", "container=chest\ntexture=image\nheights=90-20",
                 "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
-                "container=chest\ntexture=image\nbiomes=unknown",
                 "container=villager\ntexture=image\nprofessions=farmer:unknown", "container=furnace\ntexture=image\nname=regex:[")) {
             assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
         }
@@ -263,6 +262,22 @@ class ContainerGuiTest {
         ContainerPack pack = ContainerPack.load(index(List.of(new FolderResourcePack(base.toFile()))));
         assertEquals(new ResourceLocation("optifine/gui/container/valid.png"), pack.select(ContainerGui.CHEST.texture(),
                 subject(ContainerGui.CHEST, new ContainerSubject.Chest(false, false, false, false))));
+    }
+
+    @Test
+    void unknownBiomeDoesNotDiscardTheRemainingContainerBiomes() throws Exception {
+        String root = "optifine/gui/container/";
+        write(directory, root + "a.properties", "container=furnace\ntexture=hot\nbiomes=unknown Nether");
+        write(directory, root + "b.properties", "container=furnace\ntexture=cold\nbiomes=!Nether");
+        write(directory, root + "hot.png", "image");
+        write(directory, root + "cold.png", "image");
+        var pack = ContainerPack.load(index(List.of(new FolderResourcePack(directory.toFile()))));
+        var furnace = ContainerGui.FURNACE;
+        assertEquals(new ResourceLocation(root + "hot.png"), pack.select(furnace.texture(),
+                new ContainerSubject(furnace, Biomes.HELL, 64, null, null)));
+        assertEquals(new ResourceLocation(root + "cold.png"), pack.select(furnace.texture(),
+                new ContainerSubject(furnace, PLAINS, 64, null, null)));
+        assertFalse(parse("container=furnace\ntexture=hot\nbiomes=unknown").matches(subject(furnace, null)));
     }
 
     private static ContainerRule parse(String text) throws Exception {

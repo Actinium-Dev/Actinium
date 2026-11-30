@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+容器 GUI 的 `biomes` 支持旧群系名、`Nether` 和排除列表。未知名称会记录警告，其余群系条件继续生效。目录包测试验证 `biomes=unknown Nether` 在下界选择专用熔炉纹理，在平原继续匹配下一条规则。实机可分别在两个维度打开熔炉并重载资源包核对。[容器纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
+
 随机实体的 `biomes.N` 与天空的 `biomes` 在重载时按注册名、旧显示名或 `Nether` 别名解析。随机实体按出生群系匹配，`IcePlains`、`IceFlats` 和 `minecraft:ice_flats` 都可选中冰原。`!` 取排除列表，普通空列表不匹配任何群系。未知名称记录警告，其余名称继续参与匹配。[随机实体群系回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 随机实体的 `health.N` 使用 G5 的整点生命值。当前与最大生命值先分别取整数，再计算百分比。例如生命值 10.9、上限 20.1 匹配 `health.1=10` 和 `health.1=50%`。非 `EntityLiving` 实体按 0 匹配，方块实体按 -1 匹配，显式空范围匹配不到任何值。可用受伤生物在整数边界前后的纹理变化做实机验证。[生命值条件回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)

@@ -20,11 +20,12 @@ import net.minecraft.tileentity.TileEntityDropper;
 import net.minecraft.tileentity.TileEntityEnderChest;
 import net.minecraft.tileentity.TileEntityShulkerBox;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.biome.Biome;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 
 /** Captures the container properties available to the client at texture binding time. */
-record ContainerSubject(ContainerGui container, @Nullable ResourceLocation biome, int height, @Nullable String name,
+record ContainerSubject(ContainerGui container, @Nullable Biome biome, int height, @Nullable String name,
                         @Nullable Details details) {
     sealed interface Details permits Chest, Beacon, Dispenser, Shulker, Horse, Villager {
     }
@@ -58,7 +59,7 @@ record ContainerSubject(ContainerGui container, @Nullable ResourceLocation biome
             case SHULKER_BOX -> tile instanceof TileEntityShulkerBox shulker ? new Shulker(shulker.getColor()) : null;
             default -> null;
         };
-        return new ContainerSubject(container, world.getBiome(pos).getRegistryName(), pos.getY(), name, details);
+        return new ContainerSubject(container, world.getBiome(pos), pos.getY(), name, details);
     }
 
     @Nullable
@@ -90,6 +91,6 @@ record ContainerSubject(ContainerGui container, @Nullable ResourceLocation biome
             details = new Villager(villager.getProfessionForge().getRegistryName(), usesCareer ? VillagerCareers.read(villager) : 0);
         }
         BlockPos pos = entity.getPosition();
-        return new ContainerSubject(container, entity.world.getBiome(pos).getRegistryName(), pos.getY(), entity.getName(), details);
+        return new ContainerSubject(container, entity.world.getBiome(pos), pos.getY(), entity.getName(), details);
     }
 }

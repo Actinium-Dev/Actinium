@@ -13,7 +13,7 @@ import org.apache.logging.log4j.Logger;
 
 /** Holds container rules in resource-pack precedence and filename order. */
 final class ContainerPack {
-    private static final Logger LOGGER = LogManager.getLogger("Actinium/CustomGuis");
+    static final Logger LOGGER = LogManager.getLogger("Actinium/CustomGuis");
     private final Map<ContainerGui, List<ContainerRule>> rules;
 
     private ContainerPack(Map<ContainerGui, List<ContainerRule>> rules) {

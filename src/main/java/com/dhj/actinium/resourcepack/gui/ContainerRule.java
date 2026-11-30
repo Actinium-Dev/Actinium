@@ -11,10 +11,10 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import javax.annotation.Nullable;
 
+import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
@@ -22,7 +22,7 @@ import org.apache.commons.lang3.StringEscapeUtils;
 
 /** Matches one OptiFine container rule before selecting a texture from its mapping. */
 record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocation> textures, Predicate<String> name,
-                     Predicate<String> biome, Predicate<Integer> height, Map<String, Boolean> chest,
+                     @Nullable Predicate<Biome> biome, Predicate<Integer> height, Map<String, Boolean> chest,
                      Predicate<Integer> levels, List<Profession> professions, @Nullable Set<String> variants,
                      @Nullable Set<EnumDyeColor> colors) {
     private static final Pattern RANGE = Pattern.compile("(-?\\d+)(?:-(-?\\d+))?");
@@ -74,18 +74,14 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
             }
             colors = Set.copyOf(parsed);
         }
-        String biome = properties.getProperty("biomes");
-        boolean inverted = biome != null && biome.startsWith("!");
-        Set<String> biomes = biome == null ? Set.of() : words(inverted ? biome.substring(1) : biome).stream()
-                .map(ContainerRule::biomeName).collect(Collectors.toUnmodifiableSet());
         return new ContainerRule(container, Map.copyOf(textures), name(properties.getProperty("name")),
-                biome == null ? ignored -> true : value -> value != null && biomes.contains(value) != inverted,
+                LegacyBiomeConditions.parse(properties.getProperty("biomes"), message -> ContainerPack.LOGGER.warn("{} in {}", message, file)),
                 ranges(properties.getProperty("heights")), Map.copyOf(chest), ranges(properties.getProperty("levels")),
                 professions(properties.getProperty("professions", "")), variants, colors);
     }
 
     boolean matches(ContainerSubject subject) {
-        if (subject.container() != container || !biome.test(subject.biome() == null ? null : subject.biome().toString())
+        if (subject.container() != container || biome != null && !biome.test(subject.biome())
                 || !height.test(subject.height()) || !name.test(subject.name())) return false;
         return switch (container) {
             case CHEST -> subject.details() instanceof ContainerSubject.Chest value
@@ -178,20 +174,6 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
 
     private static Set<String> words(String value) {
         return value.isBlank() ? Set.of() : Set.copyOf(Arrays.asList(value.trim().toLowerCase(Locale.ROOT).split("\\s+")));
-    }
-
-    private static String biomeName(String value) {
-        ResourceLocation id = new ResourceLocation(value.toLowerCase(Locale.ROOT));
-        if (Biome.REGISTRY.containsKey(id)) return id.toString();
-        if (id.getNamespace().equals("minecraft")) {
-            String legacy = id.getPath().replace("_", "");
-            for (Biome biome : Biome.REGISTRY) {
-                if (biome.getBiomeName().toLowerCase(Locale.ROOT).replace(" ", "").equals(legacy)) {
-                    return biome.getRegistryName().toString();
-                }
-            }
-        }
-        throw new IllegalArgumentException("Unknown container biome: " + value);
     }
 
     private static List<Profession> professions(String value) {
