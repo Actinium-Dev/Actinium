@@ -3,6 +3,8 @@
 package com.dhj.actinium.resourcepack.ctm.client.processor;
 
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
+import net.minecraft.block.BlockLog;
+import net.minecraft.block.BlockQuartz;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -27,23 +29,44 @@ public enum OrientationMode {
 				if (face == null) {
 					yield 0;
 				}
-				IProperty<?> axisProperty = null;
-				for (IProperty<?> property : state.getProperties().keySet()) {
-					if (property.getName().equals("axis")) {
-						axisProperty = property;
-						break;
-					}
-				}
-				if (axisProperty == null) {
-					yield 0;
-				}
-				Object axisValue = state.getValue(axisProperty);
-				if (axisValue instanceof EnumFacing.Axis axis) {
-					yield AXIS_ORIENTATIONS[axis.ordinal()][face.ordinal()];
-				}
-				yield 0;
+				yield AXIS_ORIENTATIONS[stateAxis(state).ordinal()][face.ordinal()];
 			}
 			case TEXTURE -> QuadUtil.getTextureOrientation(quad);
 		};
+	}
+
+	static EnumFacing localFace(IBlockState state, EnumFacing face) {
+		return switch (stateAxis(state)) {
+			case X -> face.rotateAround(EnumFacing.Axis.Z);
+			case Z -> {
+				EnumFacing rotated = face.rotateAround(EnumFacing.Axis.X);
+				boolean legacy = state.getBlock() instanceof BlockLog || state.getBlock() instanceof BlockQuartz;
+				yield legacy && face.getAxis() != EnumFacing.Axis.X ? rotated.getOpposite() : rotated;
+			}
+			case Y -> face;
+		};
+	}
+
+	private static EnumFacing.Axis stateAxis(IBlockState state) {
+		if (state.getBlock() instanceof BlockQuartz) {
+			return switch (state.getValue(BlockQuartz.VARIANT)) {
+				case LINES_X -> EnumFacing.Axis.X;
+				case LINES_Z -> EnumFacing.Axis.Z;
+				default -> EnumFacing.Axis.Y;
+			};
+		}
+		for (IProperty<?> property : state.getPropertyKeys()) {
+			if (!property.getName().equals("axis")) continue;
+			Object value = state.getValue(property);
+			if (value instanceof EnumFacing.Axis axis) return axis;
+			if (value instanceof BlockLog.EnumAxis axis) {
+				return switch (axis) {
+					case X -> EnumFacing.Axis.X;
+					case Z -> EnumFacing.Axis.Z;
+					default -> EnumFacing.Axis.Y;
+				};
+			}
+		}
+		return EnumFacing.Axis.Y;
 	}
 }

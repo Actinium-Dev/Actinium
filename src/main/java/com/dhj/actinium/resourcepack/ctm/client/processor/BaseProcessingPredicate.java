@@ -3,7 +3,6 @@
 package com.dhj.actinium.resourcepack.ctm.client.processor;
 
 import java.util.EnumSet;
-import java.util.Map;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 
@@ -11,7 +10,6 @@ import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.ProcessingDataProvider;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
-import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -51,25 +49,7 @@ public class BaseProcessingPredicate implements ProcessingPredicate {
 				return false;
 			}
 
-			IProperty<?> axisProperty = null;
-			for (IProperty<?> property : appearanceState.getProperties().keySet()) {
-				if (property.getName().equals("axis")) {
-					axisProperty = property;
-					break;
-				}
-			}
-			if (axisProperty != null) {
-				Object axisValue = appearanceState.getValue(axisProperty);
-				if (axisValue instanceof EnumFacing.Axis axis) {
-					if (axis == EnumFacing.Axis.X) {
-						face = face.rotateAround(EnumFacing.Axis.Z);
-					} else if (axis == EnumFacing.Axis.Z) {
-						face = face.rotateAround(EnumFacing.Axis.X);
-					}
-				}
-			}
-
-			if (!faces.contains(face)) {
+			if (!faces.contains(OrientationMode.localFace(appearanceState, face))) {
 				return false;
 			}
 		}

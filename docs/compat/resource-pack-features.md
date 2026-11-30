@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+连接纹理的 `faces` 和 `orient=state_axis` 支持 1.12.2 原木及石英柱的方块状态。横放时，`faces=top` 匹配 X 轴的西端或 Z 轴的北端，`bottom` 匹配另一端，`sides` 匹配其余四面。竖放柱体、全树皮原木与非柱形石英仍以世界上方为顶面。[地形规则面片测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 旧 MCPatcher 的全局 CIT 设置优先读取 `mcpatcher/cit.properties`。启用的资源包均未提供该路径时，才读取 `mcpatcher/cit/cit.properties`。选出的旧格式文件与 `optifine/cit.properties` 按包优先级选择，同包优先使用 OptiFine 配置。旧格式规则扫描会跳过名为 `cit.properties` 的文件。[双资源包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 G5 的 CIT 高光按物品附魔列表的顺序绘制，每个不同的附魔 ID（0 至 255）取一条候选规则。候选规则按 `layer` 升序、`weight` 降序、目录名和文件名排序。首条规则条件失配时跳过该 ID。不同 ID 即使选中相同图层或同一张纹理，也分别以全强度绘制。Actinium 同时加载两种目录时，先绘制受 `cap` 和 `method` 控制的旧 MCPatcher 图层，再绘制 G5 高光。[多重附魔目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [混合绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)

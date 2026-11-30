@@ -132,6 +132,41 @@ class TerrainOverlayMethodsTest {
         assertEquals(TILE_PREFIX + 3, result.getLast().quad().getSprite().getIconName());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "log,4,WEST,EAST", "log2,8,NORTH,SOUTH",
+        "quartz_block,3,WEST,EAST", "quartz_block,4,NORTH,SOUTH",
+        "log,12,UP,DOWN", "quartz_block,1,UP,DOWN"
+    })
+    void faceRulesFollowLegacyPillarEnds(String block, int metadata, EnumFacing top, EnumFacing bottom) {
+        IBlockState state = switch (block) {
+            case "log" -> Blocks.LOG.getStateFromMeta(metadata);
+            case "log2" -> Blocks.LOG2.getStateFromMeta(metadata);
+            default -> Blocks.QUARTZ_BLOCK.getStateFromMeta(metadata);
+        };
+        for (String faces : List.of("top", "bottom", "sides")) {
+            Properties properties = properties("fixed", "0");
+            properties.setProperty("matchBlocks", block);
+            properties.setProperty("faces", faces);
+            var snapshot = new TerrainPackRules.Snapshot(List.of(rule(properties)), List.of());
+            for (EnumFacing face : EnumFacing.VALUES) {
+                var original = southFace(1);
+                var input = new BakedQuad(original.getVertexData(), -1, face, STONE, true, original.getFormat());
+                var result = TerrainPackRules.transformQuads(snapshot, state, new NeighborWorld(Set.of()), POSITION,
+                    BlockRenderLayer.SOLID, 0, List.of(input));
+                boolean expected = switch (faces) {
+                    case "top" -> face == top;
+                    case "bottom" -> face == bottom;
+                    default -> face != top && face != bottom;
+                };
+                if (expected) {
+                    assertNotNull(result, faces + " " + face);
+                    assertEquals(TILE_PREFIX + "0", result.getFirst().quad().getSprite().getIconName());
+                } else assertNull(result, faces + " " + face);
+            }
+        }
+    }
+
     @Test
     void distinctOverlayLayersAndTintsSurviveTogether() {
         Properties first = properties("overlay_horizontal", "0-3");
