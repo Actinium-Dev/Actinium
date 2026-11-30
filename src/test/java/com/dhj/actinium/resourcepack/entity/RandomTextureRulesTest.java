@@ -131,6 +131,32 @@ class RandomTextureRulesTest {
         assertEquals(1, rules.select(villager("librarian", 0)));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"farmer:0", "0:00", "minecraft:farmer:0", "test:merchant:0"})
+    void zeroCareerSelectsOnlyUnassignedVillagers(String filter) throws IOException {
+        var rules = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
+                textures(), false, message -> fail(message));
+        assertTrue(rules.usesCareer());
+        String profession = filter.startsWith("test:") ? "test:merchant" : "minecraft:farmer";
+        for (int career : List.of(0, 1)) {
+            var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, profession, career,
+                    null, 20, 20, 0, 0, "clear", -1, false);
+            assertEquals(career == 0 ? 2 : 4, rules.select(subject));
+        }
+        assertEquals(4, rules.select(villager("librarian", 0)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"farmer:unknown", "farmer:-1", "test:merchant:-1"})
+    void invalidCareerKeepsLaterVillagerTextureRules(String filter) throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
+                textures(), false, warnings::add);
+        assertEquals(4, rules.select(villager("farmer", 0)));
+        assertEquals(4, rules.select(villager("farmer", 1)));
+        assertEquals(1, warnings.size());
+    }
+
     private static RandomTextureRules.Subject villager(String profession, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "minecraft:" + profession, career,
             null, 20, 20, 0, 0, "clear", -1, false);

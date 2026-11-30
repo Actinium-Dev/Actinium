@@ -39,7 +39,7 @@ final class RandomTextureRules {
 
     private record Profession(String id, List<Integer> careers) {
         boolean matches(Subject s) {
-            return id.equals(s.profession) && (careers.isEmpty() || s.career > 0 && careers.contains(s.career));
+            return id.equals(s.profession) && (careers.isEmpty() || careers.contains(s.career));
         }
     }
 
@@ -149,8 +149,9 @@ final class RandomTextureRules {
                 List<Integer> careers = new ArrayList<>();
                 if (parts.length == 2) {
                     for (String career : parts[1].split(",", -1)) {
-                        int careerId = career.matches("[0-9]+") ? Integer.parseInt(career) : VANILLA_CAREERS.get(id).indexOf(career) + 1;
-                        if (careerId <= 0) throw new IllegalArgumentException("Unknown villager career: " + token);
+                        int namedCareer = VANILLA_CAREERS.get(id).indexOf(career);
+                        int careerId = namedCareer >= 0 ? namedCareer + 1 : Integer.parseInt(career);
+                        if (careerId < 0) throw new IllegalArgumentException("Unknown villager career: " + token);
                         careers.add(careerId);
                     }
                 }
@@ -159,7 +160,7 @@ final class RandomTextureRules {
                     && parts[1].matches("[a-z0-9_./-]+")) {
                 List<Integer> careers = parts.length == 2 ? List.of() : Arrays.stream(parts[2].split(",", -1))
                     .map(Integer::parseInt).toList();
-                if (careers.stream().anyMatch(career -> career <= 0)) throw new IllegalArgumentException("Invalid career ID: " + token);
+                if (careers.stream().anyMatch(career -> career < 0)) throw new IllegalArgumentException("Invalid career ID: " + token);
                 result.add(new Profession(parts[0] + ':' + parts[1], careers));
             } else {
                 throw new IllegalArgumentException("Unknown villager profession: " + token);

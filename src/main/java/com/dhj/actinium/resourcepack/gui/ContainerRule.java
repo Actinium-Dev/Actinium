@@ -155,15 +155,16 @@ record ContainerRule(ContainerGui container, Map<ResourceLocation, ResourceLocat
                 List<Integer> careers = new ArrayList<>();
                 if (parts.length == 2) {
                     for (String career : parts[1].split(",", -1)) {
-                        int number = career.matches("[0-9]+") ? Integer.parseInt(career) : CAREERS.get(id).indexOf(career) + 1;
-                        if (number < 1) throw new IllegalArgumentException("Invalid villager career: " + token);
+                        int namedCareer = CAREERS.get(id).indexOf(career);
+                        int number = namedCareer >= 0 ? namedCareer + 1 : Integer.parseInt(career);
+                        if (number < 0) throw new IllegalArgumentException("Invalid villager career: " + token);
                         careers.add(number);
                     }
                 }
                 result.add(new Profession(new ResourceLocation(PROFESSIONS.get(id)), List.copyOf(careers)));
             } else if (parts.length >= 2 && parts.length <= 3) {
                 List<Integer> careers = parts.length == 2 ? List.of() : Arrays.stream(parts[2].split(",", -1)).map(Integer::parseInt).toList();
-                if (careers.stream().anyMatch(career -> career < 1)) throw new IllegalArgumentException("Invalid villager career: " + token);
+                if (careers.stream().anyMatch(career -> career < 0)) throw new IllegalArgumentException("Invalid villager career: " + token);
                 result.add(new Profession(new ResourceLocation(parts[0], parts[1]), careers));
             } else {
                 throw new IllegalArgumentException("Invalid villager profession: " + token);

@@ -12,6 +12,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 随机实体以客户端首次收到实体时的位置和群系执行出生条件。村民子职业可从集成服务端读取；远程服务器未下发子职业时，只按客户端可用的职业信息匹配。`mcpatcher/line/fishingline.png` 和 `mcpatcher/line/lead.png` 由随机实体开关控制。
 
+容器 GUI 的 `professions` 和随机实体的 `professions.<序号>` 支持非负子职业编号。`farmer:0` 匹配客户端读到子职业为 0 的农民，命名空间职业也可使用 `test:merchant:0`。客户端尚未收到服务端子职业时，该值同样为 0。未知子职业名称或负编号会记录错误并跳过对应规则。[GUI 规则测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java) · [随机实体规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
 天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。

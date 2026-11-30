@@ -179,6 +179,28 @@ class ContainerGuiTest {
     }
 
     @Test
+    void zeroCareerSelectsTheUnassignedVillagerGui() throws Exception {
+        String root = "optifine/gui/container/";
+        write(directory, root + "z.properties", "container=villager\ntexture=assigned");
+        write(directory, root + "assigned.png", "image");
+        write(directory, root + "unassigned.png", "image");
+        for (String professions : List.of("farmer:0 test:merchant:0", "0:00 test:merchant:00")) {
+            write(directory, root + "a.properties", "container=villager\ntexture=unassigned\nprofessions=" + professions);
+            var pack = ContainerPack.load(index(List.of(new FolderResourcePack(directory.toFile()))));
+            var gui = ContainerGui.VILLAGER;
+            assertTrue(pack.usesCareer(gui));
+            for (String profession : List.of("minecraft:farmer", "test:merchant")) {
+                assertEquals(new ResourceLocation(root + "unassigned.png"), pack.select(gui.texture(),
+                        subject(gui, new ContainerSubject.Villager(new ResourceLocation(profession), 0))));
+                assertEquals(new ResourceLocation(root + "assigned.png"), pack.select(gui.texture(),
+                        subject(gui, new ContainerSubject.Villager(new ResourceLocation(profession), 1))));
+            }
+            assertEquals(new ResourceLocation(root + "assigned.png"), pack.select(gui.texture(),
+                    subject(gui, new ContainerSubject.Villager(new ResourceLocation("librarian"), 0))));
+        }
+    }
+
+    @Test
     void blockSubjectsReadActualTilePropertiesAndPreserveContainerCoordinates() throws Exception {
         var position = new BlockPos(7, 89, -4);
         var beacon = new TileEntityBeacon();
@@ -276,7 +298,10 @@ class ContainerGuiTest {
     void invalidRulesFailParsingAndAreLoggedWithoutBlockingOtherResources() throws Exception {
         for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
                 "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
-                "container=villager\ntexture=image\nprofessions=farmer:unknown", "container=furnace\ntexture=image\nname=regex:[")) {
+                "container=villager\ntexture=image\nprofessions=farmer:unknown",
+                "container=villager\ntexture=image\nprofessions=farmer:-1",
+                "container=villager\ntexture=image\nprofessions=test:merchant:-1",
+                "container=furnace\ntexture=image\nname=regex:[")) {
             assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
         }
         Path base = directory.resolve("base");
