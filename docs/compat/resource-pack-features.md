@@ -26,6 +26,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 `optifine/random/entity` 的 `textures` 与 `skins` 列表支持 `0` 和 `1` 指向原始纹理，重复编号保留各自的权重位置。例如 `textures.1=0-2` 配合 `weights.1=0 0 9` 只选择编号 2。列表中的无效词、倒序区间或溢出整数逐项记录警告并跳过，其余有效编号继续参与选择。有效编号引用缺失 PNG 时跳过整条规则。2026-11-30，新增 27 项回归，覆盖编号与权重位置、极大范围的缺图检查、目录包重载及移除规则。实机待验证原图与变体混合、修改权重后执行 F3+T，以及补入缺失 PNG 后规则恢复。[纹理选取回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
+`optifine/random/entity` 的 `weights` 与纹理编号共用整数列表解析，接受带正号的整数和区间。无效词和溢出整数逐项记录警告并跳过，例如 `weights.1=0 2147483648 6 0` 按 `0 6 0` 分配权重。缺项按有效权重的整数平均值补齐，全零权重记录警告并选择首张纹理。区间只展开到本规则的纹理数量。2026-11-30，新增 24 项回归，覆盖正号、无效项、补齐、全零、较大累计权重，以及目录包中的实际选图。实机待验证修改带正号或混合无效项的权重后执行 F3+T，以及同条规则的名称条件继续生效。[权重解析与选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
 天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。

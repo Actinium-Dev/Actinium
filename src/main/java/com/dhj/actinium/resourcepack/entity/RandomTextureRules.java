@@ -128,7 +128,7 @@ final class RandomTextureRules {
                 boolean wolfColors = !legacy && properties.containsKey("collarColors" + suffix);
                 Set<String> colors = colors(properties.getProperty("collarColors" + suffix,
                         properties.getProperty("colors" + suffix)), wolfColors);
-                rules.add(new Rule(legacy, choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
+                rules.add(new Rule(legacy, choice(choices, properties.getProperty("weights" + suffix), legacy, ruleWarning),
                     LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
                     name == null ? null : nameMatcher(name, legacy),
                     professions(properties.getProperty("professions" + suffix, "")), colors, wolfColors,
@@ -201,7 +201,7 @@ final class RandomTextureRules {
         return List.copyOf(ranges);
     }
 
-    private static List<Range> textureRanges(String value, Consumer<String> warn) {
+    private static List<Range> integerRanges(String value, String property, Consumer<String> warn) {
         List<Range> result = new ArrayList<>();
         for (String token : value.trim().split("[\\s,]+")) {
             if (token.isEmpty()) continue;
@@ -213,10 +213,10 @@ final class RandomTextureRules {
                 }
                 int first = Integer.parseInt(bounds.nextToken());
                 int last = interval ? Integer.parseInt(bounds.nextToken()) : first;
-                if (first < 0 || first > last) throw new IllegalArgumentException("Expected ascending nonnegative indices");
+                if (first < 0 || first > last) throw new IllegalArgumentException("Expected ascending nonnegative integers");
                 result.add(new Range(first, last));
             } catch (IllegalArgumentException e) {
-                warn.accept("Invalid texture index: " + token + " (" + e.getMessage() + ")");
+                warn.accept("Invalid " + property + ": " + token + " (" + e.getMessage() + ")");
             }
         }
         return result;
@@ -252,7 +252,7 @@ final class RandomTextureRules {
 
     private static int[] indices(String value, NavigableSet<Integer> available, boolean legacy, Consumer<String> warn) {
         List<Integer> result = new ArrayList<>();
-        for (Range range : legacy ? ranges(value) : textureRanges(value, warn)) {
+        for (Range range : legacy ? ranges(value) : integerRanges(value, "texture index", warn)) {
             int first = legacy ? range.min : Math.max(1, range.min);
             int last = legacy ? range.max : Math.max(1, range.max);
             var present = available.subSet(first, true, last, true);
@@ -268,23 +268,16 @@ final class RandomTextureRules {
         if (weights == null) return new Choice(textures, null, 0);
         long[] cumulative = new long[textures.length];
         int supplied = 0;
-        for (String token : weights.trim().split("[\\s,]+")) {
-            if (supplied == textures.length) break;
-            if (legacy) {
+        if (legacy) {
+            for (String token : weights.trim().split("[\\s,]+")) {
+                if (supplied == textures.length) break;
                 cumulative[supplied++] = token.matches("[0-9]+") ? Integer.parseInt(token) : 1;
-            } else if (!token.isEmpty()) {
-                var matcher = RANGE.matcher(token);
-                if (matcher.matches()) {
-                    int first = Integer.parseInt(matcher.group(1));
-                    int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
-                    if (first >= 0 && first <= last) {
-                        for (long value = first; value <= last && supplied < textures.length; value++) {
-                            cumulative[supplied++] = value;
-                        }
-                        continue;
-                    }
+            }
+        } else {
+            for (Range range : integerRanges(weights, "texture weight", warn)) {
+                for (long value = range.min; value <= range.max && supplied < textures.length; value++) {
+                    cumulative[supplied++] = value;
                 }
-                warn.accept("Invalid texture weight: " + token);
             }
         }
         long missing = legacy ? 1 : supplied == 0 ? 0 : Arrays.stream(cumulative, 0, supplied).sum() / supplied;

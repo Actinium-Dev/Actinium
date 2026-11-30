@@ -505,6 +505,65 @@ class RandomTextureRulesTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("modernWeights")
+    void modernWeightsSkipInvalidEntriesAndFillMissingPositions(String weights, int seed, int expected, int warningCount)
+            throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=1 2 4\nweights.1=" + weights
+                + "\nname.1=Ash Wolf\ntextures.2=4"), textures(), false, warnings::add);
+        assertEquals(expected, rules.select(subject(seed, "minecraft:plains", 64, "Ash Wolf", 20, "clear")));
+        assertEquals(4, rules.select(subject(seed, "minecraft:plains", 64, "Stone", 20, "clear")));
+        assertEquals(warningCount, warnings.size());
+    }
+
+    private static Stream<Arguments> modernWeights() {
+        return Stream.of(
+                arguments("+0 +6 +0", 0, 2, 0),
+                arguments("+0 +6 +0", 5, 2, 0),
+                arguments("unknown 0 6 0", 0, 2, 1),
+                arguments("0 unknown 6 0", 0, 2, 1),
+                arguments("0 2147483648 6 0", 0, 2, 1),
+                arguments("0 6 invalid 0", 0, 2, 1),
+                arguments("0 6 0 invalid", 0, 2, 1),
+                arguments("0 6 0 2147483648", 0, 2, 1),
+                arguments("0 4-2 6 0", 0, 2, 1),
+                arguments("0 -1 6 0", 0, 2, 1),
+                arguments("+0-+2", 0, 2, 0),
+                arguments("+0-+2", 1, 4, 0),
+                arguments("0--2", 0, 2, 0),
+                arguments("0 0-2147483647", 0, 4, 0),
+                arguments("2147483647 2147483647 0", Integer.MAX_VALUE, 2, 0),
+                arguments("unknown", 0, 1, 2),
+                arguments("2147483648", 0, 1, 2),
+                arguments("", 0, 1, 1),
+                arguments("0-0 0 0", 0, 1, 1),
+                arguments("0 unknown 6", 6, 4, 1),
+                arguments("0\t+6\t0", 0, 2, 0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"+0 +6 +0", "0 2147483648 6 0", "0 6 0 unknown"})
+    void directoryPacksSelectUsingValidWeightEntries(String weights, @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path vanilla = Files.createDirectories(assets.resolve("textures/entity"));
+        Files.createFile(vanilla.resolve("wolf.png"));
+        Path variants = Files.createDirectories(assets.resolve("optifine/random/entity"));
+        Files.createFile(variants.resolve("wolf2.png"));
+        Files.createFile(variants.resolve("wolf4.png"));
+        Files.writeString(variants.resolve("wolf.properties"),
+                "textures.1=1 2 4\nweights.1=" + weights + "\nname.1=Ash Wolf\ntextures.2=4");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        var base = new ResourceLocation("textures/entity/wolf.png");
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf2.png"),
+                rules.select(base, subject(0, "minecraft:plains", 64, "Ash Wolf", 20, "clear")));
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf4.png"),
+                rules.select(base, subject(0, "minecraft:plains", 64, "Stone", 20, "clear")));
+    }
+
     private static Properties props(String content) throws IOException {
         var result = new Properties();
         result.load(new StringReader(content));
