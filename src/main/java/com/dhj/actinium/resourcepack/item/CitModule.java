@@ -60,6 +60,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
     @Override
     public Prepared prepare(ResourcePackIndex index) {
         List<CitRule> rules = new ArrayList<>();
+        var armorScales = new CitArmorScale.Loader(index);
         for (ResourceLocation path : index.find(id -> id.getPath().endsWith(".properties")
             && (id.getPath().startsWith("optifine/cit/") || id.getPath().startsWith("mcpatcher/cit/")))) {
             if (path.getPath().startsWith("mcpatcher/")) {
@@ -67,7 +68,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
                 if (index.exists(modern) && index.priority(modern) >= index.priority(path)) continue;
             }
             try {
-                rules.add(parse(index, path, index.readProperties(path)));
+                rules.add(parse(index, path, index.readProperties(path), armorScales));
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("Invalid CIT rule {} in {}: {}", path, index.packName(path), e.getMessage());
             }
@@ -94,7 +95,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         return CitGlint.Settings.DEFAULT;
     }
 
-    private static CitRule parse(ResourcePackIndex index, ResourceLocation path, Properties p) {
+    private static CitRule parse(ResourcePackIndex index, ResourceLocation path, Properties p, CitArmorScale.Loader armorScales) {
         boolean legacy = path.getPath().startsWith("mcpatcher/");
         String typeName = p.getProperty("type", "item").trim().toUpperCase(Locale.ROOT);
         CitRule.Type type = legacy && typeName.equals("OVERLAY") ? CitRule.Type.ENCHANTMENT : CitRule.Type.valueOf(typeName);
@@ -112,7 +113,8 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         if (type == CitRule.Type.ENCHANTMENT && !conditions.legacy() && conditions.enchantments() == null) {
             throw new IllegalArgumentException("Missing enchantmentIDs");
         }
-        CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, textures.get(""), path) : null;
+        ResourceLocation texture = textures.get("");
+        CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, texture, path, armorScales.read(p, path, texture)) : null;
         return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
             items, conditions, textures, models, glint, null);
     }

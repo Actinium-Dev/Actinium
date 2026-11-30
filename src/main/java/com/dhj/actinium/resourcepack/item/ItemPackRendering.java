@@ -185,7 +185,7 @@ public final class ItemPackRendering {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         if (snapshot == null) return false;
         List<CitGlint.Layer> effects = snapshot.glints(stack, hand());
-        drawGlintLayers(effects, snapshot.glintSettings(), render, true);
+        drawGlintLayers(effects, snapshot.glintSettings(), render, false);
         return !effects.isEmpty() || !snapshot.vanillaGlint();
     }
 
@@ -194,15 +194,16 @@ public final class ItemPackRendering {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
         if (snapshot == null) return false;
         List<CitGlint.Layer> effects = snapshot.glints(stack, CitConditions.Hand.MAIN);
-        drawGlintLayers(effects, snapshot.glintSettings(), render, !GuiGlStateBoundary.isEntityGuiSurface());
+        drawGlintLayers(effects, snapshot.glintSettings(), render, true);
         return !effects.isEmpty() || !snapshot.vanillaGlint();
     }
 
-    private static void drawGlintLayers(List<CitGlint.Layer> effects, CitGlint.Settings settings, Runnable render, boolean irisScope) {
+    private static void drawGlintLayers(List<CitGlint.Layer> effects, CitGlint.Settings settings, Runnable render, boolean equipment) {
         if (effects.isEmpty()) return;
+        boolean irisScope = !equipment || !GuiGlStateBoundary.isEntityGuiSurface();
         if (irisScope) GbufferPrograms.setupSpecialRenderCondition(SpecialCondition.GLINT);
         try {
-            CitGlint.draw(effects, settings, Minecraft.getMinecraft().getTextureManager()::bindTexture, render);
+            CitGlint.draw(effects, settings, equipment, Minecraft.getMinecraft().getTextureManager()::bindTexture, render);
         } finally {
             if (irisScope) GbufferPrograms.teardownSpecialRenderCondition();
         }

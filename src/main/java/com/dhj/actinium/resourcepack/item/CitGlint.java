@@ -13,7 +13,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
-record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAlpha, float speed, float rotation, float duration) {
+record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAlpha, float speed, float rotation, float duration,
+                CitArmorScale armorScale) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     enum Method { AVERAGE, LAYERED, CYCLE }
 
@@ -65,7 +66,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         }
     }
 
-    static CitGlint parse(Properties properties, ResourceLocation texture, ResourceLocation rule) {
+    static CitGlint parse(Properties properties, ResourceLocation texture, ResourceLocation rule, CitArmorScale armorScale) {
         if (texture == null) throw new IllegalArgumentException("Enchantment rule requires a texture");
         float duration = decimal(properties, "duration", 1);
         if (duration <= 0) throw new IllegalArgumentException("Glint duration must be positive");
@@ -82,7 +83,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         Blend blend = mode.equals("glint") ? new Blend(GL11.GL_SRC_COLOR, GL11.GL_ONE, true, true) : Blend.parse(mode);
         return new CitGlint(texture, Integer.parseInt(properties.getProperty("layer", "0").trim()),
             blend, !blend.colorBased() || mode.equals("multiply"),
-            decimal(properties, "speed", 0), decimal(properties, "rotation", 0), duration);
+            decimal(properties, "speed", 0), decimal(properties, "rotation", 0), duration, armorScale);
     }
 
     private static float decimal(Properties properties, String name, float fallback) {
@@ -91,7 +92,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         return value;
     }
 
-    static void draw(List<Layer> effects, Settings settings, Consumer<ResourceLocation> bind, Runnable render) {
+    static void draw(List<Layer> effects, Settings settings, boolean equipment, Consumer<ResourceLocation> bind, Runnable render) {
         if (effects.isEmpty()) return;
         int matrix = GLStateManager.glGetInteger(GL11.GL_MATRIX_MODE);
         boolean alphaTest = GLStateManager.glIsEnabled(GL11.GL_ALPHA_TEST);
@@ -132,6 +133,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
                     double phase = GlintClock.millis() * (double) effect.speed / 3000.0;
                     GLStateManager.glTranslatef((float) (phase - Math.floor(phase)), 0, 0);
                     GLStateManager.glRotatef(effect.rotation, 0, 0, 1);
+                    if (equipment && layer.legacy) GLStateManager.glScalef(effect.armorScale.x(), effect.armorScale.y(), 1);
                     GLStateManager.glMatrixMode(GL11.GL_MODELVIEW);
                     render.run();
                 } finally {

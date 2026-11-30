@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -300,6 +302,28 @@ class CitItemFilterTest {
             double denominator = snapshot.glintSettings().denominator(layers);
             assertEquals(scenario.intensities(), layers.stream().map(layer -> layer.intensity(denominator)).toList());
         }
+    }
+
+    @Test
+    void reloadsLegacyArmorScaleFromTheSelectedImagesOrExplicitPair() throws Exception {
+        Path assets = directory.resolve("assets/minecraft");
+        Path armor = Files.createDirectories(assets.resolve("textures/models/armor")).resolve("iron_layer_1.png");
+        Path folder = Files.createDirectories(assets.resolve("mcpatcher/cit"));
+        Path image = folder.resolve("shine.png");
+        Path rule = folder.resolve("shine.properties");
+        String base = "type=overlay\nsource=shine\nenchantmentIDs=protection\n";
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        helmet.addEnchantment(Enchantments.PROTECTION, 1);
+        ImageIO.write(new BufferedImage(32, 64, BufferedImage.TYPE_INT_ARGB), "png", image.toFile());
+        Files.writeString(rule, base);
+        assertEquals(new CitArmorScale(2, 0.5f), load().glints(helmet, CitConditions.Hand.MAIN).getFirst().effect().armorScale());
+        ImageIO.write(new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB), "png", armor.toFile());
+        for (String pair : List.of("", "armorScaleX=7", "armorScaleX=7\narmorScaleY=bad")) {
+            Files.writeString(rule, base + pair);
+            assertEquals(new CitArmorScale(4, 1), load().glints(helmet, CitConditions.Hand.MAIN).getFirst().effect().armorScale());
+        }
+        Files.writeString(rule, base + "armorScaleX=-2\narmorScaleY=0");
+        assertEquals(new CitArmorScale(-2, 0), load().glints(helmet, CitConditions.Hand.MAIN).getFirst().effect().armorScale());
     }
 
     private CitSnapshot load() {

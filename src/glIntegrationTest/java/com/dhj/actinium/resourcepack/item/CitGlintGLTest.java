@@ -41,7 +41,7 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         var blending = new ArrayList<Boolean>();
         GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
         GLStateManager.glColor4f(0.25f, 0.5f, 0.75f, 1);
-        CitGlint.draw(layers, CitGlint.Settings.DEFAULT, ignored -> {}, () -> {
+        CitGlint.draw(layers, CitGlint.Settings.DEFAULT, false, ignored -> {}, () -> {
             colors.add(color());
             blending.add(GLStateManager.glIsEnabled(GL11.GL_BLEND));
         });
@@ -59,7 +59,7 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         var colors = new ArrayList<List<Float>>();
         var alphaTests = new ArrayList<Boolean>();
         GLStateManager.enableAlphaTest();
-        CitGlint.draw(layers, CitGlint.Settings.DEFAULT, ignored -> {}, () -> {
+        CitGlint.draw(layers, CitGlint.Settings.DEFAULT, false, ignored -> {}, () -> {
             if (GLStateManager.glIsEnabled(GL11.GL_BLEND)) {
                 factors.add(List.of(GLStateManager.glGetInteger(GL14.GL_BLEND_SRC_RGB),
                     GLStateManager.glGetInteger(GL14.GL_BLEND_DST_RGB), GLStateManager.glGetInteger(GL14.GL_BLEND_SRC_ALPHA),
@@ -79,8 +79,33 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         String root = legacy ? "mcpatcher/cit/" : "optifine/cit/";
         Properties properties = new Properties();
         properties.setProperty("blend", blend);
-        var effect = CitGlint.parse(properties, new ResourceLocation(root + "shine.png"), new ResourceLocation(root + "shine.properties"));
+        var effect = CitGlint.parse(properties, new ResourceLocation(root + "shine.png"), new ResourceLocation(root + "shine.properties"), CitArmorScale.IDENTITY);
         return new CitGlint.Layer(effect, level, legacy);
+    }
+
+    @Test
+    void scalesOnlyEquipmentBeforeRotatingItsTextureCoordinates() {
+        var properties = new Properties();
+        properties.setProperty("rotation", "90");
+        var effect = CitGlint.parse(properties, new ResourceLocation("mcpatcher/cit/shine.png"),
+            new ResourceLocation("mcpatcher/cit/shine.properties"), new CitArmorScale(2, -3));
+        var layers = List.of(new CitGlint.Layer(effect, 1, true));
+        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+        GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
+        GLStateManager.glLoadIdentity();
+        GLStateManager.glMatrixMode(GL11.GL_MODELVIEW);
+        for (boolean equipment : List.of(true, false)) {
+            CitGlint.draw(layers, CitGlint.Settings.DEFAULT, equipment, ignored -> {}, () -> {
+                var matrix = BufferUtils.createFloatBuffer(16);
+                GLSMQueries.glGetFloat(GL11.GL_TEXTURE_MATRIX, matrix);
+                assertEquals(equipment ? 2f : 1f, matrix.get(1), 0.00001f);
+                assertEquals(equipment ? 3f : -1f, matrix.get(4), 0.00001f);
+            });
+            var restored = BufferUtils.createFloatBuffer(16);
+            GLSMQueries.glGetFloat(GL11.GL_TEXTURE_MATRIX, restored);
+            assertEquals(1f, restored.get(0));
+            assertEquals(1f, restored.get(5));
+        }
     }
 
     private static List<Float> color() {
