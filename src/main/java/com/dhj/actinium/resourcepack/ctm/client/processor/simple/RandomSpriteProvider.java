@@ -5,6 +5,8 @@ package com.dhj.actinium.resourcepack.ctm.client.processor.simple;
 import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.ProcessingDataProvider;
+import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.processor.ProcessingDataKeys;
 import com.dhj.actinium.resourcepack.ctm.client.processor.Symmetry;
@@ -18,6 +20,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.World;
 
 public class RandomSpriteProvider implements SpriteProvider {
 	protected TextureAtlasSprite[] sprites;
@@ -56,12 +59,13 @@ public class RandomSpriteProvider implements SpriteProvider {
 			Block block = appearanceState.getBlock();
 			BlockPos.MutableBlockPos mutablePos = dataProvider.getData(ProcessingDataKeys.MUTABLE_POS).setPos(pos);
 
-			int i = 0;
-			do {
-				mutablePos.setY(mutablePos.getY() - 1);
-				i++;
-			} while (i < 3 && block == level.getBlockState(mutablePos).getBlock());
-			y = mutablePos.getY() + 1;
+			var columns = legacy && level instanceof LinkedRandomColumns.View view ? view.linkedColumns() : null;
+			if (columns != null) {
+				y = columns.bottomInSlice(level, mutablePos, block);
+			} else {
+				int minY = legacy ? (level instanceof World world ? DepthsUpdateCompat.getMinBuildHeight(world) : 0) : y - 2;
+				y = LinkedRandomColumns.findBottom(level, mutablePos, block, minY);
+			}
 		}
 
 		int side = symmetry.apply(face).getIndex();

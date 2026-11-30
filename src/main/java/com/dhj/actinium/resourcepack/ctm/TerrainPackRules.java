@@ -337,6 +337,7 @@ public final class TerrainPackRules {
         private final NaturalTextures natural;
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
+        private final boolean linkedColumns;
         private final boolean modelOverrides;
         private final List<Rule> overlays;
         private final List<Rule> basePassRules;
@@ -382,6 +383,7 @@ public final class TerrainPackRules {
             this.natural = natural;
             this.paneModelOverrides = paneModelOverrides;
             this.hasLegacyPaneRules = rules.stream().anyMatch(rule -> rule.legacyPane && rule.renderPass != Pass.OVERLAY);
+            this.linkedColumns = rules.stream().anyMatch(Rule::linkedColumn);
             this.overlays = rules.stream().filter(rule -> rule.renderPass == Pass.OVERLAY).toList();
             this.basePassRules = rules.stream().filter(rule -> rule.renderPass != null && rule.renderPass != Pass.OVERLAY).toList();
             this.glass = glass;
@@ -407,6 +409,10 @@ public final class TerrainPackRules {
             return glass;
         }
 
+        public boolean usesLinkedColumns() {
+            return linkedColumns;
+        }
+
         public boolean usesPass(Pass pass) {
             return rules.stream().anyMatch(rule -> rule.renderPass == pass);
         }
@@ -427,7 +433,11 @@ public final class TerrainPackRules {
     }
 
     record Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
-            @Nullable Light light, boolean emissiveFallback, boolean legacyPane, @Nullable Pass renderPass) {
+            @Nullable Light light, boolean emissiveFallback, boolean legacyPane, @Nullable Pass renderPass, boolean linkedColumn) {
+        Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
+                @Nullable Light light, boolean emissiveFallback, boolean legacyPane, @Nullable Pass renderPass) {
+            this(processor, predicates, layer, light, emissiveFallback, legacyPane, renderPass, false);
+        }
         Rule(QuadProcessor processor, CachingPredicates predicates, @Nullable BlockRenderLayer layer,
                 @Nullable Light light, boolean emissiveFallback, boolean legacyPane) {
             this(processor, predicates, layer, light, emissiveFallback, legacyPane, null);

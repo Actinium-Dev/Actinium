@@ -5,6 +5,8 @@ import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
+import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -26,6 +28,8 @@ import net.coderbot.iris.celeritas.WorldRendererCompat;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.minecraft.client.Minecraft;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.DestroyBlockProgress;
 import net.minecraft.client.renderer.OpenGlHelper;
@@ -173,6 +177,16 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public int getMaximumBuildHeight() {
         return this.world.getHeight();
+    }
+
+    public void updateLinkedColumn(BlockPos pos, IBlockState previous, IBlockState replacement, boolean important) {
+        var rules = TerrainPackRules.snapshot();
+        if (rules == null || !rules.usesLinkedColumns() || previous.getBlock() == replacement.getBlock()) return;
+        int top = LinkedRandomColumns.affectedTop(world, pos, previous.getBlock(), replacement.getBlock(), getMaximumBuildHeight() - 1);
+        int firstSection = ((pos.getY() + 1) >> 4) + 1;
+        for (int section = firstSection; section <= (top >> 4); section++) {
+            scheduleRebuildForChunk(pos.getX() >> 4, section, pos.getZ() >> 4, important);
+        }
     }
 
     @Override

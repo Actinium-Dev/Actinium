@@ -1,6 +1,8 @@
 package com.dhj.actinium.world.cloned;
 
 import com.dhj.actinium.render.dynamiclights.LightSnapshot;
+import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
+import javax.annotation.Nullable;
 import com.dhj.actinium.world.WorldSlice;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 
@@ -23,16 +25,27 @@ public class ChunkRenderContext {
     private final SectionPos sectionCoord;
     private final ClonedChunkSection[] sections;
     private final LightSnapshot dynamicLights;
+    @Nullable private final LinkedRandomColumns linkedColumns;
 
     private boolean released;
     private boolean ownershipTransferred;
 
     public ChunkRenderContext(ClonedChunkSectionCache sectionCache, SectionPos sectionCoord, ClonedChunkSection[] sections,
                               LightSnapshot dynamicLights) {
+        this(sectionCache, sectionCoord, sections, dynamicLights, null);
+    }
+
+    public ChunkRenderContext(ClonedChunkSectionCache sectionCache, SectionPos sectionCoord, ClonedChunkSection[] sections,
+                              LightSnapshot dynamicLights, @Nullable LinkedRandomColumns linkedColumns) {
         this.sectionCache = sectionCache;
         this.sectionCoord = sectionCoord;
         this.sections = sections;
         this.dynamicLights = dynamicLights;
+        this.linkedColumns = linkedColumns;
+    }
+
+    @Nullable public LinkedRandomColumns linkedColumns() {
+        return linkedColumns;
     }
 
     public LightSnapshot dynamicLights() {

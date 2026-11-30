@@ -18,6 +18,7 @@ import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -256,6 +257,34 @@ class TerrainOverlayMethodsTest {
         return properties;
     }
 
+    @ParameterizedTest
+    @CsvSource({"mcpatcher,random,true", "mcpatcher,overlay_random,true", "optifine,random,false"})
+    void reloadRequestsColumnSnapshotsForLegacyLinkedRules(String root, String method, boolean needsColumns) throws Exception {
+        Path file = directory.resolve("assets/minecraft/" + root + "/ctm/column/rule.properties");
+        Files.createDirectories(file.getParent());
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var module = new TerrainCtmModule();
+        var atlas = new TextureMap("") {
+            @Override public TextureAtlasSprite getAtlasSprite(String name) { return new Sprite(name); }
+        };
+        var settings = ActiniumRuntime.options().resourcePacks;
+        boolean ctmModTextures = settings.ctmModTextures;
+        settings.ctmModTextures = false;
+        try {
+            for (boolean linked : List.of(true, false)) {
+                Files.writeString(file, "method=" + method + "\nmatchBlocks=stone\ntiles=0-2\nlinked=" + linked);
+                manager.reloadResourcePack(pack);
+                var index = ResourcePackTestSupport.index(manager, List.of(pack));
+                var snapshot = module.finish(module.prepare(index), index, atlas);
+                assertNotNull(snapshot);
+                assertEquals(needsColumns && linked, snapshot.usesLinkedColumns());
+            }
+        } finally {
+            settings.ctmModTextures = ctmModTextures;
+        }
+    }
+
     @Test
     void legacyHeightFiltersSelectTerrainAtTheirInclusiveLimits() {
         Properties values = properties("fixed", "0");
@@ -398,6 +427,48 @@ class TerrainOverlayMethodsTest {
         assertEquals("minecraft:actinium_ctm/mcpatcher/ctm/overlay/" + tile, result.getFirst().quad().getSprite().getIconName());
     }
 
+    @Test
+    void linkedRandomTilesFollowTheCapturedColumnWhenItsBaseChanges() {
+        var section = new SectionPos(-1, 6, 2);
+        var top = new BlockPos(-3, 99, 35);
+        var gap = new BlockPos(-3, 61, 35);
+        Set<BlockPos> stones = new HashSet<>();
+        Set<BlockPos> local = new HashSet<>();
+        for (int y = 27; y <= top.getY(); y++) {
+            var pos = new BlockPos(top.getX(), y, top.getZ());
+            stones.add(pos);
+            if (y >= section.minY()) local.add(pos);
+        }
+        var world = new NeighborWorld(stones);
+        var values = properties("random", "0-46");
+        values.setProperty("linked", "true");
+        var file = new ResourceLocation("mcpatcher/ctm/overlay/rule.properties");
+        var parsed = rule(CtmLoaderRegistry.get().getLoader("random"), values, file);
+        var rules = new TerrainPackRules.Snapshot(List.of(parsed), List.of());
+        var first = new NeighborWorld(local, Biomes.PLAINS, null, LinkedRandomColumns.capture(world, section, 0));
+        String original = selectedTile(rules, first, top);
+        assertEquals(selectedTile(rules, world, new BlockPos(-3, 27, 35)), original);
+
+        stones.remove(gap);
+        assertEquals(99, LinkedRandomColumns.affectedTop(world, gap, Blocks.STONE, Blocks.AIR, 255));
+        var rebuilt = new NeighborWorld(local, Biomes.PLAINS, null, LinkedRandomColumns.capture(world, section, 0));
+        String changed = selectedTile(rules, rebuilt, top);
+        assertEquals(selectedTile(rules, world, gap.up()), changed);
+        assertFalse(original.equals(changed));
+        assertEquals(original, selectedTile(rules, first, top));
+
+        stones.add(gap);
+        assertEquals(99, LinkedRandomColumns.affectedTop(world, gap, Blocks.AIR, Blocks.STONE, 255));
+        assertEquals(original, selectedTile(rules, world, top));
+    }
+
+    private static String selectedTile(TerrainPackRules.Snapshot rules, IBlockAccess world, BlockPos pos) {
+        var result = TerrainPackRules.transformQuads(rules, Blocks.STONE.getDefaultState(), world, pos,
+                BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+        assertNotNull(result);
+        return result.getFirst().quad().getSprite().getIconName();
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
@@ -451,7 +522,9 @@ class TerrainOverlayMethodsTest {
         }
     }
 
-    private record NeighborWorld(Set<BlockPos> neighbors, Biome biome, TileEntity tile) implements IBlockAccess {
+    private record NeighborWorld(Set<BlockPos> neighbors, Biome biome, TileEntity tile, LinkedRandomColumns linkedColumns)
+            implements IBlockAccess, LinkedRandomColumns.View {
+        NeighborWorld(Set<BlockPos> neighbors, Biome biome, TileEntity tile) { this(neighbors, biome, tile, null); }
         NeighborWorld(Set<BlockPos> neighbors) { this(neighbors, Biomes.PLAINS); }
         NeighborWorld(Set<BlockPos> neighbors, Biome biome) { this(neighbors, biome, null); }
         @Override

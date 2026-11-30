@@ -27,6 +27,8 @@ import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.render.dynamiclights.LightSnapshot;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.world.biome.BiomeColorCache;
 import com.dhj.actinium.world.biome.BiomeColorNoise;
 import com.dhj.actinium.world.cloned.ChunkRenderContext;
@@ -46,7 +48,7 @@ import java.util.Arrays;
  *
  * Object pooling should be used to avoid huge allocations as this class contains many large arrays.
  */
-public class WorldSlice implements DeferredSlice {
+public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
     private static final int SECTION_BLOCK_LENGTH = 16;
 
     private static final int SECTION_BLOCK_COUNT = SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH;
@@ -87,6 +89,7 @@ public class WorldSlice implements DeferredSlice {
     @Nullable
     private ClonedChunkSectionCache sectionCache;
     private LightSnapshot dynamicLights = LightSnapshot.EMPTY;
+    @Nullable private LinkedRandomColumns linkedColumns;
 
     // Biome tables are per chunk, so this covers SECTION_LENGTH chunks per axis rather than one
     // table per section (see BiomeLookup).
@@ -130,6 +133,10 @@ public class WorldSlice implements DeferredSlice {
 
         ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
+        var terrain = TerrainPackRules.snapshot();
+        var columns = terrain != null && terrain.usesLinkedColumns()
+                ? LinkedRandomColumns.capture(world, origin, DepthsUpdateCompat.getMinBuildHeight(world)) : null;
+
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
                 for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
@@ -139,7 +146,12 @@ public class WorldSlice implements DeferredSlice {
             }
         }
 
-        return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world));
+        return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
+    }
+
+    @Override
+    @Nullable public LinkedRandomColumns linkedColumns() {
+        return linkedColumns;
     }
 
     /** Includes exactly the sources published when this section build was requested. */
@@ -194,6 +206,7 @@ public class WorldSlice implements DeferredSlice {
         System.arraycopy(context.getSections(), 0, this.sections, 0, SECTION_TABLE_ARRAY_SIZE);
         this.sectionCache = context.getSectionCache();
         this.dynamicLights = context.dynamicLights();
+        this.linkedColumns = context.linkedColumns();
         context.transferOwnership();
 
         this.volumeBox.minX = origin.minX() - NEIGHBOR_BLOCK_RADIUS;
@@ -246,6 +259,7 @@ public class WorldSlice implements DeferredSlice {
         ClonedChunkSectionCache cache = this.sectionCache;
         this.sectionCache = null;
         this.dynamicLights = LightSnapshot.EMPTY;
+        this.linkedColumns = null;
 
         if (cache != null) {
             cache.release(this.sections);
@@ -564,4 +578,3 @@ public class WorldSlice implements DeferredSlice {
         return z << TABLE_BITS | x;
     }
 }
-

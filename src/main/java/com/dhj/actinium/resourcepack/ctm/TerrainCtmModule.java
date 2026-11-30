@@ -37,6 +37,7 @@ import com.dhj.actinium.resourcepack.ctm.client.processor.simple.SimpleQuadProce
 import com.dhj.actinium.resourcepack.ctm.client.properties.OrientedConnectingCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.PropertiesParsingHelper;
+import com.dhj.actinium.resourcepack.ctm.client.properties.RandomCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.resource.RedirectedTextureAtlasSprite;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
 import com.google.gson.JsonObject;
@@ -340,7 +341,9 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
             return new TerrainPackRules.Rule(processor,
                     loader.getPredicatesFactory().createPredicates(properties, sprites), null, null, false,
                     id.getPath().startsWith("mcpatcher/"),
-                    properties instanceof BaseCtmProperties base ? base.getRenderPass() : null);
+                    properties instanceof BaseCtmProperties base ? base.getRenderPass() : null,
+                    id.getPath().startsWith("mcpatcher/ctm/") && properties instanceof RandomCtmProperties random
+                            && random.getLinked() && random.getSpriteIds().size() > 1);
         }
     }
 }

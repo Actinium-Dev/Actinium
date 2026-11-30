@@ -28,6 +28,8 @@ import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.World;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
 import net.minecraft.client.renderer.culling.ICamera;
@@ -269,6 +271,12 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
     @Overwrite
     public void markBlocksForUpdate(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, boolean important) {
         this.renderer.scheduleRebuildForBlockArea(minX, minY, minZ, maxX, maxY, maxZ, important);
+    }
+
+    @Inject(method = "notifyBlockUpdate", at = @At("RETURN"))
+    private void actinium$updateLinkedColumn(World world, BlockPos pos, IBlockState previous, IBlockState replacement,
+                                            int flags, CallbackInfo ci) {
+        this.renderer.updateLinkedColumn(pos, previous, replacement, (flags & 8) != 0);
     }
 
     // The following two redirects force light updates to trigger chunk updates and not check vanilla's chunk renderer
