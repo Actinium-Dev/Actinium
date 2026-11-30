@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,7 +45,7 @@ class RandomTextureRulesTest {
         "'',minecraft:plains,4", "!,minecraft:plains,2", "unknown IcePlains,minecraft:ice_flats,2"})
     void spawnBiomeMatchesResolvedRegistryEntries(String filter, String biome, int expected) throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2\nbiomes.1=" + filter + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nbiomes.1=" + filter + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         assertEquals(expected, rules.select(subject(0, biome, 64, null, 20, "clear")));
         assertEquals(filter.startsWith("unknown") ? 1 : 0, warnings.size());
@@ -52,7 +53,7 @@ class RandomTextureRulesTest {
 
     @Test
     void legacyRulesUseSpawnBiomeAndHeightInNumericOrder() throws IOException {
-        var rules = RandomTextureRules.parse(props("""
+        var rules = parseRules(props("""
             skins.10=4
             skins.2=2
             biomes.2=Forest
@@ -66,7 +67,7 @@ class RandomTextureRulesTest {
 
     @Test
     void sameIdentityChangesOnlyWhenLiveConditionsChange() throws IOException {
-        var rules = RandomTextureRules.parse(props("""
+        var rules = parseRules(props("""
             textures.1=2 4
             weights.1=0 12
             name.1=ipattern:Ash*
@@ -81,7 +82,7 @@ class RandomTextureRulesTest {
     @Test
     void reportsInvalidRulesAndStillUsesLaterValidRules() throws IOException {
         var diagnostics = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2-4\ntextures.3=4\n"), textures(), false, diagnostics::add);
+        var rules = parseRules(props("textures.1=2-4\ntextures.3=4\n"), textures(), false, diagnostics::add);
         assertEquals(4, rules.select(subject(0, "minecraft:forest", 70, null, 20, "clear")));
         assertEquals(1, diagnostics.size());
         assertTrue(diagnostics.getFirst().contains("Missing texture"));
@@ -90,7 +91,7 @@ class RandomTextureRulesTest {
     @Test
     void paddedRuleNumbersDoNotInterruptTextureSelection() throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.01=2\nskins.02=2\nskins.2=4"),
+        var rules = parseRules(props("textures.01=2\nskins.02=2\nskins.2=4"),
                 textures(), false, warnings::add);
         assertEquals(4, rules.select(subject(0, "minecraft:forest", 70, null, 20, "clear")));
         assertEquals(2, warnings.size());
@@ -98,7 +99,7 @@ class RandomTextureRulesTest {
 
     @Test
     void implicitVariantsUseOnlyAvailableIndices() {
-        var rules = RandomTextureRules.parse(null, textures(), false, message -> fail(message));
+        var rules = parseRules(null, textures(), false, message -> fail(message));
         assertEquals(1, rules.select(subject(0, "minecraft:forest", 64, null, 20, "clear")));
         assertEquals(4, rules.select(subject(2, "minecraft:forest", 64, null, 20, "clear")));
         assertEquals(4, rules.select(subject(2, "minecraft:plains", 70, "Wolf", 10, "rain")));
@@ -106,12 +107,16 @@ class RandomTextureRulesTest {
 
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
 
+    private static RandomTextureRules parseRules(Properties properties, TreeSet<Integer> available, boolean legacy, Consumer<String> warn) {
+        return RandomTextureRules.parse(properties, available, legacy, warn, new ResourceLocation("entity.properties"), "test pack");
+    }
+
     @ParameterizedTest
     @MethodSource("textureIndexLists")
     void modernTextureListsRetainValidEntriesAndDuplicatePositions(String indices, int[] expected, int warningCount)
             throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=" + indices
+        var rules = parseRules(props("textures.1=" + indices
                 + "\nname.1=pattern:Ash*\ntextures.2=4"), textures(), false, warnings::add);
         for (int seed = 0; seed < expected.length * 2; seed++) {
             assertEquals(expected[seed % expected.length],
@@ -187,18 +192,18 @@ class RandomTextureRulesTest {
         "60%,12.1,20.9,2", "0%,0,0,2", "0,0,0,2", "0%,-1,-1,4", "'',0,0,4"
     })
     void healthConditionsSelectByWholeHealthPoints(String condition, float current, float maximum, int expected) throws IOException {
-        var rules = RandomTextureRules.parse(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
+        var rules = parseRules(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
                 false, message -> fail(message));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, null, current, maximum,
-                0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+                0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(expected, rules.select(subject));
     }
 
     @Test
     void careerNamesAndNumbersSelectTheSameVillagerTexture() throws IOException {
-        var named = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=farmer:fisherman,shepherd blacksmith:armor\n"),
+        var named = parseRules(props("textures.1=2\nprofessions.1=farmer:fisherman,shepherd blacksmith:armor\n"),
             textures(), false, message -> fail(message));
-        var numeric = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=0:2,3 3:1\n"), textures(), false, message -> fail(message));
+        var numeric = parseRules(props("textures.1=2\nprofessions.1=0:2,3 3:1\n"), textures(), false, message -> fail(message));
         for (var rules : List.of(named, numeric)) {
             assertEquals(2, rules.select(villager("farmer", 2)));
             assertEquals(2, rules.select(villager("farmer", 3)));
@@ -210,7 +215,7 @@ class RandomTextureRulesTest {
 
     @Test
     void numericProfessionIdsSupportForgeProfessionsAndCareerIds() throws IOException {
-        var rules = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=6:+2 +7:1 8\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nprofessions.1=6:+2 +7:1 8\ntextures.2=4"),
                 textures(), false, message -> fail(message));
         assertTrue(rules.usesCareer());
         assertEquals(2, rules.select(villager(6, 2)));
@@ -222,7 +227,7 @@ class RandomTextureRulesTest {
 
     @Test
     void unknownCareerSkipsQualifiedRuleButStillMatchesProfession() throws IOException {
-        var rules = RandomTextureRules.parse(props("""
+        var rules = parseRules(props("""
             textures.1=2
             professions.1=farmer:fisherman
             textures.2=4
@@ -236,14 +241,14 @@ class RandomTextureRulesTest {
     @ParameterizedTest
     @ValueSource(strings = {"farmer:0", "0:00", "minecraft:farmer:0", "test:merchant:0"})
     void zeroCareerSelectsOnlyUnassignedVillagers(String filter) throws IOException {
-        var rules = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
                 textures(), false, message -> fail(message));
         assertTrue(rules.usesCareer());
         String profession = filter.startsWith("test:") ? "test:merchant" : "minecraft:farmer";
         for (int career : List.of(0, 1)) {
             int professionId = profession.equals("test:merchant") ? -1 : 0;
             var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, profession, professionId, career,
-                    null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER);
+                    null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
             assertEquals(career == 0 ? 2 : 4, rules.select(subject));
         }
         assertEquals(4, rules.select(villager("librarian", 0)));
@@ -254,7 +259,7 @@ class RandomTextureRulesTest {
             "2147483648", "6:-1", "6:2147483648"})
     void invalidCareerKeepsLaterVillagerTextureRules(String filter) throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nprofessions.1=" + filter + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         assertEquals(4, rules.select(villager("farmer", 0)));
         assertEquals(4, rules.select(villager("farmer", 1)));
@@ -302,12 +307,12 @@ class RandomTextureRulesTest {
     void rangePropertiesPreserveOtherConditions(String condition, int height, int health, long time, int moon,
                                                 int expected, int warningCount) throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2\nname.1=pattern:Ash*\n" + condition + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nname.1=pattern:Ash*\n" + condition + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         var matching = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Ash Wolf", null, -1, -1, null,
-                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         var other = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Stone", null, -1, -1, null,
-                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(expected, rules.select(matching));
         assertEquals(4, rules.select(other));
         assertEquals(warningCount, warnings.size());
@@ -353,7 +358,7 @@ class RandomTextureRulesTest {
     @MethodSource("legacyRangeConditions")
     void legacyRangesKeepTheirExistingSelection(String condition, int height, int expected, int warningCount) throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("skins.1=2\n" + condition + "\nskins.2=4"),
+        var rules = parseRules(props("skins.1=2\n" + condition + "\nskins.2=4"),
                 textures(), true, warnings::add);
         assertEquals(expected, rules.select(subject(0, "minecraft:plains", height, null, 20, "clear")));
         assertEquals(warningCount, warnings.size());
@@ -386,11 +391,11 @@ class RandomTextureRulesTest {
         manager.reloadResources(List.of(pack));
         var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", null, -1, -1, null,
-                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF);
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(new ResourceLocation(prefix + "/wolf" + expected + ".png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), subject));
         var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, null,
-                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF);
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(new ResourceLocation(prefix + "/wolf4.png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), unnamed));
     }
@@ -425,15 +430,15 @@ class RandomTextureRulesTest {
     @MethodSource("entitySpecificConditions")
     void entityConditionsApplyToTheCorrespondingKinds(boolean legacy, String condition, RandomTextureRules.Kind kind,
                                                      String color, boolean baby, int expected) throws IOException {
-        var rules = RandomTextureRules.parse(props("textures.1=2\nname.1=Ash Wolf\n" + condition + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\nname.1=Ash Wolf\n" + condition + "\ntextures.2=4"),
                 textures(), legacy, message -> fail(message));
         String profession = kind == RandomTextureRules.Kind.VILLAGER ? "minecraft:farmer" : null;
         int professionId = profession == null ? -1 : 0;
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", profession, professionId, 1, color,
-                20, 20, 0, 0, "clear", -1, baby, kind);
+                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"));
         assertEquals(expected, rules.select(subject));
         var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, profession, professionId, 1, color,
-                20, 20, 0, 0, "clear", -1, baby, kind);
+                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"));
         assertEquals(4, rules.select(unnamed));
     }
 
@@ -470,10 +475,10 @@ class RandomTextureRulesTest {
             "unknown red,red,4,1", "red,blue,4,0", "'',red,4,0", "silver,silver,2,0", "light_gray,silver,4,1"})
     void collarColorsValidateTheWholeRule(String condition, String color, int expected, int warningCount) throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=2\ncollarColors.1=" + condition + "\ntextures.2=4"),
+        var rules = parseRules(props("textures.1=2\ncollarColors.1=" + condition + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, color,
-                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(expected, rules.select(subject));
         assertEquals(warningCount, warnings.size());
     }
@@ -481,10 +486,10 @@ class RandomTextureRulesTest {
     @ParameterizedTest
     @MethodSource("dyeColors")
     void everyVanillaCollarColorSelectsItsTexture(EnumDyeColor color) throws IOException {
-        var rules = RandomTextureRules.parse(props("textures.1=2\ncollarColors.1=" + color.getName().toUpperCase(Locale.ROOT)
+        var rules = parseRules(props("textures.1=2\ncollarColors.1=" + color.getName().toUpperCase(Locale.ROOT)
                         + "\ntextures.2=4"), textures(), false, message -> fail(message));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, color.getName(),
-                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
         assertEquals(2, rules.select(subject));
     }
 
@@ -503,12 +508,12 @@ class RandomTextureRulesTest {
                 case "nitwit" -> 5;
                 default -> -1;
             }, career,
-            null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER);
+            null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
     }
 
     private static RandomTextureRules.Subject villager(int professionId, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "test:profession", professionId, career,
-                null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER);
+                null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
     }
 
     @Test
@@ -548,7 +553,7 @@ class RandomTextureRulesTest {
     void modernWeightsSkipInvalidEntriesAndFillMissingPositions(String weights, int seed, int expected, int warningCount)
             throws IOException {
         var warnings = new ArrayList<String>();
-        var rules = RandomTextureRules.parse(props("textures.1=1 2 4\nweights.1=" + weights
+        var rules = parseRules(props("textures.1=1 2 4\nweights.1=" + weights
                 + "\nname.1=Ash Wolf\ntextures.2=4"), textures(), false, warnings::add);
         assertEquals(expected, rules.select(subject(seed, "minecraft:plains", 64, "Ash Wolf", 20, "clear")));
         assertEquals(4, rules.select(subject(seed, "minecraft:plains", 64, "Stone", 20, "clear")));
@@ -644,6 +649,6 @@ class RandomTextureRulesTest {
 
     private static RandomTextureRules.Subject subject(int seed, String biome, int y, String name, float health, String weather) {
         return new RandomTextureRules.Subject(seed, Biome.REGISTRY.getObject(new ResourceLocation(biome)), y, name, null, -1, -1, null,
-                health, 20, 0, 0, weather, -1, false, RandomTextureRules.Kind.WOLF);
+                health, 20, 0, 0, weather, -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
     }
 }

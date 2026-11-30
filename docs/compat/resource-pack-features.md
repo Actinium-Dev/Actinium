@@ -12,6 +12,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 随机实体以客户端首次收到实体时的位置和群系执行出生条件。村民子职业可从集成服务端读取；远程服务器未下发子职业时，只按客户端可用的职业信息匹配。`mcpatcher/line/fishingline.png` 和 `mcpatcher/line/lead.png` 由随机实体开关控制。
 
+`optifine/random` 支持较新版 OptiFine 的 `blocks.N`。普通实体按当前脚下的方块匹配，方块实体按自身位置匹配。该属性沿用 CTM 的 `matchBlocks` 语法。例如在羊的规则中设置 `textures.1=2` 和 `blocks.1=minecraft:wool:color=red`，将羊从红色羊毛引到蓝色羊毛上，可检查纹理是否从编号 2 切回原图。[随机实体格式](https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/random_entities.properties) · [实体与方块实体测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
+
 容器 GUI 的 `professions` 和随机实体的 `professions.<序号>` 支持非负子职业编号。随机实体也支持 G5 的数字职业编号写法，例如 `6` 匹配职业编号 6，`6:2` 匹配其子职业 2。`farmer:0` 匹配客户端读到子职业为 0 的农民，命名空间职业也可使用 `test:merchant:0`。客户端尚未收到服务端子职业时，该值同样为 0。未知子职业名称或负编号会记录错误并跳过对应规则。[GUI 规则测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java) · [随机实体规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 `optifine/random/entity` 的 `name.<序号>` 与容器 GUI 共用 G5 名称值匹配，支持 Java 转义和跨行通配符。忽略大小写时，先将配置与名称转换为小写再匹配。前导 `!` 在名称值匹配中被去除，例如 `!pattern:Ash*` 匹配以 `Ash` 开头的名称。名称缺失时跳过该规则。`mcpatcher/mob` 的前导 `!` 沿用取反处理。[名称匹配](../../src/main/java/com/dhj/actinium/resourcepack/PackNameMatcher.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)

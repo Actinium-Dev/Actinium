@@ -3,17 +3,22 @@ package com.dhj.actinium.resourcepack.entity;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
 import java.util.TreeSet;
 
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.passive.EntitySheep;
 import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.init.Biomes;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntityBeacon;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.GameType;
 import net.minecraft.world.World;
@@ -76,12 +81,44 @@ class RandomTextureSubjectsTest {
     }
 
     private static RandomTextureRules rules() throws IOException {
+        return rules("textures.1=2\nprofessions.1=farmer\ncollarColors.1=red\nbaby.1=true\ntextures.2=4");
+    }
+
+    @Test
+    void entityUsesItsCurrentSupportingBlockAndTileUsesItsOwnBlock() throws IOException {
+        var world = new FixtureWorld();
+        var rules = rules("textures.1=2\nblocks.1=minecraft:wool:color=red beacon\ntextures.2=4");
+        var pos = new BlockPos(-2, 64, 3);
+        world.blocks.put(pos, Blocks.WOOL.getStateFromMeta(EnumDyeColor.RED.getMetadata()));
+        world.blocks.put(pos.east(), Blocks.WOOL.getStateFromMeta(EnumDyeColor.BLUE.getMetadata()));
+        var sheep = new EntitySheep(world);
+        sheep.setPosition(-1.5, 65, 3.5);
+        assertEquals(2, rules.select(RandomTextureSubjects.entity(sheep, false)));
+        sheep.setPosition(-0.5, 65, 3.5);
+        assertEquals(4, rules.select(RandomTextureSubjects.entity(sheep, false)));
+
+        var tile = new TileEntityBeacon();
+        tile.setWorld(world);
+        tile.setPos(pos.east().up());
+        world.blocks.put(tile.getPos(), Blocks.BEACON.getDefaultState());
+        assertEquals(2, rules.select(RandomTextureSubjects.tile(tile)));
+    }
+
+    private static RandomTextureRules rules(String config) throws IOException {
         var properties = new Properties();
-        properties.load(new StringReader("textures.1=2\nprofessions.1=farmer\ncollarColors.1=red\nbaby.1=true\ntextures.2=4"));
-        return RandomTextureRules.parse(properties, new TreeSet<>(List.of(1, 2, 4)), false, message -> fail(message));
+        properties.load(new StringReader(config));
+        return RandomTextureRules.parse(properties, new TreeSet<>(List.of(1, 2, 4)), false, message -> fail(message),
+                new ResourceLocation("entity.properties"), "test pack");
     }
 
     private static final class FixtureWorld extends World {
+        private final Map<BlockPos, IBlockState> blocks = new HashMap<>();
+
+        @Override
+        public IBlockState getBlockState(BlockPos pos) {
+            return blocks.getOrDefault(pos, Blocks.AIR.getDefaultState());
+        }
+
         private FixtureWorld() {
             super(new SaveHandlerMP(), new WorldInfo(
                     new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT), "RandomTextureSubjectsTest"),

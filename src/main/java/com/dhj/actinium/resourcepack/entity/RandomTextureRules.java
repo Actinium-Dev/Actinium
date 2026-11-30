@@ -3,7 +3,10 @@ package com.dhj.actinium.resourcepack.entity;
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import com.dhj.actinium.resourcepack.LegacyIntRange;
 import com.dhj.actinium.resourcepack.PackNameMatcher;
+import com.dhj.actinium.resourcepack.ctm.client.properties.PropertiesParsingHelper;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.item.EnumDyeColor;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
 
 import java.util.ArrayList;
@@ -17,6 +20,7 @@ import java.util.StringTokenizer;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 final class RandomTextureRules {
@@ -34,7 +38,7 @@ final class RandomTextureRules {
 
     record Subject(int seed, Biome biome, int height, String name, String profession, int professionId, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
-                   String weather, int size, boolean baby, Kind kind) {
+                   String weather, int size, boolean baby, Kind kind, Supplier<IBlockState> block) {
         int healthValue(boolean percent) {
             int current = (int) health;
             int maximum = (int) maxHealth;
@@ -67,7 +71,7 @@ final class RandomTextureRules {
     private record Rule(boolean legacy, Choice choice, Predicate<Biome> biomes, List<Range> heights,
                         Predicate<String> name, List<Profession> professions, Set<String> colors, boolean wolfColors,
                         List<Range> health, boolean percent, List<Range> times, List<Range> moons,
-                        Set<String> weather, List<Range> sizes, Boolean baby) {
+                        Set<String> weather, List<Range> sizes, Boolean baby, Predicate<IBlockState> blocks) {
         boolean matches(Subject s) {
             if (biomes != null && !biomes.test(s.biome)) return false;
             if (!contains(heights, s.height)) return false;
@@ -79,7 +83,7 @@ final class RandomTextureRules {
             if (!contains(health, s.healthValue(percent))) return false;
             if (baby != null && (legacy || s.kind != Kind.OTHER) && baby != s.baby) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
-                && (weather == null || weather.contains(s.weather));
+                && (weather == null || weather.contains(s.weather)) && (blocks == null || blocks.test(s.block.get()));
         }
 
     }
@@ -92,7 +96,8 @@ final class RandomTextureRules {
         this.variants = variants;
     }
 
-    static RandomTextureRules parse(Properties properties, NavigableSet<Integer> available, boolean legacy, Consumer<String> warn) {
+    static RandomTextureRules parse(Properties properties, NavigableSet<Integer> available, boolean legacy, Consumer<String> warn,
+                                    ResourceLocation file, String packName) {
         if (properties == null) return new RandomTextureRules(List.of(), new Choice(available.stream().mapToInt(Integer::intValue).toArray(), null, 0));
         var ids = new TreeSet<Integer>();
         for (String key : properties.stringPropertyNames()) {
@@ -143,7 +148,8 @@ final class RandomTextureRules {
                     conditionRanges(properties.getProperty("moonPhase" + suffix), legacy, ruleWarning),
                     weather(properties.getProperty("weather" + suffix), legacy, ruleWarning),
                     conditionRanges(properties.getProperty("sizes" + suffix), legacy, ruleWarning),
-                    baby(properties.getProperty("baby" + suffix), legacy, ruleWarning)));
+                    baby(properties.getProperty("baby" + suffix), legacy, ruleWarning),
+                    legacy ? null : PropertiesParsingHelper.parseBlockStates(properties, "blocks" + suffix, file, packName)));
             } catch (IllegalArgumentException e) {
                 warn.accept("Invalid rule " + id + ": " + e.getMessage());
             }

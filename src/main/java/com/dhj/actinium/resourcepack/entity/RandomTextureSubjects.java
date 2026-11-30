@@ -1,9 +1,11 @@
 package com.dhj.actinium.resourcepack.entity;
 
 import com.google.common.cache.Cache;
+import com.google.common.base.Suppliers;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.MapMaker;
 import net.minecraft.block.BlockBed;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLiving;
 import net.minecraft.entity.EntityLivingBase;
@@ -26,6 +28,7 @@ import net.minecraft.world.IWorldNameable;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 final class RandomTextureSubjects {
     private record Origin(int height, Biome biome) {}
@@ -67,7 +70,8 @@ final class RandomTextureSubjects {
         };
         return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, professionId, career, color,
             mob == null ? 0 : mob.getHealth(), mob == null ? 0 : mob.getMaxHealth(), entity instanceof EntityLivingBase living && living.isChild(),
-            entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1, kind);
+            entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1, kind,
+            Suppliers.memoize(() -> world.getBlockState(new BlockPos(entity.posX, Math.nextDown(entity.getEntityBoundingBox().minY), entity.posZ))));
     }
 
     static RandomTextureRules.Subject tile(TileEntity tile) {
@@ -91,16 +95,18 @@ final class RandomTextureSubjects {
             default -> null;
         };
         return subject(world, origin(world, pos), seed, tile instanceof IWorldNameable named && named.hasCustomName() ? named.getName() : null,
-            null, -1, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER);
+            null, -1, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER,
+            Suppliers.memoize(() -> world.getBlockState(tile.getPos())));
     }
 
     private static RandomTextureRules.Subject subject(World world, Origin origin, int seed, String name,
                                                        String profession, int professionId, int career, EnumDyeColor color,
-                                                       float health, float maxHealth, boolean baby, int size, RandomTextureRules.Kind kind) {
+                                                       float health, float maxHealth, boolean baby, int size, RandomTextureRules.Kind kind,
+                                                       Supplier<IBlockState> block) {
         return new RandomTextureRules.Subject(seed, origin.biome, origin.height,
             name, profession, professionId, career, color == null ? null : color.getName(), health,
             maxHealth, Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
-            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind);
+            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind, block);
     }
 
     private static Origin origin(World world, BlockPos pos) {

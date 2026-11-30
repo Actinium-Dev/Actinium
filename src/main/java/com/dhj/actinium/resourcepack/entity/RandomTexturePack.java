@@ -82,8 +82,9 @@ final class RandomTexturePack {
                     return;
                 }
                 ResourceLocation ruleFile = file;
+                String packName = file == null ? null : index.packName(file);
                 var rules = RandomTextureRules.parse(config, textures.navigableKeySet(), prefix.equals(LEGACY),
-                    message -> LOGGER.warn("{} in {}: {}", ruleFile, index.packName(ruleFile), message));
+                    message -> LOGGER.warn("{} in {}: {}", ruleFile, packName, message), ruleFile, packName);
                 result.put(source.texture, new Variants(Map.copyOf(textures), rules, priority));
             });
         }
