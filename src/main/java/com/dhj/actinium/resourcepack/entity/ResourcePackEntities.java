@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.passive.EntityHorse;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
@@ -53,10 +54,8 @@ public final class ResourcePackEntities {
     public static ResourceLocation select(ResourceLocation original) {
         Scope scope = CURRENT.get();
         RandomTexturePack rules = random == null ? null : random.get();
-        if (scope == null || rules == null || !rules.contains(original) || GLSMTextures.getActiveTextureUnit() != 0) return original;
-        if (scope.subject == null) scope.subject = scope.entity == null
-            ? RandomTextureSubjects.tile(scope.tile) : RandomTextureSubjects.entity(scope.entity, rules.usesCareer());
-        return scope.subject == null ? original : rules.select(original, scope.subject);
+        if (scope == null || rules == null || GLSMTextures.getActiveTextureUnit() != 0) return original;
+        return scope.select(rules, original);
     }
 
     public static void bound(TextureManager textures, ResourceLocation selected) {
@@ -116,6 +115,17 @@ public final class ResourcePackEntities {
             this.allowEmissive = allowEmissive;
             this.allowModelTexture = allowModelTexture;
             CURRENT.set(this);
+        }
+
+        ResourceLocation select(RandomTexturePack rules, ResourceLocation original) {
+            ResourceLocation base = original;
+            if (entity instanceof EntityHorse horse && original.getNamespace().equals("minecraft")
+                    && original.getPath().startsWith("horse/") && original.getPath().equals(horse.getHorseTexture())) {
+                base = new ResourceLocation(horse.getVariantTexturePaths()[0]);
+            }
+            if (!rules.contains(base)) return original;
+            if (subject == null) subject = entity == null ? RandomTextureSubjects.tile(tile) : RandomTextureSubjects.entity(entity, rules.usesCareer());
+            return subject == null ? original : rules.select(base, subject, original);
         }
 
         @Override

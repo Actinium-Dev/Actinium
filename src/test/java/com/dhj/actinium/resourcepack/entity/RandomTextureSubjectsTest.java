@@ -2,15 +2,22 @@ package com.dhj.actinium.resourcepack.entity;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeSet;
 
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import net.minecraft.block.BlockChest;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.entity.item.EntityItem;
+import net.minecraft.entity.passive.EntityHorse;
 import net.minecraft.entity.passive.EntitySheep;
 import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.init.Biomes;
@@ -34,6 +41,7 @@ import net.minecraft.world.storage.SaveHandlerMP;
 import net.minecraft.world.storage.WorldInfo;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -127,6 +135,36 @@ class RandomTextureSubjectsTest {
         sheep.setFleeceColor(EnumDyeColor.RED);
         sheep.setCustomNameTag("Moonlight");
         assertEquals(4, rules.select(RandomTextureSubjects.entity(sheep, false)));
+    }
+
+    @Test
+    void horseCoatRulesDistinguishAnExplicitBaseFromAnUnmatchedComposite(@TempDir Path dir) throws IOException {
+        Path assets = dir.resolve("assets/minecraft");
+        Path coats = Files.createDirectories(assets.resolve("textures/entity/horse"));
+        Files.createFile(coats.resolve("horse_white.png"));
+        Path variants = Files.createDirectories(assets.resolve("optifine/random/entity/horse"));
+        Files.createFile(variants.resolve("horse_white2.png"));
+        Files.writeString(variants.resolve("horse_white.properties"), "textures.1=2\nname.1=Snow\ntextures.2=1\nname.2=Base");
+        var folder = new FolderResourcePack(dir.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(folder));
+        var pack = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(folder)));
+        var horse = new EntityHorse(new FixtureWorld());
+        horse.setHorseVariant(1 << 8);
+        var composite = new ResourceLocation(horse.getHorseTexture());
+        try (var scope = ResourcePackEntities.enter(horse, false)) {
+            assertEquals(composite, scope.select(pack, composite));
+        }
+        horse.setCustomNameTag("Snow");
+        try (var scope = ResourcePackEntities.enter(horse, false)) {
+            assertEquals(new ResourceLocation("optifine/random/entity/horse/horse_white2.png"), scope.select(pack, composite));
+            var foreign = new ResourceLocation("test", composite.getPath());
+            assertEquals(foreign, scope.select(pack, foreign));
+        }
+        horse.setCustomNameTag("Base");
+        try (var scope = ResourcePackEntities.enter(horse, false)) {
+            assertEquals(new ResourceLocation("textures/entity/horse/horse_white.png"), scope.select(pack, composite));
+        }
     }
 
     @Test

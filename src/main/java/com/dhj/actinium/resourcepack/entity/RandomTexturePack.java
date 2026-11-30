@@ -36,9 +36,13 @@ final class RandomTexturePack {
     boolean usesCareer() { return usesCareer; }
 
     ResourceLocation select(ResourceLocation texture, RandomTextureRules.Subject subject) {
+        return select(texture, subject, texture);
+    }
+
+    ResourceLocation select(ResourceLocation texture, RandomTextureRules.Subject subject, ResourceLocation original) {
         Variants variants = materials.get(texture);
-        if (variants == null) return texture;
-        return variants.textures.getOrDefault(variants.rules.select(subject), texture);
+        if (variants == null) return original;
+        return variants.textures.getOrDefault(variants.rules.select(subject, -1), original);
     }
 
     static RandomTexturePack load(ResourcePackIndex index) {

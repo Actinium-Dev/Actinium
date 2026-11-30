@@ -177,10 +177,14 @@ final class RandomTextureRules {
     }
 
     int select(Subject subject) {
+        return select(subject, 1);
+    }
+
+    int select(Subject subject, int unmatched) {
         for (Rule rule : rules) {
             if (rule.matches(subject)) return rule.choice.select(subject.seed);
         }
-        return variants == null ? 1 : variants.select(subject.seed);
+        return variants == null ? unmatched : variants.select(subject.seed);
     }
 
     boolean usesCareer() {

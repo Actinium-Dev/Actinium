@@ -16,6 +16,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 方块实体按自身坐标和方块元数据选择随机纹理。使用 `textures.1=1 2 4` 并提供编号 2 和 4 的箱子贴图时，位于 `(-3, 64, 11)` 的单箱朝北显示编号 4，朝南显示原图。将朝南的箱子移至 `(9, 65, -12)` 后显示编号 4。[箱子选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
 
+马匹按基础毛色查找随机实体规则。例如白马读取 `optifine/random/entity/horse/horse_white.properties`。规则选中编号 2 时使用 `horse_white2.png`，显式选中编号 1 时使用 `textures/entity/horse/horse_white.png`，两者都会替换整张合成纹理。没有规则命中时继续使用原版合成纹理，保留花纹和马铠。实机可给带花纹的白马装备马铠，再用命名牌切换名称条件，观察三种结果。[马匹选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
+
 CTM 的 `matchBlocks`、`connectBlocks` 和随机实体的 `blocks.N` 都按空白分隔方块选项，每个选项内的属性须同时满足。例如 `log:variant=oak:axis=x,z log:variant=spruce:axis=y` 匹配横放的橡木原木和竖放的云杉原木。实机可将两种原木各横放和竖放一次，检查四种组合中只有上述两种应用规则。[方块匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/LegacyCtmPropertiesTest.java)
 
 `optifine/random` 的 `nbt.N.<路径>` 匹配客户端实体或方块实体的 NBT。同一编号的条件必须全部满足。例如在羊的规则中设置 `textures.1=2`、`nbt.1.Color=raw:14b` 和 `nbt.1.CustomName=exists:false`，未命名的红色羊选用纹理 2，染成其他颜色或命名后继续检查下一条规则。信标可用 `nbt.1.x=range:(-16)-(-1)` 限制横坐标。路径支持嵌套键、列表下标、列表的 `count` 和末级 `*`，值支持精确匹配、通配符、正则、整数范围、存在性、原始 NBT 文本和 `!` 取反。[属性语法](https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/cit_single.properties) · [选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
