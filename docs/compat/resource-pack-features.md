@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+旧 MCPatcher 的 CIT 高光支持 `blend=color`（overlay）、`blend=none`（replace）以及两个十进制 OpenGL 混合因子。数字写法按指定因子混合 RGB，并单独使用 `ONE, ONE_MINUS_SRC_ALPHA` 混合 alpha。例如 `774 771` 与命名方式 `multiply` 的 RGB 因子相同，淡化时数字写法只调整 RGB，命名方式同时调整 RGB 和 alpha。`optifine/cit` 遇到未知混合名称时记录警告并使用 `add`。[离屏高光测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
+
 旧 MCPatcher 的附魔高光先按 `cap` 选择图层，再用匹配的附魔等级计算强度。`average` 按等级总和分配亮度，`layered` 按最高等级缩放。例如锋利 I 和耐久 III 各匹配一个可淡化图层时，`average` 的强度分别为 25% 和 75%。`replace` 始终全强度且不计入分母。`cycle` 按各层时长和 `fade` 计算正弦淡化。[多层附魔回归测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 CIT 全局配置 `cit.properties` 逐项读取高光设置。`method`、`cap` 或 `fade` 格式错误时，仅该项使用默认值，日志记录属性和文件位置。若图层 1、3、5 同时命中且 `cap=2`，则依次绘制 3 和 5。配置中其他有效设置（包括 `useGlint=false`）继续生效。[多图层目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)

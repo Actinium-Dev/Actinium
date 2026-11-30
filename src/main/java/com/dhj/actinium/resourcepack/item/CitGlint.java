@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.item;
 
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Blend;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import java.util.List;
@@ -12,13 +13,13 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
-record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, float rotation, float duration) {
+record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAlpha, float speed, float rotation, float duration) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     enum Method { AVERAGE, LAYERED, CYCLE }
 
     record Layer(CitGlint effect, int level, boolean legacy) {
         boolean canFade() {
-            return !legacy || effect.blend != Blend.REPLACE;
+            return !legacy || effect.blend.enabled();
         }
 
         float intensity(double denominator) {
@@ -64,28 +65,23 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
         }
     }
 
-    enum Blend {
-        ADD(GL11.GL_SRC_ALPHA, GL11.GL_ONE), ALPHA(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA),
-        MULTIPLY(GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_SRC_ALPHA), DODGE(GL11.GL_ONE, GL11.GL_ONE),
-        BURN(GL11.GL_ZERO, GL11.GL_ONE_MINUS_SRC_COLOR), SCREEN(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR),
-        OVERLAY(GL11.GL_DST_COLOR, GL11.GL_SRC_COLOR), SUBTRACT(GL11.GL_ONE_MINUS_DST_COLOR, GL11.GL_ZERO),
-        REPLACE(GL11.GL_ONE, GL11.GL_ZERO), GLINT(GL11.GL_SRC_COLOR, GL11.GL_ONE);
-
-        final int source;
-        final int destination;
-
-        Blend(int source, int destination) {
-            this.source = source;
-            this.destination = destination;
-        }
-    }
-
-    static CitGlint parse(Properties properties, ResourceLocation texture) {
+    static CitGlint parse(Properties properties, ResourceLocation texture, ResourceLocation rule) {
         if (texture == null) throw new IllegalArgumentException("Enchantment rule requires a texture");
         float duration = decimal(properties, "duration", 1);
         if (duration <= 0) throw new IllegalArgumentException("Glint duration must be positive");
+        String mode = properties.getProperty("blend", "add").trim().toLowerCase(Locale.ROOT);
+        if (!rule.getPath().startsWith("mcpatcher/")) {
+            switch (mode) {
+                case "add", "alpha", "multiply", "dodge", "burn", "screen", "overlay", "subtract", "replace", "glint" -> {}
+                default -> {
+                    LOGGER.warn("Unknown blend={} in {}, using add", mode, rule);
+                    mode = "add";
+                }
+            }
+        }
+        Blend blend = mode.equals("glint") ? new Blend(GL11.GL_SRC_COLOR, GL11.GL_ONE, true, true) : Blend.parse(mode);
         return new CitGlint(texture, Integer.parseInt(properties.getProperty("layer", "0").trim()),
-            Blend.valueOf(properties.getProperty("blend", "add").trim().toUpperCase(Locale.ROOT)),
+            blend, !blend.colorBased() || mode.equals("multiply"),
             decimal(properties, "speed", 0), decimal(properties, "rotation", 0), duration);
     }
 
@@ -98,6 +94,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
     static void draw(List<Layer> effects, Settings settings, Consumer<ResourceLocation> bind, Runnable render) {
         if (effects.isEmpty()) return;
         int matrix = GLStateManager.glGetInteger(GL11.GL_MATRIX_MODE);
+        boolean alphaTest = GLStateManager.glIsEnabled(GL11.GL_ALPHA_TEST);
         GLStateManager.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
             | GL11.GL_CURRENT_BIT | GL11.GL_TEXTURE_BIT);
         try {
@@ -119,27 +116,15 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, f
                 }
                 if (intensity <= 0) continue;
                 bind.accept(effect.texture);
-                if (layer.legacy) {
-                    if (effect.blend == Blend.REPLACE) {
-                        GLStateManager.disableBlend();
-                    } else {
-                        GLStateManager.enableBlend();
-                        GLStateManager.glBlendFuncSeparate(effect.blend.source, effect.blend.destination, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                    }
-                    float rgb = switch (effect.blend) {
-                        case ALPHA, ADD, REPLACE -> 1;
-                        default -> intensity;
-                    };
-                    float alpha = switch (effect.blend) {
-                        case ALPHA, ADD, MULTIPLY, REPLACE -> intensity;
-                        default -> 1;
-                    };
-                    GLStateManager.glColor4f(rgb, rgb, rgb, alpha);
-                } else {
+                if (effect.blend.enabled()) {
                     GLStateManager.enableBlend();
-                    GLStateManager.glBlendFunc(effect.blend.source, effect.blend.destination);
-                    GLStateManager.glColor4f(1, 1, 1, intensity);
-                }
+                    if (layer.legacy) GLStateManager.glBlendFuncSeparate(effect.blend.source(), effect.blend.destination(), GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    else GLStateManager.glBlendFunc(effect.blend.source(), effect.blend.destination());
+                } else GLStateManager.disableBlend();
+                if (layer.legacy ? alphaTest : !effect.blend.enabled()) GLStateManager.enableAlphaTest();
+                else GLStateManager.disableAlphaTest();
+                float rgb = effect.blend.colorBased() ? intensity : 1;
+                GLStateManager.glColor4f(rgb, rgb, rgb, effect.fadeAlpha ? intensity : 1);
                 GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
                 GLStateManager.glPushMatrix();
                 try {

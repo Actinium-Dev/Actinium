@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -34,12 +36,7 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void appliesLevelToBlendChannelsAndRestoresCurrentColor() {
-        var texture = new ResourceLocation("mcpatcher/cit/glint.png");
-        var add = new CitGlint(texture, 0, CitGlint.Blend.ADD, 0, 0, 1);
-        var dodge = new CitGlint(texture, 1, CitGlint.Blend.DODGE, 0, 0, 1);
-        var replace = new CitGlint(texture, 2, CitGlint.Blend.REPLACE, 0, 0, 1);
-        var layers = List.of(new CitGlint.Layer(add, 1, true), new CitGlint.Layer(dodge, 3, true),
-            new CitGlint.Layer(replace, 4, true));
+        var layers = List.of(layer("add", 1, true), layer("dodge", 3, true), layer("replace", 4, true));
         var colors = new ArrayList<List<Float>>();
         var blending = new ArrayList<Boolean>();
         GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
@@ -52,6 +49,38 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
             List.of(1f, 1f, 1f, 1f)), colors);
         assertEquals(List.of(true, true, false), blending);
         assertEquals(List.of(0.25f, 0.5f, 0.75f, 1f), color());
+    }
+
+    @Test
+    void drawsNumericAndAliasedLegacyBlendsAfterModernFallback() {
+        var layers = List.of(layer("unknown", 1, false), layer("774 771", 1, true),
+            layer("color", 2, true), layer("none", 1, true));
+        var factors = new ArrayList<List<Integer>>();
+        var colors = new ArrayList<List<Float>>();
+        var alphaTests = new ArrayList<Boolean>();
+        GLStateManager.enableAlphaTest();
+        CitGlint.draw(layers, CitGlint.Settings.DEFAULT, ignored -> {}, () -> {
+            if (GLStateManager.glIsEnabled(GL11.GL_BLEND)) {
+                factors.add(List.of(GLStateManager.glGetInteger(GL14.GL_BLEND_SRC_RGB),
+                    GLStateManager.glGetInteger(GL14.GL_BLEND_DST_RGB), GLStateManager.glGetInteger(GL14.GL_BLEND_SRC_ALPHA),
+                    GLStateManager.glGetInteger(GL14.GL_BLEND_DST_ALPHA)));
+            } else factors.add(List.of());
+            colors.add(color());
+            alphaTests.add(GLStateManager.glIsEnabled(GL11.GL_ALPHA_TEST));
+        });
+        assertEquals(List.of(List.of(770, 1, 770, 1), List.of(774, 771, 1, 771),
+            List.of(774, 768, 1, 771), List.of()), factors);
+        assertEquals(List.of(List.of(1f, 1f, 1f, 0.25f), List.of(0.25f, 0.25f, 0.25f, 1f),
+            List.of(0.5f, 0.5f, 0.5f, 1f), List.of(1f, 1f, 1f, 1f)), colors);
+        assertEquals(List.of(false, true, true, true), alphaTests);
+    }
+
+    private static CitGlint.Layer layer(String blend, int level, boolean legacy) {
+        String root = legacy ? "mcpatcher/cit/" : "optifine/cit/";
+        Properties properties = new Properties();
+        properties.setProperty("blend", blend);
+        var effect = CitGlint.parse(properties, new ResourceLocation(root + "shine.png"), new ResourceLocation(root + "shine.properties"));
+        return new CitGlint.Layer(effect, level, legacy);
     }
 
     private static List<Float> color() {

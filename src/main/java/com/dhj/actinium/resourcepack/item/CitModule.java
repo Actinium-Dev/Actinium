@@ -112,7 +112,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         if (type == CitRule.Type.ENCHANTMENT && !conditions.legacy() && conditions.enchantments() == null) {
             throw new IllegalArgumentException("Missing enchantmentIDs");
         }
-        CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, textures.get("")) : null;
+        CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, textures.get(""), path) : null;
         return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
             items, conditions, textures, models, glint, null);
     }
