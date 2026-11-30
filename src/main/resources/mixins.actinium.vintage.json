@@ -34,6 +34,7 @@
     "core.startup.MixinModelManagerResourcePacks",
     "core.startup.MixinOpenGlHelper",
     "core.startup.MixinResourceReloadCheckpoint",
+    "core.startup.MixinPackLocale",
     "core.startup.MixinSplashProgress",
     "core.terrain.AccessorActiveRenderInfo",
     "core.terrain.AccessorBlockColors",

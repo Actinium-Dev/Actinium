@@ -19,6 +19,7 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Coordinates pack state with the atlas and models that depend on it. */
 public final class ResourcePackReload {
@@ -89,6 +90,12 @@ public final class ResourcePackReload {
 
     public static void install() {
         MinecraftForge.EVENT_BUS.register(new ResourcePackReload());
+    }
+
+    public static void loadPackLanguages(IResourceManager manager, List<String> languages, Map<String, String> translations) {
+        if (manager == Minecraft.getMinecraft().getResourceManager()) {
+            PackLanguages.load(activePacks, languages, translations);
+        }
     }
 
     /** Runs the full resource manager reload with the actual active pack list. */

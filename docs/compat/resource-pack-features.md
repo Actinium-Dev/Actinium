@@ -28,6 +28,7 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 | 对照版本 | 资源包写法 | 当前分支的行为 |
 | --- | --- | --- |
+| OptiFine 1.12.2 HD U G5 | `assets/minecraft/optifine/lang/<语言>.lang` | 原版语言加载后，按资源包优先级从低到高合并译文。每个包先读取 `en_us.lang`，再读取所选语言，例如 `ru_ru.lang`。同一包中的俄文可覆盖英文，高优先级包中的英文也可覆盖低优先级包中的俄文。支持 UTF-8 和带位置编号的格式占位符。[语言重载测试](../../src/test/java/com/dhj/actinium/resourcepack/PackLanguagesTest.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher 路径 | `mcpatcher/sky/world<维度>/sky<N>.properties`，同时支持 `optifine/sky` | 支持六面天空、时段与天数循环、天气、群系及排除条件、高度和空间平滑。小数 `speed` 按 G5 的正午边界推进累计旋转，群系与高度取实体脚下位置，`transition` 使用实时时钟。支持命名空间、相对路径、扩展目录和旧纹理前缀。[天空规则与绘制](../../src/main/java/com/dhj/actinium/resourcepack/sky/ResourcePackSky.java) |
 | MCPatcher Fancy Dial | `mcpatcher/dial/clock.properties`、`compass.properties`，同时支持 `optifine/dial` | 支持从 `source.0` 或 `source.1` 起的连续图层、缩放与镜像、偏移、旋转速度和初始角度。九种命名混合方式、`color` / `none` 别名及数字因子按上游 OpenGL 公式合成，使用 `alpha > 0.01`。按目标纹理尺寸生成 64 张时钟帧和 32 张指南针帧，由原版模型属性选择。包优先级相同时选择 `optifine` 配置。[分层绘制](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdDial.java) · [图集加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/DialSprite.java) |
 | OptiFine 1.12.2 HD U G5、MCPatcher | `mcpatcher/anim/*.properties` 和 `optifine/anim/*.properties` | 独立纹理动画支持按目标宽度双线性缩放源图、帧重排、逐帧时长和 RGBA 插值。`skip=0/1` 每 tick 插值，较大值按计数倍数更新，帧切换始终上传。支持命名空间、相对路径、`~/`、`assets/minecraft/` 与旧绝对路径。独立纹理及 mipmap 动画均应用红蓝立体转换。[加载](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimation.java) · [帧播放](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdAnimation.java) |
