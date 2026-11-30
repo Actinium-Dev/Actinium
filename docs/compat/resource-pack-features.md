@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+CIT 的 `items` 和旧名 `matchItems` 可混用物品注册名、数字 ID 和包含端点的数字区间，区间允许倒序。未知物品会记录警告，列表中其余物品继续匹配。显式空列表不选择任何物品。省略列表时，普通物品与盔甲规则按配置文件名推断物品，鞘翅规则默认选择原版鞘翅。[目录包选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
+
 显式 `fade` 的 MCPatcher 天空层支持负转速，旋转角由当日天体角度和 `speed` 计算。`rotate=false` 时跳过速度和轴的读取。省略 `fade` 的 G5 天空层使用跨日累计小数角度，负速度会使该层失效，轴无效时记录警告并使用默认轴。两种格式均支持 `axis` 的三个分量。实机可用带方向标记的贴图，分别检查静止层和 `speed=-0.5` 的旧格式层。[资源加载与旋转测试](../../src/test/java/com/dhj/actinium/resourcepack/sky/SkyLayerTest.java)
 
 容器的 `heights` 与信标的 `levels` 支持逗号、空白和倒序区间端点。例如 `levels=0,4-2` 匹配等级 0、2、3、4。显式空列表匹配不到任何值。格式错误会记录配置文件及属性名，并仅忽略该属性。目录包测试按信标位置和等级验证最终选中的 GUI 纹理。[信标范围测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)

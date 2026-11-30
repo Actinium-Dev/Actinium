@@ -13,12 +13,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Pattern;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ModelResourceLocation;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.Item;
+import net.minecraft.init.Items;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.event.ModelBakeEvent;
 import net.minecraftforge.client.model.IModel;
@@ -28,6 +30,7 @@ import org.apache.logging.log4j.Logger;
 
 final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, CitSnapshot> {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
+    private static final Pattern ITEM_RANGE = Pattern.compile("([0-9]+)-([0-9]+)");
     static final Comparator<CitRule> ORDER = Comparator.comparingInt(CitRule::selectionGroup)
         .thenComparing(Comparator.comparingInt(CitRule::weight).reversed())
         .thenComparing(Comparator.comparingInt(CitRule::priority).reversed())
@@ -93,25 +96,8 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
 
     private static CitRule parse(ResourcePackIndex index, ResourceLocation path, Properties p) {
         CitRule.Type type = CitRule.Type.valueOf(p.getProperty("type", "item").trim().toUpperCase(Locale.ROOT));
-        Set<Item> items = new HashSet<>();
-        String itemFilter = p.getProperty("items", p.getProperty("matchItems", "")).trim();
-        for (String token : itemFilter.split("\\s+")) {
-            if (token.isEmpty()) continue;
-            if (token.matches("[0-9]+-[0-9]+")) {
-                CitConditions.Ranges range = CitConditions.Ranges.parse(token);
-                for (Item item : Item.REGISTRY) if (range.contains(Item.getIdFromItem(item))) items.add(item);
-            } else {
-                Item item = token.matches("[0-9]+") ? Item.getItemById(Integer.parseInt(token)) : Item.getByNameOrId(token);
-                if (item == null) throw new IllegalArgumentException("Unknown item: " + token);
-                items.add(item);
-            }
-        }
         String stem = path.getPath().substring(path.getPath().lastIndexOf('/') + 1, path.getPath().length() - 11);
-        if (items.isEmpty() && type != CitRule.Type.ENCHANTMENT && type != CitRule.Type.ELYTRA) {
-            Item item = itemFilter.isEmpty() ? Item.getByNameOrId(stem) : null;
-            if (item == null) throw new IllegalArgumentException("No matched items");
-            items.add(item);
-        }
+        Set<Item> items = items(p.getProperty("items", p.getProperty("matchItems")), type, stem, path);
         Map<String, ResourceLocation> textures = assets(index, path, p, "texture", ".png");
         Map<String, ResourceLocation> models = type == CitRule.Type.ITEM ? assets(index, path, p, "model", ".json") : Map.of();
         if (textures.isEmpty() && models.isEmpty()) {
@@ -121,7 +107,44 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         if (textures.isEmpty() && models.isEmpty()) throw new IllegalArgumentException("No CIT textures or models");
         CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, textures.get("")) : null;
         return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
-            Set.copyOf(items), CitConditions.parse(p), textures, models, glint, null);
+            items, CitConditions.parse(p), textures, models, glint, null);
+    }
+
+    private static Set<Item> items(String filter, CitRule.Type type, String stem, ResourceLocation file) {
+        if (filter == null) {
+            if (type == CitRule.Type.ENCHANTMENT) return Set.of();
+            if (type == CitRule.Type.ELYTRA) return Set.of(Items.ELYTRA);
+            filter = stem;
+        }
+        Set<Item> items = new HashSet<>();
+        for (String token : filter.trim().split("\\s+")) {
+            if (token.isEmpty()) continue;
+            var range = ITEM_RANGE.matcher(token);
+            if (range.matches()) {
+                try {
+                    int first = Integer.parseInt(range.group(1));
+                    int last = Integer.parseInt(range.group(2));
+                    for (Item item : Item.REGISTRY) {
+                        int id = Item.getIdFromItem(item);
+                        if (id >= Math.min(first, last) && id <= Math.max(first, last)) items.add(item);
+                    }
+                } catch (NumberFormatException e) {
+                    LOGGER.warn("Invalid item interval {} in {}: {}", token, file, e.getMessage());
+                }
+            } else {
+                Item item;
+                try {
+                    item = token.matches("[0-9]+") ? Item.getItemById(Integer.parseInt(token)) : Item.getByNameOrId(token);
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Invalid item {} in {}: {}", token, file, e.getMessage());
+                    continue;
+                }
+                if (item == null || item == Items.AIR) LOGGER.warn("Unknown item {} in {}", token, file);
+                else items.add(item);
+            }
+        }
+        if (items.isEmpty()) throw new IllegalArgumentException("No matched items");
+        return Set.copyOf(items);
     }
 
     private static Map<String, ResourceLocation> assets(ResourcePackIndex index, ResourceLocation rule, Properties properties,
