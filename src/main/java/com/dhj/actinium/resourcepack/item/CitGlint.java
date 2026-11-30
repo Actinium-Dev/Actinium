@@ -8,17 +8,44 @@ import java.util.Properties;
 import java.util.function.Consumer;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
 record CitGlint(ResourceLocation texture, int layer, Blend blend, float speed, float rotation, float duration) {
+    private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     enum Method { AVERAGE, LAYERED, CYCLE }
 
     record Settings(boolean vanilla, Method method, int cap, float fade) {
-        static Settings parse(Properties properties) {
-            return new Settings(Boolean.parseBoolean(properties.getProperty("useGlint", "true").trim()),
-                Method.valueOf(properties.getProperty("method", "average").trim().toUpperCase(Locale.ROOT)),
-                Math.max(0, Integer.parseInt(properties.getProperty("cap", "99").trim())),
-                Math.max(0, decimal(properties, "fade", 0.5f)));
+        static final Settings DEFAULT = new Settings(true, Method.AVERAGE, 99, 0.5f);
+
+        static Settings parse(Properties properties, ResourceLocation file) {
+            String vanilla = properties.getProperty("useGlint", "").trim();
+            Method method = DEFAULT.method;
+            String name = properties.getProperty("method");
+            if (name != null) {
+                try {
+                    method = Method.valueOf(name.trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Ignoring method={} in {}", name, file);
+                }
+            }
+            int cap = DEFAULT.cap;
+            String limit = properties.getProperty("cap");
+            if (limit != null) {
+                try {
+                    cap = Math.max(0, Integer.parseInt(limit.trim()));
+                } catch (NumberFormatException e) {
+                    LOGGER.warn("Ignoring cap={} in {}", limit, file);
+                }
+            }
+            float fade = DEFAULT.fade;
+            try {
+                fade = Math.max(0, decimal(properties, "fade", fade));
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Ignoring fade={} in {}", properties.getProperty("fade"), file);
+            }
+            return new Settings(vanilla.isEmpty() || Boolean.parseBoolean(vanilla), method, cap, fade);
         }
     }
 

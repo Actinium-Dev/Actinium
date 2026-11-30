@@ -86,12 +86,12 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         ResourceLocation path = index.exists(modern) && (!index.exists(legacy) || index.priority(modern) >= index.priority(legacy)) ? modern : legacy;
         if (index.exists(path)) {
             try {
-                return CitGlint.Settings.parse(index.readProperties(path));
+                return CitGlint.Settings.parse(index.readProperties(path), path);
             } catch (IOException | IllegalArgumentException e) {
                 LOGGER.warn("Invalid CIT settings {} in {}", path, index.packName(path), e);
             }
         }
-        return CitGlint.Settings.parse(new Properties());
+        return CitGlint.Settings.DEFAULT;
     }
 
     private static CitRule parse(ResourcePackIndex index, ResourceLocation path, Properties p) {

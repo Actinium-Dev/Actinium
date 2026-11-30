@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -248,6 +249,31 @@ class CitItemFilterTest {
             } else assertEquals(List.of(), layers);
             assertEquals(List.of(), snapshot.glints(plain, CitConditions.Hand.MAIN));
             Files.delete(rule);
+        }
+    }
+
+    @Test
+    void preservesOtherGlintSettingsWhenOnePropertyIsInvalid() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/mcpatcher/cit"));
+        Path settings = folder.resolveSibling("cit.properties");
+        Files.createFile(folder.resolve("shine.png"));
+        for (int layer : List.of(3, 1, 5)) {
+            Files.writeString(folder.resolve("layer" + layer + ".properties"),
+                "type=overlay\nsource=shine\nenchantmentIDs=sharpness\nlayer=" + layer);
+        }
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        record Scenario(String options, CitGlint.Method method, List<Integer> layers) {}
+        for (var scenario : List.of(
+            new Scenario("method=unknown\ncap=2", CitGlint.Method.AVERAGE, List.of(3, 5)),
+            new Scenario("method=layered\ncap=2\nfade=invalid", CitGlint.Method.LAYERED, List.of(3, 5)),
+            new Scenario("method=cycle\ncap=invalid", CitGlint.Method.CYCLE, List.of(1, 3, 5)))) {
+            Files.writeString(settings, "useGlint=false\n" + scenario.options());
+            var snapshot = load();
+            assertFalse(snapshot.vanillaGlint());
+            List<Integer> layers = snapshot.glints(sword, CitConditions.Hand.MAIN).stream().map(CitGlint::layer).toList();
+            assertEquals(scenario.layers(), layers);
+            assertEquals(scenario.method(), snapshot.glintSettings().method());
         }
     }
 
