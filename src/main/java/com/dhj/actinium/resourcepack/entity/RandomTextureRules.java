@@ -21,7 +21,13 @@ final class RandomTextureRules {
 
     record Subject(int seed, String biome, int height, String name, String profession, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
-                   String weather, int size, boolean baby) {}
+                   String weather, int size, boolean baby) {
+        int healthValue(boolean percent) {
+            int current = (int) health;
+            int maximum = (int) maxHealth;
+            return percent && maximum > 0 ? (int) ((long) current * 100 / maximum) : current;
+        }
+    }
 
     private record Range(int min, int max) {
         boolean contains(double value) { return value >= min && value <= max; }
@@ -54,7 +60,7 @@ final class RandomTextureRules {
             if (name != null && (s.name != null && name.matcher(s.name).matches()) == invertName) return false;
             if (!professions.isEmpty() && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
             if (!colors.isEmpty() && (s.color == null || !colors.contains(s.color))) return false;
-            if (!health.isEmpty() && (s.maxHealth <= 0 || !contains(health, percent ? (int) (s.health * 100 / s.maxHealth) : s.health))) return false;
+            if (health != null && (health.isEmpty() || !contains(health, s.healthValue(percent)))) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
                 && (weather.isEmpty() || weather.contains(s.weather)) && (baby == null || baby == s.baby);
         }
@@ -100,14 +106,14 @@ final class RandomTextureRules {
                 String biomes = properties.getProperty("biomes" + suffix, "").trim();
                 String name = properties.getProperty("name" + suffix);
                 boolean invertName = name != null && name.startsWith("!");
-                String health = properties.getProperty("health" + suffix, "");
+                String health = properties.getProperty("health" + suffix);
                 String baby = properties.getProperty("baby" + suffix);
                 if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
                 rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     biomeNames(biomes.startsWith("!") ? biomes.substring(1) : biomes), biomes.startsWith("!"), height,
                     name == null ? null : namePattern(invertName ? name.substring(1) : name), invertName,
                     professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
-                    properties.getProperty("colors" + suffix, ""))), ranges(health.replace("%", "")), health.contains("%"),
+                    properties.getProperty("colors" + suffix, ""))), health == null ? null : ranges(health.replace("%", "")), health != null && health.contains("%"),
                     ranges(properties.getProperty("dayTime" + suffix)), ranges(properties.getProperty("moonPhase" + suffix)),
                     words(properties.getProperty("weather" + suffix, "")), ranges(properties.getProperty("sizes" + suffix)),
                     baby == null ? null : Boolean.valueOf(baby)));

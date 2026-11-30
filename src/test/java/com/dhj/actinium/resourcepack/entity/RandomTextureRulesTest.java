@@ -8,6 +8,7 @@ import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -70,6 +71,19 @@ class RandomTextureRulesTest {
     }
 
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
+
+    @ParameterizedTest
+    @CsvSource({
+        "10,10.9,20.1,2", "50%,10.9,20.1,2", "54%,10.9,20.1,4",
+        "60%,12.1,20.9,2", "0%,0,0,2", "0,0,0,2", "0%,-1,-1,4", "'',0,0,4"
+    })
+    void healthConditionsSelectByWholeHealthPoints(String condition, float current, float maximum, int expected) throws IOException {
+        var rules = RandomTextureRules.parse(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
+                false, message -> fail(message));
+        var subject = new RandomTextureRules.Subject(0, "minecraft:plains", 64, null, null, -1, null, current, maximum,
+                0, 0, "clear", -1, false);
+        assertEquals(expected, rules.select(subject));
+    }
 
     @Test
     void careerNamesAndNumbersSelectTheSameVillagerTexture() throws IOException {

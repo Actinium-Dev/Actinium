@@ -5,6 +5,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.MapMaker;
 import net.minecraft.block.BlockBed;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLiving;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.monster.EntitySlime;
 import net.minecraft.entity.passive.EntityLlama;
@@ -41,7 +42,7 @@ final class RandomTextureSubjects {
         if (world == null || !world.isRemote) return null;
         Origin origin = entityOrigin(entity);
         int seed = (int) entity.getUniqueID().getLeastSignificantBits() & Integer.MAX_VALUE;
-        EntityLivingBase living = entity instanceof EntityLivingBase value ? value : null;
+        EntityLiving mob = entity instanceof EntityLiving value ? value : null;
         String profession = null;
         int career = 0;
         if (entity instanceof EntityVillager villager) {
@@ -55,7 +56,8 @@ final class RandomTextureSubjects {
             case EntityLlama llama -> llama.getColor();
             default -> null;
         };
-        return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, career, color, living,
+        return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, career, color,
+            mob == null ? 0 : mob.getHealth(), mob == null ? 0 : mob.getMaxHealth(), entity instanceof EntityLivingBase living && living.isChild(),
             entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1);
     }
 
@@ -80,16 +82,16 @@ final class RandomTextureSubjects {
             default -> null;
         };
         return subject(world, origin(world, pos), seed, tile instanceof IWorldNameable named && named.hasCustomName() ? named.getName() : null,
-            null, -1, color, null, -1);
+            null, -1, color, -1, -1, false, -1);
     }
 
     private static RandomTextureRules.Subject subject(World world, Origin origin, int seed, String name,
                                                        String profession, int career, EnumDyeColor color,
-                                                       EntityLivingBase living, int size) {
+                                                       float health, float maxHealth, boolean baby, int size) {
         return new RandomTextureRules.Subject(seed, origin.biome, origin.height,
-            name, profession, career, color == null ? null : color.getName(), living == null ? 0 : living.getHealth(),
-            living == null ? 0 : living.getMaxHealth(), Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
-            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, living != null && living.isChild());
+            name, profession, career, color == null ? null : color.getName(), health,
+            maxHealth, Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
+            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby);
     }
 
     private static Origin origin(World world, BlockPos pos) {
