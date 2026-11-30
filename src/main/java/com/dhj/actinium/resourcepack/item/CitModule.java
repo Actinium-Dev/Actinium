@@ -114,7 +114,11 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
             throw new IllegalArgumentException("Missing enchantmentIDs");
         }
         ResourceLocation texture = textures.get("");
-        CitGlint glint = type == CitRule.Type.ENCHANTMENT ? CitGlint.parse(p, texture, path, armorScales.read(p, path, texture)) : null;
+        CitGlint glint = null;
+        if (type == CitRule.Type.ENCHANTMENT) {
+            if (texture == null) throw new IllegalArgumentException("Enchantment rule requires a texture");
+            glint = CitGlint.parse(p, texture, path, armorScales.read(p, path, texture), legacy ? 0 : armorScales.textureWidth(texture));
+        }
         return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
             items, conditions, textures, models, glint, null);
     }

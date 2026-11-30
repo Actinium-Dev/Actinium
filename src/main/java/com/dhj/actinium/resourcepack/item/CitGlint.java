@@ -14,7 +14,7 @@ import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
 record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAlpha, float speed, float rotation, float duration,
-                CitArmorScale armorScale) {
+                CitArmorScale armorScale, int textureWidth) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     enum Method { AVERAGE, LAYERED, CYCLE }
 
@@ -66,8 +66,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         }
     }
 
-    static CitGlint parse(Properties properties, ResourceLocation texture, ResourceLocation rule, CitArmorScale armorScale) {
-        if (texture == null) throw new IllegalArgumentException("Enchantment rule requires a texture");
+    static CitGlint parse(Properties properties, ResourceLocation texture, ResourceLocation rule, CitArmorScale armorScale, int textureWidth) {
         float duration = decimal(properties, "duration", 1);
         if (duration <= 0) throw new IllegalArgumentException("Glint duration must be positive");
         String mode = properties.getProperty("blend", "add").trim().toLowerCase(Locale.ROOT);
@@ -83,7 +82,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         Blend blend = mode.equals("glint") ? new Blend(GL11.GL_SRC_COLOR, GL11.GL_ONE, true, true) : Blend.parse(mode);
         return new CitGlint(texture, Integer.parseInt(properties.getProperty("layer", "0").trim()),
             blend, !blend.colorBased() || mode.equals("multiply"),
-            decimal(properties, "speed", 0), decimal(properties, "rotation", 0), duration, armorScale);
+            decimal(properties, "speed", 0), decimal(properties, "rotation", 0), duration, armorScale, textureWidth);
     }
 
     private static float decimal(Properties properties, String name, float fallback) {
@@ -129,11 +128,7 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
                 GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
                 GLStateManager.glPushMatrix();
                 try {
-                    GLStateManager.glLoadIdentity();
-                    double phase = GlintClock.millis() * (double) effect.speed / 3000.0;
-                    GLStateManager.glTranslatef((float) (phase - Math.floor(phase)), 0, 0);
-                    GLStateManager.glRotatef(effect.rotation, 0, 0, 1);
-                    if (equipment && layer.legacy) GLStateManager.glScalef(effect.armorScale.x(), effect.armorScale.y(), 1);
+                    effect.transformTexture(layer.legacy, equipment, GlintClock.millis());
                     GLStateManager.glMatrixMode(GL11.GL_MODELVIEW);
                     render.run();
                 } finally {
@@ -145,6 +140,30 @@ record CitGlint(ResourceLocation texture, int layer, Blend blend, boolean fadeAl
         } finally {
             GLStateManager.glMatrixMode(matrix);
             GLStateManager.glPopAttrib();
+        }
+    }
+
+    private void transformTexture(boolean legacy, boolean equipment, long millis) {
+        if (legacy) {
+            GLStateManager.glLoadIdentity();
+            double phase = millis * (double) speed / 3000.0;
+            GLStateManager.glTranslatef((float) (phase - Math.floor(phase)), 0, 0);
+            GLStateManager.glRotatef(rotation, 0, 0, 1);
+            if (equipment) GLStateManager.glScalef(armorScale.x(), armorScale.y(), 1);
+            return;
+        }
+        float offset = speed * (millis % 3000L) / 3000f / 8f;
+        if (equipment) {
+            GLStateManager.glLoadIdentity();
+            GLStateManager.glRotatef(rotation, 0, 0, 1);
+            float scale = textureWidth / 8f;
+            GLStateManager.glScalef(scale, scale / 2f, scale);
+            GLStateManager.glTranslatef(0, offset, 0);
+        } else {
+            float scale = textureWidth / 2f;
+            GLStateManager.glScalef(scale, scale, scale);
+            GLStateManager.glTranslatef(offset, 0, 0);
+            GLStateManager.glRotatef(rotation, 0, 0, 1);
         }
     }
 

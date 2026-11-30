@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+G5 的 CIT 高光使用所选 PNG 的宽度计算纹理坐标。物品沿 X 轴滚动，两轴按宽度的一半缩放；穿戴盔甲时沿 Y 轴滚动，横纵轴分别按宽度的 1/8 和 1/16 缩放。两种绘制均支持 `rotation`、负 `speed` 和三秒滚动周期。重载不同宽度的同名贴图后会重新计算缩放。[目录包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [离屏矩阵测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
+
 旧 MCPatcher 的 CIT 盔甲高光支持成对设置 `armorScaleX` 和 `armorScaleY`，允许负数镜像和零缩放。省略或只提供一个分量时，默认横向比例为 1，纵向为 0.5。高光 PNG 某一边小于当前资源包铁甲第一层的对应边时，该轴再乘以两者的尺寸比。手持同一装备使用物品高光坐标。[资源包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java) · [离屏纹理矩阵测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)
 
 旧 MCPatcher 的 CIT 高光支持 `blend=color`（overlay）、`blend=none`（replace）以及两个十进制 OpenGL 混合因子。数字写法按指定因子混合 RGB，并单独使用 `ONE, ONE_MINUS_SRC_ALPHA` 混合 alpha。例如 `774 771` 与命名方式 `multiply` 的 RGB 因子相同，淡化时数字写法只调整 RGB，命名方式同时调整 RGB 和 alpha。`optifine/cit` 遇到未知混合名称时记录警告并使用 `add`。[离屏高光测试](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitGlintGLTest.java)

@@ -326,6 +326,18 @@ class CitItemFilterTest {
         assertEquals(new CitArmorScale(-2, 0), load().glints(helmet, CitConditions.Hand.MAIN).getFirst().effect().armorScale());
     }
 
+    @Test
+    void reloadsModernGlintWidthFromTheSelectedTexture() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        Files.writeString(folder.resolve("shine.properties"), "type=enchantment\ntexture=custom\nenchantmentIDs=protection");
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        helmet.addEnchantment(Enchantments.PROTECTION, 1);
+        for (int width : List.of(32, 64)) {
+            ImageIO.write(new BufferedImage(width, 16, BufferedImage.TYPE_INT_ARGB), "png", folder.resolve("custom.png").toFile());
+            assertEquals(width, load().glints(helmet, CitConditions.Hand.MAIN).getFirst().effect().textureWidth());
+        }
+    }
+
     private CitSnapshot load() {
         var pack = new FolderResourcePack(directory.toFile());
         var resources = new SimpleReloadableResourceManager(new MetadataSerializer());

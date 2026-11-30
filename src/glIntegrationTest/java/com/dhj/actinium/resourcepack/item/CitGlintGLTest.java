@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.item;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.rendering.GlintClock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -79,7 +80,7 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         String root = legacy ? "mcpatcher/cit/" : "optifine/cit/";
         Properties properties = new Properties();
         properties.setProperty("blend", blend);
-        var effect = CitGlint.parse(properties, new ResourceLocation(root + "shine.png"), new ResourceLocation(root + "shine.properties"), CitArmorScale.IDENTITY);
+        var effect = CitGlint.parse(properties, new ResourceLocation(root + "shine.png"), new ResourceLocation(root + "shine.properties"), CitArmorScale.IDENTITY, 16);
         return new CitGlint.Layer(effect, level, legacy);
     }
 
@@ -88,7 +89,7 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
         var properties = new Properties();
         properties.setProperty("rotation", "90");
         var effect = CitGlint.parse(properties, new ResourceLocation("mcpatcher/cit/shine.png"),
-            new ResourceLocation("mcpatcher/cit/shine.properties"), new CitArmorScale(2, -3));
+            new ResourceLocation("mcpatcher/cit/shine.properties"), new CitArmorScale(2, -3), 0);
         var layers = List.of(new CitGlint.Layer(effect, 1, true));
         GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
         GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
@@ -105,6 +106,46 @@ class CitGlintGLTest extends GLStateManagerIntegrationFixture {
             GLSMQueries.glGetFloat(GL11.GL_TEXTURE_MATRIX, restored);
             assertEquals(1f, restored.get(0));
             assertEquals(1f, restored.get(5));
+        }
+    }
+
+    @Test
+    void transformsModernItemAndArmorGlintsUsingWidthAndThreeSecondClock() {
+        var properties = new Properties();
+        properties.setProperty("rotation", "90");
+        properties.setProperty("speed", "-2");
+        var effect = CitGlint.parse(properties, new ResourceLocation("optifine/cit/shine.png"),
+            new ResourceLocation("optifine/cit/shine.properties"), CitArmorScale.IDENTITY, 32);
+        var layers = List.of(new CitGlint.Layer(effect, 1, false));
+        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+        GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
+        GLStateManager.glPushMatrix();
+        GLStateManager.glLoadIdentity();
+        GLStateManager.glTranslatef(0.5f, 0, 0);
+        GLStateManager.glMatrixMode(GL11.GL_MODELVIEW);
+        long previous = GlintClock.millis();
+        try {
+            for (long time : List.of(1500L, 4500L)) {
+                GlintClock.beginFrame(time);
+                for (boolean equipment : List.of(false, true)) {
+                    CitGlint.draw(layers, CitGlint.Settings.DEFAULT, equipment, ignored -> {}, () -> {
+                        var matrix = BufferUtils.createFloatBuffer(16);
+                        GLSMQueries.glGetFloat(GL11.GL_TEXTURE_MATRIX, matrix);
+                        assertEquals(equipment ? 4f : 16f, matrix.get(1), 0.00001f);
+                        assertEquals(equipment ? -2f : -16f, matrix.get(4), 0.00001f);
+                        assertEquals(equipment ? 0.25f : -1.5f, matrix.get(12), 0.00001f);
+                        assertEquals(0f, matrix.get(13), 0.00001f);
+                    });
+                    var restored = BufferUtils.createFloatBuffer(16);
+                    GLSMQueries.glGetFloat(GL11.GL_TEXTURE_MATRIX, restored);
+                    assertEquals(0.5f, restored.get(12));
+                }
+            }
+        } finally {
+            GlintClock.beginFrame(previous);
+            GLStateManager.glMatrixMode(GL11.GL_TEXTURE);
+            GLStateManager.glPopMatrix();
+            GLStateManager.glMatrixMode(GL11.GL_MODELVIEW);
         }
     }
 

@@ -27,6 +27,10 @@ record CitArmorScale(float x, float y) {
             this.index = index;
         }
 
+        int textureWidth(ResourceLocation file) {
+            return sizes.computeIfAbsent(file, this::dimensions).map(size -> size.width).orElse(16);
+        }
+
         CitArmorScale read(Properties properties, ResourceLocation rule, ResourceLocation texture) {
             if (!rule.getPath().startsWith("mcpatcher/") || texture == null) return IDENTITY;
             String x = properties.getProperty("armorScaleX", "").trim();
@@ -55,7 +59,7 @@ record CitArmorScale(float x, float y) {
                 return Optional.of(new Dimension(header.pngWidth, header.pngHeight));
             } catch (IOException e) {
                 if (!(e instanceof FileNotFoundException && file.equals(IRON))) {
-                    LOGGER.warn("Cannot read CIT armor texture dimensions from {}: {}", file, e.toString());
+                    LOGGER.warn("Cannot read CIT texture dimensions from {}: {}", file, e.toString());
                 }
                 return Optional.empty();
             }
