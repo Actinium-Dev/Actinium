@@ -26,9 +26,6 @@ final class ContainerPack {
                 && id.getPath().endsWith(".properties"))) {
             try {
                 ContainerRule rule = ContainerRule.parse(file, index.readProperties(file));
-                for (ResourceLocation texture : rule.textures().values()) {
-                    if (!index.exists(texture)) throw new IllegalArgumentException("Missing container texture " + texture);
-                }
                 rules.computeIfAbsent(rule.container(), ignored -> new ArrayList<>()).add(rule);
             } catch (IOException | IllegalArgumentException ex) {
                 LOGGER.warn("Failed to load container GUI rule {} in {}", file, index.packName(file), ex);

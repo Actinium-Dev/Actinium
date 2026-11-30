@@ -250,6 +250,29 @@ class ContainerGuiTest {
     }
 
     @Test
+    void missingTexturePreservesOtherMappingsAndTheFirstMatchingRule() throws Exception {
+        String root = "optifine/gui/container/";
+        write(directory, root + "a.properties", """
+                container=chest
+                texture=missing
+                texture.container/inventory=inventory
+                """);
+        write(directory, root + "z.properties", """
+                container=chest
+                texture=later
+                texture.container/inventory=later
+                """);
+        write(directory, root + "inventory.png", "image");
+        write(directory, root + "later.png", "image");
+        var index = index(List.of(new FolderResourcePack(directory.toFile())));
+        var module = new ResourcePackGuis.Module();
+        ContainerPack pack = module.finish(module.prepare(index), index, null);
+        var subject = subject(ContainerGui.CHEST, new ContainerSubject.Chest(false, false, false, false));
+        assertEquals(new ResourceLocation(root + "missing.png"), pack.select(ContainerGui.CHEST.texture(), subject));
+        assertEquals(new ResourceLocation(root + "inventory.png"), pack.select(ContainerGui.INVENTORY.texture(), subject));
+    }
+
+    @Test
     void invalidRulesFailParsingAndAreLoggedWithoutBlockingOtherResources() throws Exception {
         for (String properties : List.of("container=unknown\ntexture=image", "container=chest", "container=chest\ntexture=",
                 "container=chest\ntexture=image\ncolors=unknown", "container=chest\ntexture=image\nvariants=horse",
@@ -257,7 +280,7 @@ class ContainerGuiTest {
             assertThrows(IllegalArgumentException.class, () -> parse(properties), properties);
         }
         Path base = directory.resolve("base");
-        write(base, "optifine/gui/container/a.properties", "container=chest\ntexture=missing");
+        write(base, "optifine/gui/container/a.properties", "container=chest\ntexture=image\ncolors=unknown");
         write(base, "optifine/gui/container/b.properties", "container=chest\ntexture=valid");
         write(base, "optifine/gui/container/valid.png", "image");
         ContainerPack pack = ContainerPack.load(index(List.of(new FolderResourcePack(base.toFile()))));
