@@ -57,9 +57,15 @@ final class RandomTextureSubjects {
             case EntityLlama llama -> llama.getColor();
             default -> null;
         };
+        RandomTextureRules.Kind kind = switch (entity) {
+            case EntityVillager ignored -> RandomTextureRules.Kind.VILLAGER;
+            case EntityWolf ignored -> RandomTextureRules.Kind.WOLF;
+            case EntityLivingBase ignored -> RandomTextureRules.Kind.LIVING;
+            default -> RandomTextureRules.Kind.OTHER;
+        };
         return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, career, color,
             mob == null ? 0 : mob.getHealth(), mob == null ? 0 : mob.getMaxHealth(), entity instanceof EntityLivingBase living && living.isChild(),
-            entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1);
+            entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1, kind);
     }
 
     static RandomTextureRules.Subject tile(TileEntity tile) {
@@ -83,16 +89,16 @@ final class RandomTextureSubjects {
             default -> null;
         };
         return subject(world, origin(world, pos), seed, tile instanceof IWorldNameable named && named.hasCustomName() ? named.getName() : null,
-            null, -1, color, -1, -1, false, -1);
+            null, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER);
     }
 
     private static RandomTextureRules.Subject subject(World world, Origin origin, int seed, String name,
                                                        String profession, int career, EnumDyeColor color,
-                                                       float health, float maxHealth, boolean baby, int size) {
+                                                       float health, float maxHealth, boolean baby, int size, RandomTextureRules.Kind kind) {
         return new RandomTextureRules.Subject(seed, origin.biome, origin.height,
             name, profession, career, color == null ? null : color.getName(), health,
             maxHealth, Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
-            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby);
+            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind);
     }
 
     private static Origin origin(World world, BlockPos pos) {

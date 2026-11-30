@@ -20,6 +20,10 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 `optifine/random/entity` 的 `weather` 省略时匹配所有天气，显式空列表匹配不到任何天气。`clear`、`rain`、`thunder` 忽略大小写，列表包含未知词时记录警告并忽略整个天气条件。`baby` 去除首尾空白后接受大小写不敏感的 `true`、`false`，无效值记录警告并忽略该条件。同条规则的其他条件继续生效，例如 `weather.1=rain` 与 `baby.1=yes` 组合时仍要求雨天。实机待验证命名狼在晴雨切换和成年、幼年状态下的选图，以及 F3+T 后修改条件的更新。[目录包选图回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
+`optifine/random/entity` 按实体类型应用专用条件。`professions` 约束村民，`collarColors` 约束狼，`baby` 约束活体实体。例如羊匹配同时带职业、项圈和年龄条件的规则时，只检查年龄。项圈条件要求狼已驯服，颜色名忽略大小写，使用 1.12.2 的 `silver` 等名称。显式空颜色列表匹配不到任何狼，含未知颜色的列表会记录错误并跳过整条规则。`colors` 扩展继续按羊毛、羊驼地毯等实际颜色匹配。[条件匹配](../../src/main/java/com/dhj/actinium/resourcepack/entity/RandomTextureRules.java)
+
+2026-11-30，随机实体补齐条件的类型适用范围和项圈颜色校验。153 项规则测试及 3 项实际实体入口测试通过，覆盖全部原版项圈颜色、空值与无效列表、多个条件组合，以及狼、羊、掉落物和信标的选图。实机待验证野狼与驯服狼、项圈染色、羊的成年与幼年状态，以及为掉落物或方块实体配置活体专用条件后的纹理选择。[规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java) · [实体入口测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
+
 扩展纹理开启时，独立纹理按 MCPatcher 的目录规则使用 mipmap，层数受游戏 mipmap 设置和图像尺寸限制。实体等纹理默认启用，GUI、字体、天空、物品和表盘图层默认关闭。可用 `mipmap.properties` 按路径覆盖默认规则。方块与物品共用原版图集，`textures/atlas/blocks.png` 或旧 `terrain.png` 的规则应用于整个图集。
 
 天空规则显式设置 `fade=false` 时全天显示，允许省略全部渐变时间。显式 `fade=true` 使用 MCPatcher 的余弦曲线，由 `startFadeIn`、`endFadeIn`、`endFadeOut` 确定，并在乘天气权重后限制亮度。省略 `fade` 时沿用 G5 的分段线性曲线和 `startFadeOut`。两种上游对省略 `fade` 的配置采用不同默认曲线，旧 MCPatcher 包需要添加 `fade=true` 来选择原曲线。该规则同时适用于 `mcpatcher/sky` 和 `optifine/sky`。`fade=false` 与天数条件组合时，每个循环日从世界时间 0 tick 开始。

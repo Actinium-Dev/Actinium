@@ -7,6 +7,7 @@ import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.init.Biomes;
 import net.minecraft.init.Bootstrap;
+import net.minecraft.item.EnumDyeColor;
 import net.minecraft.world.biome.Biome;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.TreeSet;
 import java.util.stream.Stream;
@@ -104,7 +106,7 @@ class RandomTextureRulesTest {
         var rules = RandomTextureRules.parse(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
                 false, message -> fail(message));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, null, current, maximum,
-                0, 0, "clear", -1, false);
+                0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
         assertEquals(expected, rules.select(subject));
     }
 
@@ -144,7 +146,7 @@ class RandomTextureRulesTest {
         String profession = filter.startsWith("test:") ? "test:merchant" : "minecraft:farmer";
         for (int career : List.of(0, 1)) {
             var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, profession, career,
-                    null, 20, 20, 0, 0, "clear", -1, false);
+                    null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER);
             assertEquals(career == 0 ? 2 : 4, rules.select(subject));
         }
         assertEquals(4, rules.select(villager("librarian", 0)));
@@ -205,9 +207,9 @@ class RandomTextureRulesTest {
         var rules = RandomTextureRules.parse(props("textures.1=2\nname.1=pattern:Ash*\n" + condition + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         var matching = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Ash Wolf", null, -1, null,
-                health, 20, time, moon, "clear", -1, false);
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF);
         var other = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Stone", null, -1, null,
-                health, 20, time, moon, "clear", -1, false);
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF);
         assertEquals(expected, rules.select(matching));
         assertEquals(4, rules.select(other));
         assertEquals(warningCount, warnings.size());
@@ -286,11 +288,11 @@ class RandomTextureRulesTest {
         manager.reloadResources(List.of(pack));
         var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", null, -1, null,
-                20, 20, 0, 0, weather, -1, baby);
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF);
         assertEquals(new ResourceLocation(prefix + "/wolf" + expected + ".png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), subject));
         var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, null,
-                20, 20, 0, 0, weather, -1, baby);
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF);
         assertEquals(new ResourceLocation(prefix + "/wolf4.png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), unnamed));
     }
@@ -321,9 +323,79 @@ class RandomTextureRulesTest {
                 arguments(true, "baby.1=TRUE", "clear", true, 4));
     }
 
+    @ParameterizedTest
+    @MethodSource("entitySpecificConditions")
+    void entityConditionsApplyToTheCorrespondingKinds(boolean legacy, String condition, RandomTextureRules.Kind kind,
+                                                     String color, boolean baby, int expected) throws IOException {
+        var rules = RandomTextureRules.parse(props("textures.1=2\nname.1=Ash Wolf\n" + condition + "\ntextures.2=4"),
+                textures(), legacy, message -> fail(message));
+        String profession = kind == RandomTextureRules.Kind.VILLAGER ? "minecraft:farmer" : null;
+        var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", profession, 1, color,
+                20, 20, 0, 0, "clear", -1, baby, kind);
+        assertEquals(expected, rules.select(subject));
+        var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, profession, 1, color,
+                20, 20, 0, 0, "clear", -1, baby, kind);
+        assertEquals(4, rules.select(unnamed));
+    }
+
+    private static Stream<Arguments> entitySpecificConditions() {
+        return Stream.of(
+                arguments(false, "professions.1=farmer", RandomTextureRules.Kind.WOLF, null, false, 2),
+                arguments(false, "professions.1=farmer", RandomTextureRules.Kind.LIVING, null, false, 2),
+                arguments(false, "professions.1=farmer", RandomTextureRules.Kind.OTHER, null, false, 2),
+                arguments(false, "professions.1=farmer", RandomTextureRules.Kind.VILLAGER, null, false, 2),
+                arguments(false, "professions.1=librarian", RandomTextureRules.Kind.VILLAGER, null, false, 4),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.WOLF, "red", false, 2),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.WOLF, "blue", false, 4),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.WOLF, null, false, 4),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.LIVING, "blue", false, 2),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.LIVING, null, false, 2),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.OTHER, "blue", false, 2),
+                arguments(false, "collarColors.1=red", RandomTextureRules.Kind.VILLAGER, null, false, 2),
+                arguments(false, "collarColors.1=", RandomTextureRules.Kind.WOLF, "red", false, 4),
+                arguments(false, "collarColors.1=", RandomTextureRules.Kind.LIVING, null, false, 2),
+                arguments(false, "baby.1=true", RandomTextureRules.Kind.OTHER, null, false, 2),
+                arguments(false, "baby.1=true", RandomTextureRules.Kind.LIVING, null, false, 4),
+                arguments(false, "baby.1=true", RandomTextureRules.Kind.LIVING, null, true, 2),
+                arguments(false, "baby.1=true", RandomTextureRules.Kind.VILLAGER, null, true, 2),
+                arguments(false, "colors.1=red", RandomTextureRules.Kind.LIVING, "red", false, 2),
+                arguments(false, "colors.1=red", RandomTextureRules.Kind.LIVING, "blue", false, 4),
+                arguments(false, "colors.1=blue\ncollarColors.1=red", RandomTextureRules.Kind.WOLF, "red", false, 2),
+                arguments(true, "professions.1=farmer", RandomTextureRules.Kind.WOLF, null, false, 4),
+                arguments(true, "collarColors.1=red", RandomTextureRules.Kind.LIVING, "blue", false, 4),
+                arguments(true, "baby.1=true", RandomTextureRules.Kind.OTHER, null, false, 4));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"red blue,red,2,0", "RED,red,2,0", "red unknown,red,4,1",
+            "unknown red,red,4,1", "red,blue,4,0", "'',red,4,0", "silver,silver,2,0", "light_gray,silver,4,1"})
+    void collarColorsValidateTheWholeRule(String condition, String color, int expected, int warningCount) throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=2\ncollarColors.1=" + condition + "\ntextures.2=4"),
+                textures(), false, warnings::add);
+        var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, color,
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+        assertEquals(expected, rules.select(subject));
+        assertEquals(warningCount, warnings.size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("dyeColors")
+    void everyVanillaCollarColorSelectsItsTexture(EnumDyeColor color) throws IOException {
+        var rules = RandomTextureRules.parse(props("textures.1=2\ncollarColors.1=" + color.getName().toUpperCase(Locale.ROOT)
+                        + "\ntextures.2=4"), textures(), false, message -> fail(message));
+        var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, color.getName(),
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF);
+        assertEquals(2, rules.select(subject));
+    }
+
+    private static Stream<EnumDyeColor> dyeColors() {
+        return Stream.of(EnumDyeColor.values());
+    }
+
     private static RandomTextureRules.Subject villager(String profession, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "minecraft:" + profession, career,
-            null, 20, 20, 0, 0, "clear", -1, false);
+            null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER);
     }
 
     @Test
@@ -400,6 +472,6 @@ class RandomTextureRulesTest {
 
     private static RandomTextureRules.Subject subject(int seed, String biome, int y, String name, float health, String weather) {
         return new RandomTextureRules.Subject(seed, Biome.REGISTRY.getObject(new ResourceLocation(biome)), y, name, null, -1, null,
-                health, 20, 0, 0, weather, -1, false);
+                health, 20, 0, 0, weather, -1, false, RandomTextureRules.Kind.WOLF);
     }
 }

@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.entity;
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import com.dhj.actinium.resourcepack.LegacyIntRange;
 import com.dhj.actinium.resourcepack.PackNameMatcher;
+import net.minecraft.item.EnumDyeColor;
 import net.minecraft.world.biome.Biome;
 
 import java.util.ArrayList;
@@ -25,9 +26,14 @@ final class RandomTextureRules {
         List.of("farmer", "fisherman", "shepherd", "fletcher"), List.of("librarian", "cartographer"), List.of("cleric"),
         List.of("armor", "weapon", "tool"), List.of("butcher", "leather"), List.of("nitwit"));
 
+    /** Identifies which entity-specific conditions are applicable to a render subject. */
+    enum Kind {
+        VILLAGER, WOLF, LIVING, OTHER
+    }
+
     record Subject(int seed, Biome biome, int height, String name, String profession, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
-                   String weather, int size, boolean baby) {
+                   String weather, int size, boolean baby, Kind kind) {
         int healthValue(boolean percent) {
             int current = (int) health;
             int maximum = (int) maxHealth;
@@ -56,19 +62,22 @@ final class RandomTextureRules {
         }
     }
 
-    private record Rule(Choice choice, Predicate<Biome> biomes, List<Range> heights,
-                        Predicate<String> name, List<Profession> professions, Set<String> colors,
+    private record Rule(boolean legacy, Choice choice, Predicate<Biome> biomes, List<Range> heights,
+                        Predicate<String> name, List<Profession> professions, Set<String> colors, boolean wolfColors,
                         List<Range> health, boolean percent, List<Range> times, List<Range> moons,
                         Set<String> weather, List<Range> sizes, Boolean baby) {
         boolean matches(Subject s) {
             if (biomes != null && !biomes.test(s.biome)) return false;
             if (!contains(heights, s.height)) return false;
             if (name != null && !name.test(s.name)) return false;
-            if (!professions.isEmpty() && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
-            if (!colors.isEmpty() && (s.color == null || !colors.contains(s.color))) return false;
+            if ((legacy || s.kind == Kind.VILLAGER) && !professions.isEmpty()
+                    && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
+            if ((!wolfColors || s.kind == Kind.WOLF) && colors != null
+                    && (s.color == null || !colors.contains(s.color))) return false;
             if (!contains(health, s.healthValue(percent))) return false;
+            if (baby != null && (legacy || s.kind != Kind.OTHER) && baby != s.baby) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
-                && (weather == null || weather.contains(s.weather)) && (baby == null || baby == s.baby);
+                && (weather == null || weather.contains(s.weather));
         }
 
     }
@@ -115,11 +124,14 @@ final class RandomTextureRules {
                 String healthValue = health == null ? null : health.replace("%", "");
                 List<Range> healthRange = legacy && healthValue != null ? ranges(healthValue)
                         : conditionRanges(healthValue, legacy, ruleWarning);
-                rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
+                boolean wolfColors = !legacy && properties.containsKey("collarColors" + suffix);
+                Set<String> colors = colors(properties.getProperty("collarColors" + suffix,
+                        properties.getProperty("colors" + suffix)), wolfColors);
+                rules.add(new Rule(legacy, choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
                     name == null ? null : nameMatcher(name, legacy),
-                    professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
-                    properties.getProperty("colors" + suffix, ""))), healthRange, health != null && health.contains("%"),
+                    professions(properties.getProperty("professions" + suffix, "")), colors, wolfColors,
+                    healthRange, health != null && health.contains("%"),
                     conditionRanges(properties.getProperty("dayTime" + suffix), legacy, ruleWarning),
                     conditionRanges(properties.getProperty("moonPhase" + suffix), legacy, ruleWarning),
                     weather(properties.getProperty("weather" + suffix), legacy, ruleWarning),
@@ -267,6 +279,18 @@ final class RandomTextureRules {
     private static Set<String> words(String value) {
         if (value.isBlank()) return Set.of();
         return Set.copyOf(Arrays.asList(value.trim().toLowerCase(Locale.ROOT).split("\\s+")));
+    }
+
+    private static Set<String> colors(String value, boolean wolfColors) {
+        if (value == null) return null;
+        Set<String> result = words(value);
+        if (!wolfColors) return result.isEmpty() ? null : result;
+        for (String color : result) {
+            if (Arrays.stream(EnumDyeColor.values()).noneMatch(dye -> dye.getName().equals(color))) {
+                throw new IllegalArgumentException("Invalid collar color: " + color);
+            }
+        }
+        return result;
     }
 
     private static Set<String> weather(String value, boolean legacy, Consumer<String> warn) {
