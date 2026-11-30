@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.item;
 
+import com.dhj.actinium.resourcepack.PackNbtRule;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,7 +18,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, Ranges count, Ranges enchantments,
-                     Ranges levels, List<CitNbtRule> nbt, Hand hand) {
+                     Ranges levels, List<PackNbtRule> nbt, Hand hand) {
     private static final Pattern NUMERIC_ENCHANTMENT = Pattern.compile("[0-9]+(?:-[0-9]*)?|-[0-9]+");
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     private static final int LEGACY_ENCHANTMENT_COUNT = 256;
@@ -26,8 +28,8 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
     static CitConditions parse(Properties properties, ResourceLocation file) {
         String damage = properties.getProperty("damage");
         boolean legacy = file.getPath().startsWith("mcpatcher/");
-        List<CitNbtRule> nbt = properties.stringPropertyNames().stream().filter(key -> key.startsWith("nbt.")).sorted()
-            .map(key -> CitNbtRule.parse(key.substring(4), properties.getProperty(key), legacy)).toList();
+        List<PackNbtRule> nbt = properties.stringPropertyNames().stream().filter(key -> key.startsWith("nbt.")).sorted()
+            .map(key -> PackNbtRule.parseItem(key.substring(4), properties.getProperty(key), legacy)).toList();
         return new CitConditions(conditionRange(damage, "damage", file), damage != null && damage.contains("%"),
             damage == null ? 0 : damageMask(properties, file, legacy ? 65535 : 0), legacy,
             conditionRange(properties.getProperty("stackSize"), "stackSize", file),
@@ -91,7 +93,7 @@ record CitConditions(Ranges damage, boolean percent, int mask, boolean legacy, R
             if (!damage.contains(value)) return -1;
         }
         NBTTagCompound tag = stack.getTagCompound();
-        for (CitNbtRule match : nbt) if (!match.test(tag)) return -1;
+        for (PackNbtRule match : nbt) if (!match.test(tag)) return -1;
         return hasEnchantmentFilter() ? enchantmentLevel(stack) : 1;
     }
 

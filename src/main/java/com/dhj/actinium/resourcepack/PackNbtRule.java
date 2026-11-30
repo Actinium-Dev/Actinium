@@ -1,6 +1,7 @@
-package com.dhj.actinium.resourcepack.item;
+package com.dhj.actinium.resourcepack;
 
 import com.google.common.primitives.Doubles;
+import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
 import java.util.Locale;
 import java.util.function.Predicate;
@@ -15,10 +16,54 @@ import org.apache.commons.lang3.StringEscapeUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
-record CitNbtRule(String[] path, Predicate<NBTBase> value, boolean negated, boolean legacy) {
-    static CitNbtRule parse(String path, String text, boolean legacy) {
+/** Matches client-side tag paths used by item and random entity properties. */
+public final class PackNbtRule implements Predicate<NBTBase> {
+    private final String[] path;
+    private final Predicate<NBTBase> value;
+    private final boolean negated;
+    private final boolean legacy;
+
+    private PackNbtRule(String path, Predicate<NBTBase> value, boolean negated, boolean legacy) {
+        this.path = legacy ? path.split("\\.") : StringUtils.split(path, '.');
+        if (this.path.length == 0) throw new IllegalArgumentException("Empty NBT path");
+        this.value = value;
+        this.negated = negated;
+        this.legacy = legacy;
+    }
+
+    public static PackNbtRule parseItem(String path, String text, boolean legacy) {
         boolean negated = !legacy && text.startsWith("!");
         if (negated) text = text.substring(1);
+        return new PackNbtRule(path, valueMatcher(text, legacy), negated, legacy);
+    }
+
+    public static PackNbtRule parseEntity(String path, String text) {
+        boolean negated = text.startsWith("!");
+        if (negated) text = text.substring(1);
+        boolean raw = text.startsWith("raw:");
+        if (raw) text = text.substring(4);
+        Predicate<NBTBase> predicate;
+        if (text.startsWith("exists:")) {
+            switch (text.substring(7)) {
+                case "true" -> { }
+                case "false" -> negated = !negated;
+                default -> throw new IllegalArgumentException("Invalid NBT existence check: " + text);
+            }
+            predicate = tag -> true;
+        } else if (text.startsWith("range:")) {
+            String intervals = text.substring(6).replaceAll("\\((-?\\d+)\\)", "$1");
+            var ranges = LegacyIntRange.parse(intervals, warning -> { throw new IllegalArgumentException(warning); });
+            predicate = tag -> {
+                Integer number = Ints.tryParse(asText(tag));
+                return number != null && LegacyIntRange.matches(ranges, number);
+            };
+        } else {
+            predicate = valueMatcher(text, false);
+        }
+        return new PackNbtRule(path, raw ? tag -> predicate.test(new NBTTagString(tag.toString())) : predicate, negated, false);
+    }
+
+    private static Predicate<NBTBase> valueMatcher(String text, boolean legacy) {
         int colon = text.indexOf(':');
         String mode = colon < 0 ? "" : text.substring(0, colon);
         boolean regex = mode.equals("regex") || mode.equals("iregex");
@@ -39,9 +84,7 @@ record CitNbtRule(String[] path, Predicate<NBTBase> value, boolean negated, bool
         } else {
             predicate = legacy ? legacyExact(expression) : modernExact(expression);
         }
-        String[] parts = legacy ? path.split("\\.") : StringUtils.split(path, '.');
-        if (parts.length == 0) throw new IllegalArgumentException("Empty NBT path");
-        return new CitNbtRule(parts, predicate, negated, legacy);
+        return predicate;
     }
 
     private static Predicate<NBTBase> modernExact(String text) {
@@ -97,7 +140,8 @@ record CitNbtRule(String[] path, Predicate<NBTBase> value, boolean negated, bool
         return Pattern.compile(regex.toString(), flags | Pattern.DOTALL).asMatchPredicate();
     }
 
-    boolean test(NBTBase tag) {
+    @Override
+    public boolean test(NBTBase tag) {
         return matches(tag, 0) != negated;
     }
 

@@ -3,14 +3,17 @@ package com.dhj.actinium.resourcepack.entity;
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import com.dhj.actinium.resourcepack.LegacyIntRange;
 import com.dhj.actinium.resourcepack.PackNameMatcher;
+import com.dhj.actinium.resourcepack.PackNbtRule;
 import com.dhj.actinium.resourcepack.ctm.client.properties.PropertiesParsingHelper;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.item.EnumDyeColor;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.NavigableSet;
@@ -38,7 +41,7 @@ final class RandomTextureRules {
 
     record Subject(int seed, Biome biome, int height, String name, String profession, int professionId, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
-                   String weather, int size, boolean baby, Kind kind, Supplier<IBlockState> block) {
+                   String weather, int size, boolean baby, Kind kind, Supplier<IBlockState> block, Supplier<NBTTagCompound> nbt) {
         int healthValue(boolean percent) {
             int current = (int) health;
             int maximum = (int) maxHealth;
@@ -71,7 +74,7 @@ final class RandomTextureRules {
     private record Rule(boolean legacy, Choice choice, Predicate<Biome> biomes, List<Range> heights,
                         Predicate<String> name, List<Profession> professions, Set<String> colors, boolean wolfColors,
                         List<Range> health, boolean percent, List<Range> times, List<Range> moons,
-                        Set<String> weather, List<Range> sizes, Boolean baby, Predicate<IBlockState> blocks) {
+                        Set<String> weather, List<Range> sizes, Boolean baby, Predicate<IBlockState> blocks, List<PackNbtRule> nbt) {
         boolean matches(Subject s) {
             if (biomes != null && !biomes.test(s.biome)) return false;
             if (!contains(heights, s.height)) return false;
@@ -83,9 +86,16 @@ final class RandomTextureRules {
             if (!contains(health, s.healthValue(percent))) return false;
             if (baby != null && (legacy || s.kind != Kind.OTHER) && baby != s.baby) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
-                && (weather == null || weather.contains(s.weather)) && (blocks == null || blocks.test(s.block.get()));
+                && (weather == null || weather.contains(s.weather)) && (blocks == null || blocks.test(s.block.get()))
+                && matchesNbt(s);
         }
 
+        private boolean matchesNbt(Subject subject) {
+            if (nbt.isEmpty()) return true;
+            NBTTagCompound tag = subject.nbt.get();
+            for (PackNbtRule condition : nbt) if (!condition.test(tag)) return false;
+            return true;
+        }
     }
 
     private final List<Rule> rules;
@@ -100,7 +110,13 @@ final class RandomTextureRules {
                                     ResourceLocation file, String packName) {
         if (properties == null) return new RandomTextureRules(List.of(), new Choice(available.stream().mapToInt(Integer::intValue).toArray(), null, 0));
         var ids = new TreeSet<Integer>();
+        var nbtKeys = new HashMap<String, List<String>>();
         for (String key : properties.stringPropertyNames()) {
+            if (!legacy && key.startsWith("nbt.")) {
+                int end = key.indexOf('.', 4);
+                if (end >= 0) nbtKeys.computeIfAbsent(key.substring(4, end), ignored -> new ArrayList<>()).add(key);
+                continue;
+            }
             var matcher = RULE.matcher(key);
             if (matcher.matches()) {
                 try {
@@ -119,6 +135,9 @@ final class RandomTextureRules {
         for (int id : ids) {
             try {
                 String suffix = "." + id;
+                int pathStart = ("nbt" + suffix + ".").length();
+                var nbt = nbtKeys.getOrDefault(Integer.toString(id), List.of()).stream().sorted()
+                    .map(key -> PackNbtRule.parseEntity(key.substring(pathStart), properties.getProperty(key))).toList();
                 Consumer<String> ruleWarning = message -> warn.accept("Rule " + id + ": " + message);
                 String skins = properties.getProperty("textures" + suffix, properties.getProperty("skins" + suffix)).trim();
                 int[] choices = switch (skins) {
@@ -149,7 +168,7 @@ final class RandomTextureRules {
                     weather(properties.getProperty("weather" + suffix), legacy, ruleWarning),
                     conditionRanges(properties.getProperty("sizes" + suffix), legacy, ruleWarning),
                     baby(properties.getProperty("baby" + suffix), legacy, ruleWarning),
-                    legacy ? null : PropertiesParsingHelper.parseBlockStates(properties, "blocks" + suffix, file, packName)));
+                    legacy ? null : PropertiesParsingHelper.parseBlockStates(properties, "blocks" + suffix, file, packName), nbt));
             } catch (IllegalArgumentException e) {
                 warn.accept("Invalid rule " + id + ": " + e.getMessage());
             }

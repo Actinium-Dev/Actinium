@@ -195,7 +195,7 @@ class RandomTextureRulesTest {
         var rules = parseRules(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
                 false, message -> fail(message));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, null, current, maximum,
-                0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(expected, rules.select(subject));
     }
 
@@ -248,7 +248,7 @@ class RandomTextureRulesTest {
         for (int career : List.of(0, 1)) {
             int professionId = profession.equals("test:merchant") ? -1 : 0;
             var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, profession, professionId, career,
-                    null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
+                    null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
             assertEquals(career == 0 ? 2 : 4, rules.select(subject));
         }
         assertEquals(4, rules.select(villager("librarian", 0)));
@@ -310,9 +310,9 @@ class RandomTextureRulesTest {
         var rules = parseRules(props("textures.1=2\nname.1=pattern:Ash*\n" + condition + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         var matching = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Ash Wolf", null, -1, -1, null,
-                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         var other = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Stone", null, -1, -1, null,
-                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                health, 20, time, moon, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(expected, rules.select(matching));
         assertEquals(4, rules.select(other));
         assertEquals(warningCount, warnings.size());
@@ -391,11 +391,11 @@ class RandomTextureRulesTest {
         manager.reloadResources(List.of(pack));
         var rules = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", null, -1, -1, null,
-                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(new ResourceLocation(prefix + "/wolf" + expected + ".png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), subject));
         var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, null,
-                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, weather, -1, baby, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(new ResourceLocation(prefix + "/wolf4.png"), rules.select(
                 new ResourceLocation("textures/entity/wolf.png"), unnamed));
     }
@@ -435,10 +435,10 @@ class RandomTextureRulesTest {
         String profession = kind == RandomTextureRules.Kind.VILLAGER ? "minecraft:farmer" : null;
         int professionId = profession == null ? -1 : 0;
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, "Ash Wolf", profession, professionId, 1, color,
-                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(expected, rules.select(subject));
         var unnamed = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, profession, professionId, 1, color,
-                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, "clear", -1, baby, kind, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(4, rules.select(unnamed));
     }
 
@@ -478,7 +478,7 @@ class RandomTextureRulesTest {
         var rules = parseRules(props("textures.1=2\ncollarColors.1=" + condition + "\ntextures.2=4"),
                 textures(), false, warnings::add);
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, color,
-                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(expected, rules.select(subject));
         assertEquals(warningCount, warnings.size());
     }
@@ -489,7 +489,7 @@ class RandomTextureRulesTest {
         var rules = parseRules(props("textures.1=2\ncollarColors.1=" + color.getName().toUpperCase(Locale.ROOT)
                         + "\ntextures.2=4"), textures(), false, message -> fail(message));
         var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, -1, color.getName(),
-                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
         assertEquals(2, rules.select(subject));
     }
 
@@ -508,12 +508,12 @@ class RandomTextureRulesTest {
                 case "nitwit" -> 5;
                 default -> -1;
             }, career,
-            null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
+            null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
     }
 
     private static RandomTextureRules.Subject villager(int professionId, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "test:profession", professionId, career,
-                null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"));
+                null, 20, 20, 0, 0, "clear", -1, false, RandomTextureRules.Kind.VILLAGER, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
     }
 
     @Test
@@ -649,6 +649,6 @@ class RandomTextureRulesTest {
 
     private static RandomTextureRules.Subject subject(int seed, String biome, int y, String name, float health, String weather) {
         return new RandomTextureRules.Subject(seed, Biome.REGISTRY.getObject(new ResourceLocation(biome)), y, name, null, -1, -1, null,
-                health, 20, 0, 0, weather, -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"));
+                health, 20, 0, 0, weather, -1, false, RandomTextureRules.Kind.WOLF, () -> fail("Unexpected block lookup"), () -> fail("Unexpected NBT lookup"));
     }
 }

@@ -104,6 +104,39 @@ class RandomTextureSubjectsTest {
         assertEquals(2, rules.select(RandomTextureSubjects.tile(tile)));
     }
 
+    @Test
+    void sheepTextureFollowsClientNbtAndRequiresAllTagsOfTheSameRule() throws IOException {
+        var sheep = new EntitySheep(new FixtureWorld());
+        sheep.setGrowingAge(-5);
+        sheep.setFleeceColor(EnumDyeColor.RED);
+        var rules = rules("""
+                textures.1=2
+                nbt.1.Age=range:(-10)-(-1)
+                nbt.1.Color=raw:14b
+                nbt.1.Pos.count=3
+                nbt.1.CustomName=exists:false
+                textures.2=4
+                nbt.2.CustomName=ipattern:moon*
+                """);
+        assertEquals(2, rules.select(RandomTextureSubjects.entity(sheep, false)));
+        sheep.setFleeceColor(EnumDyeColor.BLUE);
+        assertEquals(1, rules.select(RandomTextureSubjects.entity(sheep, false)));
+        sheep.setFleeceColor(EnumDyeColor.RED);
+        sheep.setCustomNameTag("Moonlight");
+        assertEquals(4, rules.select(RandomTextureSubjects.entity(sheep, false)));
+    }
+
+    @Test
+    void blockEntityTextureMatchesItsSerializedCoordinates() throws IOException {
+        var tile = new TileEntityBeacon();
+        tile.setWorld(new FixtureWorld());
+        var rules = rules("textures.1=2\nnbt.1.x=range:(-16)-(-1)\nnbt.1.id=minecraft:beacon\ntextures.2=4");
+        tile.setPos(new BlockPos(-3, 64, 0));
+        assertEquals(2, rules.select(RandomTextureSubjects.tile(tile)));
+        tile.setPos(new BlockPos(0, 64, 0));
+        assertEquals(4, rules.select(RandomTextureSubjects.tile(tile)));
+    }
+
     private static RandomTextureRules rules(String config) throws IOException {
         var properties = new Properties();
         properties.load(new StringReader(config));

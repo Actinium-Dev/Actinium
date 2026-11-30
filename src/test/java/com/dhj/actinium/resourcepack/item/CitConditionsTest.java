@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.item;
 
+import com.dhj.actinium.resourcepack.PackNbtRule;
+
 import java.util.Properties;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Enchantments;
@@ -34,9 +36,9 @@ class CitConditionsTest {
         display.setInteger("color", 0xAA7733);
         tag.setTag("display", display);
 
-        assertTrue(CitNbtRule.parse("display.Lore.*", "ipattern:*moonlight", false).test(tag));
-        assertTrue(CitNbtRule.parse("display.color", "#aa7733", false).test(tag));
-        assertFalse(CitNbtRule.parse("display.Lore.0", "!pattern:Forged*", false).test(tag));
+        assertTrue(PackNbtRule.parseItem("display.Lore.*", "ipattern:*moonlight", false).test(tag));
+        assertTrue(PackNbtRule.parseItem("display.color", "#aa7733", false).test(tag));
+        assertFalse(PackNbtRule.parseItem("display.Lore.0", "!pattern:Forged*", false).test(tag));
     }
 
     @Test

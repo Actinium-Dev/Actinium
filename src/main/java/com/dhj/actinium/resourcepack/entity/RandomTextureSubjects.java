@@ -15,6 +15,7 @@ import net.minecraft.entity.passive.EntitySheep;
 import net.minecraft.entity.passive.EntityVillager;
 import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.item.EnumDyeColor;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.tileentity.TileEntityBed;
 import net.minecraft.tileentity.TileEntityChest;
@@ -71,7 +72,8 @@ final class RandomTextureSubjects {
         return subject(world, origin, seed, entity.hasCustomName() ? entity.getCustomNameTag() : null, profession, professionId, career, color,
             mob == null ? 0 : mob.getHealth(), mob == null ? 0 : mob.getMaxHealth(), entity instanceof EntityLivingBase living && living.isChild(),
             entity instanceof EntitySlime slime ? slime.getSlimeSize() : -1, kind,
-            Suppliers.memoize(() -> world.getBlockState(new BlockPos(entity.posX, Math.nextDown(entity.getEntityBoundingBox().minY), entity.posZ))));
+            Suppliers.memoize(() -> world.getBlockState(new BlockPos(entity.posX, Math.nextDown(entity.getEntityBoundingBox().minY), entity.posZ))),
+            Suppliers.memoize(() -> entity.writeToNBT(new NBTTagCompound())));
     }
 
     static RandomTextureRules.Subject tile(TileEntity tile) {
@@ -96,17 +98,17 @@ final class RandomTextureSubjects {
         };
         return subject(world, origin(world, pos), seed, tile instanceof IWorldNameable named && named.hasCustomName() ? named.getName() : null,
             null, -1, -1, color, -1, -1, false, -1, RandomTextureRules.Kind.OTHER,
-            Suppliers.memoize(() -> world.getBlockState(tile.getPos())));
+            Suppliers.memoize(() -> world.getBlockState(tile.getPos())), Suppliers.memoize(() -> tile.writeToNBT(new NBTTagCompound())));
     }
 
     private static RandomTextureRules.Subject subject(World world, Origin origin, int seed, String name,
                                                        String profession, int professionId, int career, EnumDyeColor color,
                                                        float health, float maxHealth, boolean baby, int size, RandomTextureRules.Kind kind,
-                                                       Supplier<IBlockState> block) {
+                                                       Supplier<IBlockState> block, Supplier<NBTTagCompound> nbt) {
         return new RandomTextureRules.Subject(seed, origin.biome, origin.height,
             name, profession, professionId, career, color == null ? null : color.getName(), health,
             maxHealth, Math.floorMod(world.getWorldTime(), 24000), world.getMoonPhase(),
-            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind, block);
+            world.isThundering() ? "thunder" : world.isRaining() ? "rain" : "clear", size, baby, kind, block, nbt);
     }
 
     private static Origin origin(World world, BlockPos pos) {
