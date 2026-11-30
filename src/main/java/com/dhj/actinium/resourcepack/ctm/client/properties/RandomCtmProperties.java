@@ -75,6 +75,9 @@ public class RandomCtmProperties extends BaseCtmProperties {
 				this.randomLoops = randomLoops;
 				return;
 			}
+			if (randomLoops > 9 && resourceId.getPath().startsWith("mcpatcher/ctm/")) {
+				valid = false;
+			}
 		} catch (NumberFormatException e) {
 			// logged below
 		}

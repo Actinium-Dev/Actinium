@@ -370,6 +370,19 @@ class TerrainOverlayMethodsTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"mcpatcher,9,true", "mcpatcher,10,false", "mcpatcher,-1,true", "mcpatcher,x,true", "optifine,10,true"})
+    void validatesRandomLoopsWhenLoadingBaseAndOverlayRules(String root, String loops, boolean accepted) {
+        var file = new ResourceLocation(root + "/ctm/overlay/rule.properties");
+        for (String method : List.of("random", "overlay_random")) {
+            var values = properties(method, "0-2");
+            values.setProperty("randomLoops", loops);
+            var loader = CtmLoaderRegistry.get().getLoader(method);
+            var parsed = loader.getPropertiesFactory().createProperties(values, file, "Test", 0, null, method);
+            assertEquals(accepted, parsed != null, method);
+        }
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
