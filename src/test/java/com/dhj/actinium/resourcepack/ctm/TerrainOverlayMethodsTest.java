@@ -517,6 +517,30 @@ class TerrainOverlayMethodsTest {
         assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/ctm/walls/finish"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"mcpatcher", "optifine"})
+    void rendersFourthReplacementAndStopsCircularTileChains(String root) {
+        var file = new ResourceLocation(root + "/ctm/overlay/rule.properties");
+        var loader = CtmLoaderRegistry.get().getLoader("fixed");
+        var first = rule(loader, properties("fixed", "a"), file);
+        var second = replaceTile(file, "a", "b");
+        var rules = List.of(first, second, replaceTile(file, "b", "c"), replaceTile(file, "c", "d"), replaceTile(file, "d", "e"));
+        var result = transform(rules, southFace(1), Set.of());
+        assertNotNull(result);
+        assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/overlay/d"));
+
+        result = transform(List.of(first, second, replaceTile(file, "b", "a")), southFace(1), Set.of());
+        assertNotNull(result);
+        assertTrue(result.getFirst().quad().getSprite().getIconName().endsWith("/overlay/b"));
+    }
+
+    private static TerrainPackRules.Rule replaceTile(ResourceLocation file, String source, String target) {
+        var values = properties("fixed", target);
+        values.remove("matchBlocks");
+        values.setProperty("matchTiles", "./" + source);
+        return rule(CtmLoaderRegistry.get().getLoader("fixed"), values, file);
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }

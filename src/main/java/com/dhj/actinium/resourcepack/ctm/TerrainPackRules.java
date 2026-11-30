@@ -34,7 +34,7 @@ import net.minecraftforge.client.MinecraftForgeClient;
 
 /** Applies a single resource generation to the baked quads of a terrain build. */
 public final class TerrainPackRules {
-    private static final int MAX_PASSES = 3;
+    private static final int MAX_PASSES = 4;
     private static volatile ResourcePackReload.Handle<Snapshot> handle;
 
     private TerrainPackRules() {
