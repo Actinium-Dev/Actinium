@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
@@ -16,7 +17,12 @@ public record LegacyIntRange(int first, int last) {
     /** An absent or malformed property leaves the value unrestricted. An empty list matches nothing. */
     @Nullable
     public static List<LegacyIntRange> parse(Properties properties, String key, ResourceLocation file, Logger logger) {
-        String value = properties.getProperty(key);
+        return parse(properties.getProperty(key), message -> logger.warn("Ignoring {} in {} due to {}", key, file, message));
+    }
+
+    /** Parses a condition while reporting malformed intervals to the owning rule. */
+    @Nullable
+    public static List<LegacyIntRange> parse(@Nullable String value, Consumer<String> warn) {
         if (value == null) return null;
         List<LegacyIntRange> ranges = new ArrayList<>();
         for (String token : value.trim().split("[,\\s]+")) {
@@ -28,7 +34,7 @@ public record LegacyIntRange(int first, int last) {
                 int b = matcher.group(2) == null ? a : Integer.parseInt(matcher.group(2));
                 ranges.add(new LegacyIntRange(Math.min(a, b), Math.max(a, b)));
             } catch (IllegalArgumentException e) {
-                logger.warn("Ignoring {} in {} due to invalid range {}: {}", key, file, token, e.getMessage());
+                warn.accept("invalid range " + token + ": " + e.getMessage());
                 return null;
             }
         }

@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.entity;
 
 import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
+import com.dhj.actinium.resourcepack.LegacyIntRange;
 import com.dhj.actinium.resourcepack.PackNameMatcher;
 import net.minecraft.world.biome.Biome;
 
@@ -65,7 +66,7 @@ final class RandomTextureRules {
             if (name != null && !name.test(s.name)) return false;
             if (!professions.isEmpty() && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
             if (!colors.isEmpty() && (s.color == null || !colors.contains(s.color))) return false;
-            if (health != null && (health.isEmpty() || !contains(health, s.healthValue(percent)))) return false;
+            if (!contains(health, s.healthValue(percent))) return false;
             return contains(times, s.dayTime) && contains(moons, s.moon) && contains(sizes, s.size)
                 && (weather.isEmpty() || weather.contains(s.weather)) && (baby == null || baby == s.baby);
         }
@@ -97,28 +98,34 @@ final class RandomTextureRules {
         for (int id : ids) {
             try {
                 String suffix = "." + id;
+                Consumer<String> ruleWarning = message -> warn.accept("Rule " + id + ": " + message);
                 String skins = properties.getProperty("textures" + suffix, properties.getProperty("skins" + suffix)).trim();
                 int[] choices = switch (skins) {
                     case "*", "all", "any" -> available.stream().mapToInt(Integer::intValue).toArray();
                     default -> indices(skins, available);
                 };
                 String heights = properties.getProperty("heights" + suffix);
-                List<Range> height = ranges(heights);
-                if (heights == null && (properties.containsKey("minHeight" + suffix) || properties.containsKey("maxHeight" + suffix))) {
-                    height = List.of(new Range(Integer.parseInt(properties.getProperty("minHeight" + suffix, "0").trim()),
-                        Integer.parseInt(properties.getProperty("maxHeight" + suffix, "255").trim())));
+                List<Range> height = conditionRanges(heights, legacy, ruleWarning);
+                if ((legacy ? heights == null : height == null)
+                        && (properties.containsKey("minHeight" + suffix) || properties.containsKey("maxHeight" + suffix))) {
+                    height = heightBounds(properties, suffix, legacy, ruleWarning);
                 }
                 String name = properties.getProperty("name" + suffix);
                 String health = properties.getProperty("health" + suffix);
+                String healthValue = health == null ? null : health.replace("%", "");
+                List<Range> healthRange = legacy && healthValue != null ? ranges(healthValue)
+                        : conditionRanges(healthValue, legacy, ruleWarning);
                 String baby = properties.getProperty("baby" + suffix);
                 if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
                 rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
                     LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
                     name == null ? null : nameMatcher(name, legacy),
                     professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
-                    properties.getProperty("colors" + suffix, ""))), health == null ? null : ranges(health.replace("%", "")), health != null && health.contains("%"),
-                    ranges(properties.getProperty("dayTime" + suffix)), ranges(properties.getProperty("moonPhase" + suffix)),
-                    words(properties.getProperty("weather" + suffix, "")), ranges(properties.getProperty("sizes" + suffix)),
+                    properties.getProperty("colors" + suffix, ""))), healthRange, health != null && health.contains("%"),
+                    conditionRanges(properties.getProperty("dayTime" + suffix), legacy, ruleWarning),
+                    conditionRanges(properties.getProperty("moonPhase" + suffix), legacy, ruleWarning),
+                    words(properties.getProperty("weather" + suffix, "")),
+                    conditionRanges(properties.getProperty("sizes" + suffix), legacy, ruleWarning),
                     baby == null ? null : Boolean.valueOf(baby)));
             } catch (IllegalArgumentException e) {
                 warn.accept("Invalid rule " + id + ": " + e.getMessage());
@@ -183,8 +190,30 @@ final class RandomTextureRules {
         return List.copyOf(ranges);
     }
 
+    private static List<Range> conditionRanges(String value, boolean legacy, Consumer<String> warn) {
+        if (legacy) {
+            List<Range> result = ranges(value);
+            return result.isEmpty() ? null : result;
+        }
+        List<LegacyIntRange> result = LegacyIntRange.parse(value, warn);
+        return result == null ? null : result.stream().map(range -> new Range(range.first(), range.last())).toList();
+    }
+
+    private static List<Range> heightBounds(Properties properties, String suffix, boolean legacy, Consumer<String> warn) {
+        try {
+            int min = Integer.parseInt(properties.getProperty("minHeight" + suffix, "0").trim());
+            int max = Integer.parseInt(properties.getProperty("maxHeight" + suffix, legacy ? "255" : "256").trim());
+            if (!legacy && (min < 0 || max < 0)) throw new IllegalArgumentException("Expected nonnegative height bounds");
+            return List.of(legacy ? new Range(min, max) : new Range(Math.min(min, max), Math.max(min, max)));
+        } catch (IllegalArgumentException e) {
+            if (legacy) throw e;
+            warn.accept("Invalid minHeight" + suffix + "/maxHeight" + suffix + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     private static boolean contains(List<Range> ranges, double value) {
-        if (ranges.isEmpty()) return true;
+        if (ranges == null) return true;
         for (Range range : ranges) if (range.contains(value)) return true;
         return false;
     }

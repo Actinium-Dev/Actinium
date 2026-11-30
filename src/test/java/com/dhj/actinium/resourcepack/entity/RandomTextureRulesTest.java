@@ -197,6 +197,78 @@ class RandomTextureRulesTest {
                 arguments(true, "!pattern:Ash*", null, 2));
     }
 
+    @ParameterizedTest
+    @MethodSource("rangeConditions")
+    void rangePropertiesPreserveOtherConditions(String condition, int height, int health, long time, int moon,
+                                                int expected, int warningCount) throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=2\nname.1=pattern:Ash*\n" + condition + "\ntextures.2=4"),
+                textures(), false, warnings::add);
+        var matching = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Ash Wolf", null, -1, null,
+                health, 20, time, moon, "clear", -1, false);
+        var other = new RandomTextureRules.Subject(0, Biomes.PLAINS, height, "Stone", null, -1, null,
+                health, 20, time, moon, "clear", -1, false);
+        assertEquals(expected, rules.select(matching));
+        assertEquals(4, rules.select(other));
+        assertEquals(warningCount, warnings.size());
+    }
+
+    private static Stream<Arguments> rangeConditions() {
+        return Stream.of(
+                arguments("heights.1=", 64, 10, 12000, 3, 4, 0),
+                arguments("heights.1=, ,", 64, 10, 12000, 3, 4, 0),
+                arguments("heights.1=90-60", 64, 10, 12000, 3, 2, 0),
+                arguments("heights.1=90-60", 91, 10, 12000, 3, 4, 0),
+                arguments("heights.1=60,65-90", 64, 10, 12000, 3, 4, 0),
+                arguments("heights.1=60,65-90", 65, 10, 12000, 3, 2, 0),
+                arguments("heights.1=-10--1", -5, 10, 12000, 3, 2, 0),
+                arguments("heights.1=-10--1", 0, 10, 12000, 3, 4, 0),
+                arguments("heights.1=10-20 bad", 64, 10, 12000, 3, 2, 1),
+                arguments("heights.1=2147483648", 64, 10, 12000, 3, 2, 1),
+                arguments("heights.1=bad\nminHeight.1=70", 64, 10, 12000, 3, 4, 1),
+                arguments("heights.1=bad\nminHeight.1=70", 75, 10, 12000, 3, 2, 1),
+                arguments("heights.1=\nminHeight.1=70", 75, 10, 12000, 3, 4, 0),
+                arguments("heights.1=80-60\nminHeight.1=100", 70, 10, 12000, 3, 2, 0),
+                arguments("minHeight.1=0", 256, 10, 12000, 3, 2, 0),
+                arguments("minHeight.1=0", 257, 10, 12000, 3, 4, 0),
+                arguments("minHeight.1=90\nmaxHeight.1=60", 70, 10, 12000, 3, 2, 0),
+                arguments("minHeight.1=90\nmaxHeight.1=60", 91, 10, 12000, 3, 4, 0),
+                arguments("minHeight.1=-1", 64, 10, 12000, 3, 2, 1),
+                arguments("maxHeight.1=bad", 64, 10, 12000, 3, 2, 1),
+                arguments("maxHeight.1=65", -1, 10, 12000, 3, 4, 0),
+                arguments("maxHeight.1=65", 0, 10, 12000, 3, 2, 0),
+                arguments("health.1=60-40%", 64, 10, 12000, 3, 2, 0),
+                arguments("health.1=bad", 64, 10, 12000, 3, 2, 1),
+                arguments("moonPhase.1=", 64, 10, 12000, 3, 4, 0),
+                arguments("moonPhase.1=6-2", 64, 10, 12000, 3, 2, 0),
+                arguments("moonPhase.1=6-2", 64, 10, 12000, 7, 4, 0),
+                arguments("moonPhase.1=0 bad", 64, 10, 12000, 3, 2, 1),
+                arguments("dayTime.1=", 64, 10, 12000, 3, 4, 0),
+                arguments("dayTime.1=14000-10000", 64, 10, 12000, 3, 2, 0),
+                arguments("dayTime.1=14000-10000", 64, 10, 16000, 3, 4, 0),
+                arguments("dayTime.1=bad", 64, 10, 12000, 3, 2, 1));
+    }
+
+    @ParameterizedTest
+    @MethodSource("legacyRangeConditions")
+    void legacyRangesKeepTheirExistingSelection(String condition, int height, int expected, int warningCount) throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("skins.1=2\n" + condition + "\nskins.2=4"),
+                textures(), true, warnings::add);
+        assertEquals(expected, rules.select(subject(0, "minecraft:plains", height, null, 20, "clear")));
+        assertEquals(warningCount, warnings.size());
+    }
+
+    private static Stream<Arguments> legacyRangeConditions() {
+        return Stream.of(
+                arguments("heights.1=", 64, 2, 0),
+                arguments("heights.1=90-60", 64, 4, 1),
+                arguments("minHeight.1=0", 256, 4, 0),
+                arguments("heights.1=\nminHeight.1=70", 64, 2, 0),
+                arguments("health.1=", 64, 4, 0),
+                arguments("health.1=%", 64, 4, 0));
+    }
+
     private static RandomTextureRules.Subject villager(String profession, int career) {
         return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "minecraft:" + profession, career,
             null, 20, 20, 0, 0, "clear", -1, false);
