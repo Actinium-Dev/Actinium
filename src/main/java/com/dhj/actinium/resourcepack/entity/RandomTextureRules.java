@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.NavigableSet;
 import java.util.Properties;
 import java.util.Set;
+import java.util.StringTokenizer;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -111,7 +112,7 @@ final class RandomTextureRules {
                 String skins = properties.getProperty("textures" + suffix, properties.getProperty("skins" + suffix)).trim();
                 int[] choices = switch (skins) {
                     case "*", "all", "any" -> available.stream().mapToInt(Integer::intValue).toArray();
-                    default -> indices(skins, available);
+                    default -> indices(skins, available, legacy, ruleWarning);
                 };
                 String heights = properties.getProperty("heights" + suffix);
                 List<Range> height = conditionRanges(heights, legacy, ruleWarning);
@@ -200,6 +201,27 @@ final class RandomTextureRules {
         return List.copyOf(ranges);
     }
 
+    private static List<Range> textureRanges(String value, Consumer<String> warn) {
+        List<Range> result = new ArrayList<>();
+        for (String token : value.trim().split("[\\s,]+")) {
+            if (token.isEmpty()) continue;
+            try {
+                boolean interval = token.contains("-");
+                var bounds = new StringTokenizer(token, "-");
+                if (bounds.countTokens() != (interval ? 2 : 1)) {
+                    throw new IllegalArgumentException("Expected an index or interval");
+                }
+                int first = Integer.parseInt(bounds.nextToken());
+                int last = interval ? Integer.parseInt(bounds.nextToken()) : first;
+                if (first < 0 || first > last) throw new IllegalArgumentException("Expected ascending nonnegative indices");
+                result.add(new Range(first, last));
+            } catch (IllegalArgumentException e) {
+                warn.accept("Invalid texture index: " + token + " (" + e.getMessage() + ")");
+            }
+        }
+        return result;
+    }
+
     private static List<Range> conditionRanges(String value, boolean legacy, Consumer<String> warn) {
         if (legacy) {
             List<Range> result = ranges(value);
@@ -228,11 +250,14 @@ final class RandomTextureRules {
         return false;
     }
 
-    private static int[] indices(String value, NavigableSet<Integer> available) {
+    private static int[] indices(String value, NavigableSet<Integer> available, boolean legacy, Consumer<String> warn) {
         List<Integer> result = new ArrayList<>();
-        for (Range range : ranges(value)) {
-            var present = available.subSet(range.min, true, range.max, true);
-            if (present.size() != (long) range.max - range.min + 1) throw new IllegalArgumentException("Missing texture in " + range);
+        for (Range range : legacy ? ranges(value) : textureRanges(value, warn)) {
+            int first = legacy ? range.min : Math.max(1, range.min);
+            int last = legacy ? range.max : Math.max(1, range.max);
+            var present = available.subSet(first, true, last, true);
+            if (present.size() != (long) last - first + 1) throw new IllegalArgumentException("Missing texture in " + range);
+            if (!legacy && range.min == 0 && range.max >= 1) result.add(1);
             result.addAll(present);
         }
         return result.stream().mapToInt(Integer::intValue).toArray();

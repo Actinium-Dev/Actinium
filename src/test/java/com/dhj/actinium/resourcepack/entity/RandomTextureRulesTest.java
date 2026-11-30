@@ -98,6 +98,81 @@ class RandomTextureRulesTest {
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
 
     @ParameterizedTest
+    @MethodSource("textureIndexLists")
+    void modernTextureListsRetainValidEntriesAndDuplicatePositions(String indices, int[] expected, int warningCount)
+            throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=" + indices
+                + "\nname.1=pattern:Ash*\ntextures.2=4"), textures(), false, warnings::add);
+        for (int seed = 0; seed < expected.length * 2; seed++) {
+            assertEquals(expected[seed % expected.length],
+                    rules.select(subject(seed, "minecraft:plains", 64, "Ash Wolf", 20, "clear")));
+            assertEquals(4, rules.select(subject(seed, "minecraft:plains", 64, "Stone", 20, "clear")));
+        }
+        assertEquals(warningCount, warnings.size());
+    }
+
+    private static Stream<Arguments> textureIndexLists() {
+        return Stream.of(
+                arguments("0", new int[]{1}, 0),
+                arguments("0-0", new int[]{1}, 0),
+                arguments("0 1 2", new int[]{1, 1, 2}, 0),
+                arguments("0-2", new int[]{1, 1, 2}, 0),
+                arguments("2 0 2 4", new int[]{2, 1, 2, 4}, 0),
+                arguments("0,2,4", new int[]{1, 2, 4}, 0),
+                arguments("2\t4", new int[]{2, 4}, 0),
+                arguments("+0 +2 +4", new int[]{1, 2, 4}, 0),
+                arguments("+0-+2", new int[]{1, 1, 2}, 0),
+                arguments("1--2", new int[]{1, 2}, 0),
+                arguments("-1-2", new int[]{1, 2}, 0),
+                arguments("2 unknown 4", new int[]{2, 4}, 1),
+                arguments("unknown 2", new int[]{2}, 1),
+                arguments("4-2 2 4", new int[]{2, 4}, 1),
+                arguments("2 -1 4", new int[]{2, 4}, 1),
+                arguments("2 4-6-8 4", new int[]{2, 4}, 1),
+                arguments("2 2147483648 4", new int[]{2, 4}, 1),
+                arguments("2 4-2147483648", new int[]{2}, 1),
+                arguments("unknown", new int[]{4}, 2),
+                arguments("", new int[]{4}, 1),
+                arguments(",,,", new int[]{4}, 1),
+                arguments("4-2", new int[]{4}, 2),
+                arguments("2 3 4", new int[]{4}, 1),
+                arguments("2 0 2147483647", new int[]{4}, 1),
+                arguments("0-2147483647", new int[]{4}, 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"textures", "skins"})
+    void directoryPacksApplyWeightsToEveryBaseTextureAlias(String property, @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path vanilla = Files.createDirectories(assets.resolve("textures/entity"));
+        Files.createFile(vanilla.resolve("wolf.png"));
+        Path variants = Files.createDirectories(assets.resolve("optifine/random/entity"));
+        Files.createFile(variants.resolve("wolf2.png"));
+        Files.createFile(variants.resolve("wolf4.png"));
+        Path config = variants.resolve("wolf.properties");
+        Files.writeString(config, property + ".1=0-2\nweights.1=0 0 9\nname.1=pattern:Ash*\ntextures.2=4");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var index = ResourcePackTestSupport.index(manager, List.of(pack));
+        var rules = RandomTexturePack.load(index);
+        var base = new ResourceLocation("textures/entity/wolf.png");
+        var matching = subject(5, "minecraft:plains", 64, "Ash Wolf", 20, "clear");
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf2.png"), rules.select(base, matching));
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf4.png"),
+                rules.select(base, subject(5, "minecraft:plains", 64, "Stone", 20, "clear")));
+
+        Files.writeString(config, property + ".1=unknown 0 2\nweights.1=3 0\ntextures.2=4");
+        var updated = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(base, updated.select(base, matching));
+        Files.delete(config);
+        var implicit = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf4.png"), implicit.select(base, matching));
+        assertEquals(new ResourceLocation("optifine/random/entity/wolf2.png"), rules.select(base, matching));
+    }
+
+    @ParameterizedTest
     @CsvSource({
         "10,10.9,20.1,2", "50%,10.9,20.1,2", "54%,10.9,20.1,4",
         "60%,12.1,20.9,2", "0%,0,0,2", "0,0,0,2", "0%,-1,-1,4", "'',0,0,4"
