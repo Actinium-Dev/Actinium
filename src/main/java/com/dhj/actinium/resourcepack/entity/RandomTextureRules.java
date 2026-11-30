@@ -99,7 +99,12 @@ final class RandomTextureRules {
             var matcher = RULE.matcher(key);
             if (matcher.matches()) {
                 try {
-                    ids.add(Integer.parseInt(matcher.group(1)));
+                    String number = matcher.group(1);
+                    if (number.length() > 1 && number.charAt(0) == '0') {
+                        warn.accept("Invalid rule number: " + key);
+                        continue;
+                    }
+                    ids.add(Integer.parseInt(number));
                 } catch (NumberFormatException e) {
                     warn.accept("Invalid rule number: " + key);
                 }

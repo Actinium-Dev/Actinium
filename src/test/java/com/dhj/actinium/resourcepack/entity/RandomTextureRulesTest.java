@@ -88,6 +88,15 @@ class RandomTextureRulesTest {
     }
 
     @Test
+    void paddedRuleNumbersDoNotInterruptTextureSelection() throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.01=2\nskins.02=2\nskins.2=4"),
+                textures(), false, warnings::add);
+        assertEquals(4, rules.select(subject(0, "minecraft:forest", 70, null, 20, "clear")));
+        assertEquals(2, warnings.size());
+    }
+
+    @Test
     void implicitVariantsUseOnlyAvailableIndices() {
         var rules = RandomTextureRules.parse(null, textures(), false, message -> fail(message));
         assertEquals(1, rules.select(subject(0, "minecraft:forest", 64, null, 20, "clear")));
