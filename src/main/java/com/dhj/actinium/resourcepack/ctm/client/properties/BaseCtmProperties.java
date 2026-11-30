@@ -41,6 +41,8 @@ public class BaseCtmProperties implements CtmProperties {
 	public static final ResourceLocation SPECIAL_DEFAULT_ID = CtmRuleTypes.asId("special/default");
 
 	protected static final int DIRECTION_AMOUNT = EnumFacing.values().length;
+	private static final int MCPATCHER_MAX_HEIGHT = 255;
+	private static final Pattern MCPATCHER_HEIGHT = Pattern.compile("(\\d+)|(\\d*)-(\\d*)");
 
 	protected Properties properties;
 	protected ResourceLocation resourceId;
@@ -443,11 +445,12 @@ public class BaseCtmProperties implements CtmProperties {
 
 	protected void parseHeights() {
 		String heightsStr = properties.getProperty("heights");
-		if (heightsStr == null) {
+		boolean legacy = resourceId.getPath().startsWith("mcpatcher/ctm/");
+		if (heightsStr == null || legacy && heightsStr.isBlank()) {
 			return;
 		}
 
-		String[] heightStrs = heightsStr.trim().split("[ ,]");
+		String[] heightStrs = heightsStr.trim().split("[,\\s]+");
 		if (heightStrs.length != 0) {
 			ObjectArrayList<IntPredicate> predicateList = new ObjectArrayList<>();
 
@@ -455,6 +458,22 @@ public class BaseCtmProperties implements CtmProperties {
 				String heightStr = heightStrs[i];
 				if (heightStr.isEmpty()) {
 					continue;
+				}
+				if (legacy) {
+					var range = MCPATCHER_HEIGHT.matcher(heightStr);
+					if (range.matches()) {
+						try {
+							String value = range.group(1);
+							int min = value != null ? Integer.parseInt(value)
+									: range.group(2).isEmpty() ? 0 : Integer.parseInt(range.group(2));
+							int max = value != null ? min : range.group(3).isEmpty() ? MCPATCHER_MAX_HEIGHT : Integer.parseInt(range.group(3));
+							int end = Math.min(max, MCPATCHER_MAX_HEIGHT);
+							predicateList.add(y -> y >= min && y <= end);
+						} catch (NumberFormatException e) {
+							CtmRuleTypes.LOGGER.warn("Invalid height {} in {} ({})", heightStr, resourceId, packId);
+						}
+						continue;
+					}
 				}
 
 				String[] parts = heightStr.split("\\.\\.", 2);
@@ -553,6 +572,12 @@ public class BaseCtmProperties implements CtmProperties {
 					}
 				}
 
+				if (resourceId.getPath().startsWith("mcpatcher/ctm/")) {
+					int first = hasMinHeight ? Math.max(0, min) : 0;
+					int last = hasMaxHeight ? Math.min(max, MCPATCHER_MAX_HEIGHT) : MCPATCHER_MAX_HEIGHT;
+					if (first != 0 || last != MCPATCHER_MAX_HEIGHT) heightPredicate = y -> y >= first && y <= last;
+					return;
+				}
 				int finalMin = min;
 				int finalMax = max;
 				if (hasMinHeight && hasMaxHeight) {

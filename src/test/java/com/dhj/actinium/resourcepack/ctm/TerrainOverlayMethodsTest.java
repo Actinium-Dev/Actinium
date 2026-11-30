@@ -252,14 +252,48 @@ class TerrainOverlayMethodsTest {
         return properties;
     }
 
+    @Test
+    void legacyHeightFiltersSelectTerrainAtTheirInclusiveLimits() {
+        Properties values = properties("fixed", "0");
+        values.setProperty("minHeight", "30");
+        values.setProperty("maxHeight", "40");
+        values.setProperty("heights", "-64,192-");
+        assertHeightMatches(values, "mcpatcher", Set.of(0, 29, 30, 40, 41, 64, 192, 255));
+        values.setProperty("heights", "");
+        assertHeightMatches(values, "mcpatcher", Set.of(30, 40));
+        values.setProperty("minHeight", "192");
+        assertHeightMatches(values, "mcpatcher", Set.of());
+        values.setProperty("heights", "-64,-1..0");
+        assertHeightMatches(values, "optifine", Set.of(-64, -1, 0));
+    }
+
+    private static void assertHeightMatches(Properties values, String root, Set<Integer> matches) {
+        var loader = CtmLoaderRegistry.get().getLoader("fixed");
+        var rule = rule(loader, values, new ResourceLocation(root + "/ctm/overlay/rule.properties"));
+        var snapshot = new TerrainPackRules.Snapshot(List.of(rule), List.of());
+        for (int y : List.of(-64, -1, 0, 29, 30, 40, 41, 64, 65, 191, 192, 255, 256)) {
+            var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(), new NeighborWorld(Set.of()),
+                new BlockPos(5, y, 8), BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+            if (matches.contains(y)) {
+                assertNotNull(result, "y=" + y);
+                String tile = root.equals("mcpatcher") ? "minecraft:actinium_ctm/mcpatcher/ctm/overlay/0" : TILE_PREFIX + "0";
+                assertEquals(tile, result.getFirst().quad().getSprite().getIconName());
+            } else assertNull(result, "y=" + y);
+        }
+    }
+
     private static TerrainPackRules.Rule rule(Properties values) {
         return rule(CtmLoaderRegistry.get().getLoader(values.getProperty("method")), values);
     }
 
     private static <T extends CtmProperties> TerrainPackRules.Rule rule(CtmLoader<T> loader, Properties values) {
+        return rule(loader, values, new ResourceLocation("optifine/ctm/overlay/rule.properties"));
+    }
+
+    private static <T extends CtmProperties> TerrainPackRules.Rule rule(CtmLoader<T> loader, Properties values, ResourceLocation file) {
         assertNotNull(loader);
         T properties = loader.getPropertiesFactory().createProperties(values,
-                new ResourceLocation("optifine/ctm/overlay/rule.properties"), "Overlay test", 0, null,
+                file, "Overlay test", 0, null,
                 values.getProperty("method"));
         assertNotNull(properties);
         Map<ResourceLocation, TextureAtlasSprite> sprites = new HashMap<>();
