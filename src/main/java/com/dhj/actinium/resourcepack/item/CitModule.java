@@ -95,10 +95,11 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
     }
 
     private static CitRule parse(ResourcePackIndex index, ResourceLocation path, Properties p) {
-        CitRule.Type type = CitRule.Type.valueOf(p.getProperty("type", "item").trim().toUpperCase(Locale.ROOT));
+        boolean legacy = path.getPath().startsWith("mcpatcher/");
+        String typeName = p.getProperty("type", "item").trim().toUpperCase(Locale.ROOT);
+        CitRule.Type type = legacy && typeName.equals("OVERLAY") ? CitRule.Type.ENCHANTMENT : CitRule.Type.valueOf(typeName);
         String stem = path.getPath().substring(path.getPath().lastIndexOf('/') + 1, path.getPath().length() - 11);
         Set<Item> items = items(p.getProperty("items", p.getProperty("matchItems")), type, stem, path);
-        boolean legacy = path.getPath().startsWith("mcpatcher/");
         List<String> textureKeys = legacy ? List.of("source", "texture", "tile") : List.of("texture", "tile", "source");
         Map<String, ResourceLocation> textures = assets(index, path, p, textureKeys, legacy, type, ".png");
         Map<String, ResourceLocation> models = type == CitRule.Type.ITEM ? assets(index, path, p, List.of("model"), false, type, ".json") : Map.of();

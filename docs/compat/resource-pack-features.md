@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+旧 MCPatcher 的 `mcpatcher/cit` 支持用 `type=overlay` 声明附魔高光，与 `type=enchantment` 共用纹理、附魔条件和图层设置。`optifine/cit` 使用 G5 的 `type=enchantment`。[目录包高光选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
+
 CIT 的默认纹理在 `mcpatcher/cit` 中依次取非空的 `source`、`texture`、`tile`，在 `optifine/cit` 中依次取已声明的 `texture`、`tile`、`source`。旧格式还支持 `source.<名称>`、`texture.<名称>`、`tile.<名称>`。同一目标有多个别名时，Actinium 按上述顺序选择。盔甲可用完整纹理路径限定命名空间，例如 `source.textures/models/armor/iron_layer_1.png` 匹配原版铁甲第一层。[目录包盔甲图层测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 CIT 的 `hand=main` 适用于主手、物品栏、掉落物及穿戴装备。`hand=off` 仅在副手绘制时匹配，第一和第三人称均按实体惯用手判断。未知 `hand` 值会记录警告，其余条件继续参与选择。可为同一物品设置两张不同的主副手纹理，在左惯用手下交换物品，再检查物品栏与地面上的纹理。[目录包与绘制上下文测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)

@@ -228,6 +228,29 @@ class CitItemFilterTest {
         }
     }
 
+    @Test
+    void loadsOverlayAsALegacyEnchantmentLayer() throws Exception {
+        ItemStack plain = new ItemStack(Items.DIAMOND_SWORD);
+        ItemStack enchanted = plain.copy();
+        enchanted.addEnchantment(Enchantments.SHARPNESS, 1);
+        for (String root : List.of("mcpatcher", "optifine")) {
+            String prefix = root + "/cit/";
+            Path folder = Files.createDirectories(directory.resolve("assets/minecraft/" + prefix));
+            Files.createFile(folder.resolve("shine.png"));
+            Path rule = folder.resolve("shine.properties");
+            Files.writeString(rule, "type=overlay\nsource=shine\nenchantmentIDs=sharpness\nlayer=2");
+            var snapshot = load();
+            var layers = snapshot.glints(enchanted, CitConditions.Hand.MAIN);
+            if (root.equals("mcpatcher")) {
+                assertEquals(1, layers.size());
+                assertEquals(new ResourceLocation(prefix + "shine.png"), layers.getFirst().texture());
+                assertEquals(2, layers.getFirst().layer());
+            } else assertEquals(List.of(), layers);
+            assertEquals(List.of(), snapshot.glints(plain, CitConditions.Hand.MAIN));
+            Files.delete(rule);
+        }
+    }
+
     private CitSnapshot load() {
         var pack = new FolderResourcePack(directory.toFile());
         var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
