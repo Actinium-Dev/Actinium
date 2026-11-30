@@ -3,6 +3,7 @@
 package com.dhj.actinium.resourcepack.ctm.client.properties;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -17,7 +18,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.processor.OrientationMode;
@@ -244,11 +244,11 @@ public final class PropertiesParsingHelper {
 			return null;
 		}
 
-		String[] blockStateStrs = blockStatesStr.trim().split(" ");
+		String[] blockStateStrs = blockStatesStr.trim().split("\\s+");
 		if (blockStateStrs.length != 0) {
 			ReferenceOpenHashSet<Block> blockSet = new ReferenceOpenHashSet<>();
 			Reference2ObjectOpenHashMap<Block, Integer> metadataMasks = new Reference2ObjectOpenHashMap<>();
-			Reference2ObjectOpenHashMap<Block, Object2ObjectOpenHashMap<IProperty<?>, ObjectOpenHashSet<Comparable<?>>>> propertyMaps = new Reference2ObjectOpenHashMap<>();
+			var selectors = new Reference2ObjectOpenHashMap<Block, List<Predicate<IBlockState>>>();
 
 			Block:
 			for (int i = 0; i < blockStateStrs.length; i++) {
@@ -339,76 +339,44 @@ public final class PropertiesParsingHelper {
 					}
 
 					if (!propertyMap.isEmpty()) {
-						Object2ObjectOpenHashMap<IProperty<?>, ObjectOpenHashSet<Comparable<?>>> existingPropertyMap = propertyMaps.get(block);
-						if (existingPropertyMap == null) {
-							propertyMaps.put(block, propertyMap);
-						} else {
-							propertyMap.forEach((property, valueSet) -> {
-								ObjectOpenHashSet<Comparable<?>> existingValueSet = existingPropertyMap.get(property);
-								if (existingValueSet == null) {
-									existingPropertyMap.put(property, valueSet);
-								} else {
-									existingValueSet.addAll(valueSet);
-								}
-							});
-						}
-					}
-				} else {
-					blockSet.add(block);
-					propertyMaps.remove(block);
-				}
-			}
-
-			if (!metadataMasks.isEmpty()) {
-				Predicate<IBlockState> named = parseNamedStates(blockSet, propertyMaps);
-				return state -> {
-					if (named.test(state)) {
-						return true;
-					}
-					Block block = state.getBlock();
-					Integer mask = metadataMasks.get(block);
-					return mask != null && (mask & 1 << block.getMetaFromState(state)) != 0;
-				};
-			}
-			return parseNamedStates(blockSet, propertyMaps);
-		}
-		return EMPTY_BLOCK_STATE_PREDICATE;
-	}
-
-	private static Predicate<IBlockState> parseNamedStates(ReferenceOpenHashSet<Block> blockSet,
-			Reference2ObjectOpenHashMap<Block, Object2ObjectOpenHashMap<IProperty<?>, ObjectOpenHashSet<Comparable<?>>>> propertyMaps) {
-			if (!blockSet.isEmpty() || !propertyMaps.isEmpty()) {
-				if (propertyMaps.isEmpty()) {
-					if (blockSet.size() == 1) {
-						Block block = blockSet.toArray(new Block[0])[0];
-						return state -> state.getBlock() == block;
-					} else {
-						blockSet.trim();
-						return state -> blockSet.contains(state.getBlock());
-					}
-				} else {
-					Reference2ReferenceOpenHashMap<Block, Predicate<IBlockState>> predicateMap = new Reference2ReferenceOpenHashMap<>();
-					blockSet.forEach(block -> predicateMap.put(block, state -> true));
-					propertyMaps.forEach((block, propertyMap) -> {
-						ObjectArrayList<Map.Entry<IProperty<?>, ObjectOpenHashSet<Comparable<?>>>> entryList = new ObjectArrayList<>(propertyMap.entrySet());
-						entryList.forEach(entry -> entry.getValue().trim());
-						predicateMap.put(block, state -> {
-							Map<IProperty<?>, Comparable<?>> stateProperties = state.getProperties();
-							for (Map.Entry<IProperty<?>, ObjectOpenHashSet<Comparable<?>>> entry : entryList) {
-								Comparable<?> targetValue = stateProperties.get(entry.getKey());
-								if (targetValue != null && !entry.getValue().contains(targetValue)) {
-									return false;
-								}
+						var terms = List.copyOf(propertyMap.entrySet());
+						selectors.computeIfAbsent(block, ignored -> new ObjectArrayList<>()).add(state -> {
+							var propertiesOfState = state.getProperties();
+							for (int k = 0; k < terms.size(); k++) {
+								var term = terms.get(k);
+								if (!term.getValue().contains(propertiesOfState.get(term.getKey()))) return false;
 							}
 							return true;
 						});
-					});
-					return state -> {
-						Predicate<IBlockState> predicate = predicateMap.get(state.getBlock());
-						return predicate != null && predicate.test(state);
-					};
+					}
+				} else {
+					blockSet.add(block);
+					selectors.remove(block);
+					metadataMasks.remove(block);
 				}
 			}
+
+			if (selectors.isEmpty() && metadataMasks.isEmpty()) {
+				if (blockSet.isEmpty()) return EMPTY_BLOCK_STATE_PREDICATE;
+				if (blockSet.size() == 1) {
+					Block block = blockSet.iterator().next();
+					return state -> state.getBlock() == block;
+				}
+				return state -> blockSet.contains(state.getBlock());
+			}
+			return state -> {
+				Block block = state.getBlock();
+				if (blockSet.contains(block)) return true;
+				Integer mask = metadataMasks.get(block);
+				if (mask != null && (mask & 1 << block.getMetaFromState(state)) != 0) return true;
+				var alternatives = selectors.get(block);
+				if (alternatives == null) return false;
+				for (int i = 0; i < alternatives.size(); i++) {
+					if (alternatives.get(i).test(state)) return true;
+				}
+				return false;
+			};
+		}
 		return EMPTY_BLOCK_STATE_PREDICATE;
 	}
 

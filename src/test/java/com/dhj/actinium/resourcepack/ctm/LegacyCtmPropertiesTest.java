@@ -19,6 +19,9 @@ import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import net.minecraft.block.BlockLog;
+import net.minecraft.block.BlockOldLog;
+import net.minecraft.block.BlockPlanks;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -42,9 +45,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LegacyCtmPropertiesTest {
     private static final ResourceLocation RULE = new ResourceLocation("mcpatcher/ctm/legacy/rule.properties");
@@ -133,6 +138,30 @@ class LegacyCtmPropertiesTest {
             values.setProperty("tiles", " ");
             assertNull(parse(values, optifine, null));
         }
+    }
+
+    @Test
+    void selectorsForTheSameBlockKeepTheirOwnPropertyCombinations() {
+        var values = values("fixed");
+        values.setProperty("tiles", "0");
+        var oak = Blocks.LOG.getDefaultState().withProperty(BlockOldLog.VARIANT, BlockPlanks.EnumType.OAK);
+        var spruce = oak.withProperty(BlockOldLog.VARIANT, BlockPlanks.EnumType.SPRUCE);
+        var birch = oak.withProperty(BlockOldLog.VARIANT, BlockPlanks.EnumType.BIRCH);
+        values.setProperty("matchBlocks", "log:variant=oak:axis=x,z\tlog:variant=spruce:axis=y log:2");
+        var matches = parse(values, RULE, null).getMatchBlocksPredicate();
+        assertTrue(matches.test(oak.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.X)));
+        assertTrue(matches.test(oak.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Z)));
+        assertTrue(matches.test(spruce.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Y)));
+        assertFalse(matches.test(oak.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Y)));
+        assertFalse(matches.test(spruce.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.X)));
+        assertTrue(matches.test(birch.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Y)));
+        assertFalse(matches.test(birch.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Z)));
+
+        values.setProperty("matchBlocks", "log:variant=oak log:axis=x");
+        var partial = parse(values, RULE, null).getMatchBlocksPredicate();
+        assertTrue(partial.test(oak.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Y)));
+        assertTrue(partial.test(spruce.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.X)));
+        assertFalse(partial.test(spruce.withProperty(BlockLog.LOG_AXIS, BlockLog.EnumAxis.Y)));
     }
 
     @Test

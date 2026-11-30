@@ -14,6 +14,8 @@ Actinium 内置 Continuity 和 MCPatcher 资源包功能。资源格式以 Conti
 
 `optifine/random` 支持较新版 OptiFine 的 `blocks.N`。普通实体按当前脚下的方块匹配，方块实体按自身位置匹配。该属性沿用 CTM 的 `matchBlocks` 语法。例如在羊的规则中设置 `textures.1=2` 和 `blocks.1=minecraft:wool:color=red`，将羊从红色羊毛引到蓝色羊毛上，可检查纹理是否从编号 2 切回原图。[随机实体格式](https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/random_entities.properties) · [实体与方块实体测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
 
+CTM 的 `matchBlocks`、`connectBlocks` 和随机实体的 `blocks.N` 都按空白分隔方块选项，每个选项内的属性须同时满足。例如 `log:variant=oak:axis=x,z log:variant=spruce:axis=y` 匹配横放的橡木原木和竖放的云杉原木。实机可将两种原木各横放和竖放一次，检查四种组合中只有上述两种应用规则。[方块匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/LegacyCtmPropertiesTest.java)
+
 `optifine/random` 的 `nbt.N.<路径>` 匹配客户端实体或方块实体的 NBT。同一编号的条件必须全部满足。例如在羊的规则中设置 `textures.1=2`、`nbt.1.Color=raw:14b` 和 `nbt.1.CustomName=exists:false`，未命名的红色羊选用纹理 2，染成其他颜色或命名后继续检查下一条规则。信标可用 `nbt.1.x=range:(-16)-(-1)` 限制横坐标。路径支持嵌套键、列表下标、列表的 `count` 和末级 `*`，值支持精确匹配、通配符、正则、整数范围、存在性、原始 NBT 文本和 `!` 取反。[属性语法](https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/cit_single.properties) · [选图测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureSubjectsTest.java)
 
 容器 GUI 的 `professions` 和随机实体的 `professions.<序号>` 支持非负子职业编号。随机实体也支持 G5 的数字职业编号写法，例如 `6` 匹配职业编号 6，`6:2` 匹配其子职业 2。`farmer:0` 匹配客户端读到子职业为 0 的农民，命名空间职业也可使用 `test:merchant:0`。客户端尚未收到服务端子职业时，该值同样为 0。未知子职业名称或负编号会记录错误并跳过对应规则。[GUI 规则测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java) · [随机实体规则测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
