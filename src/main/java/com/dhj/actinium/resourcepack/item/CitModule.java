@@ -64,6 +64,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
         for (ResourceLocation path : index.find(id -> id.getPath().endsWith(".properties")
             && (id.getPath().startsWith("optifine/cit/") || id.getPath().startsWith("mcpatcher/cit/")))) {
             if (path.getPath().startsWith("mcpatcher/")) {
+                if (path.getPath().endsWith("/cit.properties")) continue;
                 ResourceLocation modern = new ResourceLocation(path.getNamespace(), "optifine/" + path.getPath().substring(10));
                 if (index.exists(modern) && index.priority(modern) >= index.priority(path)) continue;
             }
@@ -84,6 +85,7 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
     private static CitGlint.Settings glintSettings(ResourcePackIndex index) {
         ResourceLocation modern = new ResourceLocation("optifine/cit.properties");
         ResourceLocation legacy = new ResourceLocation("mcpatcher/cit.properties");
+        if (!index.exists(legacy)) legacy = new ResourceLocation("mcpatcher/cit/cit.properties");
         ResourceLocation path = index.exists(modern) && (!index.exists(legacy) || index.priority(modern) >= index.priority(legacy)) ? modern : legacy;
         if (index.exists(path)) {
             try {

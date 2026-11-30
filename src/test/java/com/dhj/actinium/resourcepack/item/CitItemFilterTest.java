@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.item;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
 import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.init.Bootstrap;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CitItemFilterTest {
     @TempDir Path directory;
@@ -365,11 +367,47 @@ class CitItemFilterTest {
             .map(layer -> layer.effect().texture()).toList());
     }
 
+    @Test
+    void reloadsGlobalSettingsFromTheLegacyFallbackAcrossPacks() throws Exception {
+        Path low = directory.resolve("low");
+        Path high = directory.resolve("high");
+        Path legacy = Files.createDirectories(high.resolve("assets/minecraft/mcpatcher/cit"));
+        Path fallback = legacy.resolve("cit.properties");
+        Files.createFile(legacy.resolve("shine.png"));
+        String rule = "type=overlay\nsource=shine\nenchantmentIDs=sharpness\n";
+        Files.writeString(legacy.resolve("shine.properties"), rule);
+        Files.writeString(fallback, rule + "layer=3\nuseGlint=false\ncap=2");
+        Path primary = Files.createDirectories(low.resolve("assets/minecraft/mcpatcher")).resolve("cit.properties");
+        Path modern = Files.createDirectories(low.resolve("assets/minecraft/optifine")).resolve("cit.properties");
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        var lowPack = new FolderResourcePack(low.toFile());
+        var highPack = new FolderResourcePack(high.toFile());
+        List<IResourcePack> packs = List.of(lowPack, highPack);
+        Files.writeString(modern, "cap=0");
+        var snapshot = load(packs);
+        assertFalse(snapshot.vanillaGlint());
+        assertEquals(List.of(0), snapshot.glints(sword, CitConditions.Hand.MAIN).stream().map(layer -> layer.effect().layer()).toList());
+        assertEquals(List.of(), load(List.of(highPack, lowPack)).glints(sword, CitConditions.Hand.MAIN));
+        Files.delete(modern);
+        Files.writeString(primary, "useGlint=true\ncap=0");
+        snapshot = load(packs);
+        assertTrue(snapshot.vanillaGlint());
+        assertEquals(List.of(), snapshot.glints(sword, CitConditions.Hand.MAIN));
+        Files.delete(primary);
+        assertFalse(load(packs).vanillaGlint());
+        Files.delete(fallback);
+        assertTrue(load(packs).vanillaGlint());
+    }
+
     private CitSnapshot load() {
-        var pack = new FolderResourcePack(directory.toFile());
+        return load(List.of(new FolderResourcePack(directory.toFile())));
+    }
+
+    private static CitSnapshot load(List<IResourcePack> packs) {
         var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
-        resources.reloadResources(List.of(pack));
-        var index = ResourcePackTestSupport.index(resources, List.of(pack));
+        resources.reloadResources(packs);
+        var index = ResourcePackTestSupport.index(resources, packs);
         var module = new CitModule();
         return module.finish(module.prepare(index), index, null);
     }
