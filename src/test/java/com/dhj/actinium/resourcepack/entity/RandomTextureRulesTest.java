@@ -5,6 +5,10 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.init.Biomes;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.world.biome.Biome;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,6 +29,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class RandomTextureRulesTest {
+    @BeforeAll
+    static void initializeBiomes() { Bootstrap.register(); }
+
+    @ParameterizedTest
+    @CsvSource({"Nether,minecraft:hell,2", "IcePlains,minecraft:ice_flats,2", "IceFlats,minecraft:ice_flats,2",
+        "minecraft:ice_flats,minecraft:ice_flats,2", "!IcePlains,minecraft:ice_flats,4", "!Nether,minecraft:plains,2",
+        "'',minecraft:plains,4", "!,minecraft:plains,2", "unknown IcePlains,minecraft:ice_flats,2"})
+    void spawnBiomeMatchesResolvedRegistryEntries(String filter, String biome, int expected) throws IOException {
+        var warnings = new ArrayList<String>();
+        var rules = RandomTextureRules.parse(props("textures.1=2\nbiomes.1=" + filter + "\ntextures.2=4"),
+                textures(), false, warnings::add);
+        assertEquals(expected, rules.select(subject(0, biome, 64, null, 20, "clear")));
+        assertEquals(filter.startsWith("unknown") ? 1 : 0, warnings.size());
+    }
+
     @Test
     void legacyRulesUseSpawnBiomeAndHeightInNumericOrder() throws IOException {
         var rules = RandomTextureRules.parse(props("""
@@ -80,7 +99,7 @@ class RandomTextureRulesTest {
     void healthConditionsSelectByWholeHealthPoints(String condition, float current, float maximum, int expected) throws IOException {
         var rules = RandomTextureRules.parse(props("textures.1=2\nhealth.1=" + condition + "\ntextures.2=4"), textures(),
                 false, message -> fail(message));
-        var subject = new RandomTextureRules.Subject(0, "minecraft:plains", 64, null, null, -1, null, current, maximum,
+        var subject = new RandomTextureRules.Subject(0, Biomes.PLAINS, 64, null, null, -1, null, current, maximum,
                 0, 0, "clear", -1, false);
         assertEquals(expected, rules.select(subject));
     }
@@ -113,7 +132,7 @@ class RandomTextureRulesTest {
     }
 
     private static RandomTextureRules.Subject villager(String profession, int career) {
-        return new RandomTextureRules.Subject(0, "minecraft:plains", 70, null, "minecraft:" + profession, career,
+        return new RandomTextureRules.Subject(0, Biomes.PLAINS, 70, null, "minecraft:" + profession, career,
             null, 20, 20, 0, 0, "clear", -1, false);
     }
 
@@ -190,6 +209,7 @@ class RandomTextureRulesTest {
     }
 
     private static RandomTextureRules.Subject subject(int seed, String biome, int y, String name, float health, String weather) {
-        return new RandomTextureRules.Subject(seed, biome, y, name, null, -1, null, health, 20, 0, 0, weather, -1, false);
+        return new RandomTextureRules.Subject(seed, Biome.REGISTRY.getObject(new ResourceLocation(biome)), y, name, null, -1, null,
+                health, 20, 0, 0, weather, -1, false);
     }
 }

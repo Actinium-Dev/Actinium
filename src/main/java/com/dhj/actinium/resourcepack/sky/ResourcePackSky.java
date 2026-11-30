@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.sky;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.LegacyTextureResources;
+import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -15,7 +16,6 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.entity.Entity;
-import net.minecraft.init.Biomes;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -32,7 +32,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -226,7 +225,8 @@ public final class ResourcePackSky {
             return new Layer(texture, SkyBlend.parse(p.getProperty("blend", "add"), celestial || p.containsKey("fade")),
                 celestial ? null : SkyFade.parse(p),
                 Boolean.parseBoolean(p.getProperty("rotate", "true")), number(p.getProperty("speed", "1")), x, y, z, weather,
-                parseBiomes(p.getProperty("biomes"), file), Range.parse(p, "heights", file), Range.parse(p, "days", file), loop, transition);
+                LegacyBiomeConditions.parse(p.getProperty("biomes"), message -> LOGGER.warn("{} in {}", message, file)),
+                Range.parse(p, "heights", file), Range.parse(p, "days", file), loop, transition);
         }
 
         float rotation(long time, float celestialAngle) {
@@ -278,31 +278,6 @@ public final class ResourcePackSky {
             lastMillis = millis;
             return level;
         }
-    }
-
-    private static Predicate<Biome> parseBiomes(String value, ResourceLocation file) {
-        if (value == null) return null;
-        value = value.trim();
-        boolean inverted = value.startsWith("!");
-        if (inverted) value = value.substring(1);
-        Set<Biome> biomes = new HashSet<>();
-        for (String word : words(value)) {
-            var id = new ResourceLocation(word.toLowerCase(Locale.ROOT));
-            Biome biome = word.equalsIgnoreCase("nether") ? Biomes.HELL : Biome.REGISTRY.getObject(id);
-            if (biome == null && id.getNamespace().equals("minecraft")) {
-                String legacy = id.getPath().replace("_", "");
-                for (Biome candidate : Biome.REGISTRY) {
-                    if (candidate.getBiomeName().replace(" ", "").toLowerCase(Locale.ROOT).equals(legacy)) {
-                        biome = candidate;
-                        break;
-                    }
-                }
-            }
-            if (biome == null) LOGGER.warn("Unknown sky biome {} in {}", word, file);
-            else biomes.add(biome);
-        }
-        Predicate<Biome> result = Set.copyOf(biomes)::contains;
-        return inverted ? result.negate() : result;
     }
 
     private static Set<String> parseWeather(String value, ResourceLocation file) {

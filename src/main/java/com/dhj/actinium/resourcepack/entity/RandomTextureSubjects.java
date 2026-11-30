@@ -21,13 +21,14 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
 import net.minecraft.world.IWorldNameable;
 
 import java.util.Map;
 import java.util.UUID;
 
 final class RandomTextureSubjects {
-    private record Origin(int height, String biome) {}
+    private record Origin(int height, Biome biome) {}
 
     private static final Map<World, Cache<UUID, Origin>> ORIGINS = new MapMaker().weakKeys().makeMap();
 
@@ -95,8 +96,7 @@ final class RandomTextureSubjects {
     }
 
     private static Origin origin(World world, BlockPos pos) {
-        ResourceLocation biome = world.getBiome(pos).getRegistryName();
-        return new Origin(pos.getY(), biome == null ? null : RandomTextureRules.biomeName(biome.toString()));
+        return new Origin(pos.getY(), world.getBiome(pos));
     }
 
     private static Origin entityOrigin(Entity entity) {

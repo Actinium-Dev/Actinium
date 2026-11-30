@@ -1,5 +1,8 @@
 package com.dhj.actinium.resourcepack.entity;
 
+import com.dhj.actinium.resourcepack.LegacyBiomeConditions;
+import net.minecraft.world.biome.Biome;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -9,6 +12,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 final class RandomTextureRules {
@@ -19,7 +23,7 @@ final class RandomTextureRules {
         List.of("farmer", "fisherman", "shepherd", "fletcher"), List.of("librarian", "cartographer"), List.of("cleric"),
         List.of("armor", "weapon", "tool"), List.of("butcher", "leather"), List.of("nitwit"));
 
-    record Subject(int seed, String biome, int height, String name, String profession, int career,
+    record Subject(int seed, Biome biome, int height, String name, String profession, int career,
                    String color, float health, float maxHealth, long dayTime, int moon,
                    String weather, int size, boolean baby) {
         int healthValue(boolean percent) {
@@ -50,12 +54,12 @@ final class RandomTextureRules {
         }
     }
 
-    private record Rule(Choice choice, Set<String> biomes, boolean invertBiomes, List<Range> heights,
+    private record Rule(Choice choice, Predicate<Biome> biomes, List<Range> heights,
                         Pattern name, boolean invertName, List<Profession> professions, Set<String> colors,
                         List<Range> health, boolean percent, List<Range> times, List<Range> moons,
                         Set<String> weather, List<Range> sizes, Boolean baby) {
         boolean matches(Subject s) {
-            if (!biomes.isEmpty() && (s.biome == null || biomes.contains(s.biome) == invertBiomes)) return false;
+            if (biomes != null && !biomes.test(s.biome)) return false;
             if (!contains(heights, s.height)) return false;
             if (name != null && (s.name != null && name.matcher(s.name).matches()) == invertName) return false;
             if (!professions.isEmpty() && professions.stream().noneMatch(profession -> profession.matches(s))) return false;
@@ -103,14 +107,13 @@ final class RandomTextureRules {
                     height = List.of(new Range(Integer.parseInt(properties.getProperty("minHeight" + suffix, "0").trim()),
                         Integer.parseInt(properties.getProperty("maxHeight" + suffix, "255").trim())));
                 }
-                String biomes = properties.getProperty("biomes" + suffix, "").trim();
                 String name = properties.getProperty("name" + suffix);
                 boolean invertName = name != null && name.startsWith("!");
                 String health = properties.getProperty("health" + suffix);
                 String baby = properties.getProperty("baby" + suffix);
                 if (baby != null && !baby.equals("true") && !baby.equals("false")) throw new IllegalArgumentException("Invalid baby condition");
                 rules.add(new Rule(choice(choices, properties.getProperty("weights" + suffix), legacy, warn),
-                    biomeNames(biomes.startsWith("!") ? biomes.substring(1) : biomes), biomes.startsWith("!"), height,
+                    LegacyBiomeConditions.parse(properties.getProperty("biomes" + suffix), warn), height,
                     name == null ? null : namePattern(invertName ? name.substring(1) : name), invertName,
                     professions(properties.getProperty("professions" + suffix, "")), words(properties.getProperty("collarColors" + suffix,
                     properties.getProperty("colors" + suffix, ""))), health == null ? null : ranges(health.replace("%", "")), health != null && health.contains("%"),
@@ -236,17 +239,6 @@ final class RandomTextureRules {
     private static Set<String> words(String value) {
         if (value.isBlank()) return Set.of();
         return Set.copyOf(Arrays.asList(value.trim().toLowerCase(Locale.ROOT).split("\\s+")));
-    }
-
-    static String biomeName(String name) {
-        String normalized = name.toLowerCase(Locale.ROOT).replace("_", "").replace(" ", "");
-        return normalized.contains(":") ? normalized : "minecraft:" + normalized;
-    }
-
-    private static Set<String> biomeNames(String value) {
-        var names = new TreeSet<String>();
-        for (String word : words(value)) names.add(biomeName(word));
-        return Set.copyOf(names);
     }
 
     private static Pattern namePattern(String value) {

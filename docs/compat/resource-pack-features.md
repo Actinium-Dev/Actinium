@@ -47,6 +47,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 ## 实测清单
 
+随机实体的 `biomes.N` 与天空的 `biomes` 在重载时按注册名、旧显示名或 `Nether` 别名解析。随机实体按出生群系匹配，`IcePlains`、`IceFlats` 和 `minecraft:ice_flats` 都可选中冰原。`!` 取排除列表，普通空列表不匹配任何群系。未知名称记录警告，其余名称继续参与匹配。[随机实体群系回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 随机实体的 `health.N` 使用 G5 的整点生命值。当前与最大生命值先分别取整数，再计算百分比。例如生命值 10.9、上限 20.1 匹配 `health.1=10` 和 `health.1=50%`。非 `EntityLiving` 实体按 0 匹配，方块实体按 -1 匹配，显式空范围匹配不到任何值。可用受伤生物在整数边界前后的纹理变化做实机验证。[生命值条件回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
 
 随机实体的眼睛、项圈等叠层优先读取自己的配置，缺失时从同一命名空间和资源目录读取父纹理配置。每层使用自身的 PNG 编号验证规则。例如基础层只有 `wolf3.png`、眼睛层只有 `wolf_eyes2.png` 时，共用的两条规则可分别选中编号 3 和 2。移除所有配置后，每层按自己的变体列表选择。目录包测试覆盖两种目录的父规则、子规则覆盖和配置移除。实机可切换资源包并按 F3+T，检查眼睛或项圈是否随规则更新。[随机纹理测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
