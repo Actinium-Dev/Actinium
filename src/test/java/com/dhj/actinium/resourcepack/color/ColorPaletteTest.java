@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import javax.imageio.ImageIO;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
@@ -19,6 +20,47 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ColorPaletteTest {
+    @Test
+    void weatherUsesOnlyLightmapsThatCanSupplyTheRequestedRows(@TempDir Path directory) throws Exception {
+        Path root = Files.createDirectories(directory.resolve("assets/minecraft/optifine/lightmap"));
+        var clear = new BufferedImage(16, 32, BufferedImage.TYPE_INT_RGB);
+        clear.setRGB(0, 0, 0xff0000);
+        ImageIO.write(clear, "png", root.resolve("world0.png").toFile());
+        Path rainFile = root.resolve("world0_rain.png");
+        var rain = new BufferedImage(16, 64, BufferedImage.TYPE_INT_RGB);
+        rain.setRGB(0, 0, 0x00ff00);
+        rain.setRGB(0, 32, 0x0000ff);
+        ImageIO.write(rain, "png", rainFile.toFile());
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(packs);
+        var module = new ColorPackModule();
+        var weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
+        int[] pixels = new int[256];
+        Arrays.fill(pixels, 0xff123456);
+        weather.render(pixels, 0, 0, 0.5f, 0, 0, 0);
+        for (int color : pixels) assertEquals(0xff123456, color);
+        weather.render(pixels, 0, 0, 0.5f, 0, 0.5f, 0);
+        assertEquals(0xff0000ff, pixels[0]);
+        weather.render(pixels, 0, 0, 0, 0, 0.5f, 0);
+        assertEquals(0xff7f7f00, pixels[0]);
+
+        ImageIO.write(rain.getSubimage(0, 0, 15, 64), "png", rainFile.toFile());
+        manager.reloadResources(packs);
+        weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
+        weather.render(pixels, 0, 0, 0, 0, 0.5f, 0);
+        assertEquals(0xffff0000, pixels[0]);
+        Arrays.fill(pixels, 0xff123456);
+        weather.render(pixels, 0, 0, 0, 0, 1, 0);
+        for (int color : pixels) assertEquals(0xff123456, color);
+
+        Files.delete(rainFile);
+        manager.reloadResources(packs);
+        weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
+        weather.render(pixels, 0, 0, 0, 0, 1, 0);
+        assertEquals(0xffff0000, pixels[0]);
+    }
+
     @Test
     void lightmapWidthIsCheckedForTheSelectedBaseMapOnReload(@TempDir Path directory) throws Exception {
         Path assets = directory.resolve("assets/minecraft");

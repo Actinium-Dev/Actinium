@@ -30,7 +30,9 @@ G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor
 
 基础光照图 `optifine/lightmap/world<N>.png` 至少需要 16 列。选中的图过窄时，加载器记录宽度和资源路径，该维度使用原版光照图。`mcpatcher/lightmap` 保留窄图支持。目录包回归覆盖同一维度的三次加载：优先选中的 15 列 OptiFine 图被跳过；替换为 16 列图后取到该图的颜色；移除该图后取到 15 列 MCPatcher 图的颜色。[加载回归](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
 
-夜视与雨天、雷暴图仍需分别核对。当前实现接受高度 32 或 64 的图，32 行图按夜视强度提亮，64 行图按强度混合普通行和夜视行。G5 夜视更新要求至少 64 行，并直接选择夜视行。用不同颜色区分普通行和夜视行，分别检查夜视时 32 行图是否保留原版像素，以及 64 行图取到哪种颜色。还需检查过窄的天气图与有效图同时参与混合时的结果。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
+开启夜视时，`optifine/lightmap` 直接使用第 33 至 64 行。高度不足 64 的图跳过本次夜视更新；当天气图也无法提供夜视颜色时，保留原版算出的像素。`mcpatcher/lightmap` 的 32 行图仍按夜视强度提亮，64 行图仍按强度混合普通行与夜视行。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [旧格式夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
+
+目录包测试使用红色晴天图和带蓝色夜视行的绿色雨图。晴雨各半时，普通视野混合红绿；夜视强度为 0.5 时，只有雨图提供夜视行，直接输出蓝色。将雨图缩到 15 列后，普通视野在半雨时使用晴天图，在全雨时保留原版像素；移除雨图后，全雨时也使用晴天图。实机待验：夜视药水临近结束时切换天气，核对颜色变化，并用 F3+T 验证增删雨图后的结果。[目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
 
 天气光照图按晴天、雨天和雷暴权重混合，权重大于 `0.0001` 的图参与计算。只剩一张图时直接取其颜色，多张图混合时截断通道值。例如晴天与雨天的红色通道分别为 0 和 255，晴雨各半、无雷暴且 gamma 为 0 时，输出 127。缺少雨图时使用晴天图，缺少雷暴图时使用雨图。回归用例覆盖了两图和三图混合、缺图以及接近全雨时的单图取色。[天气混合实现](../../src/main/java/com/dhj/actinium/resourcepack/color/LightmapPalette.java) · [天气测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
 

@@ -5,16 +5,18 @@ import java.awt.image.BufferedImage;
 /** Immutable sunlight and torchlight ramps, optionally including night vision. */
 final class LightmapPalette {
     private final int width;
+    private final boolean optifine;
     private final boolean hasNightVision;
     private final int[] pixels;
 
-    LightmapPalette(BufferedImage image) {
+    LightmapPalette(BufferedImage image, boolean optifine) {
+        this.optifine = optifine;
         width = image.getWidth();
         int height = image.getHeight();
-        if (height != 32 && height != 64) {
-            throw new IllegalArgumentException("Lightmap height must be 32 or 64 pixels");
+        if (height < 32 || (!optifine && height != 32 && height != 64)) {
+            throw new IllegalArgumentException("Unsupported lightmap height: " + height);
         }
-        hasNightVision = height == 64;
+        hasNightVision = height >= 64;
         pixels = image.getRGB(0, 0, width, height, null, 0, width);
     }
 
@@ -30,13 +32,19 @@ final class LightmapPalette {
         return clamp(channel(sky + rowOffset, sun, shift) + channel(block + rowOffset + 16, flicker, shift));
     }
 
+    private boolean canRender(float nightVision) {
+        return !optifine || (width >= 16 && (nightVision <= 0 || hasNightVision));
+    }
+
     void render(int[] out, float sun, float flicker, float nightVision, float gamma) {
+        if (!canRender(nightVision)) return;
+        int rowOffset = optifine && nightVision > 0 ? 32 : 0;
         for (int sky = 0; sky < 16; sky++) {
             for (int block = 0; block < 16; block++) {
-                float r = mix(sky, block, sun, flicker, 16, 0);
-                float g = mix(sky, block, sun, flicker, 8, 0);
-                float b = mix(sky, block, sun, flicker, 0, 0);
-                if (nightVision > 0) {
+                float r = mix(sky, block, sun, flicker, 16, rowOffset);
+                float g = mix(sky, block, sun, flicker, 8, rowOffset);
+                float b = mix(sky, block, sun, flicker, 0, rowOffset);
+                if (!optifine && nightVision > 0) {
                     if (hasNightVision) {
                         r = lerp(r, mix(sky, block, sun, flicker, 16, 32), nightVision);
                         g = lerp(g, mix(sky, block, sun, flicker, 8, 32), nightVision);
@@ -83,22 +91,20 @@ final class LightmapPalette {
             float clearWeight = 1 - rainStrength;
             LightmapPalette wet = rain == null ? clear : rain;
             LightmapPalette storm = thunder == null ? wet : thunder;
-            if (clearWeight <= MIN_WEIGHT && rainWeight <= MIN_WEIGHT) {
-                storm.render(out, sun, torch, vision, gamma);
+            clearWeight = clearWeight > MIN_WEIGHT && clear.canRender(vision) ? clearWeight : 0;
+            rainWeight = rainWeight > MIN_WEIGHT && wet.canRender(vision) ? rainWeight : 0;
+            thunderWeight = thunderWeight > MIN_WEIGHT && storm.canRender(vision) ? thunderWeight : 0;
+            int count = (clearWeight > 0 ? 1 : 0) + (rainWeight > 0 ? 1 : 0) + (thunderWeight > 0 ? 1 : 0);
+            if (count == 0) return;
+            if (count == 1) {
+                (clearWeight > 0 ? clear : rainWeight > 0 ? wet : storm).render(out, sun, torch, vision, gamma);
                 return;
             }
-            if (thunderWeight <= MIN_WEIGHT && (clearWeight <= MIN_WEIGHT || rainWeight <= MIN_WEIGHT)) {
-                (clearWeight > MIN_WEIGHT ? clear : wet).render(out, sun, torch, vision, gamma);
-                return;
-            }
-            clearWeight = clearWeight > MIN_WEIGHT ? clearWeight : 0;
-            rainWeight = rainWeight > MIN_WEIGHT ? rainWeight : 0;
-            thunderWeight = thunderWeight > MIN_WEIGHT ? thunderWeight : 0;
-            clear.render(out, sun, torch, vision, gamma);
+            if (clearWeight > 0) clear.render(out, sun, torch, vision, gamma);
             int[] rainPixels = new int[out.length];
             int[] thunderPixels = new int[out.length];
-            wet.render(rainPixels, sun, torch, vision, gamma);
-            storm.render(thunderPixels, sun, torch, vision, gamma);
+            if (rainWeight > 0) wet.render(rainPixels, sun, torch, vision, gamma);
+            if (thunderWeight > 0) storm.render(thunderPixels, sun, torch, vision, gamma);
             for (int i = 0; i < out.length; i++) {
                 int color = 0xff000000;
                 for (int shift = 0; shift < 24; shift += 8) {

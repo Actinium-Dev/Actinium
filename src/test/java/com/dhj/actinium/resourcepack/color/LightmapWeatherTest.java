@@ -47,6 +47,6 @@ class LightmapWeatherTest {
         for (int x = 0; x < 2; x++) {
             for (int sky = 0; sky < 16; sky++) image.setRGB(x, sky, rgb);
         }
-        return new LightmapPalette(image);
+        return new LightmapPalette(image, false);
     }
 }

@@ -232,10 +232,12 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         if (id == null) return null;
         try {
             var image = image(index, id);
-            if (baseMap && id.getPath().startsWith("optifine/") && image.getWidth() < 16) {
-                throw new IllegalArgumentException("Expected at least 16 columns, found " + image.getWidth());
+            boolean optifine = id.getPath().startsWith("optifine/");
+            if (optifine && image.getWidth() < 16) {
+                LOGGER.warn("{} ({}) invalid lightmap width: {} (expected at least 16)", id, index.packName(id), image.getWidth());
+                if (baseMap) return null;
             }
-            return new LightmapPalette(image);
+            return new LightmapPalette(image, optifine);
         } catch (IOException | IllegalArgumentException e) {
             warn(index, id, "invalid lightmap", e);
             return null;
