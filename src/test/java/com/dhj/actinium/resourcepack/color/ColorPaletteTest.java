@@ -16,8 +16,38 @@ import net.minecraft.client.resources.data.MetadataSerializer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ColorPaletteTest {
+    @Test
+    void lightmapWidthIsCheckedForTheSelectedBaseMapOnReload(@TempDir Path directory) throws Exception {
+        Path assets = directory.resolve("assets/minecraft");
+        Path legacy = Files.createDirectories(assets.resolve("mcpatcher/lightmap")).resolve("world0.png");
+        Path modern = Files.createDirectories(assets.resolve("optifine/lightmap")).resolve("world0.png");
+        var narrow = new BufferedImage(15, 32, BufferedImage.TYPE_INT_RGB);
+        narrow.setRGB(14, 0, 0x00ff00);
+        ImageIO.write(narrow, "png", legacy.toFile());
+        ImageIO.write(narrow, "png", modern.toFile());
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var module = new ColorPackModule();
+        manager.reloadResources(packs);
+        assertNull(module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0));
+
+        var wide = new BufferedImage(16, 32, BufferedImage.TYPE_INT_RGB);
+        wide.setRGB(15, 0, 0xff0000);
+        ImageIO.write(wide, "png", modern.toFile());
+        manager.reloadResources(packs);
+        int[] pixels = new int[256];
+        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(pixels, 1, 0, 0, 0, 0, 0);
+        assertEquals(0xffff0000, pixels[0]);
+
+        Files.delete(modern);
+        manager.reloadResources(packs);
+        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(pixels, 1, 0, 0, 0, 0, 0);
+        assertEquals(0xff00ff00, pixels[0]);
+    }
+
     @Test
     void paletteAliasesLoadTheirOwnPropertiesAndYieldToPrimaryNames(@TempDir Path directory) throws Exception {
         Path root = Files.createDirectories(directory.resolve("assets/minecraft/optifine/colormap"));

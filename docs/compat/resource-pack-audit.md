@@ -28,7 +28,9 @@ G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor
 
 水粒子颜色键 `drop.water` 是 `particle.water` 的旧写法。加载器已将旧键映射到 `particle.water`，两个有效键同时出现时使用 `particle.water`。可在同一测试包中用白色水调色板排除水体染色干扰，单设 `drop.water=ff0000` 时检查粒子为红色，再增加 `particle.water=0000ff` 检查蓝色优先。[颜色属性筛选](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [粒子取色](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java)
 
-光照图的尺寸和夜视行为需要分版本验收。本地接受高度 32 或 64 的图片，宽度可小于 16；32 行图按夜视强度提亮，64 行图按强度混合普通行和夜视行。这与旧 MCPatcher 的规则一致。G5 要求宽度至少为 16，夜视更新要求高度至少为 64。验收输入包括宽 15、高 32 的白天图，以及宽 16 的 32 行和 64 行图。后两者分别检查夜视时是否应用自定义图，以及夜视行的颜色。已有单元测试覆盖本地夜视混合；对照两套格式时还须从实际光照图更新入口检查最终结果。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
+基础光照图 `optifine/lightmap/world<N>.png` 至少需要 16 列。选中的图过窄时，加载器记录宽度和资源路径，该维度使用原版光照图。`mcpatcher/lightmap` 保留窄图支持。目录包回归覆盖同一维度的三次加载：优先选中的 15 列 OptiFine 图被跳过；替换为 16 列图后取到该图的颜色；移除该图后取到 15 列 MCPatcher 图的颜色。[加载回归](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
+
+夜视与雨天、雷暴图仍需分别核对。当前实现接受高度 32 或 64 的图，32 行图按夜视强度提亮，64 行图按强度混合普通行和夜视行。G5 夜视更新要求至少 64 行，并直接选择夜视行。用不同颜色区分普通行和夜视行，分别检查夜视时 32 行图是否保留原版像素，以及 64 行图取到哪种颜色。还需检查过窄的天气图与有效图同时参与混合时的结果。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
 
 天气光照图按晴天、雨天和雷暴权重混合，权重大于 `0.0001` 的图参与计算。只剩一张图时直接取其颜色，多张图混合时截断通道值。例如晴天与雨天的红色通道分别为 0 和 255，晴雨各半、无雷暴且 gamma 为 0 时，输出 127。缺少雨图时使用晴天图，缺少雷暴图时使用雨图。回归用例覆盖了两图和三图混合、缺图以及接近全雨时的单图取色。[天气混合实现](../../src/main/java/com/dhj/actinium/resourcepack/color/LightmapPalette.java) · [天气测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
 

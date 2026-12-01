@@ -121,11 +121,11 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         });
         for (int dimension : dimensions) {
             String path = "lightmap/world" + dimension;
-            var clear = lightmap(index, choose(index, path + ".png"));
+            var clear = lightmap(index, choose(index, path + ".png"), true);
             if (clear != null) {
                 lightmaps.put(dimension, new LightmapPalette.Weather(clear,
-                        lightmap(index, choose(index, path + "_rain.png")),
-                        lightmap(index, choose(index, path + "_thunder.png"))));
+                        lightmap(index, choose(index, path + "_rain.png"), false),
+                        lightmap(index, choose(index, path + "_thunder.png"), false)));
             }
         }
         return new ColorSnapshot(colors, palettes, rules, lightmaps, xpPeriod);
@@ -228,10 +228,14 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         }
     }
 
-    private static LightmapPalette lightmap(ResourcePackIndex index, ResourceLocation id) {
+    private static LightmapPalette lightmap(ResourcePackIndex index, ResourceLocation id, boolean baseMap) {
         if (id == null) return null;
         try {
-            return new LightmapPalette(image(index, id));
+            var image = image(index, id);
+            if (baseMap && id.getPath().startsWith("optifine/") && image.getWidth() < 16) {
+                throw new IllegalArgumentException("Expected at least 16 columns, found " + image.getWidth());
+            }
+            return new LightmapPalette(image);
         } catch (IOException | IllegalArgumentException e) {
             warn(index, id, "invalid lightmap", e);
             return null;
