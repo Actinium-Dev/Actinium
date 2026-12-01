@@ -21,6 +21,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HdTextureAnimationTest {
@@ -38,6 +39,48 @@ class HdTextureAnimationTest {
         assertEquals(new ResourceLocation("textures/gui/target.png"), animations.getFirst().target());
         assertEquals(2, animations.getFirst().frames().frames().size());
         assertEquals(0xffa04020, animations.getFirst().frames().cursor().tick()[0]);
+    }
+
+    @Test
+    void durationOverridesKeepBothFramesPlayingAcrossFormats() throws Exception {
+        for (String format : List.of("optifine", "mcpatcher")) {
+            String prefix = "minecraft:" + format + "/anim/";
+            var strip = new BufferedImage(1, 2, BufferedImage.TYPE_INT_ARGB);
+            strip.setRGB(0, 0, 0xffff0000);
+            strip.setRGB(0, 1, 0xff0000ff);
+            ImageIO.write(strip, "png", file(format, prefix + "strip.png").toFile());
+            image(format, "minecraft:textures/target.png", 1, 1, 0);
+            String rule = prefix + "test.properties";
+            for (String duration : List.of("0", "bad")) {
+                config(format, rule, "./strip.png", "textures/target.png", 0, 1);
+                Path path = file(format, rule);
+                Files.writeString(path, Files.readString(path) + "duration=" + duration);
+                var cursor = load(pack(format)).getFirst().frames().cursor();
+                for (int cycle = 0; cycle < 2; cycle++) {
+                    assertEquals(0xffff0000, cursor.tick()[0]);
+                    assertEquals(0xff0000ff, cursor.tick()[0]);
+                }
+            }
+            for (String duration : List.of("0", "bad", "-1", "+2")) {
+                config(format, rule, "./strip.png", "textures/target.png", 0, 1);
+                Path path = file(format, rule);
+                Files.writeString(path, Files.readString(path) + "duration=3\nduration.1=" + duration);
+                int blueTicks = switch (duration) {
+                    case "0" -> 1;
+                    case "-1" -> format.equals("optifine") ? 1 : 3;
+                    case "+2" -> format.equals("optifine") ? 2 : 3;
+                    default -> 3;
+                };
+                var cursor = load(pack(format)).getFirst().frames().cursor();
+                for (int cycle = 0; cycle < 2; cycle++) {
+                    assertEquals(0xffff0000, cursor.tick()[0]);
+                    assertNull(cursor.tick());
+                    assertNull(cursor.tick());
+                    assertEquals(0xff0000ff, cursor.tick()[0]);
+                    for (int tick = 1; tick < blueTicks; tick++) assertNull(cursor.tick());
+                }
+            }
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import net.minecraft.util.ResourceLocation;
+
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -29,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class HdAnimationGLTest extends GLStateManagerIntegrationFixture {
+    private static final ResourceLocation RULE = new ResourceLocation("optifine/anim/test.properties");
     @TempDir static Path directory;
 
     @BeforeAll
@@ -57,7 +60,7 @@ class HdAnimationGLTest extends GLStateManagerIntegrationFixture {
         }
         var properties = new Properties();
         properties.putAll(Map.of("x", "1", "y", "1", "w", "2", "h", "2", "duration", "2", "interpolate", "true", "skip", "1"));
-        var animation = HdAnimation.parse(properties, strip, new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB));
+        var animation = HdAnimation.parse(RULE, properties, strip, new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB));
         var cursor = animation.cursor();
         int[] base = new int[16];
         Arrays.fill(base, 0xff204060);

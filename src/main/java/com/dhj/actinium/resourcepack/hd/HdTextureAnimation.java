@@ -29,7 +29,7 @@ record HdTextureAnimation(ResourceLocation target, HdAnimation frames) {
                 ResourceLocation target = LegacyTextureResources.path(index, file, properties.getProperty("to"));
                 if (index.priority(target) > index.priority(file)) continue;
                 ResourceLocation source = LegacyTextureResources.path(index, file, properties.getProperty("from"));
-                HdAnimation frames = HdAnimation.parse(properties, LegacyTextureResources.image(index, source), LegacyTextureResources.image(index, target));
+                HdAnimation frames = HdAnimation.parse(file, properties, LegacyTextureResources.image(index, source), LegacyTextureResources.image(index, target));
                 if (animations.stream().noneMatch(animation -> animation.target.equals(target) && animation.frames.overlaps(frames))) {
                     animations.add(new HdTextureAnimation(target, frames));
                 }

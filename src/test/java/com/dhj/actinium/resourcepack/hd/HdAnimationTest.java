@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import net.minecraft.util.ResourceLocation;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,12 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HdAnimationTest {
+    private static final ResourceLocation RULE = new ResourceLocation("optifine/anim/test.properties");
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
     void interpolatesEveryTickForZeroOrOneSkipAndResetsTheSequence(int skip) {
         var properties = properties(1, 1);
         properties.putAll(Map.of("duration", "4", "interpolate", "true", "skip", Integer.toString(skip)));
-        var cursor = HdAnimation.parse(properties, strip(1, 1, 0x00102030, 0xff90a0b0), image(1, 1)).cursor();
+        var cursor = HdAnimation.parse(RULE, properties, strip(1, 1, 0x00102030, 0xff90a0b0), image(1, 1)).cursor();
         assertEquals(0x00102030, cursor.tick()[0]);
         assertEquals(0x3f304050, cursor.tick()[0]);
         assertEquals(0x7f506070, cursor.tick()[0]);
@@ -33,7 +36,7 @@ class HdAnimationTest {
     void samplesAtSkipMultiplesAndAlwaysUploadsFrameBoundaries() {
         var properties = properties(1, 1);
         properties.putAll(Map.of("duration", "5", "interpolate", "true", "skip", "3", "duration.1", "1"));
-        var cursor = HdAnimation.parse(properties, strip(1, 1, 0xff000000, 0xff646464), image(1, 1)).cursor();
+        var cursor = HdAnimation.parse(RULE, properties, strip(1, 1, 0xff000000, 0xff646464), image(1, 1)).cursor();
         assertEquals(0xff000000, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertNull(cursor.tick());
@@ -48,7 +51,7 @@ class HdAnimationTest {
         var properties = properties(1, 1);
         properties.putAll(Map.of("tile.0", "1", "tile.1", "0", "tile.2", "1", "duration", "2", "duration.1", "1"));
         BufferedImage source = strip(2, 2, 0xffff0000, 0xff0000ff);
-        var animation = HdAnimation.parse(properties, source, image(1, 1));
+        var animation = HdAnimation.parse(RULE, properties, source, image(1, 1));
         assertArrayEquals(new int[]{0xffff0000}, animation.tiles()[0]);
         assertArrayEquals(new int[]{0xff0000ff}, animation.tiles()[1]);
         var cursor = animation.cursor();
@@ -69,18 +72,18 @@ class HdAnimationTest {
             source.setRGB(2, y, 0xff808080);
             source.setRGB(3, y, 0xffffffff);
         }
-        var animation = HdAnimation.parse(properties(2, 1), source, image(2, 1));
+        var animation = HdAnimation.parse(RULE, properties(2, 1), source, image(2, 1));
         assertEquals(3, animation.frames().size());
         for (int[] frame : animation.tiles()) assertArrayEquals(new int[]{0xff404040, 0xffc0c0c0}, frame);
     }
 
     @Test
     void rejectsIncompleteFramesAndOutOfBoundsRectangles() {
-        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(properties(2, 2), image(4, 6), image(2, 2)));
-        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(properties(1, 2), image(4, 1), image(1, 2)));
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(2, 2), image(4, 6), image(2, 2)));
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(1, 2), image(4, 1), image(1, 2)));
         var properties = properties(2, 2);
         properties.setProperty("x", "1");
-        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(properties, image(2, 4), image(2, 2)));
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties, image(2, 4), image(2, 2)));
     }
 
     private static Properties properties(int width, int height) {

@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import net.minecraft.util.ResourceLocation;
+
 import org.junit.jupiter.api.Test;
 
 import java.awt.image.BufferedImage;
@@ -11,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ExtendedHdTest {
+    private static final ResourceLocation RULE = new ResourceLocation("optifine/anim/test.properties");
     @Test
     void animatesReorderedTilesWithInterpolationAndReset() {
         BufferedImage strip = image(1, 2);
@@ -19,7 +22,7 @@ class ExtendedHdTest {
         Properties p = new Properties();
         p.putAll(Map.of("x", "1", "y", "0", "w", "1", "h", "1", "tile.0", "1", "tile.1", "0",
             "duration.0", "4", "interpolate", "true", "skip", "2"));
-        var cursor = HdAnimation.parse(p, strip, image(2, 1)).cursor();
+        var cursor = HdAnimation.parse(RULE, p, strip, image(2, 1)).cursor();
         assertEquals(0xffffffff, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertEquals(0xff7f7f7f, cursor.tick()[0]);
@@ -27,7 +30,7 @@ class ExtendedHdTest {
         assertEquals(0xff000000, cursor.tick()[0]);
         cursor.reset();
         assertEquals(0xffffffff, cursor.tick()[0]);
-        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(p, strip, image(1, 1)));
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, p, strip, image(1, 1)));
     }
 
     @Test

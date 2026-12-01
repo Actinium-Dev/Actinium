@@ -1,5 +1,9 @@
 package com.dhj.actinium.resourcepack.hd;
 
+import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -8,9 +12,10 @@ import java.util.List;
 import java.util.Properties;
 
 record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Frame> frames, boolean interpolate, int skip) {
+    private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
     record Frame(int tile, int duration) {}
 
-    static HdAnimation parse(Properties p, BufferedImage strip, BufferedImage target) {
+    static HdAnimation parse(ResourceLocation file, Properties p, BufferedImage strip, BufferedImage target) {
         int x = integer(p, "x", -1), y = integer(p, "y", -1);
         int w = integer(p, "w", 0), h = integer(p, "h", 0);
         if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > target.getWidth() - w || y > target.getHeight() - h) {
@@ -35,15 +40,15 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
         int count = strip.getHeight() / h;
         int[][] tiles = new int[count][];
         for (int i = 0; i < count; i++) tiles[i] = strip.getRGB(0, h * i, w, h, null, 0, w);
-        int duration = integer(p, "duration", 1);
+        int duration = duration(file, p, "duration", 1);
         int skip = integer(p, "skip", 0);
-        if (duration <= 0 || skip < 0) throw new IllegalArgumentException("Invalid animation timing");
+        if (skip < 0) throw new IllegalArgumentException("Invalid animation skip");
         List<Frame> frames = new ArrayList<>();
         boolean explicit = p.containsKey("tile.0");
         for (int i = 0; explicit ? p.containsKey("tile." + i) : i < count; i++) {
             int tile = integer(p, "tile." + i, i);
-            int ticks = integer(p, "duration." + i, duration);
-            if (tile < 0 || tile >= count || ticks <= 0) throw new IllegalArgumentException("Invalid animation frame " + i);
+            int ticks = duration(file, p, "duration." + i, duration);
+            if (tile < 0 || tile >= count) throw new IllegalArgumentException("Invalid animation frame " + i);
             frames.add(new Frame(tile, ticks));
         }
         return new HdAnimation(x, y, w, h, tiles, List.copyOf(frames), Boolean.parseBoolean(p.getProperty("interpolate")), skip);
@@ -51,6 +56,22 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
 
     private static int integer(Properties p, String key, int defaultValue) {
         return Integer.parseInt(p.getProperty(key, Integer.toString(defaultValue)).trim());
+    }
+
+    private static int duration(ResourceLocation file, Properties properties, String key, int fallback) {
+        String value = properties.getProperty(key);
+        if (value == null) return fallback;
+        String text = value.trim();
+        if (!file.getPath().startsWith("mcpatcher/") || text.matches("[0-9]+")) {
+            try {
+                return Math.max(1, Integer.parseInt(text));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Invalid {}={} in {}, using {} ticks", key, value, file, fallback);
+                return fallback;
+            }
+        }
+        LOGGER.warn("Invalid {}={} in {}, using {} ticks", key, value, file, fallback);
+        return fallback;
     }
 
     boolean overlaps(HdAnimation other) {
