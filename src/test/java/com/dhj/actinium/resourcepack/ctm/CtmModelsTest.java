@@ -275,7 +275,7 @@ class CtmModelsTest {
     void bundledTypesResolveFromTextureMetadataAndAcceptPackOverrides() throws Exception {
         for (String name : List.of("ctm", "optifine_full", "optifine_full_3tile")) {
             write("textures/blocks/source.png.mcmeta", """
-                    {"ctm":{"ctm_version":1,"type":"ctm:%s"}}
+                    {"ctm":{"ctm_version":1,"type":"ctm:%s","textures":["test:blocks/one","test:blocks/two"]}}
                     """.formatted(name));
             var index = index();
             var definition = TerrainCtmModule.resolveMetadata(index, SOURCE,
@@ -600,6 +600,34 @@ class CtmModelsTest {
     }
 
     @Test
+    void particleJitterSamplesOnlyTheCustomFallbackTileAfterReload() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"ctm:optifine_full\"}", sprites,
+                TerrainCtmModule.loadLogics(index()));
+        var source = sprites.get(SOURCE);
+        var tile = snapshot.particleSprite(source);
+        assertSame(tile, snapshot.particleSprite(source));
+        assertSame(sprites.get(REPLACEMENT), snapshot.particleSprite(sprites.get(REPLACEMENT)));
+        for (int jitter = 0; jitter <= 16; jitter += 4) {
+            assertEquals(source.getInterpolatedU(jitter / 12.0), tile.getInterpolatedU(jitter), 1e-6f);
+            assertEquals(source.getInterpolatedV(jitter / 12.0), tile.getInterpolatedV(jitter), 1e-6f);
+        }
+        var alternate = new CtmCustomLogic(List.of(), new int[][] {{0}}, new CtmCustomLogic.OutputFace[] {
+                new CtmCustomLogic.OutputFace(1, CtmSubmap.x2Grid()[1][1], CtmSubmap.X1)
+        });
+        var reloaded = globalMetadata("""
+                {"ctm_version":1,"type":"test:alt","textures":["test:blocks/replacement"]}
+                """, sprites, Map.of("test:alt", alternate));
+        var next = reloaded.particleSprite(source);
+        var replacement = sprites.get(REPLACEMENT);
+        assertEquals(replacement.getInterpolatedU(8), next.getMinU());
+        assertEquals(replacement.getInterpolatedV(8), next.getMinV());
+        assertEquals(replacement.getMaxU(), next.getMaxU());
+        assertEquals(replacement.getMaxV(), next.getMaxV());
+        assertSame(tile, snapshot.particleSprite(source));
+    }
+
+    @Test
     void globalProxyMetadataAndReloadsUseTheirOwnSpritesAndRules() throws Exception {
         write("textures/blocks/replacement.png", "texture");
         write("textures/blocks/replacement.png.mcmeta", """
@@ -649,10 +677,15 @@ class CtmModelsTest {
 
     private TerrainPackRules.Snapshot globalMetadata(String metadata, Map<ResourceLocation, TextureAtlasSprite> sprites)
             throws Exception {
+        return globalMetadata(metadata, sprites, Map.of());
+    }
+
+    private TerrainPackRules.Snapshot globalMetadata(String metadata, Map<ResourceLocation, TextureAtlasSprite> sprites,
+            Map<String, CtmCustomLogic> logics) throws Exception {
         write("textures/blocks/source.png.mcmeta", "{\"ctm\":" + metadata + "}");
         var index = index();
         var definition = TerrainCtmModule.resolveMetadata(index, SOURCE,
-                new ResourceLocation("test:textures/blocks/source.png.mcmeta"), Map.of());
+                new ResourceLocation("test:textures/blocks/source.png.mcmeta"), logics);
         assertNotNull(definition);
         var prepared = new TerrainCtmModule.Prepared(List.of(), Set.of(), List.of(definition), List.of(),
                 false, null, Map.of(), null, BetterGlass.Settings.DEFAULT);

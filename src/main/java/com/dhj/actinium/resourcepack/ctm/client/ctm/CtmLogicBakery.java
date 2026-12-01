@@ -86,6 +86,9 @@ public final class CtmLogicBakery {
 			outputFaces[i] = new OutputFace(0, submapByOutput.get(name), CtmSubmap.X1);
 		}
 		for (Rule rule : def.rules) {
+			if (rule.from() < 0) {
+				throw new IllegalArgumentException("Negative texture index for CTM output " + rule.output());
+			}
 			Integer id = outputIds.get(rule.output());
 			if (id == null) {
 				throw new IllegalArgumentException("Unknown output '" + rule.output() + "'");

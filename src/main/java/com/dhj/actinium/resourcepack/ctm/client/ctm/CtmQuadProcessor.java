@@ -39,6 +39,8 @@ public class CtmQuadProcessor implements QuadProcessor {
 	@Nullable
 	protected final CtmCustomLogic logic;
 
+	private final CtmCustomLogic.OutputFace preview;
+
 	public CtmQuadProcessor(@Nullable CtmDefinition properties, TextureAtlasSprite[] sprites, boolean connectInside) {
 		this.properties = properties;
 		this.sprites = sprites;
@@ -46,6 +48,7 @@ public class CtmQuadProcessor implements QuadProcessor {
 			// Test / fallback construction: never connects
 			this.type = CtmType.NORMAL;
 			this.logic = null;
+			this.preview = null;
 			this.connectionPredicate = new CtmConnectionPredicate(false, false, true) {
 				@Override
 				public boolean shouldConnect(IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, BlockPos otherPos, IBlockState otherAppearanceState, IBlockState otherState, EnumFacing face, TextureAtlasSprite quadSprite) {
@@ -60,6 +63,14 @@ public class CtmQuadProcessor implements QuadProcessor {
 		this.connectionMap = new CtmConnectionMap(connectionPredicate);
 		this.type = properties.getType();
 		this.logic = properties.getLogic();
+		this.preview = logic == null || logic.outputCount() == 0 ? null : logic.getOutput(0);
+	}
+
+	/** Builds the particle sprite for this atlas generation. */
+	public TextureAtlasSprite particleSprite() {
+		if (preview == null) return sprites[0];
+		TextureAtlasSprite target = sprites[preview.tex()];
+		return preview.uvs().equals(CtmSubmap.X1) ? target : new CtmParticleSprite(target, preview.uvs());
 	}
 
 	@Override
@@ -105,10 +116,9 @@ public class CtmQuadProcessor implements QuadProcessor {
 			quad = QuadClipper.transformUVs(quad, source, base, CtmSubmap.X1);
 		}
 		if (logic != null) {
-			if (logic.outputCount() == 0) {
+			if (preview == null) {
 				return List.of(QuadClipper.setUVs(quad, base, CtmSubmap.X1));
 			}
-			var preview = logic.getOutput(0);
 			return List.of(QuadClipper.setUVs(quad, sprites[preview.tex()], preview.uvs()));
 		}
 		return switch (type) {

@@ -2,6 +2,7 @@ package com.dhj.actinium.resourcepack.ctm;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +58,11 @@ public final class TerrainPackRules {
     public static IBakedModel itemModel(IBakedModel model) {
         Snapshot snapshot = snapshot();
         return snapshot == null ? model : snapshot.itemModel(model);
+    }
+
+    public static TextureAtlasSprite particleSprite(TextureAtlasSprite source) {
+        Snapshot snapshot = snapshot();
+        return snapshot == null ? source : snapshot.particleSprite(source);
     }
 
     public static BlockRenderLayer targetLayer(@Nullable Snapshot snapshot, IBlockState state, BlockRenderLayer fallback) {
@@ -352,6 +358,7 @@ public final class TerrainPackRules {
         private final List<Rule> basePassRules;
         private final BetterGlass.Settings glass;
         final Map<String, CtmBakedModel.FaceOverride> itemRules;
+        private final Map<String, TextureAtlasSprite> particleSprites;
         private final Map<IBakedModel, IBakedModel> itemModels = new MapMaker().weakKeys().weakValues().makeMap();
 
         Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers) {
@@ -398,6 +405,14 @@ public final class TerrainPackRules {
             this.glass = glass;
             this.modelOverrides = modelOverrides;
             this.itemRules = Map.copyOf(itemRules);
+            var particles = new HashMap<String, TextureAtlasSprite>();
+            itemRules.forEach((name, override) -> particles.put(name,
+                    ((CtmQuadProcessor) override.rule().processor()).particleSprite()));
+            this.particleSprites = Map.copyOf(particles);
+        }
+
+        TextureAtlasSprite particleSprite(TextureAtlasSprite source) {
+            return particleSprites.getOrDefault(source.getIconName(), source);
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {

@@ -131,6 +131,10 @@ public final class CtmMcmetaParser {
 		}
 
 		finalizeSprites(properties);
+		if (properties.logic != null && properties.logic.requiredTextures() > properties.spriteIds.size()) {
+			throw new JsonParseException("CTM logic for " + baseTextureId + " requires "
+					+ properties.logic.requiredTextures() + " textures, found " + properties.spriteIds.size());
+		}
 		return properties;
 	}
 
