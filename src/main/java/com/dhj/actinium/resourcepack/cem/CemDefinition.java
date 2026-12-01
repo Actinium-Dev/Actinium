@@ -8,6 +8,8 @@ import com.google.gson.JsonParser;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -22,6 +24,8 @@ import java.util.Map;
 /** Loads a JEM and resolves its ordered inheritance and external JPM resources. */
 public record CemDefinition(ResourceLocation source, ResourceLocation texture, float shadowSize,
                             int[] textureSize, List<JsonObject> models) {
+    private static final Logger LOGGER = LogManager.getLogger("Actinium CEM");
+
     public static CemDefinition load(ResourcePackIndex index, ResourceLocation source) throws IOException {
         JsonObject object = read(index, source);
         var models = new ArrayList<JsonObject>();
@@ -32,9 +36,10 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
                 String baseId = part.get("baseId").getAsString();
                 JsonObject base = bases.get(baseId);
                 if (base == null) {
-                    throw new IllegalArgumentException("Unknown CEM baseId: " + baseId);
+                    LOGGER.warn("Unknown baseId '{}' in {}", baseId, source);
+                } else {
+                    inherit(part, base);
                 }
-                inherit(part, base);
             }
             if (part.has("model")) {
                 inherit(part, read(index, path(source, part.get("model").getAsString(), ".jpm")));
@@ -42,8 +47,10 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
             required(part, "part");
             if (part.has("id")) {
                 String id = part.get("id").getAsString();
-                if (id.isEmpty() || bases.putIfAbsent(id, part) != null) {
-                    throw new IllegalArgumentException("Empty or duplicate CEM id: " + id);
+                if (id.isEmpty()) {
+                    LOGGER.warn("Empty model id in {}", source);
+                } else if (bases.putIfAbsent(id, part) != null) {
+                    LOGGER.warn("Duplicate model id '{}' in {}; baseId uses the first definition", id, source);
                 }
             }
             models.add(part);

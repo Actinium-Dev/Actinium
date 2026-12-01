@@ -195,8 +195,25 @@ class CemModelTest {
     }
 
     @Test
-    void invalidInheritanceAndAnimationPropertiesRejectTheModel() throws Exception {
-        assertThrows(IllegalArgumentException.class, () -> definition("{\"models\":[{\"part\":\"head\",\"baseId\":\"later\"}]}"));
+    void firstIdSuppliesInheritanceWhileEveryExplicitPartStillBinds() throws Exception {
+        var definition = definition("""
+                {"models":[
+                  {"part":"head", "id":"ear", "translate":[1,0,0], "attach":true},
+                  {"part":"head", "id":"ear", "translate":[2,0,0], "attach":true},
+                  {"part":"body", "baseId":"ear"},
+                  {"part":"body", "id":"", "baseId":"unknown", "translate":[3,0,0], "attach":true},
+                  {"part":"body", "baseId":"", "attach":true}
+                ]}
+                """);
+        var model = new ModelWolf();
+        new CemModel(definition, model, CemModelParts.of(model), key -> null, () -> 0);
+        assertEquals(List.of(1F, 2F), model.wolfHeadMain.childModels.stream().map(p -> p.rotationPointX).toList());
+        assertEquals(List.of(1F, 3F, 0F), model.wolfBody.childModels.stream().map(p -> p.rotationPointX).toList());
+    }
+
+    @Test
+    void missingPartAndInvalidAnimationPropertiesRejectTheModel() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"models\":[{\"baseId\":\"later\"}]}"));
         var definition = definition("{\"models\":[{\"part\":\"head\",\"animations\":[{\"this.nope\":\"1\"}]}]}");
         var model = new ModelWolf();
         assertThrows(IllegalArgumentException.class, () -> new CemModel(definition, model, CemModelParts.of(model), key -> null, () -> 0));

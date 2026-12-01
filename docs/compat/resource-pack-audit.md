@@ -47,7 +47,9 @@ G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor
 
 光照图文件按维度编号选择，天气混合按维度类型判断。下界和末地始终使用各自的基础图。回归测试将基础图设为红色、雷暴图设为蓝色；雨量和雷暴强度均为 1 时，主世界输出蓝色，下界和末地输出红色。[维度取色测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
 
-### CEM 动画表达式
+### CEM 部件继承与动画表达式
+
+同一份 JEM 的两个顶层部件可以使用相同的 `id`：两个部件都参与模型绑定，后续 `baseId` 继承首次定义。空 `id` 不参与继承；找不到 `baseId` 时，加载器记录警告，继续使用当前部件的显式属性，部件仍须提供或继承 `part`。狼模型回归覆盖头部追加两个同名部件、身体继承第一个部件的位移。实机可为两个头部部件设置不同大小的盒体，确认重载后两者均可见。[部件加载](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemDefinition.java) · [模型绑定回归](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemModelTest.java)
 
 G5 实体动画的 18 个数值参数和 14 个布尔参数在本地均有对应名称。`partial_ticks` 在该版本求值为 0，`swing_progress` 才使用渲染帧的部分刻。方块实体模型仅解析部件属性和通用函数。部件的 `tx/ty/tz`、`rx/ry/rz`、`ox/oy/oz` 和 `sx/sy/sz` 均可读写；动画目标要求数值表达式。现有回归覆盖运算符优先级、条件短路、部件路径、负数取余和跨模型共享平滑编号。[实体参数](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemRenderContext.java) · [模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemModel.java) · [表达式测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java)
 
