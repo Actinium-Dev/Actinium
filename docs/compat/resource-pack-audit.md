@@ -19,6 +19,10 @@
 
 旧 MCPatcher 天空在省略 `fade` 时的默认曲线也与 G5 不同。当前实现选用 G5 曲线，旧包可显式写 `fade=true`。这是已有记录的兼容选择，与随机变体缺号规则一样，需要先明确共享语法的预期。[天空兼容记录](resource-pack-features.md)
 
+### MCPatcher CTM 方法名
+
+`mcpatcher/ctm/` 的 `method` 忽略大小写，支持 `default`（`ctm`）、`static`（`fixed`）、`sandstone`（`top`）和 `pattern`（`repeat`）。目录包回归覆盖四种写法的地形选图。使用 `method=PaTtErN`、5×3 网格和 `symmetry=opposite` 时，坐标 `(-9, 11, -6)` 的南面选中 8 号贴图。可用带编号的贴图在游戏内核对。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 ### CIT 物品与模型
 
 普通 CIT 规则已按格式排序。G5 先比较 `layer`（升序）和 `weight`（降序），再按目录和文件名选择。旧 MCPatcher 先比较权重，再按完整资源名选取。多个包提供同一路径时，加载高优先级包中的文件。两种格式的不同路径同时匹配且排序层与权重相同时，本地优先选择 `optifine/`。目录包测试覆盖盔甲纹理的层、权重、子目录顺序、跨包选择和同路径覆盖。[普通规则排序](../../src/main/java/com/dhj/actinium/resourcepack/item/CitModule.java) · [目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)

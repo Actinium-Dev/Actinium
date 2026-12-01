@@ -471,6 +471,38 @@ class TerrainOverlayMethodsTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"PaTtErN,0-14,8", "static,9,9", "sandstone,7,7", "default,0-46,0"})
+    void legacyMethodNamesSelectTerrainTilesFromDirectoryPack(String method, String tiles, int expected) throws Exception {
+        var file = directory.resolve("assets/minecraft/mcpatcher/ctm/overlay/rule.properties");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "method=" + method + "\nmatchBlocks=stone\nconnect=block\ntiles=" + tiles
+                + "\nwidth=5\nheight=3\nsymmetry=opposite");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResourcePack(pack);
+        var index = ResourcePackTestSupport.index(manager, List.of(pack));
+        var module = new TerrainCtmModule();
+        var atlas = new TextureMap("") {
+            @Override public TextureAtlasSprite getAtlasSprite(String name) { return new Sprite(name); }
+        };
+        var settings = ActiniumRuntime.options().resourcePacks;
+        boolean ctmModTextures = settings.ctmModTextures;
+        settings.ctmModTextures = false;
+        try {
+            var snapshot = module.finish(module.prepare(index), index, atlas);
+            var pos = new BlockPos(-9, 11, -6);
+            var world = new NeighborWorld(method.equals("sandstone") ? Set.of(pos.up()) : Set.of());
+            var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(), world, pos,
+                    BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+            assertNotNull(result);
+            assertEquals("minecraft:actinium_ctm/mcpatcher/ctm/overlay/" + expected,
+                    result.getFirst().quad().getSprite().getIconName());
+        } finally {
+            settings.ctmModTextures = ctmModTextures;
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "mcpatcher,repeat,all,DOWN,11", "mcpatcher,repeat,all,UP,1",
             "mcpatcher,repeat,all,NORTH,8", "mcpatcher,repeat,all,SOUTH,6",

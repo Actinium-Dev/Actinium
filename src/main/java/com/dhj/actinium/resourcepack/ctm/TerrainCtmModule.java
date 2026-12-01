@@ -86,6 +86,9 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
             try {
                 Properties values = index.readProperties(id);
                 String method = values.getProperty("method", "ctm").trim();
+                if (id.getPath().startsWith("mcpatcher/ctm/")) {
+                    method = legacyMethod(method);
+                }
                 boolean expanded = method.equals("compact_expanded");
                 if (expanded) {
                     values.putIfAbsent("tiles", "0-4");
@@ -119,6 +122,17 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     static boolean isCtmProperties(ResourceLocation id) {
         String path = id.getPath();
         return path.endsWith(".properties") && (path.startsWith("optifine/ctm/") || path.startsWith("mcpatcher/ctm/"));
+    }
+
+    private static String legacyMethod(String method) {
+        String name = method.toLowerCase(Locale.ROOT);
+        return switch (name) {
+            case "default" -> "ctm";
+            case "static" -> "fixed";
+            case "sandstone" -> "top";
+            case "pattern" -> "repeat";
+            default -> name;
+        };
     }
 
     @Nullable
