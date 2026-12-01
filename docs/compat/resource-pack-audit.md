@@ -16,6 +16,12 @@
 
 旧 MCPatcher 天空在省略 `fade` 时的默认曲线也与 G5 不同。当前实现选用 G5 曲线，旧包可显式写 `fade=true`。这是已有记录的兼容选择，与随机变体缺号规则一样，需要先明确共享语法的预期。[天空兼容记录](resource-pack-features.md)
 
+### CIT 物品与模型
+
+G5 的普通物品规则按 `layer` 升序、`weight` 降序，再按目录和文件名比较。旧 MCPatcher 的普通规则先比较权重，再比较资源名。本地普通规则先比较选择组、权重和包优先级，普通物品规则没有保存 `layer`。例如同一包中给同一物品提供 `a.properties`（`layer=1`）与 `z.properties`（`layer=0`），权重相同且纹理不同，G5 选择后者，本地选择前者。旧 MCPatcher 的验收样例可让低优先级包提供 `a.properties`、高优先级包提供 `z.properties`，保持相同权重。附魔光效另有按附魔或按层的选择入口，调整普通规则排序时应保留两组现有光效测试。[普通规则排序](../../src/main/java/com/dhj/actinium/resourcepack/item/CitModule.java) · [光效规则选择](../../src/main/java/com/dhj/actinium/resourcepack/item/CitGlintRules.java)
+
+G5 的 CIT 模型名支持从原版模型根目录引用 `item/` 和 `block/`。本地把没有命名空间的这两种写法拼到规则所在目录，文件检查失败后跳过规则。验收时在子目录中写 `model=item/handheld`，仅在 `models/item/handheld.json` 提供模型；另测 `model=./item/handheld` 指向规则旁的模型。两者应分别选择各自的文件。[模型路径解析](../../src/main/java/com/dhj/actinium/resourcepack/item/CitPaths.java)
+
 ## 覆盖范围与剩余核对
 
 | 功能组 | 已有证据 | 集中核对的剩余内容 |
