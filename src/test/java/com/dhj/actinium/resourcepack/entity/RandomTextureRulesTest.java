@@ -107,6 +107,26 @@ class RandomTextureRulesTest {
 
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
 
+    @Test
+    void numberedTextureCanBeAVariantOfTwoExistingBaseNames(@TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path base = Files.createDirectories(assets.resolve("textures/entity"));
+        Files.createFile(base.resolve("part.png"));
+        Files.createFile(base.resolve("part1.png"));
+        Path variants = Files.createDirectories(assets.resolve("optifine/random/entity"));
+        Files.createFile(variants.resolve("part12.png"));
+        Files.writeString(variants.resolve("part.properties"), "textures.1=12");
+        Files.writeString(variants.resolve("part1.properties"), "textures.1=2");
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        var entity = subject(0, "minecraft:plains", 64, null, 20, "clear");
+        var shared = new ResourceLocation("optifine/random/entity/part12.png");
+        assertEquals(shared, loaded.select(new ResourceLocation("textures/entity/part.png"), entity));
+        assertEquals(shared, loaded.select(new ResourceLocation("textures/entity/part1.png"), entity));
+    }
+
     private static RandomTextureRules parseRules(Properties properties, TreeSet<Integer> available, boolean legacy, Consumer<String> warn) {
         return RandomTextureRules.parse(properties, available, legacy, warn, new ResourceLocation("entity.properties"), "test pack");
     }

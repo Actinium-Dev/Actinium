@@ -108,10 +108,8 @@ final class RandomTexturePack {
             try {
                 int number = Integer.parseInt(basePath.substring(split));
                 if (number > 1) sources.computeIfAbsent(new Source(prefix, original), ignored -> new TreeMap<>()).put(number, id);
-                return;
             } catch (NumberFormatException e) {
                 LOGGER.warn("Invalid texture variant {} in {}", id, index.packName(id));
-                return;
             }
         }
     }
