@@ -11,6 +11,15 @@ import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 
 public class ProcessingContextImpl implements QuadProcessor.ProcessingContext {
+	private final boolean subdivideCtmFace;
+
+	public ProcessingContextImpl() { this(false); }
+
+	public ProcessingContextImpl(boolean subdivideCtmFace) { this.subdivideCtmFace = subdivideCtmFace; }
+
+	@Override
+	public boolean subdivideCtmFace() { return subdivideCtmFace; }
+
 	protected final List<BakedQuad> extraQuads = new ObjectArrayList<>();
 	protected final Object[] processingData = new Object[ProcessingDataKeyRegistry.get().getRegisteredAmount()];
 

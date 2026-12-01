@@ -3,6 +3,7 @@
 package com.dhj.actinium.resourcepack.ctm.client.ctm;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -40,6 +41,7 @@ public class CtmQuadProcessor implements QuadProcessor {
 	protected final CtmCustomLogic logic;
 
 	private final CtmCustomLogic.OutputFace preview;
+	private final int quadsPerSide;
 
 	public CtmQuadProcessor(@Nullable CtmDefinition properties, TextureAtlasSprite[] sprites, boolean connectInside) {
 		this.properties = properties;
@@ -49,6 +51,7 @@ public class CtmQuadProcessor implements QuadProcessor {
 			this.type = CtmType.NORMAL;
 			this.logic = null;
 			this.preview = null;
+			this.quadsPerSide = 1;
 			this.connectionPredicate = new CtmConnectionPredicate(false, false, true) {
 				@Override
 				public boolean shouldConnect(IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, BlockPos otherPos, IBlockState otherAppearanceState, IBlockState otherState, EnumFacing face, TextureAtlasSprite quadSprite) {
@@ -64,7 +67,17 @@ public class CtmQuadProcessor implements QuadProcessor {
 		this.type = properties.getType();
 		this.logic = properties.getLogic();
 		this.preview = logic == null || logic.outputCount() == 0 ? null : logic.getOutput(0);
+		if (logic == null) {
+			this.quadsPerSide = type == CtmType.CTM || type == CtmType.EDGES ? 4 : 1;
+		} else {
+			var regions = new HashSet<CtmSubmap>();
+			for (int i = 0; i < logic.outputCount(); i++) regions.add(logic.getOutput(i).face());
+			this.quadsPerSide = regions.size();
+		}
 	}
+
+	/** Number of face regions this texture contributes to the model's shared subdivision goal. */
+	public int quadsPerSide() { return quadsPerSide; }
 
 	/** Builds the particle sprite for this atlas generation. */
 	public TextureAtlasSprite particleSprite() {
@@ -78,6 +91,10 @@ public class CtmQuadProcessor implements QuadProcessor {
 		List<BakedQuad> out = context.getExtraQuads();
 		out.clear();
 		transformQuad(quad, sprite, level, pos, appearanceState, state, rand, out);
+		if (context.subdivideCtmFace() && logic == null && (type == CtmType.NORMAL || type == CtmType.PATTERN
+				|| type == CtmType.RANDOM || type == CtmType.EDGES_FULL)) {
+			QuadClipper.subdivideMappedFace(out.removeFirst(), out);
+		}
 		if (out.isEmpty()) {
 			return ProcessingResult.DISCARD;
 		}

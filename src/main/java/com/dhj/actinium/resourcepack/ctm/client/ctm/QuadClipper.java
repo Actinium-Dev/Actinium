@@ -3,6 +3,7 @@
 package com.dhj.actinium.resourcepack.ctm.client.ctm;
 
 import javax.annotation.Nullable;
+import java.util.List;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.VertexFormat;
@@ -12,6 +13,7 @@ import net.minecraft.util.EnumFacing;
 /** Clips model faces and remaps their texture coordinates for CTM rules. */
 public final class QuadClipper {
 	private static final float EPSILON = 1e-6f;
+	private static final CtmSubmap[][] FACE_QUARTERS = CtmSubmap.x2Grid();
 
 	private QuadClipper() {
 	}
@@ -192,7 +194,7 @@ public final class QuadClipper {
 
 	/** Clips custom CTM output to its region in block-face coordinates. */
 	@Nullable
-	public static BakedQuad clipFace(BakedQuad quad, CtmSubmap face, TextureAtlasSprite target, CtmSubmap tile) {
+	public static BakedQuad clipFace(BakedQuad quad, CtmSubmap face, TextureAtlasSprite target, @Nullable CtmSubmap tile) {
 		EnumFacing normal = quad.getFace();
 		boolean horizontal = normal.getAxis() == EnumFacing.Axis.Y;
 		if (!horizontal) {
@@ -217,11 +219,40 @@ public final class QuadClipper {
 			int pos = i * format.getIntegerSize() + format.getOffset(0) / Integer.BYTES;
 			data[pos + widthAxis] = Float.floatToIntBits(x);
 			data[pos + heightAxis] = Float.floatToIntBits(y);
+			if (tile == null) {
+				interpolateFaceUv(quad, data, i, widthAxis, heightAxis, x, y);
+			}
 		}
 		if (minX == maxX || minY == maxY) {
 			return null;
 		}
-		return assignTile(quad, data, target, tile);
+		return tile == null ? new BakedQuad(data, quad.getTintIndex(), normal, target, quad.shouldApplyDiffuseLighting(), format)
+				: assignTile(quad, data, target, tile);
+	}
+
+	static void subdivideMappedFace(BakedQuad quad, List<BakedQuad> out) {
+		for (var row : FACE_QUARTERS) {
+			for (var region : row) {
+				var clipped = clipFace(quad, region, quad.getSprite(), null);
+				if (clipped != null) out.add(clipped);
+			}
+		}
+	}
+
+	private static void interpolateFaceUv(BakedQuad quad, int[] data, int i, int xAxis, int yAxis, float x, float y) {
+		int a = (i + 1) & 3, b = (i + 3) & 3;
+		float x0 = positionComponent(quad, i, xAxis), y0 = positionComponent(quad, i, yAxis);
+		float dx = x - x0, dy = y - y0;
+		if (dx == 0 && dy == 0) return;
+		float ax = positionComponent(quad, a, xAxis) - x0, ay = positionComponent(quad, a, yAxis) - y0;
+		float bx = positionComponent(quad, b, xAxis) - x0, by = positionComponent(quad, b, yAxis) - y0;
+		float det = ax * by - ay * bx;
+		if (det == 0) return;
+		float s = (dx * by - dy * bx) / det, t = (ax * dy - ay * dx) / det;
+		float u = getU(quad, i), v = getV(quad, i);
+		int uv = i * quad.getFormat().getIntegerSize() + quad.getFormat().getUvOffsetById(0) / Integer.BYTES;
+		data[uv] = Float.floatToIntBits(u + s * (getU(quad, a) - u) + t * (getU(quad, b) - u));
+		data[uv + 1] = Float.floatToIntBits(v + s * (getV(quad, a) - v) + t * (getV(quad, b) - v));
 	}
 
 	/**

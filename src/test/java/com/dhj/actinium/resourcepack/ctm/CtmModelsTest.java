@@ -330,6 +330,54 @@ class CtmModelsTest {
     }
 
     @Test
+    void worldFaceListSharesSubdivisionWithPatternButItemAndIsolatedPatternKeepOneFace() throws Exception {
+        write("models/block/ctm.json", """
+                {"ctm_version":1,"ctm_overrides":{"3":{"type":"ctm","textures":["test:blocks/replacement"]}}}
+                """);
+        var model = ModelBlock.deserialize("""
+                {"textures":{"source":"test:blocks/source"},"elements":[
+                  {"from":[0,0,0],"to":[16,16,8],"faces":{"south":{"texture":"#source","rotation":90,"tintindex":4}}},
+                  {"from":[0,0,0],"to":[16,16,16],"faces":{"south":{"texture":"#source","tintindex":3}}}]}
+                """);
+        var sprites = sprites();
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"pattern","extra":{"size":2}}
+                """, sprites);
+        var wrapped = new CtmModels(index(), Map.of(), false).wrap(MODEL, new TestModel(model));
+        var baked = wrapped.bake(ModelRotation.X0_Y0, DefaultVertexFormats.BLOCK, sprites::get);
+        var state = Blocks.STONE.getDefaultState();
+        var faces = baked.getQuads(state, null, 0);
+        var mixed = TerrainPackRules.transformQuads(snapshot, state, EmptyBlockAccess.INSTANCE, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, 0, faces);
+        assertEquals(8, mixed.size());
+        var pattern = mixed.stream().map(TerrainPackRules.OutputQuad::quad).filter(q -> q.getTintIndex() == 4).toList();
+        assertEquals(4, pattern.size());
+        var single = TerrainPackRules.transformQuads(snapshot, state, EmptyBlockAccess.INSTANCE, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, 0, List.of(faces.getFirst()));
+        assertEquals(1, single.size());
+        assertUvBounds(single.getFirst().quad(), 0, 8, 0, 8);
+        for (var piece : pattern) {
+            int centers = 0;
+            var format = piece.getFormat();
+            for (int i = 0; i < 4; i++) {
+                int p = i * format.getIntegerSize();
+                float x = Float.intBitsToFloat(piece.getVertexData()[p]);
+                float y = Float.intBitsToFloat(piece.getVertexData()[p + 1]);
+                if (x == 0.5f && y == 0.5f) {
+                    int uv = p + format.getUvOffsetById(0) / Integer.BYTES;
+                    assertEquals(4, piece.getSprite().getUnInterpolatedU(Float.intBitsToFloat(piece.getVertexData()[uv])), 0.02);
+                    assertEquals(4, piece.getSprite().getUnInterpolatedV(Float.intBitsToFloat(piece.getVertexData()[uv + 1])), 0.02);
+                    centers++;
+                }
+            }
+            assertEquals(1, centers);
+        }
+        var preview = snapshot.itemModel(baked).getQuads(null, null, 0);
+        assertEquals(2, preview.size());
+        assertUvBounds(preview.getFirst(), 0, 8, 0, 8);
+    }
+
+    @Test
     void customFacesClipInBlockCoordinatesAcrossAllSixDirections() {
         var model = ModelBlock.deserialize("""
                 {"textures":{"source":"test:blocks/source"},

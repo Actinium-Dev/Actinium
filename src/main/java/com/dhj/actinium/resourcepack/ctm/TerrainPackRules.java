@@ -183,9 +183,9 @@ public final class TerrainPackRules {
             BlockPos pos, BlockRenderLayer target, @Nullable EnumFacing side, long seed, List<BakedQuad> quads,
             @Nullable PaneReplacement pane) {
         List<OutputQuad> output = new ArrayList<>(quads.size());
-        ProcessingContextImpl context = new ProcessingContextImpl();
         List<BakedQuad> prepared = pane != null ? pane.quads
                 : snapshot.grass == null ? quads : snapshot.grass.transform(state, world, pos, side, quads);
+        var context = new ProcessingContextImpl(world != null && snapshot.subdivideCtmFace(prepared));
         for (BakedQuad quad : prepared) {
             apply(snapshot, quad, state, world, pos, target, seed, context, output,
                     pane != null && quad.getSprite() == pane.edgeSprite);
@@ -413,6 +413,23 @@ public final class TerrainPackRules {
 
         TextureAtlasSprite particleSprite(TextureAtlasSprite source) {
             return particleSprites.getOrDefault(source.getIconName(), source);
+        }
+
+        private boolean subdivideCtmFace(List<BakedQuad> quads) {
+            if (!modelOverrides && itemRules.isEmpty()) return false;
+            int goal = 1;
+            for (BakedQuad quad : quads) {
+                Rule rule;
+                if (quad instanceof CtmModelQuad modelQuad) rule = modelQuad.rule;
+                else {
+                    if (quad.getSprite() == null) continue;
+                    var texture = itemRules.get(quad.getSprite().getIconName());
+                    if (texture == null) continue;
+                    rule = texture.rule();
+                }
+                goal = Math.max(goal, ((CtmQuadProcessor) rule.processor()).quadsPerSide());
+            }
+            return goal == 4;
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {

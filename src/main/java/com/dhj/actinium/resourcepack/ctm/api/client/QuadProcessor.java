@@ -17,6 +17,9 @@ public interface QuadProcessor {
 
 	interface ProcessingContext extends ProcessingDataProvider {
 		List<BakedQuad> getExtraQuads();
+
+		/** Whether a CTM texture in the current world model face list requests four pieces. */
+		default boolean subdivideCtmFace() { return false; }
 	}
 
 	enum ProcessingResult {

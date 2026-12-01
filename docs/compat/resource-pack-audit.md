@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 随机实体，基础纹理名称以数字结尾（已修复） | 加载器遍历文件名末尾的数字，向每个存在的基础纹理登记对应的变体编号。[资源发现](../../src/main/java/com/dhj/actinium/resourcepack/entity/RandomTexturePack.java) | 目录包同时提供 `part.png`、`part1.png` 和变体 `part12.png`。前两个基础纹理分别显式指定编号 12 和 2，两者均选到 `part12.png`。[目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java) |
 | 随机实体，无属性文件时的编号范围 | G5 从 2 起探测，找到变体后延长搜索范围。旧 MCPatcher 从 2 起在第一个缺号处停止。本地把扫描到的全部编号加入随机池。G5 本身也支持旧目录，单凭 `mcpatcher/mob` 路径无法识别作者期望的行为。[本地选图](../../src/main/java/com/dhj/actinium/resourcepack/entity/RandomTextureRules.java) | 基础图之外只提供编号 11 时，G5 会找到它；只提供编号 12 时，G5 会停止在它之前。旧 MCPatcher 在这两种情况下都使用基础图。另测显式规则引用 12，防止隐式发现规则误伤显式选图。 |
-| Forge CTM，同一朝向混用多种纹理类型 | 有世界上下文时，CTM Vintage 的 `ModelBakedCTM` 对同一朝向这一批纹理取最大的 `getQuadsPerSide()`，再将 `quadGoal` 传给各纹理。本地逐面处理，`handleMap` 为 `pattern` 和 `random` 各输出一个面。[地形处理](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) | 同一朝向放两个整面，一个使用经典 CTM，一个使用 `pattern`。在世界模型中比较两个面的顶点、数量和 UV，再检查物品预览及只含 `pattern` 的模型。已确认输出几何数量有差异，画面影响待实测。 |
+| Forge CTM，同一批世界模型面混用多种纹理类型 | 每次 `getQuads` 返回的面共用该批纹理要求的最大细分数量。数量为 4 时，`pattern`、`random`、`normal` 和 `edges_full` 按方块坐标细分并保留纹理取样位置。[地形处理](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainPackRules.java) | 两个朝南的整面分别使用模型内联的经典 CTM 和旋转 90 度的 `pattern`，世界模型共输出 8 个面，四片 `pattern` 的中心顶点取样相同。单独提交 `pattern` 时输出 1 个面，混合模型的物品预览保留 2 个面。[模型回归](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java) |
 | Continuity，`resourceCondition` 的资源包身份（已修复） | 省略包名或写 `@default` 时，比较最高优先级资源提供者与原版默认包对象。`@programmer_art` 精确匹配提供者名称。目标资源缺失时，该项允许规则继续生效。[条件解析](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/BaseCtmProperties.java) | 目录包测试覆盖同名第三方 `Default`、准确与近似的 `programmer_art` 名称、多个条件以及移除覆盖包后的重新判定。[资源包身份测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/client/properties/ResourceConditionTest.java) |
 | Forge CTM，纹理元数据的数量校验（已修复） | 加载 `.png.mcmeta` 时按类型校验纹理总数，基础纹理占一张。代理按最终目标校验。模型直接内联的元数据仍按内联规则解析。[元数据加载](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) | 目录包测试覆盖 `pillar` 的不足、正确和多余数量，自定义规则的正确和多余数量，以及分别指向有效和无效目标的代理。错误规则跳过，同包有效规则继续加载。[加载回归](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java) |
 
@@ -65,7 +65,7 @@ G5 实体动画的 18 个数值参数和 14 个布尔参数在本地均有对应
 | 功能组 | 已有证据 | 集中核对的剩余内容 |
 | --- | --- | --- |
 | CTM 方法与方块图层 | Continuity 基线注册的 25 个方法名和别名均能在本地注册代码找到。已有方向叠层、紧凑 CTM、玻璃板、Better Grass、自然纹理及 Better Glass 测试。[方法注册](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/CtmRuleTypes.java) | 逐方法对照默认材质、方向、连接状态、资源包优先级和多轮匹配；从现有测试提取已覆盖的组合。 |
-| Forge CTM 模型与元数据 | 已有清单叠加、内置连接规则、物品预览、六面裁切、破坏粒子与重载的入口测试。[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java) | 同向混合模型的细分、各纹理类型的数量要求，以及模型内联覆盖与全局元数据组合。 |
+| Forge CTM 模型与元数据 | 已有清单叠加、内置连接规则、物品预览、六面裁切、破坏粒子、混合模型细分与重载的入口测试。[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java) | 实机检查混合面接缝处的纹理和光照，继续核对各纹理类型与内联覆盖的组合。 |
 | 随机实体和容器 GUI | 已有方块实体、马匹、村民职业、名称、染色、出生条件和 NBT 等测试。[实体与容器记录](resource-pack-features.md) | 先核对文件发现和跨包优先级，再按实体、方块实体和容器类型核对条件适用范围。 |
 | CIT、发光纹理、CEM | 已有 CIT 物品筛选、附魔、自动药水、模型选择、图集发光、CEM 模型与表达式测试。[测试目录](../../src/test/java/com/dhj/actinium/resourcepack) | 从 G5 的资源名和属性逐项对应到物品栏、手持、盔甲及实体入口，标记仅覆盖解析的用例。 |
 | 自定义颜色、光照图、天空、动态光源 | 已有颜色调色板、天气光照图、天空渐变及动态光源定义的实现记录。[兼容记录](resource-pack-features.md) | 核对颜色键到实际调用方的对应关系，同场景切换天气、维度及资源包时的重载结果。 |
