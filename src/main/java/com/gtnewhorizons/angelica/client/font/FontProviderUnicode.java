@@ -2,49 +2,28 @@ package com.gtnewhorizons.angelica.client.font;
 
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.config.FontConfig;
-import net.minecraft.client.Minecraft;
 import net.minecraft.util.ResourceLocation;
 
-import java.io.IOException;
-import java.io.InputStream;
+import java.util.Objects;
 
 public final class FontProviderUnicode implements FontProvider {
 
-    private FontProviderUnicode() {
-        // A single InputStream.read(byte[]) call is not guaranteed to fill the buffer:
-        // jar-backed resource streams return partial reads, which would leave most of
-        // glyphWidth zeroed and make every unicode glyph "unavailable" (invisible text).
-        try (InputStream inputstream = Minecraft.getMinecraft().getResourceManager()
-            .getResource(new ResourceLocation("font/glyph_sizes.bin")).getInputStream()) {
-            readFully(inputstream, this.glyphWidth);
-        }
-        catch (IOException ioexception) {
-            throw new RuntimeException(ioexception);
-        }
-    }
-
-    static int readFully(InputStream in, byte[] buf) throws IOException {
-        int offset = 0;
-        while (offset < buf.length) {
-            int read = in.read(buf, offset, buf.length - offset);
-            if (read < 0) {
-                break;
-            }
-            offset += read;
-        }
-        return offset;
-    }
-
-    private static class InstLoader { static final FontProviderUnicode instance = new FontProviderUnicode(); }
-    public static FontProviderUnicode get() { return FontProviderUnicode.InstLoader.instance; }
-
-    /** Refreshes glyph_sizes.bin after vanilla finishes a resource reload. */
-    public static void reload(byte[] widths) {
-        System.arraycopy(widths, 0, get().glyphWidth, 0, widths.length);
-    }
-
     private static final ResourceLocation[] unicodePageLocations = new ResourceLocation[256];
-    private final byte[] glyphWidth = new byte[65536];
+    private static volatile FontProviderUnicode current;
+    private final byte[] glyphWidth;
+
+    private FontProviderUnicode(byte[] widths) {
+        this.glyphWidth = widths.clone();
+    }
+
+    public static FontProviderUnicode get() {
+        return Objects.requireNonNull(current, "FontRenderer has not loaded Unicode glyph widths");
+    }
+
+    /** The splash renderer supplies its own widths before the client resource manager is ready. */
+    public static void reload(byte[] widths) {
+        current = new FontProviderUnicode(widths);
+    }
 
     private ResourceLocation getUnicodePageLocation(int page) {
         final ResourceLocation lookup = unicodePageLocations[page];

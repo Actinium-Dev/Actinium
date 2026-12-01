@@ -81,6 +81,15 @@ public final class HdFontProbe {
         ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB), "png", hd.resolve("unicode_page_04.png").toFile());
         Files.writeString(hd.resolve("ascii.properties"), "width.65=2.75\nwidth.66=12.75\nwidth.90=0\noffsetBold=0.25\nblend=off\n");
         List<IResourcePack> packs = List.of(new FolderResourcePack(Path.of("base").toFile()), new FolderResourcePack(Path.of("hd").toFile()));
+        var splashResources = new SimpleReloadableResourceManager(new MetadataSerializer());
+        splashResources.reloadResources(List.of(packs.getFirst()));
+        new FontRenderer(client.gameSettings, FONT, client.renderEngine, false) {
+            @Override
+            protected IResource getResource(ResourceLocation location) throws IOException {
+                return splashResources.getResource(location);
+            }
+        };
+        assertEquals(5.5F, FontProviderUnicode.get().getXAdvance('Ж'));
         resources.reloadResources(packs);
         var font = new ProbeFont(client);
         reload(packs, font);
