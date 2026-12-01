@@ -4,6 +4,7 @@ import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import net.minecraft.block.Block;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.entity.EntityList;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
 import org.apache.logging.log4j.LogManager;
@@ -76,6 +77,8 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
             }
         }
 
+        resolveEggNames(colors);
+
         for (String name : PALETTES) {
             var file = choose(index, "colormap/" + name + ".png");
             if (file == null && PALETTE_ALIASES.containsKey(name)) {
@@ -138,6 +141,20 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
 
     private static boolean isColor(String key) {
         return key.equals("lilypad") || key.matches("(?:particle|fog|sky|potion|egg|map|sheep|armor|collar|dye|text)\\..+");
+    }
+
+    private static void resolveEggNames(Map<String, Integer> colors) {
+        if (colors.keySet().stream().noneMatch(key -> key.startsWith("egg."))) return;
+        for (var id : EntityList.getEntityNameList()) {
+            String name = EntityList.getTranslationName(id);
+            if (name == null) continue;
+            for (String prefix : List.of("egg.shell.", "egg.spots.")) {
+                Integer rgb = colors.get(prefix + name);
+                if (rgb != null && !colors.containsKey(prefix + id.getPath())) {
+                    colors.putIfAbsent(prefix + id, rgb);
+                }
+            }
+        }
     }
 
     static int parseRgb(String value) {

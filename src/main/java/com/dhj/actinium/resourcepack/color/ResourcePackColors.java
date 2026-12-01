@@ -13,7 +13,6 @@ import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemArmor;
-import net.minecraft.item.ItemMonsterPlacer;
 import net.minecraft.item.EnumDyeColor;
 import net.minecraft.potion.PotionEffect;
 import net.minecraft.potion.PotionUtils;
@@ -231,11 +230,7 @@ public final class ResourcePackColors {
         if (colors == null) return original;
         var item = stack.getItem();
         if (item == Items.SPAWN_EGG && (tint == 0 || tint == 1)) {
-            var entity = ItemMonsterPlacer.getNamedIdFrom(stack);
-            if (entity != null) {
-                String prefix = tint == 0 ? "egg.shell." : "egg.spots.";
-                return colors.colors().getOrDefault(prefix + entity, colors.colors().getOrDefault(prefix + entity.getPath(), original));
-            }
+            return colors.spawnEgg(stack, tint, original);
         }
         if (tint == 0 && (item == Items.POTIONITEM || item == Items.SPLASH_POTION || item == Items.LINGERING_POTION || item == Items.TIPPED_ARROW)) {
             var tag = stack.getTagCompound();

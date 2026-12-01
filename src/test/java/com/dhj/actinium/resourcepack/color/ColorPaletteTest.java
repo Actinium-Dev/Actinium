@@ -14,6 +14,11 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemMonsterPlacer;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.DimensionType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,6 +26,34 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ColorPaletteTest {
+    @Test
+    void spawnEggLayersResolveLegacyNamesAndReloadOverrides(@TempDir Path directory) throws Exception {
+        Bootstrap.register();
+        var stack = new ItemStack(Items.SPAWN_EGG);
+        ItemMonsterPlacer.applyEntityIdToItemStack(stack, new ResourceLocation("zombie_pigman"));
+        Path config = Files.createDirectories(directory.resolve("assets/minecraft/optifine")).resolve("color.properties");
+        Files.writeString(config, "egg.shell.PigZombie=112233\negg.spots.PigZombie=00ff00");
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var module = new ColorPackModule();
+        manager.reloadResources(packs);
+        var colors = module.prepare(ResourcePackTestSupport.index(manager, packs));
+        int original = 0xabcdef;
+        assertEquals(0x112233, colors.spawnEgg(stack, 0, original));
+        assertEquals(0x00ff00, colors.spawnEgg(stack, 1, original));
+
+        Files.writeString(config, "egg.shell.minecraft\\:zombie_pigman=221100\negg.shell.PigZombie=112233\negg.spots.zombie_pigman=000000");
+        manager.reloadResources(packs);
+        colors = module.prepare(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(0x221100, colors.spawnEgg(stack, 0, original));
+        assertEquals(0, colors.spawnEgg(stack, 1, original));
+
+        manager.reloadResources(List.of());
+        colors = module.prepare(ResourcePackTestSupport.index(manager, List.of()));
+        assertEquals(original, colors.spawnEgg(stack, 0, original));
+        assertEquals(original, colors.spawnEgg(stack, 1, original));
+    }
+
     @Test
     void weatherUsesOnlyLightmapsThatCanSupplyTheRequestedRows(@TempDir Path directory) throws Exception {
         Path root = Files.createDirectories(directory.resolve("assets/minecraft/optifine/lightmap"));

@@ -1,6 +1,8 @@
 package com.dhj.actinium.resourcepack.color;
 
 import net.minecraft.block.Block;
+import net.minecraft.item.ItemMonsterPlacer;
+import net.minecraft.item.ItemStack;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -14,5 +16,12 @@ record ColorSnapshot(Map<String, Integer> colors, Map<String, ColorPalette> pale
         palettes = Map.copyOf(palettes);
         blocks = blocks.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> List.copyOf(e.getValue())));
         lightmaps = Map.copyOf(lightmaps);
+    }
+
+    int spawnEgg(ItemStack stack, int tint, int original) {
+        var entity = ItemMonsterPlacer.getNamedIdFrom(stack);
+        if (entity == null) return original;
+        String prefix = tint == 0 ? "egg.shell." : "egg.spots.";
+        return colors.getOrDefault(prefix + entity, colors.getOrDefault(prefix + entity.getPath(), original));
     }
 }
