@@ -25,6 +25,10 @@
 
 CIT 的 `model` 和 `model.<状态>` 已支持从模型根目录引用 `item/` 和 `block/`。显式写 `./item/` 时，从规则所在目录查找。目录包回归验证了同一条弓规则的三个引用：基础模型 `item/shared`、第一阶段拉弓的相对模型 `./item/shared`，以及第二阶段的 `block/charged.json`。实机待验弓在各拉弓阶段的显示结果。[模型路径解析](../../src/main/java/com/dhj/actinium/resourcepack/item/CitPaths.java) · [资源选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
+### 独立实体发光纹理
+
+设置 `optifine/emissive.properties` 的 `suffix.emissive=_glow` 后，绑定 `example:textures/entity/coat.png` 会从当前资源包中查找同目录的 `coat_glow.png`。目录包测试覆盖基础纹理和发光图分属两个包、添加和移除发光图所在包，以及直接绑定 `coat_glow.png` 时跳过二次配对。实机待验：在暗处观察实体，按 F3+T 移除发光图后确认基础纹理仍正常显示。[资源配对](../../src/main/java/com/dhj/actinium/resourcepack/entity/IndependentEmissive.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/IndependentEmissiveTest.java)
+
 ### 自定义颜色与光照图
 
 G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor.png`、`swampgrasscolor.png`、`swampfoliagecolor.png`、`skycolor0.png`、`fogcolor0.png`、`underwatercolor.png`、`underlavacolor.png`、`redstonecolor.png`、`stemcolor.png`、`myceliumparticlecolor.png`。加载器已支持这十一项别名，主文件名优先。验收时可仅提供纯红的 `colormap/birchcolor.png`，检查白桦叶取色；再添加纯蓝的 `birch.png`，应选主文件。对两张图片各配一个同名属性文件，可同时检查属性是否来自实际选中的调色板。[颜色资源加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java)

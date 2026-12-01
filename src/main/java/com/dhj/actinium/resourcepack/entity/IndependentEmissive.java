@@ -12,6 +12,7 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 final class IndependentEmissive {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/EntityEmissive");
@@ -28,38 +29,42 @@ final class IndependentEmissive {
         }
     }
 
-    private final Map<ResourceLocation, ResourceLocation> pairs;
+    private final ResourcePackIndex index;
+    private final String ending;
+    private final Map<ResourceLocation, Optional<ResourceLocation>> companions = new HashMap<>();
 
-    private IndependentEmissive(Map<ResourceLocation, ResourceLocation> pairs) {
-        this.pairs = Map.copyOf(pairs);
+    private IndependentEmissive(ResourcePackIndex index, String suffix) {
+        this.index = index;
+        this.ending = suffix + ".png";
     }
 
     static IndependentEmissive load(ResourcePackIndex index) {
-        if (!index.exists(CONFIG)) return new IndependentEmissive(Map.of());
+        if (!index.exists(CONFIG)) return new IndependentEmissive(index, "");
         String suffix;
         try {
             suffix = index.readProperties(CONFIG).getProperty("suffix.emissive", "").trim();
         } catch (IOException | IllegalArgumentException e) {
             LOGGER.warn("Cannot read {} in {}", CONFIG, index.packName(CONFIG), e);
-            return new IndependentEmissive(Map.of());
+            return new IndependentEmissive(index, "");
         }
-        if (suffix.isEmpty()) return new IndependentEmissive(Map.of());
-        if (!suffix.matches("[a-z0-9_.-]+")) {
+        if (!suffix.matches("[a-z0-9_.-]*")) {
             LOGGER.warn("Invalid suffix.emissive in {}", index.packName(CONFIG));
-            return new IndependentEmissive(Map.of());
+            return new IndependentEmissive(index, "");
         }
-        String ending = suffix + ".png";
-        Map<ResourceLocation, ResourceLocation> pairs = new HashMap<>();
-        for (ResourceLocation glow : index.find(id -> id.getPath().endsWith(ending))) {
-            String path = glow.getPath();
-            ResourceLocation base = new ResourceLocation(glow.getNamespace(), path.substring(0, path.length() - ending.length()) + ".png");
-            if (index.exists(base)) pairs.put(base, glow);
-        }
-        return new IndependentEmissive(pairs);
+        return new IndependentEmissive(index, suffix);
+    }
+
+    ResourceLocation companion(ResourceLocation selected) {
+        String path = selected.getPath();
+        if (!path.endsWith(".png") || path.endsWith(ending)) return null;
+        return companions.computeIfAbsent(selected, base -> {
+            var glow = new ResourceLocation(base.getNamespace(), path.substring(0, path.length() - 4) + ending);
+            return index.exists(glow) ? Optional.of(glow) : Optional.empty();
+        }).orElse(null);
     }
 
     Draw bound(TextureManager manager, ResourceLocation selected) {
-        ResourceLocation glow = pairs.get(selected);
+        ResourceLocation glow = companion(selected);
         return glow == null || manager.getTexture(selected) == TextureUtil.MISSING_TEXTURE
             ? null : new Draw(manager, GLSMTextures.getBoundTextureForServerState(0), glow);
     }
