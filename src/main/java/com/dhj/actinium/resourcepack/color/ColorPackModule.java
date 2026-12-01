@@ -106,9 +106,23 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         }
         for (String key : new TreeSet<>(properties.stringPropertyNames())) {
             if (!key.startsWith("palette.block.")) continue;
-            var definition = new Properties();
-            definition.setProperty("source", key.substring("palette.block.".length()));
-            loadRules(index, config, definition, defaultFormat, properties.getProperty(key), rules);
+            try {
+                String reference = key.substring("palette.block.".length());
+                boolean legacy = config.getPath().startsWith("mcpatcher/");
+                if (legacy && reference.endsWith(".properties")) {
+                    reference = reference.substring(0, reference.length() - ".properties".length());
+                }
+                ResourceLocation image = source(config, reference);
+                if (!legacy && !index.exists(image)) {
+                    LOGGER.warn("Missing block colormap {} referenced by {}", image, config);
+                    continue;
+                }
+                ResourceLocation file = replaceExtension(image, ".properties");
+                Properties definition = index.exists(file) ? index.readProperties(file) : new Properties();
+                loadRules(index, file, definition, defaultFormat, properties.getProperty(key), rules);
+            } catch (IOException | IllegalArgumentException e) {
+                warn(index, config, key, e);
+            }
         }
 
         var dimensions = new TreeSet<Integer>();

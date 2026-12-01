@@ -15,17 +15,61 @@ import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemMonsterPlacer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.DimensionType;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ColorPaletteTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"optifine", "mcpatcher"})
+    void referencedBlockPaletteReadsItsOwnPropertiesAcrossPacks(String formatRoot, @TempDir Path directory) throws Exception {
+        Bootstrap.register();
+        Path lower = directory.resolve("lower"), upper = directory.resolve("upper");
+        String root = "assets/minecraft/" + formatRoot;
+        Path maps = Files.createDirectories(lower.resolve(root + "/colormap"));
+        Files.writeString(maps.resolveSibling("color.properties"), "palette.block.~/colormap/tiles.png=minecraft:stone");
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, 0xff0000);
+        ImageIO.write(image, "png", maps.resolve("tiles.png").toFile());
+        image.setRGB(0, 0, 0x0000ff);
+        ImageIO.write(image, "png", maps.resolve("alternate.png").toFile());
+        Path definition = Files.createDirectories(upper.resolve(root + "/colormap")).resolve("tiles.properties");
+        IResourcePack base = new FolderResourcePack(lower.toFile()), overlay = new FolderResourcePack(upper.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        Files.writeString(definition, "format=fixed\ncolor=00ff00");
+        assertEquals(0x00ff00, stoneColor(manager, List.of(base, overlay)));
+        Files.writeString(definition, "format=grid\nsource=./alternate.png");
+        assertEquals(0x0000ff, stoneColor(manager, List.of(base, overlay)));
+        assertEquals(0xff0000, stoneColor(manager, List.of(base)));
+        Files.delete(maps.resolve("tiles.png"));
+        Files.writeString(definition, "format=fixed\ncolor=123456");
+        if (formatRoot.equals("mcpatcher")) {
+            Files.writeString(maps.resolveSibling("color.properties"), "palette.block.~/colormap/tiles.properties=minecraft:stone");
+            assertEquals(0x123456, stoneColor(manager, List.of(base, overlay)));
+        } else {
+            manager.reloadResources(List.of(base, overlay));
+            var index = ResourcePackTestSupport.index(manager, List.of(base, overlay));
+            assertNull(new ColorPackModule().prepare(index).blocks().get(Blocks.STONE));
+        }
+    }
+
+    private static int stoneColor(SimpleReloadableResourceManager manager, List<IResourcePack> packs) {
+        manager.reloadResources(packs);
+        var colors = new ColorPackModule().prepare(ResourcePackTestSupport.index(manager, packs));
+        var rule = colors.blocks().get(Blocks.STONE).stream()
+                .filter(r -> r.matches().test(Blocks.STONE.getDefaultState())).findFirst().orElseThrow();
+        return rule.palette().sample(1, 1, 1, 0, 64, 0);
+    }
+
     @Test
     void spawnEggLayersResolveLegacyNamesAndReloadOverrides(@TempDir Path directory) throws Exception {
         Bootstrap.register();

@@ -43,6 +43,8 @@ CIT 的 `model` 和 `model.<状态>` 已支持从模型根目录引用 `item/` �
 
 ### 自定义颜色与光照图
 
+`palette.block.~/colormap/tiles.png=minecraft:stone` 按 `tiles.properties` 的设置给石头取色。上层包可以只提供这个属性文件：`format=fixed` 配合 `color=00ff00` 得到绿色，`source=./alternate.png` 从调色板所在目录查找替代图。目录包测试验证了这两种覆盖，以及移除上层包后恢复 `tiles.png` 的颜色。`optifine/color.properties` 要求键名引用的 PNG 存在；`mcpatcher/color.properties` 也允许直接引用固定颜色的 `.properties`，无需配图。[调色板加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [跨包取色测试](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
+
 `color.properties` 的 `egg.shell.<实体名>` 和 `egg.spots.<实体名>` 同时支持注册名及 1.12.2 的实体旧名。用 `egg.shell.PigZombie=112233` 和 `egg.spots.PigZombie=00ff00` 可分别修改僵尸猪人刷怪蛋的底色和斑点色。对同一图层，带命名空间的注册名优先，其次是省略命名空间的路径，最后是旧名。在 `.properties` 键中写完整注册名时，冒号须转义，如 `egg.shell.minecraft\:zombie_pigman=221100`。目录包回归使用实际刷怪蛋物品栈检查两层取色，并验证移除包后恢复原色。[颜色加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [刷怪蛋回归](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
 
 G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor.png`、`swampgrasscolor.png`、`swampfoliagecolor.png`、`skycolor0.png`、`fogcolor0.png`、`underwatercolor.png`、`underlavacolor.png`、`redstonecolor.png`、`stemcolor.png`、`myceliumparticlecolor.png`。加载器已支持这十一项别名，主文件名优先。验收时可仅提供纯红的 `colormap/birchcolor.png`，检查白桦叶取色；再添加纯蓝的 `birch.png`，应选主文件。对两张图片各配一个同名属性文件，可同时检查属性是否来自实际选中的调色板。[颜色资源加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java)
