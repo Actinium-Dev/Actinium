@@ -273,13 +273,26 @@ class TerrainOverlayMethodsTest {
         boolean ctmModTextures = settings.ctmModTextures;
         settings.ctmModTextures = false;
         try {
-            for (boolean linked : List.of(true, false)) {
-                Files.writeString(file, "method=" + method + "\nmatchBlocks=stone\ntiles=0-2\nlinked=" + linked);
-                manager.reloadResourcePack(pack);
+            record Stage(String tiles, boolean linked) {}
+            for (var stage : List.of(new Stage("0-2", true), new Stage("7", true), new Stage("0-2", false))) {
+                Files.writeString(file, "method=" + method + "\nmatchBlocks=stone\ntiles=" + stage.tiles
+                        + "\nweights=4 1 2\nlinked=" + stage.linked);
+                manager.reloadResources(List.of(pack));
                 var index = ResourcePackTestSupport.index(manager, List.of(pack));
                 var snapshot = module.finish(module.prepare(index), index, atlas);
                 assertNotNull(snapshot);
-                assertEquals(needsColumns && linked, snapshot.usesLinkedColumns());
+                if (stage.tiles.equals("7")) {
+                    assertFalse(snapshot.usesLinkedColumns());
+                    for (var pos : List.of(POSITION, POSITION.up(16))) {
+                        var result = TerrainPackRules.transformQuads(snapshot, Blocks.STONE.getDefaultState(),
+                                new NeighborWorld(Set.of(pos.down())), pos, BlockRenderLayer.SOLID, 0, List.of(southFace(1)));
+                        assertNotNull(result);
+                        assertEquals(method.equals("overlay_random") ? 2 : 1, result.size());
+                        assertTrue(result.getLast().quad().getSprite().getIconName().endsWith("/ctm/column/7"));
+                    }
+                } else {
+                    assertEquals(needsColumns && stage.linked, snapshot.usesLinkedColumns());
+                }
             }
         } finally {
             settings.ctmModTextures = ctmModTextures;

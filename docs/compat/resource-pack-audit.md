@@ -25,6 +25,10 @@
 
 普通石块使用 `method=repeat` 时，Actinium 和 G5 都按 `(x, -z-1)` 选取底面贴图。Angelica 的 MCPatcher 移植按相邻方块的方向计算：`fixBottomFaceUV` 关闭时底面使用顶面的方向表，取 `(x, z)`；开启时使用底面的方向表，取 `(-x, z)`。以 `tiles=0-14`、`width=5`、`height=3` 为例，在 `(-9, 11, -6)` 从下方看石块，Actinium 的模型测试选中 11 号；按 Angelica 两种设置的公式分别得到 1 号和 4 号。实机对照时须记录该开关状态。[底面投影](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/processor/simple/RepeatSpriteProvider.java) · [六面选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
+### CTM 单贴图随机规则
+
+`mcpatcher/ctm/` 的 `random` 和 `overlay_random` 使用 `linked=true` 时，多张候选贴图需要区块构建保存方块列信息。将 `tiles=0-2` 改为 `tiles=7` 并重载，即使保留 `linked=true` 和原来的权重列表，也只选用 7 号贴图，新快照不再请求方块列信息。目录包回归在相隔 16 格的两个高度检查最终模型面：`random` 替换基础面，`overlay_random` 保留基础面并追加一个使用 7 号贴图的面。[重载与选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
 ### CIT 物品与模型
 
 普通 CIT 规则已按格式排序。G5 先比较 `layer`（升序）和 `weight`（降序），再按目录和文件名选择。旧 MCPatcher 先比较权重，再按完整资源名选取。多个包提供同一路径时，加载高优先级包中的文件。两种格式的不同路径同时匹配且排序层与权重相同时，本地优先选择 `optifine/`。目录包测试覆盖盔甲纹理的层、权重、子目录顺序、跨包选择和同路径覆盖。[普通规则排序](../../src/main/java/com/dhj/actinium/resourcepack/item/CitModule.java) · [目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
