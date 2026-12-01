@@ -74,6 +74,14 @@ CTM 的 `matchBlocks`、`connectBlocks` 和随机实体的 `blocks.N` 都按空�
 
 OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档和 OptiDocs。表中各项记录 Actinium 在 Minecraft 1.12.2 上的支持情况，Better Glass 的 `renderPass` 使用旧版 MCPatcher 的阶段定义。[OptiFine 官方资源包文档](https://github.com/sp614x/optifine/tree/master/OptiFineDoc/doc) · [OptiDocs](https://optifine.readthedocs.io/)
 
+### CTM Vintage 自定义连接规则
+
+在 Minecraft 1.12.2 上单独安装 Actinium 时，纹理的 `.png.mcmeta` 可直接引用 `ctm:ctm`、`ctm:optifine_full` 和 `ctm:optifine_full_3tile`。资源包可用 `assets/ctm/ctm_logic/<名称>.json` 覆盖对应的内置定义。新增类型须在所属命名空间的 `ctm.json` 中声明。同一命名空间下各资源包声明的名称合并加载，每个名称使用优先级最高的定义文件。自动化测试覆盖了三种内置规则各自的 256 种邻接组合，以及底层声明被顶层定义覆盖、中间层清单损坏时其余清单仍能加载的情况。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) · [模型与资源包测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)
+
+地形面按邻接条件选择输出。`faces` 指定方块面上的几何区域，裁切后使用该输出指定的纹理和 UV。经典 CTM 和 `eldritch` 在纹理中线处分割局部模型面，完全位于一个象限的面保留原有覆盖范围。回归测试检查了自定义区域在六个朝向上的顶点边界，以及局部面只跨一条中线时的输出。[裁切实现](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/QuadClipper.java) · [几何与 UV 测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)
+
+自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
+
 ## 实测清单
 
 容器规则的 `large`、`trapped`、`christmas`、`ender` 接受大小写不敏感的 `true` 和 `false`。无效值会记录警告并跳过对应条件。例如 `large=yes` 与 `trapped=true` 并用时，大小陷阱箱都显示指定纹理，普通箱子保留原纹理。[箱子纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
