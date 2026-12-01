@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -147,6 +148,14 @@ public final class ResourcePackIndex {
             return packs.get(priority).getPackName();
         }
         return external.containsKey(id) ? external.get(id).toString() : "unknown pack";
+    }
+
+    /** Returns the highest-priority active pack supplying this file. */
+    public Optional<IResourcePack> supplyingPack(ResourceLocation id) {
+        int priority = priority(id);
+        if (priority < 0) return Optional.empty();
+        IResourcePack pack = packs.get(priority);
+        return Optional.of(pack instanceof LegacyV2Adapter adapter ? adapter.getUnadaptedPack() : pack);
     }
 
     /** Returns the pack's Forge order, with the last loaded pack having the highest value. */

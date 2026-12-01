@@ -19,6 +19,8 @@ import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FilenameUtils;
 import com.dhj.actinium.resourcepack.PackNameMatcher;
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
+import com.dhj.actinium.resourcepack.ResourcePackReload;
 
 import com.google.common.collect.Iterators;
 
@@ -31,9 +33,11 @@ import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.resource.ResourceRedirectHandler;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
+import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.biome.Biome;
@@ -589,52 +593,30 @@ public class BaseCtmProperties implements CtmProperties {
 			return;
 		}
 
-		String[] conditionStrs = conditionsStr.trim().split("\\|");
-		String defaultPackName = "Default";
+		if (!matchesResourceConditions(conditionsStr, ResourcePackReload.indexFor(resourceManager),
+				Minecraft.getMinecraft().defaultResourcePack)) {
+			valid = false;
+		}
+	}
 
-		for (int i = 0; i < conditionStrs.length; i++) {
-			String conditionStr = conditionStrs[i];
-			if (conditionStr.isEmpty()) {
+	boolean matchesResourceConditions(String conditions, ResourcePackIndex index, IResourcePack defaultPack) {
+		for (String condition : conditions.trim().split("\\|")) {
+			if (condition.isEmpty()) continue;
+			String[] parts = condition.split("@", 2);
+			ResourceLocation resource = new ResourceLocation(parts[0]);
+			String expected = parts.length == 1 ? "default" : parts[1];
+			boolean vanilla = expected.equals("default");
+			if (!vanilla && !expected.equals("programmer_art")) {
+				CtmRuleTypes.LOGGER.warn("Unknown pack '{}' in resourceCondition '{}' in {} ({})", expected, condition, resourceId, packId);
 				continue;
 			}
-
-			String[] parts = conditionStr.split("@", 2);
-			if (parts.length != 0) {
-				ResourceLocation resourceId = new ResourceLocation(parts[0]);
-				String packStr = parts.length > 1 ? parts[1] : null;
-
-				List<IResource> resources;
-				try {
-					resources = resourceManager.getAllResources(resourceId);
-				} catch (Exception e) {
-					resources = Collections.emptyList();
-				}
-
-				if (packStr == null || packStr.equals("default")) {
-					if (!resources.isEmpty()) {
-						IResource topResource = resources.get(resources.size() - 1);
-						if (!topResource.getResourcePackName().equals(defaultPackName)) {
-							CtmRuleTypes.LOGGER.debug("Invalidating '{}' because resource '{}' comes from pack '{}' instead of default pack '{}'", this.resourceId, resourceId, topResource.getResourcePackName(), defaultPackName);
-							valid = false;
-							break;
-						}
-					}
-				} else if (packStr.equals("programmer_art")) {
-					if (!resources.isEmpty()) {
-						IResource topResource = resources.get(resources.size() - 1);
-						if (!topResource.getResourcePackName().contains("programmer_art")) {
-							CtmRuleTypes.LOGGER.debug("Invalidating '{}' because resource '{}' comes from pack '{}' without programmer_art", this.resourceId, resourceId, topResource.getResourcePackName());
-							valid = false;
-							break;
-						}
-					}
-				} else {
-					CtmRuleTypes.LOGGER.warn("Unknown pack '" + packStr + "' in 'resourceCondition' element '" + conditionStr + "' at index " + i + " in file '" + this.resourceId + "' in pack '" + packId + "'");
-				}
-			} else {
-				CtmRuleTypes.LOGGER.warn("Invalid 'resourceCondition' element '" + conditionStr + "' at index " + i + " in file '" + resourceId + "' in pack '" + packId + "'");
+			var supplier = index.supplyingPack(resource);
+			if (supplier.isPresent()) {
+				IResourcePack pack = supplier.get();
+				if (vanilla ? pack != defaultPack : !expected.equals(pack.getPackName())) return false;
 			}
 		}
+		return true;
 	}
 
 	protected boolean isValid() {
