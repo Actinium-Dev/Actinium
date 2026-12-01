@@ -18,6 +18,7 @@ import com.dhj.actinium.resourcepack.ctm.api.client.CachingPredicates;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmQuadProcessor;
+import com.dhj.actinium.resourcepack.ctm.client.ctm.QuadClipper;
 import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
 import com.dhj.actinium.resourcepack.ctm.impl.client.ProcessingContextImpl;
 import com.google.common.collect.MapMaker;
@@ -314,7 +315,15 @@ public final class TerrainPackRules {
                 if (firstPass == 0 && current == input && snapshot.natural != null) {
                     current = snapshot.natural.transform(current, pos);
                 }
-                output.add(result(current, target, false, null));
+                if (pass == 0 && context.subdivideCtmFace() && sprite != null && modelRule == null
+                        && !snapshot.itemRules.containsKey(sprite.getIconName())) {
+                    var pieces = context.getExtraQuads();
+                    pieces.clear();
+                    QuadClipper.subdivideMappedFace(current, pieces);
+                    for (var piece : pieces) output.add(result(piece, target, false, null));
+                } else {
+                    output.add(result(current, target, false, null));
+                }
                 if (overlays != null) {
                     output.addAll(overlays);
                 }

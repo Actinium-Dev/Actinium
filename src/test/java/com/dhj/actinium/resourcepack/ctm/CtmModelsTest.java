@@ -378,6 +378,37 @@ class CtmModelsTest {
     }
 
     @Test
+    void unannotatedPartialFaceInheritsSubdivisionOnlyFromItsWorldFaceList() throws Exception {
+        var model = ModelBlock.deserialize("""
+                {"textures":{"source":"test:blocks/source","plain":"test:blocks/replacement"},"elements":[
+                  {"from":[4,2,0],"to":[12,6,8],"faces":{"south":{"texture":"#plain","uv":[2,4,14,12],"tintindex":5}}},
+                  {"from":[0,0,0],"to":[16,16,16],"faces":{"south":{"texture":"#source"}}}]}
+                """);
+        var sprites = sprites();
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"ctm","textures":["test:blocks/replacement"]}
+                """, sprites);
+        var baked = new TestModel(model).bake(ModelRotation.X0_Y0, DefaultVertexFormats.BLOCK, sprites::get);
+        var state = Blocks.STONE.getDefaultState();
+        var faces = baked.getQuads(state, null, 0);
+        var plain = faces.getFirst();
+        var mixed = TerrainPackRules.transformQuads(snapshot, state, EmptyBlockAccess.INSTANCE, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, 0, faces);
+        assertEquals(6, mixed.size());
+        var halves = mixed.stream().map(TerrainPackRules.OutputQuad::quad).filter(q -> q.getTintIndex() == 5).toList();
+        assertEquals(2, halves.size());
+        assertSame(plain.getSprite(), halves.getFirst().getSprite());
+        assertSame(plain.getSprite(), halves.getLast().getSprite());
+        assertUvBounds(halves.getFirst(), 2, 8, 4, 12);
+        assertUvBounds(halves.getLast(), 8, 14, 4, 12);
+        assertNull(TerrainPackRules.transformQuads(snapshot, state, EmptyBlockAccess.INSTANCE, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, 0, List.of(plain)));
+        var preview = snapshot.itemModel(baked).getQuads(null, null, 0);
+        assertEquals(2, preview.size());
+        assertSame(plain, preview.getFirst());
+    }
+
+    @Test
     void customFacesClipInBlockCoordinatesAcrossAllSixDirections() {
         var model = ModelBlock.deserialize("""
                 {"textures":{"source":"test:blocks/source"},

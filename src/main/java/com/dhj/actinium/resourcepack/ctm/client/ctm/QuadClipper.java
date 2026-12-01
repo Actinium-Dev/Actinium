@@ -230,7 +230,8 @@ public final class QuadClipper {
 				: assignTile(quad, data, target, tile);
 	}
 
-	static void subdivideMappedFace(BakedQuad quad, List<BakedQuad> out) {
+	/** Appends the occupied block-face quarters while preserving the quad's existing UV mapping. */
+	public static void subdivideMappedFace(BakedQuad quad, List<BakedQuad> out) {
 		for (var row : FACE_QUARTERS) {
 			for (var region : row) {
 				var clipped = clipFace(quad, region, quad.getSprite(), null);
