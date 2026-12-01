@@ -99,19 +99,46 @@ class HdTextureAnimationTest {
         image("base", "minecraft:mcpatcher/anim/strip.png", 2, 4, 0xffa04020);
         config("base", "minecraft:mcpatcher/anim/first.properties", "./strip.png", "textures/gui/target.png", 0, 2);
         config("base", "minecraft:mcpatcher/anim/second.properties", "./strip.png", "textures/gui/target.png", 2, 2);
-        image("override", "minecraft:optifine/anim/strip.png", 2, 4, 0xff2040a0);
-        config("override", "minecraft:optifine/anim/test.properties", "~/anim/strip.png", "textures/gui/target.png", 0, 2);
+        image("override", "minecraft:mcpatcher/anim/blue.png", 2, 4, 0xff2040a0);
+        config("override", "minecraft:mcpatcher/anim/test.properties", "~/anim/blue.png", "textures/gui/target.png", 0, 2);
         Path archive = zip("override");
         try (var zip = new FileResourcePack(archive.toFile())) {
             var selected = load(pack("base"), zip);
             assertEquals(2, selected.size());
             assertEquals(0xff2040a0, selected.getFirst().frames().cursor().tick()[0]);
             assertEquals(2, selected.get(1).frames().x());
+            assertEquals(0xffa04020, selected.get(1).frames().cursor().tick()[0]);
             var original = load(pack("base"));
             assertEquals(2, original.size());
             for (var animation : original) assertEquals(0xffa04020, animation.frames().cursor().tick()[0]);
             assertTrue(load().isEmpty());
         }
+    }
+
+    @Test
+    void samePathModernRulesFollowThePackProvidingTheTarget() throws Exception {
+        String rule = "minecraft:optifine/anim/test.properties";
+        String target = "minecraft:textures/gui/target.png";
+        int red = 0xffff0000, blue = 0xff0000ff;
+        image("base", target, 1, 1, 0);
+        image("base", "minecraft:optifine/anim/red.png", 1, 1, red);
+        image("upper", "minecraft:optifine/anim/blue.png", 1, 1, blue);
+        config("base", rule, "./red.png", target, 0, 1);
+        config("upper", rule, "./blue.png", target, 0, 1);
+        var base = pack("base");
+        var upper = pack("upper");
+        var selected = load(base, upper);
+        assertEquals(1, selected.size());
+        assertEquals(red, selected.getFirst().frames().cursor().tick()[0]);
+        image("upper", target, 1, 1, 0);
+        try (var zip = new FileResourcePack(zip("upper").toFile())) {
+            selected = load(base, zip);
+            assertEquals(1, selected.size());
+            assertEquals(blue, selected.getFirst().frames().cursor().tick()[0]);
+            image("textureOnly", target, 1, 1, 0);
+            assertTrue(load(base, zip, pack("textureOnly")).isEmpty());
+        }
+        assertEquals(red, load(base).getFirst().frames().cursor().tick()[0]);
     }
 
     @Test

@@ -108,6 +108,28 @@ public final class ResourcePackIndex {
         return locations.stream().filter(include).toList();
     }
 
+    /** Lists pack-local copies of a file from highest to lowest priority. */
+    public List<PackResource> copies(ResourceLocation id) {
+        var copies = new ArrayList<PackResource>();
+        for (int i = packs.size() - 1; i >= 0; i--) {
+            IResourcePack pack = packs.get(i);
+            if (pack.resourceExists(id)) copies.add(new PackResource(id, i, pack));
+        }
+        return copies;
+    }
+
+    /** Identifies a specific copy when multiple packs can contribute rules at the same path. */
+    public record PackResource(ResourceLocation id, int priority, IResourcePack pack) {
+        /** Reads the rule from this pack even when a higher pack contains the same path. */
+        public Properties readProperties() throws IOException {
+            try (var input = pack.getInputStream(id)) {
+                var properties = new Properties();
+                properties.load(input);
+                return properties;
+            }
+        }
+    }
+
     /** Opens the highest-priority copy of a resource. The caller owns the returned stream. */
     public InputStream open(ResourceLocation id) throws IOException {
         try {
