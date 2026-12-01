@@ -15,6 +15,8 @@
 | Continuity，`resourceCondition` 的资源包身份（已修复） | 省略包名或写 `@default` 时，比较最高优先级资源提供者与原版默认包对象。`@programmer_art` 精确匹配提供者名称。目标资源缺失时，该项允许规则继续生效。[条件解析](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/properties/BaseCtmProperties.java) | 目录包测试覆盖同名第三方 `Default`、准确与近似的 `programmer_art` 名称、多个条件以及移除覆盖包后的重新判定。[资源包身份测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/client/properties/ResourceConditionTest.java) |
 | Forge CTM，纹理元数据的数量校验（已修复） | 加载 `.png.mcmeta` 时按类型校验纹理总数，基础纹理占一张。代理按最终目标校验。模型直接内联的元数据仍按内联规则解析。[元数据加载](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) | 目录包测试覆盖 `pillar` 的不足、正确和多余数量，自定义规则的正确和多余数量，以及分别指向有效和无效目标的代理。错误规则跳过，同包有效规则继续加载。[加载回归](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java) |
 
+两个随机实体目录均按不带前导零的十进制编号查找 PNG。当 `wolf.png` 和 `wolf0.png` 同时存在时，`wolf02.png` 只作为 `wolf0.png` 的 2 号图。为 `wolf.png` 写 `skins.1=2` 时，需要另提供 `wolf2.png`。[目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/RandomTextureRulesTest.java)
+
 旧 MCPatcher 天空在省略 `fade` 时的默认曲线也与 G5 不同。当前实现选用 G5 曲线，旧包可显式写 `fade=true`。这是已有记录的兼容选择，与随机变体缺号规则一样，需要先明确共享语法的预期。[天空兼容记录](resource-pack-features.md)
 
 ### CIT 物品与模型

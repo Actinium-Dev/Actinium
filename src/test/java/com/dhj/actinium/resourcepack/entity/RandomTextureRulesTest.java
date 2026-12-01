@@ -109,6 +109,34 @@ class RandomTextureRulesTest {
 
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"optifine/random/entity", "mcpatcher/mob"})
+    void zeroBeforeVariantNumberBelongsToBaseName(String folder, @TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Path base = Files.createDirectories(assets.resolve("textures/entity"));
+        Files.createFile(base.resolve("wolf.png"));
+        Files.createFile(base.resolve("wolf0.png"));
+        Path variants = Files.createDirectories(assets.resolve(folder));
+        Files.createFile(variants.resolve("wolf02.png"));
+        var pack = new FolderResourcePack(directory.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(List.of(pack));
+        var loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        var wolf = new ResourceLocation("textures/entity/wolf.png");
+        var wolf0 = new ResourceLocation("textures/entity/wolf0.png");
+        var seed = subject(1, "minecraft:plains", 64, null, 20, "clear");
+        assertFalse(loaded.contains(wolf));
+        assertEquals(new ResourceLocation(folder + "/wolf02.png"), loaded.select(wolf0, seed));
+
+        Files.writeString(variants.resolve("wolf.properties"), "skins.1=2");
+        loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(wolf, loaded.select(wolf, seed));
+        Files.createFile(variants.resolve("wolf2.png"));
+        loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, List.of(pack)));
+        assertEquals(new ResourceLocation(folder + "/wolf2.png"), loaded.select(wolf, seed));
+        assertEquals(new ResourceLocation(folder + "/wolf02.png"), loaded.select(wolf0, seed));
+    }
+
     @Test
     void implicitModernDiscoveryExtendsOnlyForReachableVariants(@TempDir Path directory) throws IOException {
         Path assets = directory.resolve("assets/minecraft");

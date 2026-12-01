@@ -111,6 +111,7 @@ final class RandomTexturePack {
         while (start > 0 && Character.isDigit(basePath.charAt(start - 1))) start--;
         if (start == end) return;
         for (int split = start; split < end; split++) {
+            if (basePath.charAt(split) == '0') continue;
             int stemEnd = basePath.charAt(split - 1) == '.' ? split - 1 : split;
             ResourceLocation original = new ResourceLocation(id.getNamespace(), basePath.substring(0, stemEnd) + ".png");
             if (!index.exists(original)) continue;
