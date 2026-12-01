@@ -32,6 +32,14 @@ G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor
 
 天气光照图按晴天、雨天和雷暴权重混合，权重大于 `0.0001` 的图参与计算。只剩一张图时直接取其颜色，多张图混合时截断通道值。例如晴天与雨天的红色通道分别为 0 和 255，晴雨各半、无雷暴且 gamma 为 0 时，输出 127。缺少雨图时使用晴天图，缺少雷暴图时使用雨图。回归用例覆盖了两图和三图混合、缺图以及接近全雨时的单图取色。[天气混合实现](../../src/main/java/com/dhj/actinium/resourcepack/color/LightmapPalette.java) · [天气测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
 
+### CEM 动画表达式
+
+G5 实体动画的 18 个数值参数和 14 个布尔参数在本地均有对应名称。`partial_ticks` 在该版本求值为 0，`swing_progress` 才使用渲染帧的部分刻。方块实体模型仅解析部件属性和通用函数。部件的 `tx/ty/tz`、`rx/ry/rz`、`ox/oy/oz` 和 `sx/sy/sz` 均可读写；动画目标要求数值表达式。现有回归覆盖运算符优先级、条件短路、部件路径、负数取余和跨模型共享平滑编号。[实体参数](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemRenderContext.java) · [模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemModel.java) · [表达式测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java)
+
+双参数 `min` 和 `max` 有两种可观测差异。G5 对两个参数使用浮点最值运算，三个及以上参数按顺序比较；本地对所有参数逐项比较。例如 `if(min(1,sqrt(-1)) == 1, 2, 3)` 在 G5 返回 3，本地返回 2。对于正负零，`1/min(0,-0)` 在 G5 返回负无穷，本地返回正无穷。验收时还应检查三参数 `min(1,sqrt(-1),2)` 返回 1，覆盖两种参数数量的区别。[最值求值](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemExpressionCompiler.java)
+
+平滑时间已经过去时，G5 的 `smooth` 直接取目标值。本地仍以旧值加浮点差值计算，可能产生舍入误差。例如用同一个编号计算 `smooth(42,input,1)`，先输入 100000000，两秒后输入 1，G5 返回 1，本地计算结果为 0。验收时可用现有测试的可控时钟，同时检查同一毫秒内再次求值仍使用上一次结果。[平滑实现](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemExpressionCompiler.java) · [时钟与共享编号测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java)
+
 ## 覆盖范围与剩余核对
 
 | 功能组 | 已有证据 | 集中核对的剩余内容 |
