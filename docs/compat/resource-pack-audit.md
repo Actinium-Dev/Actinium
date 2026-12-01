@@ -22,6 +22,16 @@ G5 的普通物品规则按 `layer` 升序、`weight` 降序，再按目录和�
 
 G5 的 CIT 模型名支持从原版模型根目录引用 `item/` 和 `block/`。本地把没有命名空间的这两种写法拼到规则所在目录，文件检查失败后跳过规则。验收时在子目录中写 `model=item/handheld`，仅在 `models/item/handheld.json` 提供模型；另测 `model=./item/handheld` 指向规则旁的模型。两者应分别选择各自的文件。[模型路径解析](../../src/main/java/com/dhj/actinium/resourcepack/item/CitPaths.java)
 
+### 自定义颜色与光照图
+
+G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor.png`、`swampgrasscolor.png`、`swampfoliagecolor.png`、`skycolor0.png`、`fogcolor0.png`、`underwatercolor.png`、`underlavacolor.png`、`redstonecolor.png`、`stemcolor.png`、`myceliumparticlecolor.png`。本地对这十一项仅查找主文件名。验收时可仅提供纯红的 `colormap/birchcolor.png`，检查白桦叶取色；再添加纯蓝的 `birch.png`，应选主文件。对两张图片各配一个同名属性文件，可同时检查属性是否来自实际选中的调色板。[颜色资源加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java)
+
+水粒子颜色键 `drop.water` 是 `particle.water` 的旧写法。G5 优先读取 `particle.water`，本地属性筛选会忽略 `drop.water`，渲染入口只查询 `particle.water`。可在同一测试包中用白色水调色板排除水体染色干扰，单设 `drop.water=ff0000` 时检查粒子为红色，再增加 `particle.water=0000ff` 检查蓝色优先。[颜色属性筛选](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [粒子取色](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java)
+
+光照图的尺寸和夜视行为需要分版本验收。本地接受高度 32 或 64 的图片，宽度可小于 16；32 行图按夜视强度提亮，64 行图按强度混合普通行和夜视行。这与旧 MCPatcher 的规则一致。G5 要求宽度至少为 16，夜视更新要求高度至少为 64。验收输入包括宽 15、高 32 的白天图，以及宽 16 的 32 行和 64 行图。后两者分别检查夜视时是否应用自定义图，以及夜视行的颜色。已有单元测试覆盖本地夜视混合；对照两套格式时还须从实际光照图更新入口检查最终结果。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
+
+G5 在天气混合后将通道值截断为整数，本地使用四舍五入。设晴天图的红色通道为 0，雨天图为 255，降雨强度为 0.5、雷暴强度为 0、gamma 为 0，G5 的红色通道为 127，本地为 128。该差异只有一个色阶，可在补光照图回归时一起验证。已有天气测试检查了雷暴强度和通道隔离。[天气混合实现](../../src/main/java/com/dhj/actinium/resourcepack/color/LightmapPalette.java) · [天气测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
+
 ## 覆盖范围与剩余核对
 
 | 功能组 | 已有证据 | 集中核对的剩余内容 |
