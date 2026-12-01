@@ -11,7 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
-record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Frame> frames, boolean interpolate, int skip) {
+record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Frame> frames, boolean interpolate, int skip,
+                   boolean tickOnReload) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
     record Frame(int tile, int duration) {}
 
@@ -73,7 +74,7 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
                 frames.add(new Frame(i, duration(file, p, "duration." + i, duration)));
             }
         }
-        return new HdAnimation(x, y, w, h, tiles, List.copyOf(frames), Boolean.parseBoolean(p.getProperty("interpolate")), skip);
+        return new HdAnimation(x, y, w, h, tiles, List.copyOf(frames), Boolean.parseBoolean(p.getProperty("interpolate")), skip, !legacy);
     }
 
     private static int integer(Properties p, String key, int defaultValue) {
@@ -107,27 +108,28 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
         private int elapsed;
         private final int[] mixed = interpolate ? new int[width * height] : null;
 
-        void reset() { index = elapsed = 0; }
+        Cursor() { reset(); }
+
+        void reset() {
+            index = 0;
+            elapsed = tickOnReload ? 0 : -1;
+        }
 
         int[] tick() {
             Frame frame = frames.get(index);
-            int[] current = pixels(frame);
-            int[] result = null;
-            int next = (index + 1) % frames.size();
-            if (elapsed == 0) {
-                result = current;
-            } else if (current != null && mixed != null && (skip <= 1 || elapsed % skip == 0)
-                    && pixels(frames.get(next)) != null) {
-                int[] target = pixels(frames.get(next));
-                double fraction = (double) elapsed / frame.duration;
-                for (int i = 0; i < mixed.length; i++) mixed[i] = mix(current[i], target[i], fraction);
-                result = mixed;
-            }
             if (++elapsed == frame.duration) {
                 elapsed = 0;
-                index = next;
+                index = (index + 1) % frames.size();
+                frame = frames.get(index);
             }
-            return result;
+            int[] current = pixels(frame);
+            if (elapsed == 0) return current;
+            if (current == null || mixed == null || (skip > 1 && elapsed % skip != 0)) return null;
+            int[] target = pixels(frames.get((index + 1) % frames.size()));
+            if (target == null) return null;
+            double fraction = (double) elapsed / frame.duration;
+            for (int i = 0; i < mixed.length; i++) mixed[i] = mix(current[i], target[i], fraction);
+            return mixed;
         }
     }
 

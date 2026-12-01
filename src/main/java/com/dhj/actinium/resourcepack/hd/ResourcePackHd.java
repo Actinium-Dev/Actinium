@@ -5,9 +5,11 @@ import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.mixinterface.PackMipmappedTexture;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.texture.ITextureObject;
+import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -57,15 +59,28 @@ public final class ResourcePackHd {
             && !prepared.mipmaps.atlasEnabled();
     }
 
-    public static void tick(TextureManager manager) {
+    /** Starts pack-local animation clocks once the new target textures are available. */
+    public static void refreshAnimations() {
         Snapshot current = snapshot();
-        if (animationSnapshot != current) {
-            animationSnapshot = current;
-            playback = current == null ? List.of() : current.animations.stream().map(Playback::new).toList();
-            dialEditors = current == null ? List.of() : current.dials.entrySet().stream()
-                    .map(entry -> new HdDialEditor(entry.getKey(), entry.getValue())).filter(HdDialEditor::active)
-                    .collect(Collectors.toCollection(ArrayList::new));
+        if (animationSnapshot == current) return;
+        animationSnapshot = current;
+        playback = current == null ? List.of() : current.animations.stream().map(Playback::new).toList();
+        dialEditors = current == null ? List.of() : current.dials.entrySet().stream()
+                .map(entry -> new HdDialEditor(entry.getKey(), entry.getValue())).filter(HdDialEditor::active)
+                .collect(Collectors.toCollection(ArrayList::new));
+        if (playback.stream().noneMatch(state -> state.animation.frames().tickOnReload())) return;
+        TextureManager manager = Minecraft.getMinecraft().getTextureManager();
+        GLStateManager.pushState(GL11.GL_TEXTURE_BIT);
+        try {
+            for (Playback state : playback) {
+                if (state.animation.frames().tickOnReload()) state.tick(manager);
+            }
+        } finally {
+            GLStateManager.popState();
         }
+    }
+
+    public static void tick(TextureManager manager) {
         if (playback.isEmpty() && dialEditors.isEmpty()) return;
         GLStateManager.pushState(GL11.GL_TEXTURE_BIT);
         try {
@@ -146,7 +161,11 @@ public final class ResourcePackHd {
 
         private void tick(TextureManager manager) {
             ITextureObject current = manager.getTexture(animation.target());
-            if (current == null) {
+            if (current == null && animation.frames().tickOnReload()) {
+                current = new SimpleTexture(animation.target());
+                if (!manager.loadTexture(animation.target(), current)) return;
+            }
+            if (current == null || current == TextureUtil.MISSING_TEXTURE) {
                 texture = null;
                 uploadIdentity = null;
                 return;

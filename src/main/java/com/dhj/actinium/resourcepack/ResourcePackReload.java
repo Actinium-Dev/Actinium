@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
 import net.minecraft.client.Minecraft;
@@ -196,6 +197,7 @@ public final class ResourcePackReload {
         AngelicaTesrMeshCache.INSTANCE.clear();
         DroppedItemInstancer.clear();
         published = next;
+        ResourcePackHd.refreshAnimations();
         ResourcePackModels.refresh();
     }
 

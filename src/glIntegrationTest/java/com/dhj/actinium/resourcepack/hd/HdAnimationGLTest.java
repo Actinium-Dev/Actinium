@@ -80,7 +80,7 @@ class HdAnimationGLTest extends GLStateManagerIntegrationFixture {
             }
             int coarseBefore = pixel(levels, 0);
             var upload = BufferUtils.createIntBuffer(4);
-            for (int expected : new int[]{0xffe02040, 0xff804080, 0xff2060c0}) {
+            for (int expected : new int[]{0xff804080, 0xff2060c0, 0xff804080, 0xffe02040}) {
                 HdMipmapTextures.uploadAnimation(animation, cursor.tick(), upload, image);
                 assertEquals(anaglyph ? TextureUtil.anaglyphColor(expected) : expected, pixel(0, 5));
                 assertEquals(anaglyph ? TextureUtil.anaglyphColor(0xff204060) : 0xff204060, pixel(0, 0));

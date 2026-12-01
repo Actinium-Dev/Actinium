@@ -23,13 +23,13 @@ class ExtendedHdTest {
         p.putAll(Map.of("x", "1", "y", "0", "w", "1", "h", "1", "tile.0", "1", "tile.1", "0",
             "duration.0", "4", "interpolate", "true", "skip", "2"));
         var cursor = HdAnimation.parse(RULE, p, strip, image(2, 1)).cursor();
-        assertEquals(0xffffffff, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertEquals(0xff7f7f7f, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertEquals(0xff000000, cursor.tick()[0]);
-        cursor.reset();
         assertEquals(0xffffffff, cursor.tick()[0]);
+        cursor.reset();
+        assertNull(cursor.tick());
         assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, p, strip, image(1, 1)));
     }
 

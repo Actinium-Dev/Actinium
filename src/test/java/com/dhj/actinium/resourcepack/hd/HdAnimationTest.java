@@ -23,13 +23,12 @@ class HdAnimationTest {
         var properties = properties(1, 1);
         properties.putAll(Map.of("duration", "4", "interpolate", "true", "skip", Integer.toString(skip)));
         var cursor = HdAnimation.parse(RULE, properties, strip(1, 1, 0x00102030, 0xff90a0b0), image(1, 1)).cursor();
-        assertEquals(0x00102030, cursor.tick()[0]);
         assertEquals(0x3f304050, cursor.tick()[0]);
         assertEquals(0x7f506070, cursor.tick()[0]);
         assertEquals(0xbf708090, cursor.tick()[0]);
         assertEquals(0xff90a0b0, cursor.tick()[0]);
         cursor.reset();
-        assertEquals(0x00102030, cursor.tick()[0]);
+        assertEquals(0x3f304050, cursor.tick()[0]);
     }
 
     @Test
@@ -37,7 +36,6 @@ class HdAnimationTest {
         var properties = properties(1, 1);
         properties.putAll(Map.of("duration", "5", "interpolate", "true", "skip", "3", "duration.1", "1"));
         var cursor = HdAnimation.parse(RULE, properties, strip(1, 1, 0xff000000, 0xff646464), image(1, 1)).cursor();
-        assertEquals(0xff000000, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertNull(cursor.tick());
         assertEquals(0xff3c3c3c, cursor.tick()[0]);
@@ -55,7 +53,6 @@ class HdAnimationTest {
         assertArrayEquals(new int[]{0xffff0000}, animation.tiles()[0]);
         assertArrayEquals(new int[]{0xff0000ff}, animation.tiles()[1]);
         var cursor = animation.cursor();
-        assertEquals(0xff0000ff, cursor.tick()[0]);
         assertNull(cursor.tick());
         assertEquals(0xffff0000, cursor.tick()[0]);
         assertEquals(0xff0000ff, cursor.tick()[0]);
@@ -96,12 +93,12 @@ class HdAnimationTest {
         var target = image(1, 1);
         var modern = HdAnimation.parse(RULE, properties, source, target).cursor();
         for (int cycle = 0; cycle < 2; cycle++) {
-            assertEquals(red, modern.tick()[0]);
             assertNull(modern.tick());
             assertNull(modern.tick());
             assertNull(modern.tick());
             assertEquals(blue, modern.tick()[0]);
             assertEquals(0xff7f007f, modern.tick()[0]);
+            assertEquals(red, modern.tick()[0]);
         }
         properties.remove("x");
         properties.remove("y");

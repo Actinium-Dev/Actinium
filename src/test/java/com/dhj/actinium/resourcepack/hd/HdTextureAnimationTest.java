@@ -57,8 +57,9 @@ class HdTextureAnimationTest {
                 Files.writeString(path, Files.readString(path) + "duration=" + duration);
                 var cursor = load(pack(format)).getFirst().frames().cursor();
                 for (int cycle = 0; cycle < 2; cycle++) {
-                    assertEquals(0xffff0000, cursor.tick()[0]);
-                    assertEquals(0xff0000ff, cursor.tick()[0]);
+                    boolean modern = format.equals("optifine");
+                    assertEquals(modern ? 0xff0000ff : 0xffff0000, cursor.tick()[0]);
+                    assertEquals(modern ? 0xffff0000 : 0xff0000ff, cursor.tick()[0]);
                 }
             }
             for (String duration : List.of("0", "bad", "-1", "+2")) {
@@ -72,12 +73,13 @@ class HdTextureAnimationTest {
                     default -> 3;
                 };
                 var cursor = load(pack(format)).getFirst().frames().cursor();
+                if (format.equals("mcpatcher")) assertEquals(0xffff0000, cursor.tick()[0]);
                 for (int cycle = 0; cycle < 2; cycle++) {
-                    assertEquals(0xffff0000, cursor.tick()[0]);
                     assertNull(cursor.tick());
                     assertNull(cursor.tick());
                     assertEquals(0xff0000ff, cursor.tick()[0]);
                     for (int tick = 1; tick < blueTicks; tick++) assertNull(cursor.tick());
+                    assertEquals(0xffff0000, cursor.tick()[0]);
                 }
             }
         }
