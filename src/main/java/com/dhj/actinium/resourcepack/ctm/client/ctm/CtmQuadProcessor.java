@@ -105,8 +105,8 @@ public class CtmQuadProcessor implements QuadProcessor {
 			quad = QuadClipper.transformUVs(quad, source, base, CtmSubmap.X1);
 		}
 		if (logic != null) {
-			var fallback = logic.getOutput(0);
-			return List.of(QuadClipper.setUVs(quad, sprites[fallback.tex()], fallback.uvs()));
+			CtmSubmap preview = sprites.length == 1 && logic.outputCount() > 0 ? logic.getOutput(0).uvs() : CtmSubmap.X1;
+			return List.of(QuadClipper.setUVs(quad, base, preview));
 		}
 		return switch (type) {
 			case SCTM, HORIZONTAL, VERTICAL -> List.of(QuadClipper.transformUVs(quad, base, base, CtmSubmap.x2Grid()[0][0]));

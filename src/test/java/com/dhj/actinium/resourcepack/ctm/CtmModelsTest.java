@@ -208,7 +208,7 @@ class CtmModelsTest {
                   "textures":["test:blocks/replacement"],"layer":"TRANSLUCENT","extra":{"light":13}}}}
                 """);
         var logic = new CtmCustomLogic(List.of(), new int[][] { { 1 } }, new CtmCustomLogic.OutputFace[] {
-                new CtmCustomLogic.OutputFace(0, CtmSubmap.X1, CtmSubmap.X1),
+                new CtmCustomLogic.OutputFace(1, CtmSubmap.x2Grid()[1][1], CtmSubmap.X1),
                 new CtmCustomLogic.OutputFace(1, CtmSubmap.x2Grid()[0][0], CtmSubmap.X1)
         });
         var sprites = sprites();
@@ -223,7 +223,9 @@ class CtmModelsTest {
         assertEquals(new TerrainPackRules.Light(13, 13), output.getFirst().light());
         assertEquals(BlockRenderLayer.TRANSLUCENT, output.getFirst().layer());
         assertUvBounds(output.getFirst().quad(), 0, 8, 0, 8);
-        assertSame(sprites.get(SOURCE), baked.getQuads(null, null, 0).getFirst().getSprite());
+        var preview = baked.getQuads(null, null, 0).getFirst();
+        assertSame(sprites.get(SOURCE), preview.getSprite());
+        assertUvBounds(preview, 0, 16, 0, 16);
 
         var metadata = CtmMcmetaParser.parse(SOURCE, JsonParser.parseString("""
                 {"ctm_version":1,"type":"test:split","textures":["test:blocks/replacement"],
