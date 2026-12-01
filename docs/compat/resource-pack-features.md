@@ -206,7 +206,7 @@ CEM 使用 G5 的模型名称和部件名称。`partial_ticks` 保持 G5 的零�
 
 2026-11-29，容器 GUI 自动化覆盖 14 种容器的纹理映射、名称匹配、群系和高度、容器专用条件、职业规则、真实方块实体属性、目录包与 ZIP 优先级、首条匹配规则及资源移除。四处 Mixin 通过 Minecraft Dev 1.12.2 校验。实机待验证铁砧命名后的大小箱子、信标等级、各色潜影盒与羊驼地毯、交易界面、骑乘时打开马匹背包、创造模式页签，以及切换开关与 F3+T 后的纹理更新。[行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
-2026-11-30，容器 GUI 规则保留全部目标纹理映射，缺失 PNG 由纹理加载器记录读取错误。同一规则中的有效映射继续生效，首条规则匹配后按其映射返回资源路径。自动化回归覆盖同条规则同时引用有效 PNG 和缺失 PNG，以及两条规则同时匹配时的选择结果。实机待验证缺图显示、同条规则的其他界面纹理和 F3+T 后补图恢复。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/gui/ContainerPack.java) · [行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
+2026-11-30，容器 GUI 规则保留全部目标纹理映射，缺失 PNG 由纹理加载器记录读取错误。同一规则中的有效映射继续生效，首条规则匹配后按其映射返回资源路径。目录包回归覆盖同条规则同时引用有效 PNG 和缺失 PNG，以及两条规则同时匹配时的选择结果。2026-12-01，资源索引改为保留同一路径在不同资源包中的规则副本；上层名称条件不匹配时，继续尝试下层规则。实机待验证缺图显示、同条规则的其他界面纹理、跨包条件和 F3+T 后补图恢复。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/gui/ContainerPack.java) · [行为测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
 
 2026-11-29，Better Glass 自动化回归覆盖真实 CTM 规则的阶段选择、默认与显式阶段隔离、overlay 与基础面独立匹配、面限制、特殊贴图标记、紧凑 CTM 的空白分区、邻块面保留、目录包与 ZIP 优先级、旧属性名及移除后的恢复。14 项离屏 GL 测试验证 12 种混合写法的实际像素、shader 混合覆盖后的设置顺序、深度与剔除恢复、关闭 lightmap 时的白纹理绑定及释放。实机待验证玻璃正反面、相邻实体和雨雪、远景与水下雾效、资源重载、光影模式和 SDL-GPU，并交叉切换快速方块渲染与延迟构建。[规则测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/BetterGlassTest.java) · [离屏绘制测试](../../src/glIntegrationTest/java/com/dhj/actinium/render/terrain/BetterGlassPipelineGLTest.java)
 

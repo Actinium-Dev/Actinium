@@ -259,6 +259,26 @@ class ContainerGuiTest {
     }
 
     @Test
+    void samePathRulesInDifferentPacksRemainIndependent() throws Exception {
+        String root = "optifine/gui/container/";
+        Path base = directory.resolve("base"), upper = directory.resolve("upper");
+        write(base, root + "a.properties", "container=furnace\ntexture=base");
+        write(upper, root + "a.properties", "container=furnace\nname=Kiln\ntexture=named");
+        write(upper, root + "z.properties", "container=furnace\nname=Forge\ntexture=forge");
+        var folder = new FolderResourcePack(base.toFile());
+        var top = new FolderResourcePack(upper.toFile());
+        var gui = ContainerGui.FURNACE;
+        var pack = ContainerPack.load(index(List.of(folder, top)));
+        for (var entry : Map.of("Kiln", "named", "Forge", "forge", "Other", "base").entrySet()) {
+            var furnace = new ContainerSubject(gui, PLAINS, 64, entry.getKey(), null);
+            assertEquals(new ResourceLocation(root + entry.getValue() + ".png"), pack.select(gui.texture(), furnace));
+        }
+        write(upper, root + "a.properties", "container=unknown\ntexture=bad");
+        var reloaded = ContainerPack.load(index(List.of(folder, top)));
+        assertEquals(new ResourceLocation(root + "base.png"), reloaded.select(gui.texture(), subject(gui, null)));
+    }
+
+    @Test
     void theFirstMatchingRuleOwnsAllMappingsForItsContainer() throws Exception {
         Path base = directory.resolve("base");
         write(base, "optifine/gui/container/a.properties", "container=chest\ntexture.container/inventory=inventory");
