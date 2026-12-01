@@ -195,6 +195,31 @@ class CemModelTest {
     }
 
     @Test
+    void externalModelReadFailuresPreserveInlinePartsUntilTheFileIsRepaired() throws Exception {
+        String jem = """
+                {"models":[{"part":"head","model":"ear","translate":[2,0,0]},
+                           {"part":"body","translate":[5,0,0]}]}
+                """;
+        assertWolfPose(jem, 0);
+        for (String invalid : List.of("{", "[]")) {
+            write("pack", "optifine/cem/ear.jpm", invalid);
+            assertWolfPose(jem, 0);
+        }
+        write("pack", "optifine/cem/ear.jpm", "{\"translate\":[9,0,0],\"rotate\":[0,90,0]}");
+        assertWolfPose(jem, Math.PI / 2);
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"models\":[{\"model\":\"absent\"}]}"));
+    }
+
+    private void assertWolfPose(String jem, double headYaw) throws Exception {
+        var model = new ModelWolf();
+        new CemModel(definition(jem), model, CemModelParts.of(model), key -> null, () -> 0);
+        var head = model.wolfHeadMain.childModels.getLast();
+        assertEquals(2, head.rotationPointX);
+        assertEquals(headYaw, head.rotateAngleY, 0.0001);
+        assertEquals(5, model.wolfBody.childModels.getLast().rotationPointX);
+    }
+
+    @Test
     void firstIdSuppliesInheritanceWhileEveryExplicitPartStillBinds() throws Exception {
         var definition = definition("""
                 {"models":[

@@ -4,6 +4,7 @@ import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelRenderer;
@@ -42,7 +43,12 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
                 }
             }
             if (part.has("model")) {
-                inherit(part, read(index, path(source, part.get("model").getAsString(), ".jpm")));
+                ResourceLocation external = path(source, part.get("model").getAsString(), ".jpm");
+                try {
+                    inherit(part, read(index, external));
+                } catch (IOException | JsonParseException e) {
+                    LOGGER.warn("Cannot read external model {} referenced by {}", external, source, e);
+                }
             }
             required(part, "part");
             if (part.has("id")) {
@@ -62,7 +68,9 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
 
     private static JsonObject read(ResourcePackIndex index, ResourceLocation source) throws IOException {
         try (var input = new InputStreamReader(index.open(source), StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(input).getAsJsonObject();
+            JsonElement root = JsonParser.parseReader(input);
+            if (!root.isJsonObject()) throw new JsonParseException("Expected a JSON object in " + source);
+            return root.getAsJsonObject();
         }
     }
 
