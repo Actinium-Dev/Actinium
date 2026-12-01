@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeMap;
 
 final class RandomTexturePack {
@@ -17,8 +18,7 @@ final class RandomTexturePack {
     private static final String LEGACY = "mcpatcher/mob/";
     private static final String MODERN = "optifine/random/";
     private static final List<String> LEGACY_OVERLAYS = List.of("cow/mooshroom_overlay", "snowman_overlay");
-    private static final List<String> LAYERS = List.of("_tame", "_angry", "_collar", "_armor", "_eyes", "_exploding", "_shooting",
-        "_fur", "_invulnerable", "_overlay");
+    private static final Set<String> COMMON_LAYERS = Set.of("_tame", "_angry", "_collar", "_eyes", "_shooting", "_fur", "_invulnerable");
 
     private record Source(String prefix, ResourceLocation texture) {}
 
@@ -71,7 +71,7 @@ final class RandomTexturePack {
                 if (!source.prefix.equals(prefix)) return;
                 ResourceLocation file = properties.get(source);
                 if (file == null) {
-                    ResourceLocation parent = parent(source.texture);
+                    ResourceLocation parent = parent(source);
                     if (parent != null) file = properties.get(new Source(prefix, parent));
                 }
                 if (file == null && prefix.equals(MODERN)) {
@@ -124,7 +124,8 @@ final class RandomTexturePack {
         }
     }
 
-    private static ResourceLocation parent(ResourceLocation texture) {
+    private static ResourceLocation parent(Source source) {
+        ResourceLocation texture = source.texture;
         String stem = stripExtension(texture.getPath());
         if (stem.startsWith(LEGACY)) {
             String relative = stem.substring(LEGACY.length());
@@ -132,10 +133,12 @@ final class RandomTexturePack {
                 return new ResourceLocation(texture.getNamespace(), "textures/entity/" + relative.substring(0, relative.length() - 8) + ".png");
             }
         }
-        for (String suffix : LAYERS) {
-            if (stem.endsWith(suffix)) return new ResourceLocation(texture.getNamespace(), stem.substring(0, stem.length() - suffix.length()) + ".png");
-        }
-        return null;
+        int split = stem.lastIndexOf('_');
+        if (split < 0) return null;
+        String suffix = stem.substring(split);
+        boolean inherits = COMMON_LAYERS.contains(suffix) || (source.prefix.equals(LEGACY)
+                ? suffix.equals("_overlay") : suffix.equals("_armor") || suffix.equals("_exploding"));
+        return inherits ? new ResourceLocation(texture.getNamespace(), stem.substring(0, split) + ".png") : null;
     }
 
     private static String prefix(String path) {

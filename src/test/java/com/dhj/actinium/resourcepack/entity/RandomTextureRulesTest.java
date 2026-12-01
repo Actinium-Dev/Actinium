@@ -696,6 +696,36 @@ class RandomTextureRulesTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"optifine/random/entity,_armor,true", "mcpatcher/mob,_armor,false",
+        "optifine/random/entity,_exploding,true", "mcpatcher/mob,_exploding,false",
+        "optifine/random/entity,_overlay,false", "mcpatcher/mob,_overlay,true"})
+    void layerSuffixDeterminesWhetherParentRulesApplyAcrossPacks(String prefix, String suffix, boolean inherits,
+            @TempDir Path directory) throws IOException {
+        Path lower = directory.resolve("lower"), upper = directory.resolve("upper");
+        Path base = Files.createDirectories(lower.resolve("assets/test/textures/entity"));
+        Files.createFile(base.resolve("mob" + suffix + ".png"));
+        Path variants = Files.createDirectories(lower.resolve("assets/test").resolve(prefix));
+        Files.createFile(variants.resolve("mob" + suffix + "2.png"));
+        Path child = variants.resolve("mob" + suffix + ".properties");
+        Files.writeString(child, "skins.1=1");
+        Path parent = Files.createDirectories(upper.resolve("assets/test").resolve(prefix)).resolve("mob.properties");
+        Files.writeString(parent, "skins.1=2");
+        List<IResourcePack> packs = List.of(new FolderResourcePack(lower.toFile()), new FolderResourcePack(upper.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(packs);
+        var layer = new ResourceLocation("test", "textures/entity/mob" + suffix + ".png");
+        var alternate = new ResourceLocation("test", prefix + "/mob" + suffix + "2.png");
+        var seed = subject(0, "minecraft:plains", 64, null, 20, "clear");
+        var loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(layer, loaded.select(layer, seed));
+        Files.delete(child);
+        manager.reloadResources(packs);
+        var reloaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(inherits ? alternate : layer, reloaded.select(layer, seed));
+        assertEquals(alternate, reloaded.select(layer, subject(1, "minecraft:plains", 64, null, 20, "clear")));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"mcpatcher/mob", "optifine/random/entity"})
     void dependentTexturesResolveParentRulesAgainstTheirOwnVariants(String prefix, @TempDir Path directory) throws IOException {
         Path assets = directory.resolve("assets/minecraft");
