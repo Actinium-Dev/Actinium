@@ -203,6 +203,10 @@ public final class CemExpressionCompiler {
 
     private static float extremum(CemExpression[] args, boolean minimum) {
         float value = args[0].evaluate();
+        if (args.length == 2) {
+            float other = args[1].evaluate();
+            return minimum ? Math.min(value, other) : Math.max(value, other);
+        }
         for (int i = 1; i < args.length; i++) {
             float next = args[i].evaluate();
             if (minimum ? next < value : next > value) {
@@ -283,11 +287,12 @@ public final class CemExpressionCompiler {
             float elapsed = (now - time) / 1000F;
             float fade = target >= value ? up : down;
             if (elapsed > 0) {
-                float weight = 1;
                 if (fade > elapsed && Math.abs(target - value) > 1.0E-6F) {
-                    weight = MathHelper.clamp(elapsed / fade * (4.61F - 1 / (0.13F + fade / elapsed / 10)), 0, 1);
+                    float weight = MathHelper.clamp(elapsed / fade * (4.61F - 1 / (0.13F + fade / elapsed / 10)), 0, 1);
+                    value += (target - value) * weight;
+                } else {
+                    value = target;
                 }
-                value += (target - value) * weight;
             }
             time = now;
             return value;

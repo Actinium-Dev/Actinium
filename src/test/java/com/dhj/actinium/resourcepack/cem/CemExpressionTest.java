@@ -57,6 +57,28 @@ class CemExpressionTest {
     }
 
     @Test
+    void extremaPreserveTwoArgumentNanAndSignedZeroSemantics() {
+        assertEquals(3, evaluate("if(min(1,sqrt(-1)) == 1, 2, 3)"));
+        assertTrue(Float.isNaN(evaluate("max(1,sqrt(-1))")));
+        assertEquals(Float.NEGATIVE_INFINITY, evaluate("1/min(0,-0)"));
+        assertEquals(Float.POSITIVE_INFINITY, evaluate("1/max(-0,0)"));
+        assertEquals(1, evaluate("min(1,sqrt(-1),2)"));
+    }
+
+    @Test
+    void expiredSmoothIntervalReturnsTheExactTarget() {
+        float[] input = {100_000_000};
+        variables.put("input", CemExpressionCompiler.value(CemExpression.Type.FLOAT, () -> input[0]));
+        var expression = compiler.compile("smooth(42,input,1)");
+        assertEquals(input[0], expression.evaluate());
+        input[0] = 1;
+        time.set(2000);
+        assertEquals(1, expression.evaluate());
+        input[0] = 2;
+        assertEquals(1, expression.evaluate());
+    }
+
+    @Test
     void invalidTypesAndArityFailDuringBinding() {
         for (String text : new String[]{"unknown", "1 && true", "if(1, 2, 3)", "if(true, 2)",
                 "sin(1, 2)", "true == false", "in(1)", "min()", "smooth(1)", "head.missing", "1 +"}) {
