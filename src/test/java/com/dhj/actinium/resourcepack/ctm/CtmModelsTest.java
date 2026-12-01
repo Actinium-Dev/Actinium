@@ -272,11 +272,41 @@ class CtmModelsTest {
     }
 
     @Test
+    void skipsOnlyMetadataWithTheWrongTextureCountIncludingProxyTargets() throws Exception {
+        var rules = Map.of(
+                "pillar", "{\"type\":\"pillar\",\"textures\":[\"test:blocks/one\"]}",
+                "short", "{\"type\":\"pillar\"}",
+                "long", "{\"type\":\"pillar\",\"textures\":[\"test:blocks/one\",\"test:blocks/two\"]}",
+                "custom", "{\"type\":\"ctm:optifine_full\"}",
+                "custom_long", "{\"type\":\"ctm:optifine_full\",\"textures\":[\"test:blocks/one\"]}",
+                "good_proxy", "{\"proxy\":\"test:blocks/pillar\"}",
+                "bad_proxy", "{\"proxy\":\"test:blocks/short\"}");
+        for (var entry : rules.entrySet()) {
+            String path = "textures/blocks/" + entry.getKey() + ".png";
+            write(path, "texture");
+            var section = JsonParser.parseString(entry.getValue()).getAsJsonObject();
+            section.addProperty("ctm_version", 1);
+            write(path + ".mcmeta", "{\"ctm\":" + section + "}");
+        }
+        write("textures/blocks/one.png", "texture");
+        write("textures/blocks/two.png", "texture");
+        var index = index();
+        var accepted = TerrainCtmModule.loadMetadata(index, TerrainCtmModule.loadLogics(index));
+        assertEquals(Set.of("blocks/pillar", "blocks/custom", "blocks/good_proxy"),
+                Set.copyOf(accepted.stream().map(rule -> rule.getResourceId().getPath()).toList()));
+    }
+
+    @Test
     void bundledTypesResolveFromTextureMetadataAndAcceptPackOverrides() throws Exception {
         for (String name : List.of("ctm", "optifine_full", "optifine_full_3tile")) {
+            String extra = switch (name) {
+                case "ctm" -> "\"test:blocks/one\"";
+                case "optifine_full" -> "";
+                default -> "\"test:blocks/one\",\"test:blocks/two\"";
+            };
             write("textures/blocks/source.png.mcmeta", """
-                    {"ctm":{"ctm_version":1,"type":"ctm:%s","textures":["test:blocks/one","test:blocks/two"]}}
-                    """.formatted(name));
+                    {"ctm":{"ctm_version":1,"type":"ctm:%s","textures":[%s]}}
+                    """.formatted(name, extra));
             var index = index();
             var definition = TerrainCtmModule.resolveMetadata(index, SOURCE,
                     new ResourceLocation("test:textures/blocks/source.png.mcmeta"), TerrainCtmModule.loadLogics(index));

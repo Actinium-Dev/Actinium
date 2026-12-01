@@ -31,6 +31,14 @@ public enum CtmType {
 		return ids[0];
 	}
 
+	public int requiredTextures() {
+		return switch (this) {
+			case CTM, PILLAR, EDGES_FULL -> 2;
+			case EDGES -> 3;
+			case NORMAL, SCTM, HORIZONTAL, VERTICAL, RANDOM, PATTERN, ELDRITCH -> 1;
+		};
+	}
+
 	public static CtmType fromId(String id) {
 		if (id == null) {
 			return NORMAL;

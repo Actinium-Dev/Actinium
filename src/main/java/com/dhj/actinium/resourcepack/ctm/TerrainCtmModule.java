@@ -200,7 +200,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                 definition.getLayer(), light, bloomFallback);
     }
 
-    private static List<CtmDefinition> loadMetadata(ResourcePackIndex index, Map<String, CtmCustomLogic> logics) {
+    static List<CtmDefinition> loadMetadata(ResourcePackIndex index, Map<String, CtmCustomLogic> logics) {
         List<CtmDefinition> definitions = new ArrayList<>();
         for (ResourceLocation id : index.find(path -> path.getPath().startsWith("textures/") && path.getPath().endsWith(".png.mcmeta"))) {
             String path = id.getPath();
@@ -228,7 +228,9 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
         if (ctm == null) {
             return null;
         }
-        return resolveMetadata(index, source, ctm, index.packName(metadata), index.priority(metadata), logics);
+        var definition = resolveMetadata(index, source, ctm, index.packName(metadata), index.priority(metadata), logics);
+        if (definition != null && !ctm.has("proxy")) validateTextureCount(source, definition);
+        return definition;
     }
 
     static CtmDefinition resolveMetadata(ResourcePackIndex index, ResourceLocation source, JsonObject ctm,
@@ -252,9 +254,19 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
         }
         CtmDefinition result = CtmMcmetaParser.parse(source, ctm, pack, priority, logics);
         if (result != null && !current.equals(source)) {
+            validateTextureCount(current, result);
             CtmMcmetaParser.overrideBaseTexture(result, current);
         }
         return result;
+    }
+
+    private static void validateTextureCount(ResourceLocation texture, CtmDefinition definition) throws IOException {
+        int required = definition.getLogic() == null ? definition.getType().requiredTextures()
+                : definition.getLogic().requiredTextures();
+        int supplied = definition.getSpriteIds().size();
+        if (supplied != required) {
+            throw new IOException("CTM metadata for " + texture + " requires " + required + " textures, found " + supplied);
+        }
     }
 
     @Nullable
