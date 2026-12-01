@@ -245,6 +245,56 @@ class CtmModelsTest {
     }
 
     @Test
+    void customFacesClipInBlockCoordinatesAcrossAllSixDirections() {
+        var model = ModelBlock.deserialize("""
+                {"textures":{"source":"test:blocks/source"},
+                 "elements":[{"from":[4,4,4],"to":[12,12,12],"faces":{
+                 "down":{"texture":"#source"},"up":{"texture":"#source"},
+                 "north":{"texture":"#source","rotation":90},"south":{"texture":"#source"},
+                 "west":{"texture":"#source"},"east":{"texture":"#source"}}}]}
+                """);
+        var sprites = sprites();
+        sprites.put(SOURCE, sprite(SOURCE, 64));
+        var logic = new CtmCustomLogic(List.of(), new int[][] {{0, 1}}, new CtmCustomLogic.OutputFace[] {
+                new CtmCustomLogic.OutputFace(1, CtmSubmap.x2Grid()[1][1], CtmSubmap.x2Grid()[0][0]),
+                new CtmCustomLogic.OutputFace(1, CtmSubmap.X1, CtmSubmap.fromPixelScale(2, 2, 0, 0))
+        });
+        var definition = CtmMcmetaParser.parse(SOURCE, JsonParser.parseString("""
+                {"ctm_version":1,"type":"test:crop","textures":["test:blocks/replacement"]}
+                """).getAsJsonObject(), "test", 0, Map.of("test:crop", logic));
+        var rule = TerrainCtmModule.bakeMetadata(definition, sprites::get, false);
+        var snapshot = new TerrainPackRules.Snapshot(List.of(rule), List.of());
+        var plain = new TestModel(model).bake(ModelRotation.X0_Y0, DefaultVertexFormats.BLOCK, sprites::get);
+        var output = TerrainPackRules.transform(snapshot, Blocks.STONE.getDefaultState(), EmptyBlockAccess.INSTANCE,
+                BlockPos.ORIGIN, BlockRenderLayer.SOLID, BlockRenderLayer.SOLID, null, 0, plain.getQuads(null, null, 0));
+        assertEquals(6, output.size());
+        for (var result : output) {
+            var quad = result.quad();
+            int[] bounds = switch (quad.getFace()) {
+                case DOWN -> new int[] {4, 8, 4, 4, 4, 8};
+                case UP -> new int[] {4, 8, 12, 12, 4, 8};
+                case NORTH -> new int[] {8, 12, 8, 12, 4, 4};
+                case SOUTH -> new int[] {4, 8, 8, 12, 12, 12};
+                case WEST -> new int[] {4, 4, 8, 12, 4, 8};
+                case EAST -> new int[] {12, 12, 8, 12, 8, 12};
+            };
+            for (int axis = 0; axis < 3; axis++) {
+                float min = Float.POSITIVE_INFINITY, max = Float.NEGATIVE_INFINITY;
+                for (int vertex = 0; vertex < 4; vertex++) {
+                    int index = vertex * quad.getFormat().getIntegerSize() + axis;
+                    float pixel = 16 * Float.intBitsToFloat(quad.getVertexData()[index]);
+                    min = Math.min(min, pixel);
+                    max = Math.max(max, pixel);
+                }
+                assertEquals(bounds[axis * 2], min, 1e-5, quad.getFace().toString());
+                assertEquals(bounds[axis * 2 + 1], max, 1e-5, quad.getFace().toString());
+            }
+            assertSame(sprites.get(REPLACEMENT), quad.getSprite());
+            assertUvBounds(quad, 8, 16, 8, 16);
+        }
+    }
+
+    @Test
     void eldritchSplitsPartialItemFacesOnlyWhereTheyCrossTheSpriteCenter() throws Exception {
         var model = ModelBlock.deserialize("""
                 {"textures":{"source":"test:blocks/source"},

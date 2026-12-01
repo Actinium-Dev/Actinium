@@ -352,11 +352,10 @@ public class CtmQuadProcessor implements QuadProcessor {
 		for (int outputId : outputIds) {
 			CtmCustomLogic.OutputFace output = logic.getOutput(outputId);
 			TextureAtlasSprite target = sprites[output.tex()];
-			BakedQuad clipped = QuadClipper.clip(quad, sprite, output.face());
+			BakedQuad clipped = QuadClipper.clipFace(quad, output.face(), target, output.uvs());
 			if (clipped == null) {
 				continue;
 			}
-			clipped = QuadClipper.setUVs(clipped, target, output.uvs());
 			out.add(clipped);
 		}
 	}

@@ -9,18 +9,7 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraft.util.EnumFacing;
 
-/**
- * Clips a {@link BakedQuad} to a sub-region (submap) of its texture, adjusting both the geometry
- * (moving vertices so only the sub-rect of the block face remains) and the UVs (bilinear
- * interpolation into the sub-rect). This is the equivalent of the CTM Mod's quad "subsect" +
- * "transformUVs" operations, reimplemented directly on vanilla vertex data so no CTM dependency is
- * introduced.
- * <p>
- * The approach mirrors the reference algorithm: the quad is first "derotated" so the vertex with
- * the minimum U/V comes first (making corner indexing stable), the face normal is derived from the
- * winding, geometry is projected onto the face's 2D axes, vertices are clamped to the submap
- * bounds with face-sign-dependent min/max, and the UVs are recomputed by bilinear interpolation.
- */
+/** Clips model faces and remaps their texture coordinates for CTM rules. */
 public final class QuadClipper {
 	private static final float EPSILON = 1e-6f;
 
@@ -201,103 +190,38 @@ public final class QuadClipper {
 		return nMaxV <= 0.5f ? 2 : 1;
 	}
 
-	/**
-	 * Clips the quad to the given sub-region of the sprite's texture.
-	 *
-	 * @param quad   the input quad (any vertex order)
-	 * @param sprite the sprite whose UVs the submap is expressed in
-	 * @param submap the sub-region, in 16th-pixel units of a 16x16 sheet
-	 */
-	public static BakedQuad clip(BakedQuad quad, TextureAtlasSprite sprite, CtmSubmap submap) {
+	/** Clips custom CTM output to its region in block-face coordinates. */
+	@Nullable
+	public static BakedQuad clipFace(BakedQuad quad, CtmSubmap face, TextureAtlasSprite target, CtmSubmap tile) {
+		EnumFacing normal = quad.getFace();
+		boolean horizontal = normal.getAxis() == EnumFacing.Axis.Y;
+		if (!horizontal) {
+			face = face.flipY();
+		}
+		if (normal == EnumFacing.NORTH || normal == EnumFacing.EAST) {
+			face = face.flipX();
+		}
+		int widthAxis = normal.getAxis() == EnumFacing.Axis.X ? 2 : 0;
+		int heightAxis = horizontal ? 2 : 1;
 		VertexFormat format = quad.getFormat();
-		int vertexCount = format.getElementCount();
-		float[][] positions = new float[4][3];
-		float[][] uvs = new float[4][2];
-		for (int i = 0; i < 4; i++) {
-			positions[i][0] = positionComponent(quad, i, 0);
-			positions[i][1] = positionComponent(quad, i, 1);
-			positions[i][2] = positionComponent(quad, i, 2);
-			uvs[i][0] = getU(quad, i);
-			uvs[i][1] = getV(quad, i);
-		}
-
-		// Derotate: find the vertex with minimum U/V and make it index 0
-		int start = 0;
-		float minU = Float.MAX_VALUE;
-		float minV = Float.MAX_VALUE;
-		for (int i = 0; i < 4; i++) {
-			if (uvs[i][0] <= minU + EPSILON && uvs[i][1] <= minV + EPSILON) {
-				minU = uvs[i][0];
-				minV = uvs[i][1];
-				start = i;
-			}
-		}
-
-		float[][] rotPositions = new float[4][3];
-		float[][] rotUvs = new float[4][2];
-		for (int i = 0; i < 4; i++) {
-			int idx = (start + i) % 4;
-			rotPositions[i] = positions[idx];
-			rotUvs[i] = uvs[idx];
-		}
-
-		// UV box of the quad
-		float uMin = Float.MAX_VALUE;
-		float vMin = Float.MAX_VALUE;
-		float uMax = -Float.MAX_VALUE;
-		float vMax = -Float.MAX_VALUE;
-		for (int i = 0; i < 4; i++) {
-			uMin = Math.min(uMin, rotUvs[i][0]);
-			vMin = Math.min(vMin, rotUvs[i][1]);
-			uMax = Math.max(uMax, rotUvs[i][0]);
-			vMax = Math.max(vMax, rotUvs[i][1]);
-		}
-		float uSpan = uMax - uMin;
-		float vSpan = vMax - vMin;
-
-		// World position of each UV corner (minU,minV), (maxU,minV), (maxU,maxV), (minU,maxV).
-		// Affine quad mapping -> bilinear interpolation gives the sub-rect's world corners, with no
-		// face-sign assumptions.
-		float[][] corners = new float[4][3];
-		corners[0] = positionAtUv(rotPositions, rotUvs, uMin, vMin);
-		corners[1] = positionAtUv(rotPositions, rotUvs, uMax, vMin);
-		corners[2] = positionAtUv(rotPositions, rotUvs, uMax, vMax);
-		corners[3] = positionAtUv(rotPositions, rotUvs, uMin, vMax);
-
-		// Target sub-region of the sprite, in 0..1 UV space
-		float subMinU = submap.xOffset * CtmSubmap.UNITS_PER_PIXEL;
-		float subMaxU = (submap.xOffset + submap.width) * CtmSubmap.UNITS_PER_PIXEL;
-		float subMinV = submap.yOffset * CtmSubmap.UNITS_PER_PIXEL;
-		float subMaxV = (submap.yOffset + submap.height) * CtmSubmap.UNITS_PER_PIXEL;
-
-		float[][] newUvs = new float[4][2];
-		float[][] newPos = new float[4][3];
-		for (int i = 0; i < 4; i++) {
-			float fu = uSpan == 0 ? 0.5f : (rotUvs[i][0] - uMin) / uSpan;
-			float fv = vSpan == 0 ? 0.5f : (rotUvs[i][1] - vMin) / vSpan;
-			newUvs[i][0] = subMinU + fu * (subMaxU - subMinU);
-			newUvs[i][1] = subMinV + fv * (subMaxV - subMinV);
-			// Geometry follows the same affine UV->world mapping: the fraction of the quad's UV
-			// box that the new UV sits at decides where on the face the vertex lands.
-			float gu = uSpan == 0 ? 0.5f : (newUvs[i][0] - uMin) / uSpan;
-			float gv = vSpan == 0 ? 0.5f : (newUvs[i][1] - vMin) / vSpan;
-			bilinear(corners, gu, gv, newPos[i]);
-		}
-
-		// Rebuild the vertex data
 		int[] data = quad.getVertexData().clone();
+		float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
+		float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
 		for (int i = 0; i < 4; i++) {
-			int uvIndex = format.getUvOffsetById(0) / 4 + i * format.getIntegerSize();
-			data[uvIndex] = Float.floatToIntBits(newUvs[i][0]);
-			data[uvIndex + 1] = Float.floatToIntBits(newUvs[i][1]);
-
-			int posIndex = format.getOffset(0) / 4 + i * format.getIntegerSize();
-			data[posIndex] = Float.floatToIntBits(newPos[i][0]);
-			data[posIndex + 1] = Float.floatToIntBits(newPos[i][1]);
-			data[posIndex + 2] = Float.floatToIntBits(newPos[i][2]);
+			float x = Math.clamp(positionComponent(quad, i, widthAxis), face.getMinU(), face.getMaxU());
+			float y = Math.clamp(positionComponent(quad, i, heightAxis), face.getMinV(), face.getMaxV());
+			minX = Math.min(minX, x);
+			maxX = Math.max(maxX, x);
+			minY = Math.min(minY, y);
+			maxY = Math.max(maxY, y);
+			int pos = i * format.getIntegerSize() + format.getOffset(0) / Integer.BYTES;
+			data[pos + widthAxis] = Float.floatToIntBits(x);
+			data[pos + heightAxis] = Float.floatToIntBits(y);
 		}
-
-		return new BakedQuad(data, quad.getTintIndex(), quad.getFace(), sprite, quad.shouldApplyDiffuseLighting(), format);
+		if (minX == maxX || minY == maxY) {
+			return null;
+		}
+		return assignTile(quad, data, target, tile);
 	}
 
 	/**
@@ -341,35 +265,21 @@ public final class QuadClipper {
 
 	/** Assigns the whole output submap to the clipped quad, matching CTM Vintage's {@code setUVs}. */
 	public static BakedQuad setUVs(BakedQuad quad, TextureAtlasSprite toSprite, CtmSubmap submap) {
+		return assignTile(quad, quad.getVertexData().clone(), toSprite, submap);
+	}
+
+	private static BakedQuad assignTile(BakedQuad quad, int[] data, TextureAtlasSprite target, CtmSubmap tile) {
 		VertexFormat format = quad.getFormat();
-		int[] data = quad.getVertexData().clone();
-		float minU = Float.MAX_VALUE;
-		float minV = Float.MAX_VALUE;
-		float maxU = -Float.MAX_VALUE;
-		float maxV = -Float.MAX_VALUE;
+		float left = target.getInterpolatedU(tile.xOffset);
+		float right = target.getInterpolatedU(tile.xOffset + tile.width);
+		float top = target.getInterpolatedV(tile.yOffset);
+		float bottom = target.getInterpolatedV(tile.yOffset + tile.height);
 		for (int i = 0; i < 4; i++) {
-			minU = Math.min(minU, getU(quad, i));
-			minV = Math.min(minV, getV(quad, i));
-			maxU = Math.max(maxU, getU(quad, i));
-			maxV = Math.max(maxV, getV(quad, i));
+			int uv = i * format.getIntegerSize() + format.getUvOffsetById(0) / Integer.BYTES;
+			data[uv] = Float.floatToIntBits(i < 2 ? left : right);
+			data[uv + 1] = Float.floatToIntBits(i == 1 || i == 2 ? bottom : top);
 		}
-
-		float targetMinU = toSprite.getMinU() + (toSprite.getMaxU() - toSprite.getMinU()) * submap.getMinU();
-		float targetMaxU = toSprite.getMinU() + (toSprite.getMaxU() - toSprite.getMinU()) * submap.getMaxU();
-		float targetMinV = toSprite.getMinV() + (toSprite.getMaxV() - toSprite.getMinV()) * submap.getMinV();
-		float targetMaxV = toSprite.getMinV() + (toSprite.getMaxV() - toSprite.getMinV()) * submap.getMaxV();
-
-		for (int i = 0; i < 4; i++) {
-			float u = getU(quad, i);
-			float v = getV(quad, i);
-			float uFraction = maxU == minU ? 0.5f : (u - minU) / (maxU - minU);
-			float vFraction = maxV == minV ? 0.5f : (v - minV) / (maxV - minV);
-			int uvIndex = format.getUvOffsetById(0) / 4 + i * format.getIntegerSize();
-			data[uvIndex] = Float.floatToIntBits(lerp(targetMinU, targetMaxU, uFraction));
-			data[uvIndex + 1] = Float.floatToIntBits(lerp(targetMinV, targetMaxV, vFraction));
-		}
-
-		return new BakedQuad(data, quad.getTintIndex(), quad.getFace(), toSprite, quad.shouldApplyDiffuseLighting(), format);
+		return new BakedQuad(data, quad.getTintIndex(), quad.getFace(), target, quad.shouldApplyDiffuseLighting(), format);
 	}
 
 	/**
