@@ -266,10 +266,37 @@ class CtmModelsTest {
         var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
         manager.reloadResources(packs);
         var logics = TerrainCtmModule.loadLogics(ResourcePackTestSupport.index(manager, packs));
-        assertEquals(Set.of("test:lower", "test:upper", "test:shared"), logics.keySet());
         assertEquals(16f, logics.get("test:lower").getOutput(0).uvs().width);
         assertEquals(8f, logics.get("test:upper").getOutput(0).uvs().width);
         assertEquals(4f, logics.get("test:shared").getOutput(0).uvs().width);
+    }
+
+    @Test
+    void bundledTypesResolveFromTextureMetadataAndAcceptPackOverrides() throws Exception {
+        for (String name : List.of("ctm", "optifine_full", "optifine_full_3tile")) {
+            write("textures/blocks/source.png.mcmeta", """
+                    {"ctm":{"ctm_version":1,"type":"ctm:%s"}}
+                    """.formatted(name));
+            var index = index();
+            var definition = TerrainCtmModule.resolveMetadata(index, SOURCE,
+                    new ResourceLocation("test:textures/blocks/source.png.mcmeta"), TerrainCtmModule.loadLogics(index));
+            assertNotNull(definition, name);
+            var logic = definition.getLogic();
+            for (int state = 0; state < 256; state++) {
+                assertEquals(name.equals("ctm") ? 4 : 1, logic.getOutputsForState(state).length, name);
+            }
+            for (int id : logic.getOutputsForState(0)) {
+                assertEquals(0, logic.getOutput(id).tex());
+            }
+        }
+        Path override = directory.resolve("assets/ctm/ctm_logic/optifine_full.json");
+        Files.createDirectories(override.getParent());
+        Files.writeString(override, """
+                {"positions":[],"submaps":{"one":{"width":2,"height":1}},
+                 "rules":[{"output":"one1,0"}]}
+                """);
+        var logic = TerrainCtmModule.loadLogics(index()).get("ctm:optifine_full");
+        assertEquals(CtmSubmap.fromPixelScale(8, 16, 8, 0), logic.getOutput(logic.getOutputsForState(0)[0]).uvs());
     }
 
     @Test

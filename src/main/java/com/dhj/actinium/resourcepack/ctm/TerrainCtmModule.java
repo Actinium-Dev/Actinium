@@ -52,6 +52,9 @@ import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.fml.common.Loader;
 
 final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModule.Prepared, TerrainPackRules.Snapshot> {
+    private static final Set<ResourceLocation> BUILTIN_LOGICS = Set.of(new ResourceLocation("ctm:ctm"),
+            new ResourceLocation("ctm:optifine_full"), new ResourceLocation("ctm:optifine_full_3tile"));
+
     @Override
     public String option() {
         return "terrain";
@@ -264,7 +267,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
     }
 
     static Map<String, CtmCustomLogic> loadLogics(ResourcePackIndex index) {
-        Map<String, CtmCustomLogic> logics = new HashMap<>();
+        var types = new LinkedHashSet<>(BUILTIN_LOGICS);
         var manifests = new LinkedHashSet<>(index.find(id -> id.getPath().equals("ctm.json")));
         for (String domain : index.manager().getResourceDomains()) {
             var id = new ResourceLocation(domain, "ctm.json");
@@ -291,12 +294,33 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
             }
             for (String name : names) {
                 try {
-                    var id = new ResourceLocation(manifest.getNamespace(), "ctm_logic/" + name + ".json");
-                    logics.put((id.getNamespace() + ":" + name).toLowerCase(Locale.ROOT),
-                            CtmLogicBakery.bake(CtmLogicDefinition.fromJson(readJson(index, id))));
+                    types.add(new ResourceLocation(manifest.getNamespace(), name));
                 } catch (Exception ex) {
                     CtmRuleTypes.LOGGER.warn("Invalid CTM logic '{}' in namespace {}", name, manifest.getNamespace(), ex);
                 }
+            }
+        }
+        Map<String, CtmCustomLogic> logics = new HashMap<>();
+        for (ResourceLocation type : types) {
+            var id = new ResourceLocation(type.getNamespace(), "ctm_logic/" + type.getPath() + ".json");
+            try {
+                JsonObject definition;
+                if (BUILTIN_LOGICS.contains(type) && !index.exists(id)) {
+                    String path = "/META-INF/actinium/ctm/" + type.getPath() + ".json";
+                    try (var stream = TerrainCtmModule.class.getResourceAsStream(path)) {
+                        if (stream == null) {
+                            throw new IOException("Missing bundled CTM definition " + path);
+                        }
+                        try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+                            definition = JsonParser.parseReader(reader).getAsJsonObject();
+                        }
+                    }
+                } else {
+                    definition = readJson(index, id);
+                }
+                logics.put(type.toString(), CtmLogicBakery.bake(CtmLogicDefinition.fromJson(definition)));
+            } catch (Exception ex) {
+                warn(index, id, ex);
             }
         }
         return logics;
