@@ -154,6 +154,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public int cpuRenderAheadLimit = 0;
         public MultiDrawMode multiDrawMode = MultiDrawMode.INDIRECT;
+        /** Allows reuse of retired CPU terrain command buffers when the driver is compatible. */
+        public boolean reuseIndirectTerrainBuffers = true;
         public StreamingUploadStrategy streamingUploadStrategy = StreamingUploadStrategy.MAP_BUFFER_RANGE;
     }
 

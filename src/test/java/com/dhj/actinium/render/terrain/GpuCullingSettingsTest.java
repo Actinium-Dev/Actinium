@@ -39,6 +39,17 @@ class GpuCullingSettingsTest {
         assertFalse(GpuCulling.mode().computeEnabled());
     }
 
+    @Test
+    void indirectTerrainBufferWorkaroundMatchesOnlyTheReportedRendererAndBuild() {
+        String irisXe = "Intel(R) Iris(R) Xe Graphics";
+        String affectedBuild = "4.6.0 - Build 32.0.101.7092";
+
+        assertTrue(GpuCullingSettings.hasIntelIndirectTerrainBufferIssue(irisXe, affectedBuild));
+        assertFalse(GpuCullingSettings.hasIntelIndirectTerrainBufferIssue(irisXe, "4.6.0 - Build 32.0.101.7090"));
+        assertFalse(GpuCullingSettings.hasIntelIndirectTerrainBufferIssue("Intel(R) Arc(TM) A770 Graphics", affectedBuild));
+        assertFalse(GpuCullingSettings.hasIntelIndirectTerrainBufferIssue(irisXe, null));
+    }
+
     @ParameterizedTest
     @CsvSource({
             "false, false, INDIRECT,   COMPUTE,  DIRECT,     CPU_ONLY, true",

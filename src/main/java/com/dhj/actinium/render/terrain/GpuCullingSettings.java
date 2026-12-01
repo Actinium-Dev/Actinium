@@ -1,12 +1,17 @@
 package com.dhj.actinium.render.terrain;
 
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.lwjgl3.Lwjgl3GLRenderBackend;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
+import dhj.embeddedt.embeddium.impl.runtime.EmbeddiumRuntimeOptions;
+import net.minecraft.util.Util;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
 
 import java.io.IOException;
 
@@ -21,6 +26,7 @@ public final class GpuCullingSettings {
 
     /** Replaces unsupported settings before the first terrain renderer or options screen uses them. */
     public static void initialize(SodiumGameOptions options) {
+        initializeIndirectTerrainBufferReuse(options.advanced.reuseIndirectTerrainBuffers);
         boolean supportsIndirect = MultiDrawModeResolver.supportsMultiDrawIndirect();
         GpuCulling.Availability hardware = GpuCulling.hardwareAvailability();
         boolean changed = applyHardwareLimits(options, supportsIndirect, hardware == GpuCulling.Availability.AVAILABLE);
@@ -36,6 +42,24 @@ public final class GpuCullingSettings {
                 }
             }
         }
+    }
+
+    private static void initializeIndirectTerrainBufferReuse(boolean enabled) {
+        if (enabled && Util.getOSType() == Util.EnumOS.WINDOWS
+                && BackendManager.RENDER_BACKEND instanceof Lwjgl3GLRenderBackend backend) {
+            String renderer = backend.getString(GL11.GL_RENDERER);
+            String version = backend.getString(GL11.GL_VERSION);
+            if (hasIntelIndirectTerrainBufferIssue(renderer, version)) {
+                LOGGER.info("Disabled indirect terrain buffer reuse on {} ({})", renderer, version);
+                enabled = false;
+            }
+        }
+        EmbeddiumRuntimeOptions.setReuseIndirectTerrainBuffers(enabled);
+    }
+
+    static boolean hasIntelIndirectTerrainBufferIssue(String renderer, String version) {
+        return "Intel(R) Iris(R) Xe Graphics".equals(renderer)
+                && version != null && version.endsWith(" - Build 32.0.101.7092");
     }
 
     static boolean applyHardwareLimits(SodiumGameOptions options, boolean supportsIndirect, boolean supportsCompute) {
