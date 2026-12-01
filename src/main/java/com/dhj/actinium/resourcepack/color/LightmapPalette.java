@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack.color;
 
+import net.minecraft.world.DimensionType;
+
 import java.awt.image.BufferedImage;
 
 /** Immutable sunlight and torchlight ramps, optionally including night vision. */
@@ -80,8 +82,9 @@ final class LightmapPalette {
     record Weather(LightmapPalette clear, LightmapPalette rain, LightmapPalette thunder) {
         private static final float MIN_WEIGHT = 1.0e-4f;
 
-        void render(int[] out, float sun, float torch, float vision, float gamma, float rainStrength, float thunderStrength) {
-            if (rainStrength <= MIN_WEIGHT || (rain == null && thunder == null)) {
+        void render(DimensionType dimension, int[] out, float sun, float torch, float vision, float gamma, float rainStrength, float thunderStrength) {
+            if (dimension == DimensionType.NETHER || dimension == DimensionType.THE_END
+                    || rainStrength <= MIN_WEIGHT || (rain == null && thunder == null)) {
                 clear.render(out, sun, torch, vision, gamma);
                 return;
             }

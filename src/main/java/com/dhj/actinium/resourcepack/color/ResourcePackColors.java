@@ -222,7 +222,8 @@ public final class ResourcePackColors {
         var palette = colors == null ? null : colors.lightmaps().get(world.provider.getDimension());
         if (palette == null) return;
         float sun = world.getLastLightningBolt() > 0 ? 1 : (world.getSunBrightness(1) - 0.2f) * (7f / 6);
-        palette.render(pixels, sun, torch + 0.5f, vision, gamma, world.getRainStrength(partialTicks), world.getThunderStrength(partialTicks));
+        palette.render(world.provider.getDimensionType(), pixels, sun, torch + 0.5f, vision, gamma,
+                world.getRainStrength(partialTicks), world.getThunderStrength(partialTicks));
     }
 
     public static int item(ItemStack stack, int tint, int original) {

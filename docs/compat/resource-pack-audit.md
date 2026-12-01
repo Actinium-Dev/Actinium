@@ -36,6 +36,8 @@ G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor
 
 天气光照图按晴天、雨天和雷暴权重混合，权重大于 `0.0001` 的图参与计算。只剩一张图时直接取其颜色，多张图混合时截断通道值。例如晴天与雨天的红色通道分别为 0 和 255，晴雨各半、无雷暴且 gamma 为 0 时，输出 127。缺少雨图时使用晴天图，缺少雷暴图时使用雨图。回归用例覆盖了两图和三图混合、缺图以及接近全雨时的单图取色。[天气混合实现](../../src/main/java/com/dhj/actinium/resourcepack/color/LightmapPalette.java) · [天气测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
 
+光照图文件按维度编号选择，天气混合按维度类型判断。下界和末地始终使用各自的基础图。回归测试将基础图设为红色、雷暴图设为蓝色；雨量和雷暴强度均为 1 时，主世界输出蓝色，下界和末地输出红色。[维度取色测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapWeatherTest.java)
+
 ### CEM 动画表达式
 
 G5 实体动画的 18 个数值参数和 14 个布尔参数在本地均有对应名称。`partial_ticks` 在该版本求值为 0，`swing_progress` 才使用渲染帧的部分刻。方块实体模型仅解析部件属性和通用函数。部件的 `tx/ty/tz`、`rx/ry/rz`、`ox/oy/oz` 和 `sx/sy/sz` 均可读写；动画目标要求数值表达式。现有回归覆盖运算符优先级、条件短路、部件路径、负数取余和跨模型共享平滑编号。[实体参数](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemRenderContext.java) · [模型绑定](../../src/main/java/com/dhj/actinium/resourcepack/cem/CemModel.java) · [表达式测试](../../src/test/java/com/dhj/actinium/resourcepack/cem/CemExpressionTest.java)

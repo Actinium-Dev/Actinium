@@ -14,6 +14,7 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.world.DimensionType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -38,26 +39,26 @@ class ColorPaletteTest {
         var weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
         int[] pixels = new int[256];
         Arrays.fill(pixels, 0xff123456);
-        weather.render(pixels, 0, 0, 0.5f, 0, 0, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0.5f, 0, 0, 0);
         for (int color : pixels) assertEquals(0xff123456, color);
-        weather.render(pixels, 0, 0, 0.5f, 0, 0.5f, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0.5f, 0, 0.5f, 0);
         assertEquals(0xff0000ff, pixels[0]);
-        weather.render(pixels, 0, 0, 0, 0, 0.5f, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0, 0, 0.5f, 0);
         assertEquals(0xff7f7f00, pixels[0]);
 
         ImageIO.write(rain.getSubimage(0, 0, 15, 64), "png", rainFile.toFile());
         manager.reloadResources(packs);
         weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
-        weather.render(pixels, 0, 0, 0, 0, 0.5f, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0, 0, 0.5f, 0);
         assertEquals(0xffff0000, pixels[0]);
         Arrays.fill(pixels, 0xff123456);
-        weather.render(pixels, 0, 0, 0, 0, 1, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0, 0, 1, 0);
         for (int color : pixels) assertEquals(0xff123456, color);
 
         Files.delete(rainFile);
         manager.reloadResources(packs);
         weather = module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0);
-        weather.render(pixels, 0, 0, 0, 0, 1, 0);
+        weather.render(DimensionType.OVERWORLD, pixels, 0, 0, 0, 0, 1, 0);
         assertEquals(0xffff0000, pixels[0]);
     }
 
@@ -81,12 +82,12 @@ class ColorPaletteTest {
         ImageIO.write(wide, "png", modern.toFile());
         manager.reloadResources(packs);
         int[] pixels = new int[256];
-        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(pixels, 1, 0, 0, 0, 0, 0);
+        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(DimensionType.OVERWORLD, pixels, 1, 0, 0, 0, 0, 0);
         assertEquals(0xffff0000, pixels[0]);
 
         Files.delete(modern);
         manager.reloadResources(packs);
-        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(pixels, 1, 0, 0, 0, 0, 0);
+        module.prepare(ResourcePackTestSupport.index(manager, packs)).lightmaps().get(0).render(DimensionType.OVERWORLD, pixels, 1, 0, 0, 0, 0, 0);
         assertEquals(0xff00ff00, pixels[0]);
     }
 
