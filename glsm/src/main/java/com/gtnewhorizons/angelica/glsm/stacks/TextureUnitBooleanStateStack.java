@@ -40,6 +40,7 @@ public final class TextureUnitBooleanStateStack extends BooleanStateStack {
     private void setEnabledWithUnitSwitch(boolean enabled) {
         final boolean bypass = GLStateManager.shouldBypassCache();
         if (bypass || enabled != this.enabled) {
+            if (enabled != this.enabled) GLStateManager.ctx().invalidateModelDrawInputs();
             if (!bypass) this.enabled = enabled;
 
             if (!ffpStateOnly) {

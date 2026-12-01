@@ -382,6 +382,7 @@ public final class GLSMDraws {
     }
 
     public static void glNewList(int list, int mode) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         DisplayListManager.glNewList(list, mode);
     }

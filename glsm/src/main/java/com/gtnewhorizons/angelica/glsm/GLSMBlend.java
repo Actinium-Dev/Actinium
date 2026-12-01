@@ -82,6 +82,9 @@ public final class GLSMBlend {
                 || ctx().blendState.getDstRgb() != dstFactor
                 || ctx().blendState.getSrcAlpha() != srcFactor
                 || ctx().blendState.getDstAlpha() != dstFactor) {
+            if (ctx().blendState.isFuncUnknown() || ctx().blendState.getSrcRgb() != srcFactor
+                || ctx().blendState.getDstRgb() != dstFactor || ctx().blendState.getSrcAlpha() != srcFactor
+                || ctx().blendState.getDstAlpha() != dstFactor) ctx().invalidateModelDrawInputs();
             if (caching) {
                 final BlendStateStack blend = mod(ctx().blendState);
                 blend.setAll(srcFactor, dstFactor, srcFactor, dstFactor);
@@ -134,6 +137,7 @@ public final class GLSMBlend {
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass || red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) {
+            if (red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().colorMask).setAll(red, green, blue, alpha);
             RENDER_BACKEND.colorMask(red, green, blue, alpha);
         }
@@ -248,12 +252,14 @@ public final class GLSMBlend {
 
     public static void glBlendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
         rejectExitCapture();
+        ctx().invalidateModelDrawInputs();
         RENDER_BACKEND.blendFuncSeparatei(buf, srcRGB, dstRGB, srcAlpha, dstAlpha);
         ctx().blendState.setFuncUnknownState();
     }
 
     public static void setHudCacheOverride(boolean enabled) {
         if (GLSMConfig.hudCacheOverride == enabled) return;
+        ctx().invalidateModelDrawInputs();
         GLSMConfig.hudCacheOverride = enabled;
         reissueBlendFunc();
     }
@@ -328,6 +334,8 @@ public final class GLSMBlend {
             final BlendStateStack blend = glCtx.blendState;
             if (bypass || blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
                 || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) {
+                if (blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
+                    || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) glCtx.invalidateModelDrawInputs();
                 if (caching) {
                     mod(blend).setAll(srcRgb, dstRgb, srcAlpha, dstAlpha);
                     blend.clearFuncUnknownState();

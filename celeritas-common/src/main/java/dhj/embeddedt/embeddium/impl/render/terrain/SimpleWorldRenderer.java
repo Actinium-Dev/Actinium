@@ -150,9 +150,8 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
             this.processChunkEvents();
         }
 
-        this.renderSectionManager.runAsyncTasks();
-
         if (getEffectiveRenderDistance() != this.renderDistance) {
+            this.renderSectionManager.runAsyncTasks();
             this.reload();
         }
 
@@ -268,8 +267,11 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
      * Performs a render pass for the given {@link LAYER} and draws all visible chunks for it.
      */
     public void drawChunkLayer(LAYER renderLayer, double x, double y, double z) {
-        ChunkRenderMatrices matrices = createChunkRenderMatrices();
+        this.drawChunkLayer(renderLayer, createChunkRenderMatrices(), x, y, z);
+    }
 
+    /** Draws a layer using the same matrix snapshot as its caller's terrain preparation. */
+    protected void drawChunkLayer(LAYER renderLayer, ChunkRenderMatrices matrices, double x, double y, double z) {
         Collection<TerrainRenderPass> passes = this.renderSectionManager.getRenderPassConfiguration().vanillaRenderStages().get(renderLayer);
 
         if (passes != null && !passes.isEmpty()) {

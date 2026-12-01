@@ -2,11 +2,15 @@ package net.coderbot.batchedentityrendering.impl;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuad;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
+import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CapturedStateScope;
+import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -15,9 +19,36 @@ import static com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrTestSupport.
 import static net.coderbot.batchedentityrendering.impl.BufferSourceProbe.layer;
 import static net.coderbot.batchedentityrendering.impl.BufferSourceProbe.quad;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SegmentedBufferBuilderTest {
+
+    @Test
+    void packedSubmissionCopiesBorrowedVerticesBeforeTheirStorageIsReused() {
+        final SharedVertexLayout.PackedVertices vertices = new SharedVertexLayout.PackedVertices();
+        final BufferBuilder input = new BufferBuilder(256);
+        input.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
+        for (int vertex = 0; vertex < 4; vertex++) input.pos(vertex, 0, 0).endVertex();
+        final int[] borrowed = vertices.borrowed(input.getByteBuffer(), input.getVertexFormat(), input.getVertexCount());
+        final SegmentedBufferBuilder builder = new SegmentedBufferBuilder();
+        final RenderLayer layer = layer("borrowed_copy", TransparencyType.OPAQUE);
+        builder.begin(layer, 5);
+        builder.addPackedVertices(borrowed, input.getVertexCount(), new Matrix4f(), new Vector3f());
+
+        vertices.reset();
+        input.finishDrawing();
+        input.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
+        for (int vertex = 0; vertex < 4; vertex++) input.pos(vertex + 10, 0, 0).endVertex();
+        assertSame(borrowed, vertices.borrowed(input.getByteBuffer(), input.getVertexFormat(), input.getVertexCount()));
+
+        final var segment = builder.getSegments().getFirst();
+        final ByteBuffer stored = segment.getOwner().buffer;
+        final int stride = layer.getVertexFormat().getVertexSize();
+        for (int vertex = 0; vertex < segment.getVertexCount(); vertex++) {
+            assertEquals((float) vertex, stored.getFloat(vertex * stride));
+        }
+    }
 
     @Test
     void segmentsSnapshotAllIdsAndTintAtQueueTime() {

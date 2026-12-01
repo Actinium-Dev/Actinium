@@ -62,6 +62,7 @@ public final class BatchEligibility {
         }
 
         void restore(long drawCount) {
+            ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             BatchEligibility.depth = depth;
             BatchEligibility.allowed = allowed;
             BatchEligibility.uncapturedState = uncapturedState;
@@ -95,6 +96,7 @@ public final class BatchEligibility {
     }
 
     public static boolean begin(byte state, long drawCount) {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         if (depth++ > 0) return allowed;
         drawsAtStart = drawCount;
         expectedDraws = 0L;
@@ -108,6 +110,7 @@ public final class BatchEligibility {
     }
 
     public static byte end(byte state, long drawCount) {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         if (--depth > 0) return state;
         allowed = false;
         GLSMHooks.resolvePendingProgram();
@@ -127,6 +130,7 @@ public final class BatchEligibility {
      * frame batch draws that were never proven safe.
      */
     public static void reset() {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         depth = 0;
         allowed = false;
         drawsAtStart = 0L;
@@ -151,6 +155,7 @@ public final class BatchEligibility {
     static void onUncapturedState() {
         EntityShadowReplay.rejectUncapturedState();
         if (depth == 0) return;
+        if (!uncapturedState || allowed) ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         uncapturedState = true;
         allowed = false;
     }
@@ -163,6 +168,7 @@ public final class BatchEligibility {
         EntityShadowReplay.rejectBatcherBail();
         if (depth == 0 || !allowed) return;
         if (reason == ModelPartBatcher.BailReason.INACTIVE) {
+            ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             allowed = false;
             return;
         }
@@ -174,6 +180,7 @@ public final class BatchEligibility {
     }
 
     public static void onPartFallback(long drawsBefore, long drawsNow) {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         EntityShadowReplay.rejectPartFallback();
         parts++;
         if (!allowed) {

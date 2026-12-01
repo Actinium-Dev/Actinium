@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.glsm.stacks.AlphaStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
@@ -41,6 +42,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.StreamingVaos;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -53,6 +55,30 @@ import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 
 public class GLContextState {
+    /** Loaded base-model material awaiting a physical state consumer; absent while the batch binds its atlas. */
+    public int deferredTexture2D = -1;
+    /** First model part or shadow entity addressed by the current storage-backed draw. */
+    public int gpuModelPartBase;
+    /** Updates the active shader-pack storage offset between draws. */
+    public Runnable gpuModelPartBaseListener;
+    /** Cached vertex-storage limits for this context, queried when storage rendering is requested. */
+    public int gpuModelVertexStorageBlocks = -1;
+    public int gpuModelStorageBindings;
+
+    /** Armed by a model scope to reuse its draw inputs until the first relevant state change. */
+    public ModelDrawInputsInvalidator modelDrawInputsInvalidator;
+    /** Compares non-pose matrix writes while a model scope has cached draw inputs. */
+    public final Matrix4f modelDrawInputsMatrixScratch = new Matrix4f();
+
+    /** Disarms before notifying so subsequent changes need no repeated scope callback. */
+    public void invalidateModelDrawInputs() {
+        final ModelDrawInputsInvalidator invalidator = modelDrawInputsInvalidator;
+        if (invalidator != null) {
+            modelDrawInputsInvalidator = null;
+            invalidator.invalidateModelDrawInputs();
+        }
+    }
+
     final ExitStateCapture exitCapture = new ExitStateCapture(this);
     final ObjectArrayList<BooleanStateStack> allBooleanStates = new ObjectArrayList<>();
     IStateStack<?>[] allStacks;
@@ -261,6 +287,8 @@ public class GLContextState {
     public int boundPixelPackBuffer;
     public int boundCopyReadBuffer;
     public int boundCopyWriteBuffer;
+    /** Generic shader storage binding, including the side effect of indexed base and range binds. */
+    public int boundStorageBuffer;
     /** Buffers mapped for writing since the last unmap, so the contents change without a respecification call. */
     public final IntOpenHashSet writeMappedBuffers = new IntOpenHashSet();
     /** Depth of draws the FFP layer issues on its own behalf; such draws skip the extended-attribute rebuild. */
@@ -270,6 +298,10 @@ public class GLContextState {
     public final int[] uniformBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
     /** Buffer bound to each indexed shader storage buffer slot, tracked the same way as the uniform slots. */
     public final int[] storageBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
+    /** Byte offsets of indexed shader storage ranges; base bindings use zero. */
+    public final long[] storageBufferOffsets = new long[GLStateManager.INDEXED_BUFFER_SLOTS];
+    /** Range lengths, or zero when the indexed binding addresses the entire buffer. */
+    public final long[] storageBufferSizes = new long[GLStateManager.INDEXED_BUFFER_SLOTS];
     public PixelStoreState pixelUnpackState = PixelStoreState.DEFAULT;
     public PixelStoreState pixelPackState = PixelStoreState.DEFAULT;
     public int drawFramebuffer;

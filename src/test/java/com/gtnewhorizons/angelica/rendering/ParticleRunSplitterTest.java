@@ -13,6 +13,7 @@ import org.lwjgl.opengl.GL11;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ParticleRunSplitterTest {
@@ -48,12 +49,23 @@ class ParticleRunSplitterTest {
         final SelfDrawingParticle particle = new SelfDrawingParticle();
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(Boolean.TRUE);
         try {
-            final Runnable originalDraw = () -> particle.renderParticle(buffer, null, 0.5F, 1, 1, 0, 0, 0);
-
-            ParticleRunSplitter.renderWithTranslucency(particle, originalDraw);
-            ParticleRunSplitter.renderWithTranslucency(particle, originalDraw);
+            ParticleRunSplitter.renderWithTranslucency(particle, buffer, null, 0.5F, 1, 1, 0, 0, 0);
+            ParticleRunSplitter.renderWithTranslucency(particle, buffer, null, 0.5F, 1, 1, 0, 0, 0);
 
             assertEquals(2, particle.drawCount);
+            assertEquals(Boolean.TRUE, GbufferPrograms.getDeclaredTranslucency());
+        } finally {
+            GbufferPrograms.endTranslucencyDeclaration(previous);
+        }
+    }
+
+    @Test
+    void restoresTranslucencyWhenTheParticleThrows() {
+        final Particle particle = new FailingParticle();
+        final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(Boolean.TRUE);
+        try {
+            assertThrows(IllegalStateException.class, () -> ParticleRunSplitter.renderWithTranslucency(
+                particle, null, null, 0.25F, 1, 2, 3, 4, 5));
             assertEquals(Boolean.TRUE, GbufferPrograms.getDeclaredTranslucency());
         } finally {
             GbufferPrograms.endTranslucencyDeclaration(previous);
@@ -94,6 +106,25 @@ class ParticleRunSplitterTest {
             buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
             Tessellator.getInstance().draw();
             drawCount++;
+        }
+    }
+
+    private static final class FailingParticle extends Particle {
+        FailingParticle() {
+            super(null, 0, 0, 0);
+        }
+
+        @Override
+        public void renderParticle(BufferBuilder buffer, Entity entity, float partialTicks, float rotationX,
+                                   float rotationZ, float rotationYZ, float rotationXY, float rotationXZ) {
+            assertEquals(Boolean.FALSE, GbufferPrograms.getDeclaredTranslucency());
+            assertEquals(0.25F, partialTicks);
+            assertEquals(1, rotationX);
+            assertEquals(2, rotationZ);
+            assertEquals(3, rotationYZ);
+            assertEquals(4, rotationXY);
+            assertEquals(5, rotationXZ);
+            throw new IllegalStateException("Particle draw failed");
         }
     }
 }

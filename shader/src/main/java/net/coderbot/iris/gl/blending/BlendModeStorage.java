@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
@@ -12,6 +13,8 @@ import java.util.Objects;
 public class BlendModeStorage {
 	private static boolean originalBlendEnable;
 	private static final BlendState originalBlend = new BlendState();
+	/** Reuses storage to compare live and deferred inputs when their source changes. */
+	private static final BlendState modelInputsScratch = new BlendState();
 	@Getter private static boolean blendLocked;
 	@Getter private static boolean hasDeferredChanges;
 	@Getter private static boolean overrideHeld;
@@ -22,7 +25,7 @@ public class BlendModeStorage {
 	public static void overrideBlend(BlendState override) {
 		captureVanilla();
 
-		overrideHeld = true;
+		setOverrideHeld(true);
 		hasGlobalOverride = true;
 		blendLocked = false;
 		try {
@@ -48,18 +51,25 @@ public class BlendModeStorage {
 		}
 
 		blendLocked = true;
-		overrideHeld = true;
+		setOverrideHeld(true);
 	}
 
 	public static void deferBlendModeToggle(boolean enabled) {
 		prepareDeferredState();
+		if (overrideHeld && originalBlendEnable != enabled) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		originalBlendEnable = enabled;
 		hasDeferredChanges = true;
 	}
 
 	public static void deferBlendFunc(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
 		prepareDeferredState();
-        originalBlend.setAll(srcRgb, dstRgb, srcAlpha, dstAlpha);
+		if (overrideHeld && (originalBlend.getSrcRgb() != srcRgb || originalBlend.getDstRgb() != dstRgb
+			|| originalBlend.getSrcAlpha() != srcAlpha || originalBlend.getDstAlpha() != dstAlpha)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+		originalBlend.setAll(srcRgb, dstRgb, srcAlpha, dstAlpha);
 		hasDeferredChanges = true;
 	}
 
@@ -81,7 +91,7 @@ public class BlendModeStorage {
 		blendLocked = false;
 		applyOriginalBlend();
 		hasDeferredChanges = false;
-		overrideHeld = false;
+		setOverrideHeld(false);
 	}
 
 	private static void prepareDeferredState() {
@@ -91,8 +101,27 @@ public class BlendModeStorage {
 	}
 
 	private static void saveCurrentBlend() {
+		final boolean previousEnable = originalBlendEnable;
+		if (overrideHeld) {
+			modelInputsScratch.set(originalBlend);
+		}
 		originalBlendEnable = stateAccess.isBlendEnabled();
 		stateAccess.copyBlendState(originalBlend);
+		if (overrideHeld && (previousEnable != originalBlendEnable || !modelInputsScratch.sameAs(originalBlend))) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+	}
+
+	/** Invalidates model inputs only when changing between live and deferred values changes them. */
+	private static void setOverrideHeld(boolean held) {
+		if (overrideHeld == held) {
+			return;
+		}
+		stateAccess.copyBlendState(modelInputsScratch);
+		if (originalBlendEnable != stateAccess.isBlendEnabled() || !originalBlend.sameAs(modelInputsScratch)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+		overrideHeld = held;
 	}
 
 	private static void captureVanilla() {

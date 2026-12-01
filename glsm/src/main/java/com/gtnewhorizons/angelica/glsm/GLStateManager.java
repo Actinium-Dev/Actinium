@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.bytebuf.Pointer;
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizon.gtnhlib.client.renderer.stacks.IStateStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
@@ -213,8 +214,9 @@ public class GLStateManager {
      */
     public static void beforeUncapturedStateChange() {
         rejectExitCapture();
-        if (BatchStateGuard.isSuspended()) return;
         if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().invalidateModelDrawInputs();
+        if (BatchStateGuard.isSuspended()) return;
         BatchStateGuard.beforeChange();
         ctx().batchStateGeneration++;
     }
@@ -230,11 +232,12 @@ public class GLStateManager {
     }
     static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
-    // Thread Checking - must be early in static init order so isMainThread() works for state initialization
-    @Getter private static final Thread MainThread = Thread.currentThread();
+    public static Thread getMainThread() {
+        return ClientRenderThread.get();
+    }
 
     public static boolean isMainThread() {
-        return Thread.currentThread() == MainThread;
+        return ClientRenderThread.isCurrent();
     }
 
     /**
@@ -246,6 +249,7 @@ public class GLStateManager {
         final GLContextState glCtx = ctx();
         final long ids = InstancedAttribs.packEntityInfo(entity, blockEntity, item);
         if (ids == glCtx.entityIds) return;
+        glCtx.invalidateModelDrawInputs();
         TessellatorEntityIds.onIdsChanged(glCtx.entityIds, ids);
         glCtx.entityIds = ids;
         glCtx.dirtyEntityIdsAttrib = true;
@@ -321,7 +325,7 @@ public class GLStateManager {
     }
 
     public static GLContextState ctx() {
-        if (Thread.currentThread() == MainThread) {
+        if (isMainThread()) {
             final GLContextState current = mainCtx;
             return current != null ? current : (mainCtx = primaryContext());
         }
@@ -366,7 +370,13 @@ public class GLStateManager {
 
     private static boolean bindThreadContext(GLContextState target) {
         final GLContextState previous = tlWorkerContext.get();
-        if (Thread.currentThread() == MainThread) mainCtx = target;
+        final GLContextState current = ctx();
+        final GLContextState next = target != null ? target : primaryContext();
+        if (current != next) {
+            current.invalidateModelDrawInputs();
+            next.invalidateModelDrawInputs();
+        }
+        if (isMainThread()) mainCtx = target;
         if (previous == target) return false;
         synchronized (GLStateManager.class) {
             if (previous == null) workerContextCount++;
@@ -441,11 +451,6 @@ public class GLStateManager {
     private static final IntBuffer ARRAY_QUERY_INT_SCRATCH = BufferUtils.createIntBuffer(ARRAY_QUERY_SCRATCH_SIZE);
     static final FloatBuffer ARRAY_QUERY_FLOAT_SCRATCH = BufferUtils.createFloatBuffer(ARRAY_QUERY_SCRATCH_SIZE);
 
-    // Generation counters for FFP uniform dirty tracking. Bumped when the corresponding GLSM state changes.
-    // Per-matrix-mode generation counters — avoids re-uploading all matrices when only one mode changed
-
-    // Deferred vertex attribute upload flags — set when state changes, flushed before draw
-
     /** Flush deferred vertex attribute uploads. Called before draw to ensure default attrib values are current. */
             public static void flushDeferredVertexAttribs() { GLSMCurrentAttribs.flushDeferredVertexAttribs(); }
 
@@ -495,7 +500,7 @@ public class GLStateManager {
      */
     private static float maxPointSize = Float.NaN;
 
-    private static Thread CurrentThread = MainThread;
+    private static Thread CurrentThread = Thread.currentThread();
     @Setter @Getter private static boolean runningSplash = true;
 
     private static volatile boolean splashComplete = false;
@@ -508,7 +513,7 @@ public class GLStateManager {
         stateSeedPending = false;
         return true;
     }
-    @Getter @Setter private static Thread drawableGLHolder = MainThread;
+    @Getter @Setter private static Thread drawableGLHolder = Thread.currentThread();
     @Setter private static Drawable drawableGL = null;
     private static Object displayContextToken;
     private static long displayContextHandle;
@@ -625,9 +630,18 @@ public class GLStateManager {
     }
 
     public static void initialize(GLSMInitConfig config) {
+        registerClientRenderThread();
         applyInitConfig(config);
         preInit(config.getDisplayWidth(), config.getDisplayHeight());
         init(config.getPostInitCallback());
+    }
+
+    /** Adopts the display initializer's existing context when startup transfers the render owner. */
+    static void registerClientRenderThread() {
+        final GLContextState active = tlWorkerContext.get();
+        mainCtx = active != null ? active : primaryContext();
+        CurrentThread = Thread.currentThread();
+        ClientRenderThread.bind(CurrentThread);
     }
 
     /**
@@ -839,7 +853,7 @@ public class GLStateManager {
     }
 
     public static void requireContext(String call) {
-        if (Thread.currentThread() == MainThread || Thread.currentThread() == drawableGLHolder
+        if (isMainThread() || Thread.currentThread() == drawableGLHolder
             || tlWorkerContext.get() != null) return;
         throw new IllegalStateException(call + " on thread " + Thread.currentThread().getName() + ", which has no GL context");
     }
@@ -1100,6 +1114,7 @@ public class GLStateManager {
 
     /** Marks the beginning of a renderer that may issue raw GL state changes. */
     public static void beginForeignDraw() {
+        ctx().invalidateModelDrawInputs();
         foreignDrawDepth++;
     }
 
@@ -1108,6 +1123,7 @@ public class GLStateManager {
         if (foreignDrawDepth <= 0) {
             throw new IllegalStateException("Foreign draw scope underflow");
         }
+        ctx().invalidateModelDrawInputs();
         if (--foreignDrawDepth == 0) {
             // A pass change requested while the foreign renderer owned the program runs now, before
             // the next batch decides which program it draws with.
@@ -1250,6 +1266,7 @@ public class GLStateManager {
     static void changeSecondaryColor(float red, float green, float blue) {
         final GLContextState glCtx = ctx();
         if (!isCachingEnabled() || red != glCtx.secondaryColor.getRed() || green != glCtx.secondaryColor.getGreen() || blue != glCtx.secondaryColor.getBlue()) {
+            if (red != glCtx.secondaryColor.getRed() || green != glCtx.secondaryColor.getGreen() || blue != glCtx.secondaryColor.getBlue()) glCtx.invalidateModelDrawInputs();
             // The secondary colour reaches the fragment only through colour sum, which the batch
             // does not record per draw.
             if (glCtx.colorSumState.isEnabled()) beforeUncapturedStateChange();
@@ -1264,13 +1281,13 @@ public class GLStateManager {
     private static final Color4 DirtyColor = new Color4(-1.0F, -1.0F, -1.0F, -1.0F);
 
     public static void clearCurrentColor() {
-        // Marks the cache dirty, doesn't actually reset the color.
-        // The -1 sentinel forces the next real glColor call to bypass the cache,
-        // and bumps the generation so FFP emulation re-uploads the default color
-        // (GL current color semantics: resetColor restores opaque white).
-        // FFP uniform uploads must normalize the sentinel (see Uniforms.sanitizeUniformColor).
-        mod(ctx().color).set(DirtyColor);
-        ctx().colorGeneration++;
+        final GLContextState glCtx = ctx();
+        final Color4Stack color = glCtx.color;
+        // Uniforms.sanitizeUniformColor maps the dirty sentinel to opaque white.
+        if (currentColorInputsDiffer(color, 1.0f, 1.0f, 1.0f, 1.0f)) glCtx.invalidateModelDrawInputs();
+        color.beforeModify(glCtx);
+        color.set(DirtyColor);
+        glCtx.colorGeneration++;
     }
 
     public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) { GLSMBlend.glColorMask(red, green, blue, alpha); }
@@ -1389,42 +1406,40 @@ public class GLStateManager {
 
             public static void disableTexture() { GLSMTextures.disableTexture(); }
 
+    /** Compares the rendered color after normalizing the reset-color sentinel. */
+    private static boolean currentColorInputsDiffer(Color4 color, float red, float green, float blue, float alpha) {
+        if (color.sameAs(DirtyColor)) return red != 1.0f || green != 1.0f || blue != 1.0f || alpha != 1.0f;
+        return red != color.getRed() || green != color.getGreen() || blue != color.getBlue() || alpha != color.getAlpha();
+    }
+
     static boolean changeColor(float red, float green, float blue, float alpha) {
-        ctx().exitCapture.write(ExitStateCapture.COLOR);
-        // Per GL semantics glColor* clamps its components to [0,1] at the API boundary, so clamp
-        // before caching: raw out-of-range values would otherwise leak into the FFP u_CurrentColor
-        // upload, where Uniforms.sanitizeUniformColor treats any negative channel as the
-        // clearCurrentColor dirty sentinel and substitutes opaque white. Mods do pass negative
-        // colors — GalaxySpace computes the night sky dome as skyColor - playerY/400, which is
-        // negative at night and rendered as a white sky instead of black (issue #164).
-        // The dirty sentinel bypasses this path: clearCurrentColor writes ctx().color directly.
+        final GLContextState glCtx = ctx();
+        final Color4Stack color = glCtx.color;
+        glCtx.exitCapture.write(ExitStateCapture.COLOR);
+        // Clamp before caching so negative inputs cannot become the dirty-color sentinel (issue #164).
         red = Color4.clamp01(red);
         green = Color4.clamp01(green);
         blue = Color4.clamp01(blue);
         alpha = Color4.clamp01(alpha);
-        // Mirrors StellarCore's HudCaching color interceptor: while rendering into the
-        // HUD cache framebuffer with blending disabled, translucent colors would write
-        // their own alpha into the cache buffer; the cached-HUD blit blends RGB by alpha,
-        // so those areas would show through as fully transparent. StellarCore forces
-        // alpha to 1 in that window; GLSM's redirect path must apply the same override
-        // because StellarCore's own mixin can no longer intercept the call.
+        // HudCaching requires opaque alpha while blending is disabled in its cache framebuffer.
         if (GLSMConfig.hudCacheOverride && !GLSMConfig.hudCacheBlendEnabled && alpha < 1.0F) {
             alpha = 1.0F;
         }
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || red != ctx().color.getRed() || green != ctx().color.getGreen() || blue != ctx().color.getBlue() || alpha != ctx().color.getAlpha()) {
+        if (BYPASS_CACHE || !caching || red != color.getRed() || green != color.getGreen() || blue != color.getBlue() || alpha != color.getAlpha()) {
+            if (currentColorInputsDiffer(color, red, green, blue, alpha)) glCtx.invalidateModelDrawInputs();
             if (caching) {
-                mod(ctx().color);
-                ctx().color.setRed(red);
-                ctx().color.setGreen(green);
-                ctx().color.setBlue(blue);
-                ctx().color.setAlpha(alpha);
-                ctx().colorGeneration++;
+                color.beforeModify(glCtx);
+                color.setRed(red);
+                color.setGreen(green);
+                color.setBlue(blue);
+                color.setAlpha(alpha);
+                glCtx.colorGeneration++;
             }
             if (ImmediateModeRecorder.isDrawing()) {
                 ImmediateModeRecorder.setColor(red, green, blue, alpha);
             }
-            ctx().dirtyColorAttrib = true;
+            glCtx.dirtyColorAttrib = true;
             return true;
         }
         return false;
@@ -1933,15 +1948,17 @@ public class GLStateManager {
     public static void glShadeModel(int mode) { GLSMRasterizer.glShadeModel(mode); }
 
     static void onDeleteTexture(int id) {
+        final GLContextState glCtx = ctx();
         TextureInfoCache.INSTANCE.onDeleteTexture(id);
         if (GLSMHooks.TEXTURE_DELETE.hasListeners()) {
             GLSMHooks.textureDeleteEvent.textureId = id;
             GLSMHooks.TEXTURE_DELETE.post(GLSMHooks.textureDeleteEvent);
         }
 
-        for (int i = 0; i <= ctx().maxBoundTextureUnit; i++) {
-            if (ctx().textures.getTextureUnitBindings(i).getBinding() == id) {
-                mod(ctx().textures.getTextureUnitBindings(i)).setBinding(0);
+        for (int i = 0; i <= glCtx.maxBoundTextureUnit; i++) {
+            if (glCtx.textures.getTextureUnitBindings(i).getBinding() == id) {
+                if (id != 0) glCtx.invalidateModelDrawInputs();
+                mod(glCtx.textures.getTextureUnitBindings(i)).setBinding(0);
             }
         }
     }
@@ -2011,6 +2028,7 @@ public class GLStateManager {
     }
 
     static void preDrawFFP() {
+        DeferredTextureBinding.consume();
         final VAOManager vaos = ctx().vaos;
         final ShaderManager ffp = ctx().ffp;
         if (vaos.hasAnyClientSideEnabledAttrib()) {
@@ -2089,6 +2107,9 @@ public class GLStateManager {
         // survive the swap; the replacement context has no base or range binding for those names.
         Arrays.fill(glCtx.uniformBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferBindings, 0);
+        Arrays.fill(glCtx.storageBufferOffsets, 0);
+        Arrays.fill(glCtx.storageBufferSizes, 0);
+        glCtx.boundStorageBuffer = 0;
         if (boundDisplayContextHandle == 0) {
             boundDisplayContextHandle = RENDER_BACKEND.getContextHandle();
         }
@@ -2136,7 +2157,7 @@ public class GLStateManager {
      * should start. Event processing stays outside the timed region because it is not presentation work.
      */
     public static void updateDisplay(boolean processMessages) {
-        if (Thread.currentThread() != MainThread) {
+        if (!isMainThread()) {
             RENDER_BACKEND.updateDisplayFromWorkerThread(processMessages);
             return;
         }
@@ -2253,6 +2274,7 @@ public class GLStateManager {
     }
 
     static int pushStateLive(StateSet set) {
+        if ((set.restore & StateSet.R_TEXTURE) != 0) DeferredTextureBinding.consume();
         final GLContextState glCtx = ctx();
         glCtx.exitCapture.pushAttrib();
         if (glCtx.attribDepth >= MAX_ATTRIB_STACK_DEPTH) {
@@ -2856,6 +2878,7 @@ public class GLStateManager {
             public static void glClearTexImage(int texture, int level, int format, int type, ByteBuffer data) { GLSMTextures.glClearTexImage(texture, level, format, type, data); }
 
     public static void glClearTexSubImage(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer data) {
+        DeferredTextureBinding.consume();
         recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
         RENDER_BACKEND.clearTexSubImage(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
         recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.END, texture, level);
@@ -3355,9 +3378,14 @@ public class GLStateManager {
         if (glCtx.boundPixelPackBuffer == buffer) glCtx.boundPixelPackBuffer = 0;
         if (glCtx.boundCopyReadBuffer == buffer) glCtx.boundCopyReadBuffer = 0;
         if (glCtx.boundCopyWriteBuffer == buffer) glCtx.boundCopyWriteBuffer = 0;
+        if (glCtx.boundStorageBuffer == buffer) glCtx.boundStorageBuffer = 0;
         for (int i = 0; i < INDEXED_BUFFER_SLOTS; i++) {
             if (glCtx.uniformBufferBindings[i] == buffer) glCtx.uniformBufferBindings[i] = 0;
-            if (glCtx.storageBufferBindings[i] == buffer) glCtx.storageBufferBindings[i] = 0;
+            if (glCtx.storageBufferBindings[i] == buffer) {
+                glCtx.storageBufferBindings[i] = 0;
+                glCtx.storageBufferOffsets[i] = 0;
+                glCtx.storageBufferSizes[i] = 0;
+            }
         }
         glCtx.vaos.onDeleteBuffer(buffer);
     }
@@ -3784,6 +3812,7 @@ public class GLStateManager {
         }
         final int poppedDepth = glCtx.attribDepth;
         final StateSet set = glCtx.attribSets[poppedDepth - 1];
+        if ((set.restore & StateSet.R_TEXTURE) != 0) DeferredTextureBinding.consume();
         glCtx.exitCapture.popAttrib(set);
         final boolean inspectAlpha = GLSMHooks.ALPHA_STATE_CHANGE.hasListeners()
             && ((glCtx.alphaState.cowDepths().claimedAt(poppedDepth) && set.contains(glCtx.alphaState.stackId()))
@@ -3887,7 +3916,7 @@ public class GLStateManager {
      * Guards against FFP features not supported in core profile.
      * Default: throws UnsupportedOperationException.
      * With {@code -Dangelica.ffp.warnOnUnsupported=true}: warns once per function (diagnostic mode).
-     * @return true (always — caller should skip the GL call)
+     * @return true so the caller skips the GL call
      */
             static boolean guardUnsupportedFFP(String function, String explanation) { return GLSMDraws.guardUnsupportedFFP(function, explanation); }
 
@@ -4030,7 +4059,6 @@ public class GLStateManager {
 
         if (hasVertex || fragmentShader == 0) return;
 
-        // Fragment-only program — generate a passthrough vertex shader
         final String fragSource = RENDER_BACKEND.getShaderSource(fragmentShader, 65536);
         final String vertSource = CompatShaderTransformer.generatePassthroughVertexShader(fragSource);
 

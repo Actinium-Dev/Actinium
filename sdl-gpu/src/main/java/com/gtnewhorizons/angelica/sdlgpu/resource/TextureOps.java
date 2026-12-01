@@ -51,8 +51,7 @@ public final class TextureOps {
         final boolean defer = resourceManager.shouldDeferTextureUpload(st, glId);
         final long cp = defer ? 0L : frameManager.ensureCopyPass();
         if (!defer && cp == 0) return false;
-        final ByteBuffer unpacked = PixelOps.applyUnpackPixelStore(src, w, h, srcFormat, srcType, st.pixelStore);
-        final ByteBuffer prepped = PixelOps.prepareUploadBuffer(srcFormat, srcType, meta.sdlFormat(), unpacked, w, h);
+        final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta.sdlFormat(), src, w, h, st.pixelStore);
         try {
             final boolean handled = defer && resourceManager.enqueueDeferredTextureUpload(st, prepped, texHandle, x, y, w, h, level);
             if (!handled) {
@@ -61,8 +60,7 @@ public final class TextureOps {
                 resourceManager.uploadToTexture(inlineCp, prepped, texHandle, x, y, w, h, level);
             }
         } finally {
-            if (prepped != unpacked) MemoryUtil.memFree(prepped);
-            if (unpacked != src) MemoryUtil.memFree(unpacked);
+            st.pixelUploads.release(prepped, src);
         }
         trackMipUploadForTexture(glId, level, meta.levels());
         return true;

@@ -13,8 +13,10 @@ import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mitchej123.lwjgl.LWJGLServiceProvider;
@@ -66,6 +68,7 @@ public class MixinMinecraft {
 
     @Inject(method = "runGameLoop", at = @At("HEAD"))
     private void beginRenderFrame(CallbackInfo ci) {
+        TesrLightCache.beginFrame();
         if (!actinium$displayListsChecked) {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
@@ -103,6 +106,7 @@ public class MixinMinecraft {
         GlFlightRecording.beginStreamingSync(GlFlightStreamingSource.BUFFER_BUILDER);
         BufferBuilderStreamingDrawer.endFrame();
         GlFlightRecording.endStreamingSync(GlFlightStreamingSource.BUFFER_BUILDER);
+        TesrBatchRenderer.INSTANCE.endFrame();
         FramePacer.beforePresent();
         GlFlightRecording.beginSwap();
     }

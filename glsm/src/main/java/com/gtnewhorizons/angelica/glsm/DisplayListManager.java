@@ -165,11 +165,13 @@ public class DisplayListManager {
 
     public static CommandRecorder pauseRecording() {
         final CommandRecorder r = currentRecorder;
+        if (r != null) GLStateManager.ctx().invalidateModelDrawInputs();
         currentRecorder = null;
         return r;
     }
 
     public static void resumeRecording(CommandRecorder r) {
+        if (currentRecorder != r) GLStateManager.ctx().invalidateModelDrawInputs();
         currentRecorder = r;
     }
 
@@ -452,6 +454,7 @@ public class DisplayListManager {
      * GL_COMPILE_AND_EXECUTE: Commands are recorded AND executed (GLSM cache updated)
      */
     public static void glNewList(int list, int mode) {
+        GLStateManager.ctx().invalidateModelDrawInputs();
         final boolean isNested = glListMode > 0;
 
         if (isNested) {
@@ -568,6 +571,8 @@ public class DisplayListManager {
 
         if (isNested) {
             final CompilationContext parentContext = compilationStack.remove(compilationStack.size() - 1);
+
+            GLStateManager.ctx().invalidateModelDrawInputs();
 
             glListId = parentContext.listId;
             glListMode = parentContext.listMode;
@@ -965,6 +970,7 @@ public class DisplayListManager {
     }
 
     private static void resetCompilationState() {
+        if (currentRecorder != null) GLStateManager.ctx().invalidateModelDrawInputs();
         currentRecorder = null;
         recordingThread = null;
         accumulatedDraws = null;

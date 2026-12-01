@@ -1,0 +1,112 @@
+#version 430 core
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer StaticVertices { uint staticWords[]; };
+layout(std430, binding = 1) readonly buffer DynamicVertices { uint dynamicWords[]; };
+layout(std430, binding = 2) readonly buffer TransformCommands { uint commandWords[]; };
+layout(std430, binding = 3) readonly buffer VertexTiles { uvec2 tiles[]; };
+layout(std430, binding = 4) writeonly buffer OutputVertices { uint outputWords[]; };
+uniform uint dynamicSourceBase;
+uniform uint commandBase;
+uniform uint tileBase;
+uniform uint outputBase;
+uniform uint firstTile;
+
+#include "software_normal_math.glsl"
+
+uint multiplyChannel(uint a, uint b, uint shift) {
+    uint t = ((a >> shift) & 255u) * ((b >> shift) & 255u) + 128u;
+    return (((t + (t >> 8u)) >> 8u) & 255u) << shift;
+}
+
+uint multiplyColor(uint a, uint b) {
+    if (a == 0xFFFFFFFFu) return b;
+    if (b == 0xFFFFFFFFu) return a;
+    return multiplyChannel(a, b, 0u) | multiplyChannel(a, b, 8u)
+        | multiplyChannel(a, b, 16u) | multiplyChannel(a, b, 24u);
+}
+
+float component(vec4 row, vec3 position, bool fused) {
+    if (fused) return fma(row.x, position.x, fma(row.y, position.y, fma(row.z, position.z, row.w)));
+    precise float value = row.z * position.z + row.w;
+    value = row.y * position.y + value;
+    return row.x * position.x + value;
+}
+
+float direction(vec3 row, vec3 normal, bool fused) {
+    precise float result;
+    if (fused) result = fma(row.x, normal.x, fma(row.y, normal.y, row.z * normal.z));
+    else {
+        precise float value = row.y * normal.y + row.z * normal.z;
+        result = row.x * normal.x + value;
+    }
+    return result;
+}
+
+uint transformNormal(uint encoded, vec4 r0, vec4 r1, vec4 r2, bool fused) {
+    if ((encoded & 0xFFFFFFu) == 0u) return 0u;
+    precise vec3 normal = vec3(decodeNormalByte(encoded), decodeNormalByte(encoded >> 8u), decodeNormalByte(encoded >> 16u));
+    precise vec3 transformed = vec3(direction(r0.xyz, normal, fused), direction(r1.xyz, normal, fused), direction(r2.xyz, normal, fused));
+    uvec3 absolute = floatBitsToUint(transformed) & uvec3(0x7FFFFFFFu);
+    uint squaredBits;
+    if (max(max(absolute.x, absolute.y), absolute.z) <= 0x20800000u) {
+        squaredBits = normalTinySquaredBits(absolute, fused);
+    } else {
+        precise float squared;
+        if (fused) squared = fma(transformed.x, transformed.x, fma(transformed.y, transformed.y, transformed.z * transformed.z));
+        else {
+            squared = transformed.y * transformed.y + transformed.z * transformed.z;
+            squared = transformed.x * transformed.x + squared;
+        }
+        squaredBits = floatBitsToUint(squared);
+    }
+    if ((squaredBits & 0x7FFFFFFFu) == 0u) {
+        // Java narrows positive infinity through Integer.MAX_VALUE, while negative infinity and NaN become byte zero.
+        return (transformed.x > 0.0 ? 0xFFu : 0u)
+            | (transformed.y > 0.0 ? 0xFF00u : 0u)
+            | (transformed.z > 0.0 ? 0xFF0000u : 0u);
+    }
+    if ((squaredBits & 0x7F800000u) == 0x7F800000u) return 0u;
+    precise float root = normalRoundedSqrt(uintBitsToFloat(squaredBits));
+    precise float reciprocal = normalRoundedReciprocal(root);
+    precise vec3 normalized = transformed * reciprocal;
+    precise vec3 scaled = normalized * 127.0;
+    ivec3 result = ivec3(scaled);
+    return (uint(result.x) & 255u) | ((uint(result.y) & 255u) << 8u) | ((uint(result.z) & 255u) << 16u);
+}
+
+void main() {
+    uvec2 tile = tiles[tileBase + firstTile + gl_WorkGroupID.x];
+    uint command = commandBase + tile.x * 24u;
+    uint vertex = tile.y + gl_LocalInvocationID.x;
+    if (vertex >= commandWords[command + 2u]) return;
+    uint flags = commandWords[command + 3u];
+    uint src = commandWords[command] + vertex * 8u;
+    uint values[8];
+    for (uint word = 0u; word < 8u; word++) {
+        values[word] = (flags & 1u) != 0u ? staticWords[src + word] : dynamicWords[dynamicSourceBase + src + word];
+    }
+    vec4 r0 = uintBitsToFloat(uvec4(commandWords[command + 4u], commandWords[command + 5u], commandWords[command + 6u], commandWords[command + 7u]));
+    vec4 r1 = uintBitsToFloat(uvec4(commandWords[command + 8u], commandWords[command + 9u], commandWords[command + 10u], commandWords[command + 11u]));
+    vec4 r2 = uintBitsToFloat(uvec4(commandWords[command + 12u], commandWords[command + 13u], commandWords[command + 14u], commandWords[command + 15u]));
+    vec3 position = uintBitsToFloat(uvec3(values[0], values[1], values[2]));
+    bool fused = (flags & 8u) != 0u;
+    uint outIndex = outputBase + (commandWords[command + 1u] + vertex) * 9u;
+    outputWords[outIndex] = floatBitsToUint(component(r0, position, fused));
+    outputWords[outIndex + 1u] = floatBitsToUint(component(r1, position, fused));
+    outputWords[outIndex + 2u] = floatBitsToUint(component(r2, position, fused));
+    outputWords[outIndex + 3u] = multiplyColor(values[5], commandWords[command + 22u]);
+    if ((flags & 4u) == 0u) {
+        outputWords[outIndex + 4u] = values[3];
+        outputWords[outIndex + 5u] = values[4];
+    } else {
+        vec2 uv = uintBitsToFloat(uvec2(values[3], values[4]));
+        precise float u = uintBitsToFloat(commandWords[command + 16u]) * uv.x + uintBitsToFloat(commandWords[command + 17u]) * uv.y;
+        precise float v = uintBitsToFloat(commandWords[command + 19u]) * uv.x + uintBitsToFloat(commandWords[command + 20u]) * uv.y;
+        outputWords[outIndex + 4u] = floatBitsToUint(u + uintBitsToFloat(commandWords[command + 18u]));
+        outputWords[outIndex + 5u] = floatBitsToUint(v + uintBitsToFloat(commandWords[command + 21u]));
+    }
+    uint light = (flags & 2u) != 0u ? commandWords[command + 23u] : values[7];
+    outputWords[outIndex + 6u] = floatBitsToUint(float(light & 65535u));
+    outputWords[outIndex + 7u] = floatBitsToUint(float(light >> 16u));
+    outputWords[outIndex + 8u] = transformNormal(values[6], r0, r1, r2, fused);
+}

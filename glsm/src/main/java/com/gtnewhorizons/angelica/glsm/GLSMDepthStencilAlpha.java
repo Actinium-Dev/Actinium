@@ -35,6 +35,7 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || func != ctx().depthState.getFunc()) {
+            if (func != ctx().depthState.getFunc()) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().depthState).setFunc(func);
             RENDER_BACKEND.depthFunc(func);
         }
@@ -62,6 +63,7 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || mask != ctx().depthState.isMaskEnabled()) {
+            if (mask != ctx().depthState.isMaskEnabled()) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().depthState).setMaskEnabled(mask);
             RENDER_BACKEND.depthMask(mask);
         }
@@ -97,6 +99,7 @@ public final class GLSMDepthStencilAlpha {
         }
         if (isCachingEnabled()
             && (function != ctx().alphaState.getFunction() || Float.compare(reference, ctx().alphaState.getReference()) != 0)) {
+            ctx().invalidateModelDrawInputs();
             mod(ctx().alphaState);
             ctx().alphaState.setFunction(function);
             ctx().alphaState.setReference(reference);

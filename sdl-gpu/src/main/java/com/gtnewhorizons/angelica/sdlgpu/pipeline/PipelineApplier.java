@@ -616,12 +616,21 @@ public final class PipelineApplier {
                 MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + i * 16);
             }
 
+            int resolvedBufferCount = 0;
             int enabled = vao.attribEnabledMask & validRange;
             while (enabled != 0) {
                 final int i = Integer.numberOfTrailingZeros(enabled);
                 enabled &= enabled - 1;
                 final int b = vao.attribBinding[i];
-                final long vboHandle = resourceManager.getBufferHandle(vao.bindingBuffer[b]);
+                final int buffer = vao.bindingBuffer[b];
+                int resolved = 0;
+                while (resolved < resolvedBufferCount && st.resolvedVertexBufferIds[resolved] != buffer) resolved++;
+                if (resolved == resolvedBufferCount) {
+                    st.resolvedVertexBufferIds[resolved] = buffer;
+                    st.resolvedVertexBufferHandles[resolved] = resourceManager.getBufferHandle(buffer);
+                    resolvedBufferCount++;
+                }
+                final long vboHandle = st.resolvedVertexBufferHandles[resolved];
                 final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
                 if (vboHandle != 0) {
                     MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, vboHandle);

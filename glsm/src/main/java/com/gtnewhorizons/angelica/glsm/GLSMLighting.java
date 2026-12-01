@@ -375,6 +375,7 @@ public final class GLSMLighting {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().colorMaterialFace.getValue() != face || ctx().colorMaterialParameter.getValue() != mode) {
+            if (ctx().colorMaterialFace.getValue() != face || ctx().colorMaterialParameter.getValue() != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().colorMaterialFace).setValue(face);
                 mod(ctx().colorMaterialParameter).setValue(mode);

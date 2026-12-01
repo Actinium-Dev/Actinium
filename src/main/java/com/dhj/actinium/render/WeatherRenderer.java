@@ -220,11 +220,13 @@ public final class WeatherRenderer {
         }
 
         int diameter = radius * 2 + 1;
-        ByteBuffer data = VANILLA.staging(diameter * diameter * STRIDE);
+        int instanceBytes = diameter * diameter * STRIDE;
+        ByteBuffer data = VANILLA.staging(instanceBytes * 2);
         WeatherInstanceWriter writer = new WeatherInstanceWriter(columns, world.getBiomeProvider()::getTemperatureAtHeight);
-        rainCount = writer.write(data, sampler, x, y, z, cameraY, radius, true, 0);
-        vanillaCount = writer.write(data, sampler, x, y, z, cameraY, radius, false, rainCount);
-        VANILLA.upload(data.limit(vanillaCount * STRIDE));
+        long counts = writer.writeRainAndSnow(data, sampler, x, y, z, cameraY, radius);
+        rainCount = (int) (counts >>> 32);
+        vanillaCount = (int) counts;
+        VANILLA.upload(data.limit(vanillaCount * STRIDE), instanceBytes);
         vanillaKey = key;
     }
 
@@ -288,6 +290,10 @@ public final class WeatherRenderer {
         }
 
         void upload(ByteBuffer data) {
+            upload(data, data.capacity());
+        }
+
+        void upload(ByteBuffer data, int bufferCapacity) {
             if (!data.hasRemaining()) {
                 return;
             }
@@ -296,7 +302,7 @@ public final class WeatherRenderer {
             }
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, id);
             if (capacity < data.remaining()) {
-                capacity = data.capacity();
+                capacity = bufferCapacity;
                 GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, (long) capacity, GL15.GL_DYNAMIC_DRAW);
             }
             GLSMBuffers.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, data);

@@ -1,19 +1,18 @@
 package net.minecraftforge.eventbus.api.bus;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraftforge.eventbus.api.event.MutableEvent;
 
-import java.util.List;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 public final class EventBus<T extends MutableEvent> {
-    private volatile List<Consumer<T>> listeners = List.of();
+    private volatile Consumer<T>[] listeners = new Consumer[0];
 
     public synchronized void addListener(Consumer<T> listener) {
-        List<Consumer<T>> next = new ObjectArrayList<>(listeners);
-        next.add(Objects.requireNonNull(listener));
-        listeners = List.copyOf(next);
+        final Consumer<T>[] next = Arrays.copyOf(listeners, listeners.length + 1);
+        next[next.length - 1] = Objects.requireNonNull(listener);
+        listeners = next;
     }
 
     private EventBus() {
@@ -24,12 +23,13 @@ public final class EventBus<T extends MutableEvent> {
     }
 
     public boolean hasListeners() {
-        return !listeners.isEmpty();
+        return listeners.length != 0;
     }
 
     public void post(T event) {
-        for (Consumer<T> listener : listeners) {
-            listener.accept(event);
+        var snapshot = listeners;
+        for (Consumer<T> tConsumer : snapshot) {
+            tConsumer.accept(event);
         }
     }
 

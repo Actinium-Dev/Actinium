@@ -30,36 +30,59 @@ import java.io.InputStream;
 
 @Mixin(FontRenderer.class)
 public abstract class MixinFontRenderer implements FontRendererAccessor, IFontParameters {
-    @Shadow private int[] colorCode;
-    @Shadow private float alpha;
-    @Shadow private float red;
-    @Shadow private float blue;
-    @Shadow private float green;
-    @Shadow protected int[] charWidth;
-    @Shadow private boolean unicodeFlag;
-    @Shadow protected float posX;
-    @Shadow protected float posY;
-    @Shadow @Final protected ResourceLocation locationFontTexture;
-    @Shadow private boolean bidiFlag;
+    @Final
+    @Shadow
+    private int[] colorCode;
+    @Shadow
+    private float alpha;
+    @Shadow
+    private float red;
+    @Shadow
+    private float blue;
+    @Shadow
+    private float green;
+    @Final
+    @Shadow
+    protected int[] charWidth;
+    @Shadow
+    private boolean unicodeFlag;
+    @Shadow
+    protected float posX;
+    @Shadow
+    protected float posY;
+    @Shadow
+    @Final
+    protected ResourceLocation locationFontTexture;
+    @Shadow
+    private boolean bidiFlag;
 
-    @Shadow protected abstract String bidiReorder(String text);
-    @Shadow protected abstract void bindTexture(ResourceLocation location);
+    @Shadow
+    protected abstract String bidiReorder(String text);
 
-    @Unique private BatchingFontRenderer actinium$batcher;
-    @Unique private TextureManager actinium$textureManager;
-    @Unique private static final Logger actinium$LOGGER = LogManager.getLogger("Actinium");
+    @Shadow
+    protected abstract void bindTexture(ResourceLocation location);
+
+    @Shadow
+    public abstract void onResourceManagerReload(IResourceManager resourceManager);
+
+    @Unique
+    private BatchingFontRenderer actinium$batcher;
+    @Unique
+    private TextureManager actinium$textureManager;
+    @Unique
+    private static final Logger actinium$LOGGER = LogManager.getLogger("Actinium");
 
     @Inject(method = "<init>", at = @At("TAIL"))
-    private void actinium$injectBatcher(GameSettings settings, ResourceLocation fontLocation, TextureManager texManager,
-        boolean unicodeMode, CallbackInfo ci) {
-        actinium$textureManager = texManager;
+    private void actinium$injectBatcher(GameSettings gameSettingsIn, ResourceLocation location, TextureManager textureManagerIn,
+                                        boolean unicode, CallbackInfo ci) {
+        actinium$textureManager = textureManagerIn;
         if (Boolean.getBoolean("actinium.fontDebug")) {
             Logger log = LogManager.getLogger("ActiniumFontDebug");
             log.info("charWidth-probe renderer={} unicode={} space={} A={} a={} m={} M={} W={}",
-                getClass().getName(), unicodeMode,
+                getClass().getName(), unicode,
                 this.charWidth[32], this.charWidth[65], this.charWidth[97], this.charWidth[109], this.charWidth[77], this.charWidth[87]);
             try (InputStream in = Minecraft.getMinecraft().getResourceManager()
-                    .getResource(this.locationFontTexture).getInputStream()) {
+                                           .getResource(this.locationFontTexture).getInputStream()) {
                 BufferedImage img = TextureUtil.readBufferedImage(in);
                 log.info("fontimg-probe renderer={} loc={} img={}x{} px(8,8)={} px(40,40)={}",
                     getClass().getName(), this.locationFontTexture, img.getWidth(), img.getHeight(),
@@ -71,18 +94,18 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     }
 
     @Inject(method = "drawString(Ljava/lang/String;FFIZ)I", at = @At("HEAD"), cancellable = true)
-    private void actinium$drawStringBatched(String text, float x, float y, int argb, boolean dropShadow,
-        CallbackInfoReturnable<Integer> cir) {
+    private void actinium$drawStringBatched(String text, float x, float y, int color, boolean dropShadow,
+                                            CallbackInfoReturnable<Integer> cir) {
         if (!FontBatcherCompat.isBatcherDisabledFor(getClass()) && GLStateManager.getListMode() == 0) {
-            cir.setReturnValue(angelica$drawStringBatched(text, (int) x, (int) y, argb, dropShadow));
+            cir.setReturnValue(angelica$drawStringBatched(text, (int) x, (int) y, color, dropShadow));
         }
     }
 
     @Inject(method = "renderString", at = @At("HEAD"), cancellable = true)
-    private void actinium$renderStringBatched(String text, float x, float y, int argb, boolean dropShadow,
-        CallbackInfoReturnable<Integer> cir) {
+    private void actinium$renderStringBatched(String text, float x, float y, int color, boolean dropShadow,
+                                              CallbackInfoReturnable<Integer> cir) {
         if (!FontBatcherCompat.isBatcherDisabledFor(getClass()) && GLStateManager.getListMode() == 0) {
-            cir.setReturnValue(angelica$drawStringBatched(text, (int) x, (int) y, argb, dropShadow));
+            cir.setReturnValue(angelica$drawStringBatched(text, (int) x, (int) y, color, dropShadow));
         }
     }
 
@@ -137,7 +160,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
         // NFR owns rendering when it is loaded and must not have its font state touched here.
         if (this.charWidth[65] == 0) {
             try {
-                ((FontRenderer) (Object) this).onResourceManagerReload(Minecraft.getMinecraft().getResourceManager());
+                this.onResourceManagerReload(Minecraft.getMinecraft().getResourceManager());
             } catch (Exception e) {
                 actinium$LOGGER.warn("Failed to backfill charWidth for font renderer {}", getClass().getName(), e);
             }
@@ -164,21 +187,44 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     }
 
     @Inject(method = "onResourceManagerReload", at = @At("RETURN"))
-    private void actinium$reloadUnicodeMetrics(IResourceManager resources, CallbackInfo ci) {
+    private void actinium$reloadUnicodeMetrics(IResourceManager resourceManager, CallbackInfo ci) {
         FontProviderUnicode.reload();
     }
 
     @Inject(method = "getCharWidth", at = @At("HEAD"), cancellable = true)
-    private void actinium$getCharWidth(char c, CallbackInfoReturnable<Integer> cir) {
+    private void actinium$getCharWidth(char character, CallbackInfoReturnable<Integer> cir) {
         if (!FontBatcherCompat.isBatcherDisabledFor(getClass())) {
-            cir.setReturnValue((int) angelica$getBatcher().getCharWidthFine(c));
+            cir.setReturnValue((int) angelica$getBatcher().getCharWidthFine(character));
         }
     }
 
-    @Override public float actinium$getGlyphScaleX() { return angelica$getBatcher().getGlyphScaleX(); }
-    @Override public float actinium$getGlyphScaleY() { return angelica$getBatcher().getGlyphScaleY(); }
-    @Override public float actinium$getGlyphSpacing() { return angelica$getBatcher().getGlyphSpacing(); }
-    @Override public float actinium$getWhitespaceScale() { return angelica$getBatcher().getWhitespaceScale(); }
-    @Override public float actinium$getShadowOffset() { return angelica$getBatcher().getShadowOffset(); }
-    @Override public float actinium$getCharWidthFine(char chr) { return angelica$getBatcher().getCharWidthFine(chr); }
+    @Override
+    public float actinium$getGlyphScaleX() {
+        return angelica$getBatcher().getGlyphScaleX();
+    }
+
+    @Override
+    public float actinium$getGlyphScaleY() {
+        return angelica$getBatcher().getGlyphScaleY();
+    }
+
+    @Override
+    public float actinium$getGlyphSpacing() {
+        return angelica$getBatcher().getGlyphSpacing();
+    }
+
+    @Override
+    public float actinium$getWhitespaceScale() {
+        return angelica$getBatcher().getWhitespaceScale();
+    }
+
+    @Override
+    public float actinium$getShadowOffset() {
+        return angelica$getBatcher().getShadowOffset();
+    }
+
+    @Override
+    public float actinium$getCharWidthFine(char chr) {
+        return angelica$getBatcher().getCharWidthFine(chr);
+    }
 }

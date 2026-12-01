@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm.backend;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.AMDDebugOutput;
 import org.lwjgl.opengl.AMDDebugOutputCallback;
@@ -52,6 +54,23 @@ import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
  * LWJGL2 GL implementation of {@link RenderBackend}.
  */
 public final class Lwjgl2GLRenderBackend extends RenderBackend {
+    private boolean gpuCubeSupportKnown;
+    private boolean gpuCubeSupported;
+
+    @Override
+    public boolean supportsGpuCubeData() {
+        if (!gpuCubeSupportKnown) {
+            gpuCubeSupported = GlGpuCubeInstancesImpl.isSupported(this);
+            gpuCubeSupportKnown = true;
+        }
+        return gpuCubeSupported;
+    }
+
+    @Override
+    public GpuCubeInstances createGpuCubeInstances() {
+        return supportsGpuCubeData() ? new GlGpuCubeInstancesImpl(this) : null;
+    }
+
     private ContextCapabilities caps;
     private IntBuffer intArrayBuffer = BufferUtils.createIntBuffer(16);
     private FloatBuffer floatArrayBuffer = BufferUtils.createFloatBuffer(16);
@@ -81,6 +100,7 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     @Override
     public void init() {
         caps = GLContext.getCapabilities();
+        gpuCubeSupportKnown = false;
         activeDebugExtension = 0;
     }
 

@@ -110,7 +110,12 @@ class PulsarStreamUploadGLTest extends GLStateManagerIntegrationFixture {
                 GL15.glBeginQuery(GL30.GL_PRIMITIVES_GENERATED, query);
                 try {
                     if (forgeBatch) {
-                        ShadowTesrDraws.drawForgeBatch(buffer, () -> TessellatorDrawRouter.draw(buffer, null));
+                        final BufferBuilder parent = ShadowTesrDraws.beginForgeBatch(buffer);
+                        try {
+                            TessellatorDrawRouter.draw(buffer, null);
+                        } finally {
+                            ShadowTesrDraws.endForgeBatch(parent);
+                        }
                     } else {
                         buffer.finishDrawing();
                         VanillaBufferBuilderRenderer.drawPrepared(buffer, "Pulsar stream test");

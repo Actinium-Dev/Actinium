@@ -44,6 +44,11 @@ public final class InstancedGlslHelpers {
             + "0.0, 1.0)";
     }
 
+    public static String shadowPos(String origin, String span, String corner) {
+        return "vec4(" + origin + " + vec3(" + span + ".x * " + corner + ".x, 0.0, "
+            + span + ".y * " + corner + ".y), 1.0)";
+    }
+
     // Vanilla 1.12.2 reverses the V bounds, subtracts scroll, and narrows alpha to an unsigned byte.
     // Its SHORT lightmap attribute stores block light first and sky light second.
     // The camera's centre column has zero width, matching the vanilla tessellator's degenerate quad.
@@ -122,16 +127,35 @@ public final class InstancedGlslHelpers {
             + "0.0, 1.0)";
     }
 
+    /** Maps a homogeneous source coordinate into a positive, unrotated atlas rectangle. */
+    public static String templateAtlasUv(String source, String rectangle) {
+        return "vec4((" + source + ").xy * " + rectangle + ".zw + " + rectangle
+            + ".xy * (" + source + ").w, (" + source + ").zw)";
+    }
+
     public static String[] attributeDecls(String prefix, Instancing kind) {
         final List<String> decls = new ObjectArrayList<>(9);
         switch (kind) {
             case NONE -> {}
             case TEMPLATE -> addHead(decls, prefix, "vec2", "InstLightmap");
+            case TEMPLATE_ATLAS -> {
+                addHead(decls, prefix, "vec2", "InstLightmap");
+                decls.add(decl(TemplateAtlasInstancedAttribs.LOC_RECT, "vec4", prefix + "InstAtlasRect"));
+            }
             case CUBE -> {
                 decls.add(decl(VertexFormatElement.Usage.PRIMARY_UV.getAttributeLocation(), "vec4", prefix + "CubeMid"));
                 decls.add(decl(VertexFormatElement.Usage.SECONDARY_UV.getAttributeLocation(), "vec4", prefix + "CubeDelta"));
                 addHead(decls, prefix, "vec4", "InstLightmapScale");
                 decls.add(decl(CubeInstancedAttribs.LOC_CUBE_TEX, "vec4", prefix + "CubeTex"));
+            }
+            case SHARED_CUBE -> {
+                decls.add(decl(VertexFormatElement.Usage.PRIMARY_UV.getAttributeLocation(), "vec4", prefix + "CubeMid"));
+                decls.add(decl(VertexFormatElement.Usage.SECONDARY_UV.getAttributeLocation(), "vec4", prefix + "CubeDelta"));
+                decls.add(decl(InstancedAttribs.LOC_ROW0, "uvec2", prefix + "CubeRef"));
+                for (String name : new String[] { "InstRow0", "InstRow1", "InstRow2", "InstColor", "InstOverlay",
+                    "InstLightmapScale", "CubeTex", "InstEntity" }) {
+                    decls.add((name.startsWith("InstRow") ? "precise vec4 " : "vec4 ") + prefix + name + ";");
+                }
             }
             case PARTICLE -> {
                 decls.add(decl(ParticleInstancedAttribs.LOC_CENTER_HALF, "vec4", prefix + "InstCenterHalf"));
@@ -146,6 +170,19 @@ public final class InstancedGlslHelpers {
                 decls.add(decl(WeatherInstancedAttribs.LOC_COLOR, "vec4", prefix + "InstWeatherColor"));
                 decls.add(decl(WeatherInstancedAttribs.LOC_LAYER, "vec4", prefix + "InstWeatherLayer"));
             }
+            case PROJECTED_SHADOW -> {
+                for (String declaration : ProjectedShadowGlsl.declarations(prefix)) decls.add(declaration);
+                decls.add("vec4 " + prefix + "InstOverlay;");
+                decls.add("vec4 " + prefix + "InstEntity;");
+            }
+            case SHADOW -> {
+                decls.add(decl(ShadowInstancedAttribs.LOC_ORIGIN, "vec3", prefix + "InstShadowOrigin"));
+                decls.add(decl(ShadowInstancedAttribs.LOC_SPAN, "vec2", prefix + "InstShadowSpan"));
+                decls.add(decl(ShadowInstancedAttribs.LOC_UV, "vec4", prefix + "InstUv"));
+                decls.add(decl(InstancedAttribs.LOC_COLOR, "vec4", prefix + "InstColor"));
+                decls.add(decl(InstancedAttribs.LOC_OVERLAY, "vec4", prefix + "InstOverlay"));
+                decls.add(decl(InstancedAttribs.LOC_LIGHTMAP, "vec2", prefix + "InstLightmap"));
+            }
         }
         return decls.toArray(String[]::new);
     }
@@ -157,6 +194,63 @@ public final class InstancedGlslHelpers {
         decls.add(decl(InstancedAttribs.LOC_COLOR, "vec4", prefix + "InstColor"));
         decls.add(decl(InstancedAttribs.LOC_OVERLAY, "vec4", prefix + "InstOverlay"));
         decls.add(decl(InstancedAttribs.LOC_LIGHTMAP, lightmapType, prefix + lightmapName));
+    }
+
+    /** Declares raw word storage so both backends use the packed submission layout without padding ambiguity. */
+    public static String[] sharedCubeStorageDecls(String prefix) {
+        return new String[] {
+            "uniform int actinium_CubePartBase;",
+            "layout(std430, binding = 6) readonly buffer " + prefix + "CubeParts { uint " + prefix + "cubeParts[]; };",
+            "layout(std430, binding = 7) readonly buffer " + prefix + "CubeDescriptors { uint " + prefix + "cubeDescriptors[]; };"
+        };
+    }
+
+    /** Reconstructs the existing cube instance fields from one shared part and one static descriptor. */
+    public static String sharedCubeLoad(String prefix, String sep) {
+        final String p = prefix + "cubeParts";
+        final String d = prefix + "cubeDescriptors";
+        final StringBuilder out = new StringBuilder(2300);
+        out.append("uint ").append(prefix).append("part = (").append(prefix)
+            .append("CubeRef.x + uint(actinium_CubePartBase)) * 20u;").append(sep);
+        out.append("uint ").append(prefix).append("cube = ").append(prefix).append("CubeRef.y * 16u;").append(sep);
+        out.append("float ").append(prefix).append("scale = uintBitsToFloat(").append(p).append('[').append(prefix).append("part + 17u]);").append(sep);
+        for (int axis = 0; axis < 3; axis++) {
+            out.append("float ").append(prefix).append('t').append(axis).append(" = uintBitsToFloat(")
+                .append(d).append('[').append(prefix).append("cube + ").append(axis).append("u]) * ").append(prefix).append("scale;").append(sep);
+            out.append("float ").append(prefix).append('s').append(axis).append(" = uintBitsToFloat(")
+                .append(d).append('[').append(prefix).append("cube + ").append(axis + 4).append("u]) * ").append(prefix).append("scale;").append(sep);
+        }
+        for (int row = 0; row < 3; row++) {
+            out.append("vec4 ").append(prefix).append('r').append(row).append(" = uintBitsToFloat(uvec4(");
+            appendWords(out, p, prefix + "part", row * 4, 4);
+            out.append("));").append(sep);
+            out.append(prefix).append("InstRow").append(row).append(" = vec4(")
+                .append(prefix).append('r').append(row).append(".xyz * vec3(").append(prefix).append("s0, ")
+                .append(prefix).append("s1, ").append(prefix).append("s2), ((")
+                .append(prefix).append('r').append(row).append(".w + ").append(prefix).append('r').append(row)
+                .append(".x * ").append(prefix).append("t0) + ").append(prefix).append('r').append(row)
+                .append(".y * ").append(prefix).append("t1) + ").append(prefix).append('r').append(row)
+                .append(".z * ").append(prefix).append("t2);").append(sep);
+        }
+        out.append(prefix).append("InstColor = unpackUnorm4x8(").append(p).append('[').append(prefix).append("part + 12u]);").append(sep);
+        out.append(prefix).append("InstOverlay = unpackUnorm4x8(").append(p).append('[').append(prefix).append("part + 13u]);").append(sep);
+        out.append("uint ").append(prefix).append("light = ").append(p).append('[').append(prefix).append("part + 16u];").append(sep);
+        out.append(prefix).append("InstLightmapScale = vec4(float(").append(prefix).append("light & 65535u), float(")
+            .append(prefix).append("light >> 16u), uintBitsToFloat(").append(d).append('[').append(prefix).append("cube + 12u]), uintBitsToFloat(")
+            .append(d).append('[').append(prefix).append("cube + 13u]));").append(sep);
+        out.append(prefix).append("CubeTex = uintBitsToFloat(uvec4(");
+        appendWords(out, d, prefix + "cube", 8, 4);
+        out.append("));").append(sep);
+        out.append(prefix).append("InstEntity = vec4(unpackUnorm2x16(").append(p).append('[').append(prefix)
+            .append("part + 14u]), unpackUnorm2x16(").append(p).append('[').append(prefix).append("part + 15u]));");
+        return out.toString();
+    }
+
+    private static void appendWords(StringBuilder out, String words, String base, int first, int count) {
+        for (int i = 0; i < count; i++) {
+            if (i != 0) out.append(", ");
+            out.append(words).append('[').append(base).append(" + ").append(first + i).append("u]");
+        }
     }
 
     private static String decl(int loc, String type, String name) {

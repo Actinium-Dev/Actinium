@@ -37,6 +37,11 @@ public class BooleanStateStack extends BooleanState implements CowStateStack<Boo
     }
 
     @Override
+    public boolean modelInputsChanged(int slot) {
+        return isEffectivelyEnabled() != stack[slot];
+    }
+
+    @Override
     public void captureSlot(int slot) {
         stack[slot] = vanillaValue();
     }
@@ -76,14 +81,15 @@ public class BooleanStateStack extends BooleanState implements CowStateStack<Boo
     public void setEnabled(boolean enabled) {
         final GLContextState o = cow.owner;
         GLStateManager.recordExitCapability(o, glCap, -1);
-        if (GLStateManager.getAttribDepth() > 0
-            && (stateUnknown || !GLStateManager.isCachingEnabled() || enabled != vanillaValue())) {
-            beforeModify();
+        final boolean caching = GLStateManager.isCachingEnabled();
+        if (o.attribDepth > 0
+            && (stateUnknown || !caching || enabled != vanillaValue())) {
+            beforeModify(o);
         }
-        super.setEnabled(enabled);
+        super.setEnabled(o, enabled, GLStateManager.BYPASS_CACHE || !caching);
     }
 
     private void setEnabledDirect(boolean enabled) {
-        super.setEnabled(enabled);
+        super.setEnabled(cow.owner, enabled, GLStateManager.shouldBypassCache());
     }
 }

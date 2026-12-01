@@ -208,8 +208,11 @@ public abstract class AbstractFrame extends BaseWidget implements ContainerEvent
 
     public void applyScissor(GuiGraphicsExtractor guiGraphics, int x, int y, int width, int height, Runnable action) {
         guiGraphics.enableScissor(x, y, width, height);
-        action.run();
-        guiGraphics.disableScissor();
+        try {
+            guiGraphics.callback(action);
+        } finally {
+            guiGraphics.disableScissor();
+        }
     }
 
     protected LayoutBounds getFrameDim() {

@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.tileentity.TileEntity;
 
@@ -42,18 +43,23 @@ public final class TesrGlowReplay {
         }
     }
 
-    static void track(TileEntitySpecialRenderer<?> renderer, TileEntity tile, double x, double y, double z,
-                      float partialTicks, int destroyStage, float alpha, Runnable draw) {
+    static void track(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile, double x, double y, double z,
+                      float partialTicks, int destroyStage, float alpha) {
         if (!collecting || !DepthEcho.armed()) {
-            draw.run();
+            TileEntityRenderCalls.renderBatched(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
             return;
         }
         if (GlowReplayExclusions.excludes(tile, renderer)) {
-            drawImmediate(draw);
+            DepthEcho.beginImmediate();
+            try {
+                TileEntityRenderCalls.renderBatched(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
+            } finally {
+                DepthEcho.endImmediate();
+            }
             return;
         }
         if (trackingRenderer) {
-            draw.run();
+            TileEntityRenderCalls.renderBatched(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
             return;
         }
 
@@ -62,7 +68,7 @@ public final class TesrGlowReplay {
         DepthEcho.beginTracking();
         boolean hit;
         try {
-            draw.run();
+            TileEntityRenderCalls.renderBatched(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
         } finally {
             hit = DepthEcho.endTracking();
             trackingRenderer = false;
@@ -71,10 +77,12 @@ public final class TesrGlowReplay {
     }
 
     /** A renderer can invoke another dispatcher during replay. Keep its batching statistics untouched. */
-    static boolean renderNested(TileEntitySpecialRenderer<?> renderer, TileEntity tile, double x, double y, double z,
-                                Runnable draw) {
+    static boolean renderNested(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile,
+                                double x, double y, double z, float partialTicks, int destroyStage, float alpha) {
         if (!DepthEcho.replaying()) return false;
-        if (!GlowReplayExclusions.excludes(tile, renderer)) renderDirect(renderer, tile, x, y, z, draw);
+        if (!GlowReplayExclusions.excludes(tile, renderer)) {
+            TileEntityRenderCalls.renderDirect(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
+        }
         return true;
     }
 
@@ -92,30 +100,43 @@ public final class TesrGlowReplay {
         }
     }
 
-    private static void renderDirect(TileEntitySpecialRenderer<?> renderer, TileEntity tile, double x, double y,
-                                     double z, Runnable draw) {
-        TesrBatchRenderer.INSTANCE.beginScope();
+    public static void drawFast(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile,
+                                double x, double y, double z, float partialTicks, int destroyStage,
+                                float alpha, BufferBuilder buffer) {
+        drawFast(renderer, tile, x, y, z, partialTicks, destroyStage, alpha, buffer, false);
+    }
+
+    static void drawFastWithProvider(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile,
+                                     double x, double y, double z, float partialTicks, int destroyStage,
+                                     float alpha, BufferBuilder buffer) {
+        drawFast(renderer, tile, x, y, z, partialTicks, destroyStage, alpha, buffer, true);
+    }
+
+    private static void drawFast(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile,
+                                 double x, double y, double z, float partialTicks, int destroyStage,
+                                 float alpha, BufferBuilder buffer, boolean useProvider) {
+        final boolean immediate = DepthEcho.armed();
+        if (immediate) DepthEcho.beginImmediate();
         try {
-            if (!TesrProviderDispatch.tryRender(renderer, tile, x, y, z)) draw.run();
+            if (!useProvider || !TesrProviderDispatch.tryRender(renderer, tile, x, y, z)) {
+                renderer.renderTileEntityFast(tile, x, y, z, partialTicks, destroyStage, alpha, buffer);
+            }
         } finally {
-            TesrBatchRenderer.INSTANCE.endScope();
+            if (immediate) DepthEcho.endImmediate();
         }
     }
 
-    private record Entry(TileEntitySpecialRenderer<?> renderer, TileEntity tile, double x, double y, double z,
-                         float partialTicks, int destroyStage, float alpha, TesrGlowReplayState state) {
+    private record Entry(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile, double x, double y, double z,
+                         float partialTicks, int destroyStage, float alpha, TesrGlowReplayState state) implements Runnable {
         void replay() {
             if (tile.isInvalid()) return;
-            state.run(() -> {
-                renderDirect(renderer, tile, x, y, z, this::render);
-                PendingTesrDraws.flush();
-            });
+            state.run(this);
         }
 
-        @SuppressWarnings("unchecked")
-        private void render() {
-            // The dispatcher paired this renderer with the same tile entity during capture.
-            ((TileEntitySpecialRenderer<TileEntity>) renderer).render(tile, x, y, z, partialTicks, destroyStage, alpha);
+        @Override
+        public void run() {
+            TileEntityRenderCalls.renderDirect(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
+            PendingTesrDraws.flush();
         }
     }
 }

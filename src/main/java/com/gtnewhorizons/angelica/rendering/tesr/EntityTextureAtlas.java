@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -211,7 +212,10 @@ public final class EntityTextureAtlas {
     }
 
     private void release(Entry entry) {
-        if (entry.slot != null) releasedThisPass.add(entry.slot);
+        if (entry.slot != null) {
+            releasedThisPass.add(entry.slot);
+            ModelPartBatcher.INSTANCE.retireGpuRegion(entry.slot);
+        }
         entry.slot = null;
     }
 
@@ -255,6 +259,7 @@ public final class EntityTextureAtlas {
 
     private Page newPage() {
         if (pages.size() == MAX_PAGES) return null;
+        DeferredTextureBinding.consumeNow();
         final int previous = GLSMTextures.getBoundTextureForServerState();
         final int texture;
         BatchStateGuard.suspend();

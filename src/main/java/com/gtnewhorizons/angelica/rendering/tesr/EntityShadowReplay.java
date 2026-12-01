@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCommands.DrawInputs;
@@ -82,6 +83,7 @@ public final class EntityShadowReplay {
     }
 
     private static void resetRecords() {
+        final boolean drawInputsChanged = isRecording() || overlayOnlyDepth != 0;
         if (recording != null && recording.capturingState) GLStateManager.cancelExitCapture();
         overlayOnlyDepth = 0;
         records.clear();
@@ -89,6 +91,7 @@ public final class EntityShadowReplay {
         recordPool.clear();
         recording = null;
         shadowViewValid = shadowAvailable = mainReady = false;
+        if (drawInputsChanged) ModelDrawInputs.invalidateCurrent();
     }
 
     static void beginPass(boolean shadow, int renderPass) {
@@ -133,6 +136,7 @@ public final class EntityShadowReplay {
         record.rejection = null;
         records.put(entity, record);
         recording = record;
+        ModelDrawInputs.invalidateCurrent();
         record.capturingState = true;
         GLStateManager.beginExitCapture(record.exitState);
         drawsAtStart = GLSMDraws.drawCalls;
@@ -150,8 +154,10 @@ public final class EntityShadowReplay {
         if (!completed) reject(Rejection.RENDER_FAILED);
         recording.end = commands.size();
         if (recording.start == recording.end) reject(Rejection.EMPTY_RECORD);
-        if (recording.rejection == null) recording.texture.capture();
+        final boolean wasRecording = recording.rejection == null;
+        if (wasRecording) recording.texture.capture();
         recording = null;
+        if (wasRecording) ModelDrawInputs.invalidateCurrent();
     }
 
     public static boolean beginRenderer(Render renderer, Entity entity, float partialTicks, byte batchState) {
@@ -309,7 +315,7 @@ public final class EntityShadowReplay {
      * counter again, and only the outermost close ends the suppression.</p>
      */
     public static void beginOverlayOnlyRecording() {
-        overlayOnlyDepth++;
+        if (overlayOnlyDepth++ == 0) ModelDrawInputs.invalidateCurrent();
     }
 
     /** Closes the window opened by {@link #beginOverlayOnlyRecording}. */
@@ -317,7 +323,7 @@ public final class EntityShadowReplay {
         if (overlayOnlyDepth == 0) {
             throw new IllegalStateException("No overlay-only recording window is open");
         }
-        overlayOnlyDepth--;
+        if (--overlayOnlyDepth == 0) ModelDrawInputs.invalidateCurrent();
     }
 
     /** Whether model, stream and glint submissions are being dropped for one inline overlay layer. */
@@ -340,6 +346,7 @@ public final class EntityShadowReplay {
                 GLStateManager.cancelExitCapture();
                 recording.capturingState = false;
             }
+            ModelDrawInputs.invalidateCurrent();
         }
     }
 

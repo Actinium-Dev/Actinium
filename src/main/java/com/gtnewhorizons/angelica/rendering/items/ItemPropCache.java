@@ -13,10 +13,12 @@ import java.util.function.Supplier;
  * Retains item meshes by model identity and the resolved colors of their quads.
  */
 public final class ItemPropCache<V> {
+    private static final int[] NO_COLORS = new int[0];
     private final IntSupplier capacity;
     private final Supplier<V> factory;
     private final Consumer<V> disposer;
     private final Object2ObjectLinkedOpenHashMap<Key, V> entries = new Object2ObjectLinkedOpenHashMap<>(64, 0.75F);
+    private final Key lookup = new Key(null, NO_COLORS);
     private int modifications;
 
     /**
@@ -41,7 +43,7 @@ public final class ItemPropCache<V> {
             return null;
         }
         final Key previousLast = this.entries.lastKey();
-        final V value = this.entries.getAndMoveToLast(new Key(model, colors));
+        final V value = this.entries.getAndMoveToLast(this.lookup.set(model, colors));
         if (this.entries.lastKey() != previousLast) this.modifications++;
         return value;
     }
@@ -87,6 +89,7 @@ public final class ItemPropCache<V> {
         }
         this.modifications++;
         this.entries.clear();
+        this.lookup.set(null, NO_COLORS);
     }
 
     public int size() {
@@ -101,14 +104,19 @@ public final class ItemPropCache<V> {
 
     /** Compares the model by identity and retains the complete resolved color array. */
     private static final class Key {
-        private final IBakedModel model;
-        private final int[] colors;
-        private final int hash;
+        private IBakedModel model;
+        private int[] colors;
+        private int hash;
 
         private Key(IBakedModel model, int[] colors) {
+            set(model, colors);
+        }
+
+        private Key set(IBakedModel model, int[] colors) {
             this.model = model;
             this.colors = colors;
             this.hash = System.identityHashCode(model) * 31 + Arrays.hashCode(colors);
+            return this;
         }
 
         @Override

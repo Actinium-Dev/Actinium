@@ -1,6 +1,6 @@
 package net.coderbot.iris.texture.pbr;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -75,6 +75,7 @@ public class PBRTextureManager {
 			holder = loadHolder(id);
 			holders.put(id, holder);
 			holderChanges++;
+			ModelDrawInputs.invalidateCurrent();
 		}
 		return holder;
 	}
@@ -110,18 +111,21 @@ public class PBRTextureManager {
 		PBRTextureHolder holder = holders.remove(id);
 		if (holder != null) {
 			holderChanges++;
+			ModelDrawInputs.invalidateCurrent();
 			closeHolder(holder);
 		}
 	}
 
 	public void clear() {
-		if (!holders.isEmpty()) holderChanges++;
+		final boolean changed = !holders.isEmpty();
+		if (changed) holderChanges++;
 		for (PBRTextureHolder holder : holders.values()) {
 			if (holder != defaultHolder) {
 				closeHolder(holder);
 			}
 		}
 		holders.clear();
+		if (changed) ModelDrawInputs.invalidateCurrent();
 	}
 
 	public void close() {

@@ -324,6 +324,11 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         this.terrainPassPreparation.markPending();
     }
 
+    /** Returns whether the current main terrain draw still needs compute preparation inputs. */
+    public boolean needsTerrainPreparation() {
+        return this.terrainPassPreparation.needsPreparation(this.isInShadowPass());
+    }
+
     /**
      * Prepares the compute culling ranges of every pass of the current render lists, once per terrain setup.
      *

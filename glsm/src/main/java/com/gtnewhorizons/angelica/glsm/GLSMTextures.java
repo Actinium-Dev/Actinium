@@ -87,6 +87,7 @@ public final class GLSMTextures {
         final int newTexture = texture - GL13.GL_TEXTURE0;
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || glCtx.activeTextureUnit.getValue() != newTexture) {
+            if (!caching || glCtx.activeTextureUnit.getValue() != newTexture) glCtx.invalidateModelDrawInputs();
             if (caching) mod(glCtx.activeTextureUnit).setValue(newTexture);
             RENDER_BACKEND.activeTexture(texture);
         }
@@ -110,6 +111,7 @@ public final class GLSMTextures {
      * target. Rebinding a deferred-delete name rescues it, which resets its storage and parameters.
      */
     public static void glBindTexture(int target, int texture) {
+        DeferredTextureBinding.consume();
         if (TextureTargets.isProxyTarget(target)) return;
         final GLContextState glCtx = ctx();
         recordExitTextureBind(glCtx, target, glCtx.activeTextureUnit.getValue());
@@ -120,7 +122,6 @@ public final class GLSMTextures {
                 return;
             }
         }
-        // Rebinding a deferred-delete texture rescues it (Mesa/compat-profile behavior)
         final long claim = GLSMTextureLifetime.claimForBind(texture, target);
         if (claim == GLSMTextureLifetime.BIND_REJECTED) return;
         if (texture > 0) {
@@ -129,7 +130,9 @@ public final class GLSMTextures {
 
         if (!isCachingEnabled()) {
             final int activeUnit = getActiveTextureUnitForServerState();
+            glCtx.invalidateModelDrawInputs();
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
+            DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
             notifyTextureBindSync(target, activeUnit, texture);
             GLSMTextureLifetime.finishRescue(target, texture, claim);
@@ -143,7 +146,9 @@ public final class GLSMTextures {
 
         if (cachedBinding != texture || (texture == 0 && cachedTarget != target)) {
             if (activeUnit != 0 || target != GL11.GL_TEXTURE_2D) beforeUncapturedStateChange();
+            glCtx.invalidateModelDrawInputs();
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
+            DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
             mod(textureUnit).setBinding(texture, target);
             if (texture != 0 && activeUnit > glCtx.maxBoundTextureUnit) {
@@ -170,6 +175,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         internalformat = changeFormatIfDeprecated(internalformat);
         type = remapPixelTypeForGLES(format, type);
@@ -199,6 +205,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, FloatBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         internalformat = changeFormatIfDeprecated(internalformat);
         type = remapPixelTypeForGLES(format, type);
@@ -223,6 +230,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, DoubleBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         internalformat = changeFormatIfDeprecated(internalformat);
         type = remapPixelTypeForGLES(format, type);
@@ -247,6 +255,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         internalformat = changeFormatIfDeprecated(internalformat);
         type = remapPixelTypeForGLES(format, type);
@@ -275,6 +284,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, long pixels_buffer_offset) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         internalformat = changeFormatIfDeprecated(internalformat);
         type = remapPixelTypeForGLES(format, type);
@@ -292,12 +302,14 @@ public final class GLSMTextures {
     }
 
     public static void glDeleteTextures(int id) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         deferDeleteTexture(id);
         onDeleteTexture(id);
     }
 
     public static void glDeleteTextures(IntBuffer ids) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         for (int i = 0; i < ids.remaining(); i++) {
             final int id = ids.get(ids.position() + i);
@@ -307,6 +319,7 @@ public final class GLSMTextures {
     }
 
     public static void glDeleteTextures(int[] ids) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         for (int id : ids) {
             glDeleteTextures(id);
@@ -317,6 +330,7 @@ public final class GLSMTextures {
     static void clearTextureBindings(GLContextState glCtx, int id) {
         for (int i = 0; i <= glCtx.maxBoundTextureUnit; i++) {
             if (glCtx.textures.getTextureUnitBindings(i).getBinding() == id) {
+                if (id != 0) glCtx.invalidateModelDrawInputs();
                 mod(glCtx.textures.getTextureUnitBindings(i)).setBinding(0);
             }
         }
@@ -345,6 +359,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexParameter(int target, int pname, IntBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (handleRemovedTexParam(target, pname, params.remaining() >= 1 ? params.get(params.position()) : 0)) return;
         if (params.remaining() >= 1) {
@@ -359,6 +374,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexParameter(int target, int pname, FloatBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (handleRemovedTexParam(target, pname, params.remaining() >= 1 ? (int) params.get(params.position()) : 0)) return;
         if (params.remaining() >= 1) {
@@ -373,6 +389,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexParameteri(int target, int pname, int param) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (handleRemovedTexParam(target, pname, param)) return;
         param = remapTexClamp(pname, param);
@@ -394,6 +411,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexParameterf(int target, int pname, float param) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (handleRemovedTexParam(target, pname, param > 0 ? (int) (param + 0.5f) : (int) (param - 0.5f))) return;
         param = remapTexClamp(pname, param);
@@ -415,6 +433,7 @@ public final class GLSMTextures {
     }
 
     public static int glGetTexParameteri(int target, int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (target != GL11.GL_TEXTURE_2D || shouldBypassCache()) {
             return RENDER_BACKEND.getTexParameteri(target, pname);
@@ -423,6 +442,7 @@ public final class GLSMTextures {
     }
 
     public static int glGetTexLevelParameteri(int target, int level, int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (target != GL11.GL_TEXTURE_2D || shouldBypassCache()) {
             return RENDER_BACKEND.getTexLevelParameteri(target, level, pname);
@@ -452,6 +472,7 @@ public final class GLSMTextures {
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (RenderSystem.isGLES()) {
             getTexImageViaFboReadPixels(target, level, format, type, pixels);
@@ -463,6 +484,7 @@ public final class GLSMTextures {
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, IntBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (RenderSystem.isGLES()) {
             getTexImageViaFboReadPixels(target, level, format, type, pixels);
@@ -474,6 +496,7 @@ public final class GLSMTextures {
     }
 
     public static void glBindTextureUnit(int unit, int texture) {
+        DeferredTextureBinding.consume();
         if (isValidTextureUnit(unit, GL13.GL_TEXTURE0 + unit, "glBindTextureUnit")) bindTextureUnitByName(unit, texture);
     }
 
@@ -503,6 +526,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         type = remapPixelTypeForGLES(format, type);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -530,6 +554,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         type = remapPixelTypeForGLES(format, type);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -556,6 +581,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels_buffer_offset) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         type = remapPixelTypeForGLES(format, type);
         if (DisplayListManager.isRecording()) {
@@ -578,6 +604,7 @@ public final class GLSMTextures {
      * and could not be replayed later.
      */
     public static TextureStaging beginTextureStaging(int level, int x, int y, int width, int height) {
+        DeferredTextureBinding.consume();
         if (DisplayListManager.isRecording()) {
             throw new UnsupportedOperationException("beginTextureStaging in display lists not supported");
         }
@@ -592,6 +619,7 @@ public final class GLSMTextures {
      * @return whether the backend issued the upload
      */
     public static boolean commitTextureStaging(TextureStaging staging) {
+        DeferredTextureBinding.consume();
         if (DisplayListManager.isRecording()) {
             throw new UnsupportedOperationException("commitTextureStaging in display lists not supported");
         }
@@ -620,6 +648,7 @@ public final class GLSMTextures {
     }
 
     public static void glCopyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (DisplayListManager.isRecording()) {
             throw new UnsupportedOperationException("glCopyTexImage2D in display lists not yet implemented - if you see this, please report!");
@@ -631,6 +660,7 @@ public final class GLSMTextures {
     }
 
     public static void glCopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (DisplayListManager.isRecording()) {
             throw new UnsupportedOperationException("glCopyTexSubImage2D in display lists not yet implemented - if you see this, please report!");
@@ -659,6 +689,7 @@ public final class GLSMTextures {
     public static void glCopyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ,
                                            int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ,
                                            int srcWidth, int srcHeight, int srcDepth) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         recordGpuCommand(GpuCommandType.COPY_IMAGE_SUB_DATA, GpuCommandPhase.BEGIN, srcName, dstName);
         RENDER_BACKEND.copyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ,
@@ -672,6 +703,7 @@ public final class GLSMTextures {
      * overloads, this must preserve the PBO binding so that offset zero is not a null CPU pointer.
      */
     public static void glGetTexImage(int target, int level, int format, int type, long pixelBufferOffset) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         RENDER_BACKEND.getTexImage(target, level, format, type, pixelBufferOffset);
     }
@@ -693,11 +725,14 @@ public final class GLSMTextures {
         }
 
     public static int getBoundTextureForServerState() {
+        return getBoundTextureForServerState(ctx());
+    }
+
+    public static int getBoundTextureForServerState(GLContextState glCtx) {
             if (isCachingEnabled()) {
                 // Every target shares the unit's single slot, so the cached name answers for 2D only while the slot
                 // holds a 2D target. After a 1D/3D/array bind the driver keeps a separate 2D binding that the vanilla
                 // per-unit name cache can leave in place without a rebind reaching GLSM.
-                final GLContextState glCtx = ctx();
                 final TextureBindingStack unit = glCtx.textures.getTextureUnitBindings(glCtx.activeTextureUnit.getValue());
                 if (GLSMTextureLifetime.is2D(unit.getTarget())) return unit.getBinding();
             }
@@ -732,6 +767,7 @@ public final class GLSMTextures {
             final int newTexture = texture - GL13.GL_TEXTURE0;
             final boolean caching = isCachingEnabled();
             if (BYPASS_CACHE || !caching || getActiveTextureUnit() != newTexture) {
+                if (!caching || getActiveTextureUnit() != newTexture) ctx().invalidateModelDrawInputs();
                 if (caching) mod(ctx().activeTextureUnit).setValue(newTexture);
                 RENDER_BACKEND.activeTexture(texture);
             }
@@ -842,6 +878,7 @@ public final class GLSMTextures {
                     info.setMaxLod(param);
                 }
             }
+            invalidateTextureParameters(info);
             return true;
         }
 
@@ -867,10 +904,20 @@ public final class GLSMTextures {
                     info.setLodBias(param);
                 }
             }
+            invalidateTextureParameters(info);
             return true;
         }
 
+    /** Sampling changes affect cached model materials only when they name the unit-zero texture. */
+    private static void invalidateTextureParameters(TextureInfo info) {
+        final GLContextState glCtx = ctx();
+        if (glCtx.modelDrawInputsInvalidator != null && glCtx.textures.getTextureUnitBindings(0).getBinding() == info.getId()) {
+            glCtx.invalidateModelDrawInputs();
+        }
+    }
+
     public static float glGetTexParameterf(int target, int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (target != GL11.GL_TEXTURE_2D || shouldBypassCache()) {
                 return RENDER_BACKEND.getTexParameterf(target, pname);
@@ -901,6 +948,7 @@ public final class GLSMTextures {
         }
 
     public static void glTexStorage2D(int target, int levels, int internalFormat, int width, int height) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             int texture = getBoundTextureForGpuDiagnostics();
             recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
@@ -910,6 +958,7 @@ public final class GLSMTextures {
         }
 
     public static void glClearTexImage(int texture, int level, int format, int type, ByteBuffer data) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
             RENDER_BACKEND.clearTexImage(texture, level, format, type);
@@ -940,16 +989,19 @@ public final class GLSMTextures {
     }
 
     public static void glBindSampler(int unit, int sampler) {
+        DeferredTextureBinding.consume();
         // Sampling state is not part of the captured draw state, so an open batch has to drain first.
         beforeUncapturedStateChange();
         RenderSystem.bindSamplerNow(unit, sampler);
     }
 
     public static void glBindSamplers(int first, IntBuffer samplers) {
+        DeferredTextureBinding.consume();
         if (samplers != null) glBindSamplers(first, samplers.remaining(), samplers);
     }
 
     public static void glBindSamplers(int first, int count, IntBuffer samplers) {
+        DeferredTextureBinding.consume();
         if (samplers == null) {
             for (int i = 0; i < count; i++) glBindSampler(first + i, 0);
             return;
@@ -960,6 +1012,7 @@ public final class GLSMTextures {
     }
 
     public static void glBindSamplers(int first, int[] samplers) {
+        DeferredTextureBinding.consume();
         if (samplers == null) return;
         for (int i = 0; i < samplers.length; i++) glBindSampler(first + i, samplers[i]);
     }
@@ -981,20 +1034,24 @@ public final class GLSMTextures {
     }
 
     public static void glBindTextures(int first, IntBuffer textures) {
+        DeferredTextureBinding.consume();
         if (textures != null) glBindTextures(first, textures.remaining(), textures);
     }
 
     public static void glBindTextures(int first, int count, IntBuffer textures) {
+        DeferredTextureBinding.consume();
         if (first < 0 || !isValidTextureUnit(first + count - 1, GL13.GL_TEXTURE0 + first + count - 1, "glBindTextures")) return;
         if (textures != null) requireRemaining(textures, count);
         for (int i = 0; i < count; i++) bindTextureUnitByName(first + i, textures == null ? 0 : textures.get(textures.position() + i));
     }
 
     public static void glBindTextures(int first, int[] textures) {
+        DeferredTextureBinding.consume();
         if (textures != null) glBindTextures(first, textures.length, IntBuffer.wrap(textures));
     }
 
     public static void glBindMultiTextureEXT(int texunit, int target, int texture) {
+        DeferredTextureBinding.consume();
         if (DisplayListManager.isRecording()) throw new UnsupportedOperationException("glBindMultiTextureEXT in display lists not yet implemented");
         if (!isValidTextureUnit(texunit - GL13.GL_TEXTURE0, texunit, "glBindMultiTextureEXT")) return;
         final int saved = getActiveTextureUnit();
@@ -1014,6 +1071,7 @@ public final class GLSMTextures {
     }
 
     public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             internalformat = changeFormatIfDeprecated(internalformat);
             type = remapPixelTypeForGLES(format, type);
@@ -1027,6 +1085,7 @@ public final class GLSMTextures {
         }
 
     public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             internalformat = changeFormatIfDeprecated(internalformat);
             type = remapPixelTypeForGLES(format, type);
@@ -1043,6 +1102,7 @@ public final class GLSMTextures {
         }
 
     public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, IntBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             internalformat = changeFormatIfDeprecated(internalformat);
             type = remapPixelTypeForGLES(format, type);
@@ -1059,6 +1119,7 @@ public final class GLSMTextures {
         }
 
     public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (DisplayListManager.isRecording()) {
                 throw new UnsupportedOperationException("glTexSubImage1D in display lists not yet implemented");
@@ -1069,6 +1130,7 @@ public final class GLSMTextures {
         }
 
     public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (DisplayListManager.isRecording()) {
                 throw new UnsupportedOperationException("glTexSubImage3D in display lists not yet implemented - if you see this, please report!");
@@ -1082,6 +1144,7 @@ public final class GLSMTextures {
         }
 
     public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (DisplayListManager.isRecording()) {
                 throw new UnsupportedOperationException("glCopyTexImage1D in display lists not yet implemented - if you see this, please report!");
@@ -1090,6 +1153,7 @@ public final class GLSMTextures {
         }
 
     public static void glCopyTexSubImage1D(int target, int level, int xoffset, int x, int y, int width) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (DisplayListManager.isRecording()) {
                 throw new UnsupportedOperationException("glCopyTexSubImage1D in display lists not yet implemented - if you see this, please report!");
@@ -1098,6 +1162,7 @@ public final class GLSMTextures {
         }
 
     public static void glCopyTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int x, int y, int width, int height) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             if (DisplayListManager.isRecording()) {
                 throw new UnsupportedOperationException("glCopyTexSubImage3D in display lists not yet implemented - if you see this, please report!");
@@ -1118,6 +1183,7 @@ public final class GLSMTextures {
         }
 
     public static void glGenerateMipmap(int target) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             recordGpuCommand(GpuCommandType.GENERATE_MIPMAP, GpuCommandPhase.BEGIN, getBoundTextureForGpuDiagnostics(), target);
             RENDER_BACKEND.generateMipmap(target);
@@ -1152,6 +1218,7 @@ public final class GLSMTextures {
         }
 
     public static void glBindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         // A deferred name cannot take an image binding until something binds it again, which reclaims it.
         if (GLSMTextureLifetime.isDeferredDelete(texture)) return;
@@ -1167,6 +1234,7 @@ public final class GLSMTextures {
     }
 
     public static void glBindImageTextures(int first, int count, IntBuffer textures) {
+        DeferredTextureBinding.consume();
         if (first < 0 || count < 0) return;
         // Reading the last unit allocates the lazily sized table, so the range check also sizes it.
         if (count > 0 && ctx().imageUnits.get(first + count - 1) == null) return;
@@ -1175,10 +1243,12 @@ public final class GLSMTextures {
     }
 
     public static void glBindImageTextures(int first, IntBuffer textures) {
+        DeferredTextureBinding.consume();
         if (textures != null) glBindImageTextures(first, textures.remaining(), textures);
     }
 
     public static void glBindImageTextures(int first, int[] textures) {
+        DeferredTextureBinding.consume();
         if (textures != null) glBindImageTextures(first, textures.length, IntBuffer.wrap(textures));
     }
 

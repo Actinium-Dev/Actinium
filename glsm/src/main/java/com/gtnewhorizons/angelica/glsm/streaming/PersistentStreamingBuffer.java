@@ -10,9 +10,9 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
-public final class PersistentStreamingBuffer {
+public final class PersistentStreamingBuffer implements InstanceUploadBuffer {
 
-    public static final int DEFAULT_CAPACITY = 16 * 1024 * 1024;
+    public static final int DEFAULT_CAPACITY = InstanceUploadBuffer.DEFAULT_CAPACITY;
 
     private final GlStreamingRing ring;
 
@@ -44,17 +44,34 @@ public final class PersistentStreamingBuffer {
 
     public int upload(ByteBuffer data, int vertexStride, int vertexAlignment) {
         final int size = data.remaining();
-        final long offset = ring.reserve(size, vertexStride * vertexAlignment);
+        final long offset = reserve(size, vertexStride * vertexAlignment);
         if (offset < 0) return -1;
-        memCopy(memAddress0(data) + data.position(), ring.address() + offset, size);
-        RENDER_BACKEND.onPersistentBufferWrite(ring.bufferId(), offset, size);
+        memCopy(memAddress0(data) + data.position(), address(offset), size);
+        commit(offset, size);
         return (int) (offset / vertexStride);
+    }
+
+    /** Reserves bytes with the requested byte alignment, returning -1 when the ring cannot fit them. */
+    public long reserve(int bytes, int alignment) {
+        return ring.reserve(bytes, alignment);
+    }
+
+    /** Returns the native write address of a reserved byte offset. */
+    public long address(long offset) {
+        return ring.address() + offset;
+    }
+
+    /** Publishes a completed write to the backend before the reserved range is drawn. */
+    public void commit(long offset, int bytes) {
+        RENDER_BACKEND.onPersistentBufferWrite(ring.bufferId(), offset, bytes);
     }
 
     public int getBufferId() { return ring.bufferId(); }
     public int getCapacity() { return ring.capacity(); }
     public int getRemaining() { return ring.remaining(); }
     public int getFencesIssued() { return ring.fencesIssued(); }
+    @Override
+    public int getEpoch() { return ring.fencesIssued() & Integer.MAX_VALUE; }
     public int getForcedReclaims() { return ring.forcedReclaims(); }
     public int getWraps() { return ring.wraps(); }
     public static long getFencesIssuedByAllRings() { return GlStreamingRing.totalFencesIssued(); }

@@ -398,7 +398,7 @@ java8Jar.configure {
     archiveBaseName.set(propertyString('mod_name'))
     archiveVersion.set(finalVersion)
     archiveClassifier.set('')
-    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/java8'))
     classpath = files(
         sourceSets.main.compileClasspath,
         sourceSets.main.runtimeClasspath,
@@ -409,8 +409,42 @@ java8Jar.configure {
     multiReleaseVersions.set([] as Set)
 }
 
+def vector25ShadowJar = tasks.register('vector25ShadowJar', ShadowJar) {
+    group = 'build'
+    description = 'Relocates the optional Java 25 numeric implementation without downgrading its JDK APIs.'
+    dependsOn ':glsm:compileVector25Java'
+    archiveFileName.set('numeric-vector25.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/vector25'))
+    configurations.set([])
+    from(project(':glsm').layout.buildDirectory.dir('classes/java/vector25'))
+    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
+}
+
+def productionJar = tasks.register('distributionJar', Jar) {
+    group = 'build'
+    description = 'Combines the Java 8 distribution with its optional Java 25 numeric implementation.'
+    dependsOn java8Jar, vector25ShadowJar
+    archiveBaseName.set(propertyString('mod_name'))
+    archiveVersion.set(finalVersion)
+    archiveClassifier.set('')
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(java8Jar.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    into('META-INF/versions/25') {
+        from(vector25ShadowJar.map { zipTree(it.archiveFile) }) {
+            exclude 'META-INF/**'
+        }
+    }
+    manifest.from(provider {
+        zipTree(java8Jar.get().archiveFile).matching { include 'META-INF/MANIFEST.MF' }.singleFile
+    })
+    manifest.attributes('Multi-Release': 'true')
+}
+
 // The Shadow plugin's default shadowJar produces an unremapped -all.jar that the project
-// does not distribute; shadowRemapJar is the pre-downgrade intermediate for java8Jar.
+// does not distribute; shadowRemapJar is the pre-downgrade intermediate for productionJar.
 tasks.named('shadowJar') {
     enabled = false
 }
@@ -462,7 +496,7 @@ tasks.named('preRunServer').configure {
 }
 
 tasks.named('assemble').configure {
-    dependsOn java8Jar
+    dependsOn productionJar
     dependsOn ':moltenvk:distJar'
 }
 
@@ -840,6 +874,24 @@ def glsmRedirectAgentJar = tasks.register('glsmRedirectAgentJar', Jar) {
     }
 }
 
+tasks.register('softwareVertexClientProbeJar', ShadowJar) {
+    group = 'verification'
+    description = 'Builds the opt-in software vertex probe mod for an isolated client instance.'
+    dependsOn tasks.named('glIntegrationTestClasses')
+    archiveFileName.set('Actinium-software-client-probe.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('verification'))
+    configurations.set([])
+    from(sourceSets.glIntegrationTest.output) {
+        include 'com/dhj/actinium/test/SoftwareVertexClientProbe*.class'
+    }
+    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
+    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
+    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
+    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
+    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    manifest.attributes('ModType': 'FML')
+}
+
 if (project.hasProperty('glsmRedirectAgent')) {
     tasks.named('glIntegrationTest') {
         dependsOn glsmRedirectAgentJar
@@ -855,8 +907,8 @@ tasks.named('processResources').configure {
 }
 
 def verifyDistributedJar = tasks.register('verifyDistributedJar') {
-    dependsOn java8Jar
-    def shadowOutput = java8Jar.flatMap { it.archiveFile }
+    dependsOn productionJar
+    def shadowOutput = productionJar.flatMap { it.archiveFile }
     inputs.file(shadowOutput)
 
     doLast {
@@ -995,12 +1047,12 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
 def verifyDistributedShaderDependencies = tasks.register('verifyDistributedShaderDependencies') {
     group = 'verification'
     description = 'Runs GLSL, JCPP, shaderc and SPIRV-Cross through an isolated distribution class path.'
-    dependsOn java8Jar
-    inputs.file(java8Jar.flatMap { it.archiveFile })
+    dependsOn productionJar
+    inputs.file(productionJar.flatMap { it.archiveFile })
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedShaderDependencyProbe.java'))
 
     doLast {
-        def distributedJar = java8Jar.get().archiveFile.get().asFile
+        def distributedJar = productionJar.get().archiveFile.get().asFile
         def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedShaderDependencyProbe.java').asFile
         def probeRoot = layout.buildDirectory.dir('distributed-shader-probe').get().asFile
         def classesDir = new File(probeRoot, 'classes')
@@ -1081,8 +1133,8 @@ def verifyDistributedShaderDependencies = tasks.register('verifyDistributedShade
 def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoading') {
     group = 'verification'
     description = 'Loads the Java 8 distribution through vanilla Forge APIs without Outlands.'
-    dependsOn java8Jar
-    inputs.file(java8Jar.flatMap { it.archiveFile })
+    dependsOn productionJar
+    inputs.file(productionJar.flatMap { it.archiveFile })
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json'))
@@ -1091,7 +1143,7 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
     inputs.files(configurations.legacyLwjgl)
 
     doLast {
-        def distributedJar = java8Jar.get().archiveFile.get().asFile
+        def distributedJar = productionJar.get().archiveFile.get().asFile
         def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java').asFile
         def log4jConfig = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml').asFile
         def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json').asFile
@@ -1180,3 +1232,4 @@ tasks.named('check').configure {
 
 apply from: 'gradle/scripts/publishing.gradle'
 apply from: 'gradle/scripts/extra.gradle'
+apply from: 'gradle/scripts/numeric-verification.gradle'

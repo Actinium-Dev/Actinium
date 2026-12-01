@@ -41,6 +41,7 @@ public final class GLSMPrograms {
 
     /** Selects the instancing layout that the next FFP program selection compiles for. */
     public static void setFfpInstancing(Instancing mode) {
+        if (ctx().ffpInstancing != mode) ctx().invalidateModelDrawInputs();
         ctx().ffpInstancing = mode;
     }
 
@@ -61,6 +62,7 @@ public final class GLSMPrograms {
             if (caching && prev == 0 && ffp.isActive()) {
                 return;
             }
+            if (prev != 0 || !ffp.isActive()) ctx().invalidateModelDrawInputs();
             if (caching) {
                 if (prev != 0) ctx().programGeneration++;
                 ctx().activeProgram = 0; // Track that FFP was requested
@@ -84,11 +86,13 @@ public final class GLSMPrograms {
 
         // Non-zero program or FFP emulation not enabled
         if (ffp.isActive()) {
+            ctx().invalidateModelDrawInputs();
             ffp.deactivate();
         }
 
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || program != ctx().activeProgram) {
+            if (program != ctx().activeProgram) ctx().invalidateModelDrawInputs();
             final int prev = ctx().activeProgram;
             if (caching) {
                 ctx().programGeneration++;
@@ -145,6 +149,7 @@ public final class GLSMPrograms {
 
     public static void glLinkProgram(int program) {
         rejectExitCapture();
+        if (ctx().activeProgram == program) ctx().invalidateModelDrawInputs();
         if (ShaderManager.getInstance().isEnabled()) {
             generateVertexShaderIfNeeded(program);
         }

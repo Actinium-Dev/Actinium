@@ -13,6 +13,12 @@ public final class InstancingSupportProvider {
     public interface Provider {
         /** Whether cube instancing is enabled, which also requires entity batching in the host. */
         boolean cubeInstancingEnabled();
+
+        /** Whether the host enables atlas-backed templates independently of cube rendering. */
+        default boolean templateAtlasEnabled() { return false; }
+
+        /** Whether additional GPU-resident model inputs are enabled by the host. */
+        default boolean gpuCubeDataEnabled() { return false; }
     }
 
     private static volatile Provider provider;
@@ -31,5 +37,17 @@ public final class InstancingSupportProvider {
     public static boolean cubeInstancingEnabled() {
         final Provider current = provider;
         return current != null && current.cubeInstancingEnabled();
+    }
+
+    /** Returns whether the host needs atlas-template programs for its current options. */
+    public static boolean templateAtlasInstancingEnabled() {
+        final Provider current = provider;
+        return current != null && current.templateAtlasEnabled();
+    }
+
+    /** Returns the opt-in resource setting used by shared-cube variants. */
+    public static boolean sharedCubeInstancingEnabled() {
+        final Provider current = provider;
+        return current != null && current.cubeInstancingEnabled() && current.gpuCubeDataEnabled();
     }
 }

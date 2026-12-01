@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering;
 
 import com.dhj.actinium.shadows.ShadowRenderingState;
+import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -10,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.layer.PassOverride;
@@ -30,7 +32,6 @@ import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
 import java.util.List;
-import java.util.function.BooleanSupplier;
 
 /**
  * Defers entity overlay layers (the charged creeper aura and the wither armor aura) to after every
@@ -125,17 +126,16 @@ public final class DeferredEntityOverlay {
      * flush instead. The model parts that inline call submits are dropped from the record, otherwise
      * the replay would draw them and the flushed overlay on top of them.</p>
      */
-    public static LayerAction beginLayer(ModelBase mainModel, boolean outlineActive,
-                                         BooleanSupplier applyBrightness, Runnable restoreBrightness,
-                                         LayerRenderer<?> layer,
+    public static LayerAction beginLayer(LivingEntityLayerAccess renderer, LayerRenderer<?> layer,
                                          EntityLivingBase entity, float limbSwing, float limbSwingAmount,
                                          float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
                                          float scale) {
+        final boolean outlineActive = renderer.actinium$isRenderOutline();
         if (replaying || outlineActive || !matches(layer, entity)) return LayerAction.RUN;
 
         if (ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
             if (EntityShadowReplay.isRecording()) {
-                final DeferredEntry recorded = captureShadowOverlay(mainModel, applyBrightness, restoreBrightness, layer,
+                final DeferredEntry recorded = captureShadowOverlay(renderer, layer,
                     entity, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
                 EntityShadowReplay.recordDeferredOverlay(recorded);
                 recycle(recorded);
@@ -144,7 +144,7 @@ public final class DeferredEntityOverlay {
             return LayerAction.RUN_SUPPRESSED;
         }
 
-        final DeferredEntry entry = capture(mainModel, applyBrightness, restoreBrightness, layer, entity, limbSwing,
+        final DeferredEntry entry = capture(renderer, layer, entity, limbSwing,
             limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
         entry.pass = PassOverride.capture();
         deferred.add(entry);
@@ -163,12 +163,11 @@ public final class DeferredEntityOverlay {
      * drawing it inline; the record outlives this entry, which the caller recycles right after
      * {@code EntityShadowReplay} copied it.</p>
      */
-    public static DeferredEntry captureShadowOverlay(ModelBase mainModel, BooleanSupplier applyBrightness,
-                                                     Runnable restoreBrightness, LayerRenderer<?> layer,
+    public static DeferredEntry captureShadowOverlay(LivingEntityLayerAccess renderer, LayerRenderer<?> layer,
                                                      EntityLivingBase entity, float limbSwing, float limbSwingAmount,
                                                      float partialTicks, float ageInTicks, float netHeadYaw,
                                                      float headPitch, float scale) {
-        return capture(mainModel, applyBrightness, restoreBrightness, layer, entity, limbSwing, limbSwingAmount,
+        return capture(renderer, layer, entity, limbSwing, limbSwingAmount,
             partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
     }
 
@@ -224,10 +223,11 @@ public final class DeferredEntityOverlay {
 
         // StateSet.BATCH does not carry the current colour, and the layers recolour themselves
         // without restoring it, so the colour is saved and put back explicitly.
-        final float colorRed = GLSMCurrentAttribs.getColor().getRed();
-        final float colorGreen = GLSMCurrentAttribs.getColor().getGreen();
-        final float colorBlue = GLSMCurrentAttribs.getColor().getBlue();
-        final float colorAlpha = GLSMCurrentAttribs.getColor().getAlpha();
+        final var color = GLSMCurrentAttribs.getColor();
+        final float colorRed = color.getRed();
+        final float colorGreen = color.getGreen();
+        final float colorBlue = color.getBlue();
+        final float colorAlpha = color.getAlpha();
         final float savedSwingProgress = mainModel.swingProgress;
         final boolean savedIsRiding = mainModel.isRiding;
         final boolean savedIsChild = mainModel.isChild;
@@ -244,8 +244,6 @@ public final class DeferredEntityOverlay {
         replaying = true;
         GLSMConfig.forceDepthMaskOff = true;
         try {
-            // Still inside the try whose finally pops the matrix: a failing pushState must not leave
-            // the matrix pushed.
             stateDepth = GLSMAttribStack.pushState(StateSet.BATCH);
             statePushed = true;
 
@@ -267,12 +265,12 @@ public final class DeferredEntityOverlay {
                 mainModel.isRiding = entry.isRiding;
                 mainModel.isChild = entry.isChild;
 
-                brightnessSet = entry.applyBrightness.getAsBoolean();
+                brightnessSet = entry.applyBrightness();
                 GLSMEnable.glDisable(GL11.GL_CULL_FACE);
                 GLSMDepthStencilAlpha.glDepthMask(false);
                 invokeLayer(entry.layer, entity, entry);
             } finally {
-                if (brightnessSet) failure = run(failure, entry.restoreBrightness);
+                if (brightnessSet) failure = restoreBrightness(failure, entry);
                 failure = run(failure, phase::close);
                 if (entityPushed) failure = run(failure, () -> CapturedRenderingState.INSTANCE.popCurrentEntityAndItem());
             }
@@ -284,7 +282,6 @@ public final class DeferredEntityOverlay {
             // The depth lock has to be off before the write state is restored, otherwise the restore
             // would be forced back to false as well.
             GLSMConfig.forceDepthMaskOff = false;
-            if (statePushed) failure = run(failure, DeferredEntityOverlay::restoreDrawState);
             failure = run(failure, () -> restoreColor(colorRed, colorGreen, colorBlue, colorAlpha));
             failure = run(failure, () -> restoreModel(mainModel, savedSwingProgress, savedIsRiding, savedIsChild));
             if (statePushed) {
@@ -296,9 +293,13 @@ public final class DeferredEntityOverlay {
         }
     }
 
-    private static void restoreDrawState() {
-        GLSMDepthStencilAlpha.glDepthMask(true);
-        GLSMEnable.glEnable(GL11.GL_CULL_FACE);
+    private static Throwable restoreBrightness(Throwable failure, DeferredEntry entry) {
+        try {
+            entry.restoreBrightness();
+        } catch (Throwable cleanupFailure) {
+            return RenderFailures.suppress(failure, cleanupFailure);
+        }
+        return failure;
     }
 
     private static void restoreColor(float red, float green, float blue, float alpha) {
@@ -321,14 +322,9 @@ public final class DeferredEntityOverlay {
         return failure;
     }
 
-    /**
-     * Re-invokes the recorded layer. {@link LayerRenderer} is typed per entity, and the entry holds
-     * the layer and the entity it was captured with, so the cast is the one that pairing guarantees.
-     */
-    @SuppressWarnings("unchecked")
     private static void invokeLayer(LayerRenderer<?> layer, EntityLivingBase entity, DeferredEntry entry) {
-        ((LayerRenderer<EntityLivingBase>) layer).doRenderLayer(entity, entry.limbSwing, entry.limbSwingAmount,
-            entry.partialTicks, entry.ageInTicks, entry.netHeadYaw, entry.headPitch, entry.scale);
+        TesrBrackets.renderLayer(layer, entity, entry.limbSwing, entry.limbSwingAmount, entry.partialTicks,
+            entry.ageInTicks, entry.netHeadYaw, entry.headPitch, entry.scale);
     }
 
     private static boolean matches(LayerRenderer<?> layer, EntityLivingBase entity) {
@@ -348,15 +344,14 @@ public final class DeferredEntityOverlay {
         return null;
     }
 
-    private static DeferredEntry capture(ModelBase mainModel, BooleanSupplier applyBrightness,
-                                         Runnable restoreBrightness, LayerRenderer<?> layer,
+    private static DeferredEntry capture(LivingEntityLayerAccess renderer, LayerRenderer<?> layer,
                                          EntityLivingBase entity, float limbSwing, float limbSwingAmount,
                                          float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
                                          float scale) {
         final DeferredEntry entry = acquire();
+        final ModelBase mainModel = renderer.actinium$getMainModel();
+        entry.renderer = renderer;
         entry.mainModel = mainModel;
-        entry.applyBrightness = applyBrightness;
-        entry.restoreBrightness = restoreBrightness;
         entry.layer = layer;
         entry.entity = entity;
         entry.limbSwing = limbSwing;
@@ -415,8 +410,7 @@ public final class DeferredEntityOverlay {
     public static final class DeferredEntry {
         final float[] matrix = new float[16];
         ModelBase mainModel;
-        BooleanSupplier applyBrightness;
-        Runnable restoreBrightness;
+        LivingEntityLayerAccess renderer;
         LayerRenderer<?> layer;
         EntityLivingBase entity;
         PassOverride pass;
@@ -433,11 +427,18 @@ public final class DeferredEntityOverlay {
         float lightmapX;
         float lightmapY;
 
+        private boolean applyBrightness() {
+            return renderer.actinium$setBrightness(entity, partialTicks, layer.shouldCombineTextures());
+        }
+
+        private void restoreBrightness() {
+            renderer.actinium$unsetBrightness();
+        }
+
         /** Copies every field, including the matrix, so a record can outlive the capture it came from. */
         public void copyFrom(DeferredEntry source) {
             mainModel = source.mainModel;
-            applyBrightness = source.applyBrightness;
-            restoreBrightness = source.restoreBrightness;
+            renderer = source.renderer;
             layer = source.layer;
             entity = source.entity;
             pass = source.pass;
@@ -459,8 +460,7 @@ public final class DeferredEntityOverlay {
         /** Drops the fields so a pooled entry cannot keep a renderer, layer or entity alive. */
         public void clear() {
             mainModel = null;
-            applyBrightness = null;
-            restoreBrightness = null;
+            renderer = null;
             layer = null;
             entity = null;
             pass = null;

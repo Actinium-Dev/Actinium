@@ -1,8 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
-import com.gtnewhorizons.angelica.glsm.GLSMBlend;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
@@ -46,27 +45,35 @@ public final class EntityMaterials {
     }
 
     static TesrMaterial fromCurrentState(boolean texIdentity) {
+        return fromCurrentState(GLStateManager.ctx(), texIdentity);
+    }
+
+    static TesrMaterial fromCurrentState(GLContextState ctx, boolean texIdentity) {
         GLStateManager.requireExitDrawState(true);
-        final boolean textured = GLStateManager.getTextures().getTextureUnitStates(0).isEnabled();
-        final AlphaState alpha = GLSMDepthStencilAlpha.getEffectiveAlphaState(effectiveAlpha);
-        final ColorMask colorMask = GLSMBlend.getEffectiveColorMask(effectiveColorMask);
+        final boolean textured = ctx.textures.getTextureUnitStates(0).isEnabled();
+        final AlphaState alpha = ctx.alphaState.readEffective(effectiveAlpha);
+        final ColorMask colorMask = ctx.colorMask.readEffective(effectiveColorMask);
         if (!colorMask.red && !colorMask.green && !colorMask.blue && !colorMask.alpha) {
-            return depthOnlyFromState(textured, GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled(), alpha.getFunction(), alpha.getReference(),
-                GLSMDepthStencilAlpha.getDepthState().getFunc(), GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+            return depthOnlyFromState(textured, ctx.alphaTest.isEffectivelyEnabled(), alpha.getFunction(), alpha.getReference(),
+                ctx.depthState.getFunc(), ctx.depthState.isEffectiveMaskEnabled());
         }
-        final BlendState blend = GLSMBlend.getEffectiveBlendState(effectiveBlend);
-        return fromState(textured, textured && !texIdentity, GLSMBlend.isEffectiveBlendEnabled(), blend.getSrcRgb(), blend.getDstRgb(),
-            GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled(), alpha.getFunction(), alpha.getReference(), GLSMDepthStencilAlpha.getDepthState().getFunc(),
-            GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+        final BlendState blend = ctx.blendState.readEffective(effectiveBlend);
+        return fromState(textured, textured && !texIdentity, ctx.blendMode.isEffectivelyEnabled(), blend.getSrcRgb(), blend.getDstRgb(),
+            ctx.alphaTest.isEffectivelyEnabled(), alpha.getFunction(), alpha.getReference(), ctx.depthState.getFunc(),
+            ctx.depthState.isEffectiveMaskEnabled());
     }
 
     public static TesrMaterial itemFromCurrentState(boolean unfilteredAtlas) {
+        return itemFromCurrentState(GLStateManager.ctx(), unfilteredAtlas);
+    }
+
+    public static TesrMaterial itemFromCurrentState(GLContextState ctx, boolean unfilteredAtlas) {
         GLStateManager.requireExitDrawState(true);
-        final BlendState blend = GLSMBlend.getEffectiveBlendState(effectiveBlend);
-        final AlphaState alpha = GLSMDepthStencilAlpha.getEffectiveAlphaState(effectiveAlpha);
-        return itemFromState(unfilteredAtlas, GLSMBlend.isEffectiveBlendEnabled(), blend.getSrcRgb(), blend.getDstRgb(),
-            GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled(), alpha.getFunction(), alpha.getReference(), GLSMDepthStencilAlpha.getDepthState().getFunc(),
-            GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+        final BlendState blend = ctx.blendState.readEffective(effectiveBlend);
+        final AlphaState alpha = ctx.alphaState.readEffective(effectiveAlpha);
+        return itemFromState(unfilteredAtlas, ctx.blendMode.isEffectivelyEnabled(), blend.getSrcRgb(), blend.getDstRgb(),
+            ctx.alphaTest.isEffectivelyEnabled(), alpha.getFunction(), alpha.getReference(), ctx.depthState.getFunc(),
+            ctx.depthState.isEffectiveMaskEnabled());
     }
 
     static TesrMaterial itemFromState(boolean unfilteredAtlas, boolean blend, int srcRgb, int dstRgb, boolean alphaTest, int alphaFunc, float alphaRef, int depthFunc, boolean depthMask) {

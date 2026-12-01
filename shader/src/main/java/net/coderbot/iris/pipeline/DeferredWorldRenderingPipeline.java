@@ -13,11 +13,13 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
@@ -291,6 +293,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> attributeTransformFutures = submitAttributeTransforms(resolver, attributeProgramIds(Instancing.NONE), Instancing.NONE, mvBuiltinsMemo);
         final EnumMap<Instancing, Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>> instancedTransformFutures = new EnumMap<>(Instancing.class);
         for (Instancing kind : Instancing.VALUES) {
+            if (kind == Instancing.TEMPLATE_ATLAS && !InstancingSupportProvider.templateAtlasInstancingEnabled()) continue;
+            if (kind == Instancing.SHARED_CUBE && (!GpuModelDrawState.supportsSharedCubes()
+                || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
+            if (kind == Instancing.PROJECTED_SHADOW && (!GpuModelDrawState.supportsProjectedShadows()
+                || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
             if (kind != Instancing.NONE && attributeProgramIds(kind).length > 0) {
                 instancedTransformFutures.put(kind, submitAttributeTransforms(resolver, attributeProgramIds(kind), kind, mvBuiltinsMemo));
             }
@@ -722,11 +729,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     static boolean[] initialInstancingSupport() {
         final boolean[] out = new boolean[Instancing.VALUES.length];
         out[Instancing.TEMPLATE.ordinal()] = true;
+        out[Instancing.TEMPLATE_ATLAS.ordinal()] = InstancingSupportProvider.templateAtlasInstancingEnabled();
         out[Instancing.CUBE.ordinal()] = InstancingSupportProvider.cubeInstancingEnabled();
+        out[Instancing.SHARED_CUBE.ordinal()] = InstancingSupportProvider.sharedCubeInstancingEnabled()
+            && GpuModelDrawState.supportsSharedCubes();
+        out[Instancing.PROJECTED_SHADOW.ordinal()] = InstancingSupportProvider.sharedCubeInstancingEnabled()
+            && GpuModelDrawState.supportsProjectedShadows();
         // Particle quad instancing only needs the fixed particle layout, so it is always attempted;
         // a pack whose particle program cannot be transformed or linked clears this again.
         out[Instancing.PARTICLE.ordinal()] = true;
         out[Instancing.WEATHER.ordinal()] = true;
+        out[Instancing.SHADOW.ordinal()] = true;
         return out;
     }
 
@@ -765,6 +778,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSource source = resolver.resolveNullable(id);
             if (source == null || !processedSourceNames.add(source.getName())) continue;
 
+            if (instancing == Instancing.PROJECTED_SHADOW && (source.getGeometrySource().isPresent()
+                || source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent())) {
+                Iris.logger.info("Projected shadow variant: {} uses geometry or tessellation stages", source.getName());
+                continue;
+            }
             final String vertexSource = source.getVertexSource().orElse(null);
             for (InputAvailability avail : INPUT_AVAILABILITIES) {
                 Pair<String, InputAvailability> key = Pair.of(source.getName(), avail);
@@ -818,7 +836,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     static ProgramId[] attributeProgramIds(Instancing kind) {
         return switch (kind) {
             case NONE -> ProgramId.VALUES;
-            case TEMPLATE, CUBE -> INSTANCED_PROGRAM_IDS;
+            case TEMPLATE, TEMPLATE_ATLAS, CUBE, SHADOW, SHARED_CUBE, PROJECTED_SHADOW -> INSTANCED_PROGRAM_IDS;
             case PARTICLE -> PARTICLE_PROGRAM_IDS;
             case WEATHER -> new ProgramId[]{ProgramId.Weather};
         };
@@ -859,7 +877,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private void checkWorld() {
         if (Minecraft.getMinecraft().world == null) {
+            if (isRenderingWorld) {
+                ModelDrawInputs.invalidateCurrent();
+            }
             isRenderingWorld = false;
+            if (current != null) {
+                ModelDrawInputs.invalidateCurrent();
+            }
             current = null;
         }
     }
@@ -955,6 +979,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 				current.stopUsing();
 			}
 
+			if (current != pass) {
+				ModelDrawInputs.invalidateCurrent();
+			}
 			current = pass;
 
 			if (pass != null) {
@@ -1030,6 +1057,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void rebindCurrentPass() {
+		if (activeInstancing != Instancing.NONE) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		activeInstancing = Instancing.NONE;
 		GLSMHooks.resolvePendingProgram();
 		final Pass pass = this.current;
@@ -1099,6 +1129,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	public void bindInstancedVariant(Instancing kind) {
 		if (current == null || current.instancedVariant(kind) == null) {
 			throw new IllegalStateException("No " + kind + " variant is available for the active pass");
+		}
+		if (activeInstancing != kind) {
+			ModelDrawInputs.invalidateCurrent();
 		}
 		activeInstancing = kind;
 		current.bind(current.selectProgram(kind));
@@ -1299,6 +1332,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void beginPostChain() {
+		if (!isPostChain) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isPostChain = true;
 
 		beginPass(null);
@@ -1306,11 +1342,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void endPostChain() {
+		if (isPostChain) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isPostChain = false;
 	}
 
 	@Override
 	public void setIsMainBound(boolean bound) {
+		if (isMainBound != bound) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isMainBound = bound;
 
 		if (!isRenderingWorld || isRenderingFullScreenPass || isPostChain) {
@@ -1319,6 +1361,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 		if (bound) {
 			// force refresh
+			if (current != null) {
+				ModelDrawInputs.invalidateCurrent();
+			}
 			current = null;
 		} else {
 			beginPass(null);
@@ -1383,6 +1428,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
             getActivePassProgramId()
         );
+        if (current != null) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         current = null;
         programMatch.clear();
     }
@@ -1938,6 +1986,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	@Override
 	public void beginTranslucents() {
         IrisGlDebug.check("level:begin-translucents:start");
+		if (isBeforeTranslucent) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isBeforeTranslucent = false;
 
 		// We need to copy the current depth texture so that depthtex1 can contain the depth values for
@@ -1950,6 +2001,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		beginPass(null);
         IrisGlDebug.check("level:begin-translucents:begin-pass-null");
 
+		if (!isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = true;
 
         IrisGlDebug.beginFramebufferSamplePhase("deferred-after-terrain");
@@ -1969,6 +2023,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		//
 		// Not good!
 
+		if (isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = false;
 	}
 
@@ -1980,6 +2037,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 
 		if (shadowRenderer != null) {
+			if (!isRenderingShadow) {
+				ModelDrawInputs.invalidateCurrent();
+			}
 			isRenderingShadow = true;
 			matchPass();  // Ensure shadow shader is bound for entity rendering
             IrisGlDebug.check("level:shadows:match-pass");
@@ -1990,6 +2050,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			// needed to remove blend mode overrides and similar
 			beginPass(null);
             IrisGlDebug.check("level:shadows:begin-pass-null");
+			if (isRenderingShadow) {
+				ModelDrawInputs.invalidateCurrent();
+			}
 			isRenderingShadow = false;
 		}
 
@@ -2009,9 +2072,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			return;
 		}
 
+		if (!isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = true;
 		prepareRenderer.renderAll();
 		IrisGlDebug.check(debugStage);
+		if (isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = false;
 		hasRenderedPreparePass = true;
 	}
@@ -2067,11 +2136,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		beginPass(null);
         IrisGlDebug.check("level:finalize:begin-pass-null");
 
+		if (isRenderingWorld) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingWorld = false;
+		if (phase != WorldRenderingPhase.NONE) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		phase = WorldRenderingPhase.NONE;
+		if (overridePhase != null) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		overridePhase = null;
 		programMatch.clear();
 
+		if (!isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = true;
 
         boolean profileOutput = IrisGlDebug.shouldCaptureGpuPerfTiming();
@@ -2119,6 +2200,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             );
         }
 
+		if (isRenderingFullScreenPass) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		isRenderingFullScreenPass = false;
         IrisGlDebug.check("level:finalized");
 	}
@@ -2167,6 +2251,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void setOverridePhase(WorldRenderingPhase phase) {
+		if (this.overridePhase != phase) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		this.overridePhase = phase;
 		programMatch.request();
 		GbufferPrograms.runPhaseChangeNotifier();
@@ -2175,6 +2262,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	@Override
 	public void setPhase(WorldRenderingPhase phase) {
 		WorldRenderingPhase previousPhase = this.phase;
+		if (this.phase != phase) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		this.phase = phase;
 		IrisGlDebug.logPhaseChange(
 			"set-phase",
@@ -2193,6 +2283,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void setInputs(InputAvailability availability) {
+		if (!this.inputs.equals(availability)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		this.inputs = availability;
 		IrisGlDebug.logPipelineInputs(
 			"set-inputs",
@@ -2208,12 +2301,18 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void setSpecialCondition(SpecialCondition special) {
+		if (this.special != special) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		this.special = special;
 		programMatch.request();
 	}
 
 	@Override
 	public void setDeclaredTranslucency(@Nullable Boolean translucent) {
+		if (!Objects.equals(this.declaredTranslucent, translucent)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		this.declaredTranslucent = translucent;
 		programMatch.request();
 	}
@@ -2431,14 +2530,35 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     @Override
     public void beginLevelRendering() {
         IrisGlDebug.markStage("level:begin");
+        if (isRenderingFullScreenPass) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isRenderingFullScreenPass = false;
         hasRenderedPreparePass = false;
         programMatch.clear();
+        if (!isRenderingWorld) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isRenderingWorld = true;
+        if (!isBeforeTranslucent) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isBeforeTranslucent = true;
+        if (!isMainBound) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isMainBound = true;
+        if (isPostChain) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isPostChain = false;
+        if (phase != WorldRenderingPhase.NONE) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         phase = WorldRenderingPhase.NONE;
+        if (overridePhase != null) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         overridePhase = null;
 
         checkWorld();
@@ -2465,8 +2585,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             image.clear();
         }
 
+        if (!isRenderingFullScreenPass) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isRenderingFullScreenPass = true;
         beginRenderer.renderAll();
+        if (isRenderingFullScreenPass) {
+            ModelDrawInputs.invalidateCurrent();
+        }
         isRenderingFullScreenPass = false;
 
         setPhase(WorldRenderingPhase.SKY);
@@ -2571,6 +2697,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         private void bind(@Nullable Program selected) {
+            if (liveProgram != selected) {
+                ModelDrawInputs.invalidateCurrent();
+            }
             liveProgram = selected;
             if (activeInstancing == Instancing.NONE) {
                 boundBaseProgram = selected;

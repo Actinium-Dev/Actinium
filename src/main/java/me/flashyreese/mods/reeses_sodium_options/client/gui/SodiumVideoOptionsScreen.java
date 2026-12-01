@@ -56,6 +56,7 @@ public class SodiumVideoOptionsScreen extends GuiScreen implements PreviousScree
     private ComponentPath previousArrowFocusPath;
     private GuiEventListener currentArrowFocusLeaf;
     private ScreenDirection lastArrowDirection;
+    private final GuiGraphicsExtractor guiGraphics = new GuiGraphicsExtractor();
 
     public SodiumVideoOptionsScreen(GuiScreen prev, List<RsoModOptions> modOptions) {
         this.prevScreen = prev;
@@ -262,8 +263,12 @@ public class SodiumVideoOptionsScreen extends GuiScreen implements PreviousScree
         this.activateRequestedPage();
         this.drawDefaultBackground();
         this.updateControls();
-        GuiGraphicsExtractor guiGraphics = new GuiGraphicsExtractor();
-        this.rootFrame.extractRenderState(guiGraphics, mouseX, mouseY, partialTicks);
+        this.guiGraphics.beginBatch();
+        try {
+            this.rootFrame.extractRenderState(this.guiGraphics, mouseX, mouseY, partialTicks);
+        } finally {
+            this.guiGraphics.endBatch();
+        }
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
 

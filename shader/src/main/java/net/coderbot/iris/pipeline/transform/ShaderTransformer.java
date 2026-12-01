@@ -288,7 +288,8 @@ public class ShaderTransformer {
                 versionString = String.valueOf(versionInt);
             }
 
-            final int stageMin = getStageMinimumVersion(type);
+            final int stageMin = type == PatchShaderType.VERTEX && parameters instanceof AttributeParameters attributes
+                && attributes.instancing.usesVertexStorage() ? 430 : getStageMinimumVersion(type);
             if (versionInt < stageMin) {
                 versionInt = stageMin;
                 versionString = String.valueOf(versionInt);

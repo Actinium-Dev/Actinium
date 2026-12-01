@@ -28,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Covers the overlay a shadow-pass replay carries into the main view.
@@ -116,10 +118,7 @@ class DeferredOverlayShadowReplayGLTest extends GLStateManagerIntegrationFixture
      */
     private DeferredEntityOverlay.LayerAction runShadowLayer(LayerRenderer<?> target) {
         final DeferredEntityOverlay.LayerAction action = DeferredEntityOverlay.beginLayer(
-            renderer.model(), false,
-            () -> renderer.setBrightness(null, PARTIAL_TICKS, target.shouldCombineTextures()),
-            renderer::unsetBrightness,
-            target, null,
+            renderer, target, null,
             LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE);
         if (action == DeferredEntityOverlay.LayerAction.SKIP) {
             return action;
@@ -145,8 +144,7 @@ class DeferredOverlayShadowReplayGLTest extends GLStateManagerIntegrationFixture
             .rotateY((float) Math.PI / 2.0F);
 
         final DeferredEntityOverlay.DeferredEntry recorded = DeferredEntityOverlay.captureShadowOverlay(
-            renderer.model(), () -> renderer.setBrightness(null, PARTIAL_TICKS, layer.shouldCombineTextures()),
-            renderer::unsetBrightness, layer, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS,
+            renderer, layer, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS,
             NET_HEAD_YAW, HEAD_PITCH, SCALE);
         assertNotNull(recorded);
 
@@ -191,8 +189,7 @@ class DeferredOverlayShadowReplayGLTest extends GLStateManagerIntegrationFixture
         };
 
         final DeferredEntityOverlay.DeferredEntry recorded = DeferredEntityOverlay.captureShadowOverlay(
-            renderer.model(), () -> renderer.setBrightness(null, PARTIAL_TICKS, probe.shouldCombineTextures()),
-            renderer::unsetBrightness, probe, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS,
+            renderer, probe, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS,
             NET_HEAD_YAW, HEAD_PITCH, SCALE);
         commands.overlay(recorded);
 
@@ -212,4 +209,27 @@ class DeferredOverlayShadowReplayGLTest extends GLStateManagerIntegrationFixture
         // recorded, so replaying the record and flushing the overlay draws the aura once.
         assertEquals(1, commands.size());
     }
+    @Test
+    void typedEntryClosesShadowSuppressionWhenTheLayerThrows() {
+        final IllegalStateException failure = new IllegalStateException("layer failure");
+        final RecordingLayer throwing = new RecordingLayer() {
+            @Override
+            public void doRenderLayer(EntityLivingBase entity, float limbSwing, float limbSwingAmount,
+                                      float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
+                                      float scale) {
+                assertTrue(EntityShadowReplay.isOverlayOnlyRecording());
+                throw failure;
+            }
+        };
+        InternalShadowRenderingState.begin(new Matrix4f(), new Matrix4f());
+        try {
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> EntityRenderCalls.renderLayer(renderer, throwing, null, LIMB_SWING, LIMB_SWING_AMOUNT,
+                    PARTIAL_TICKS, AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE)));
+            assertFalse(EntityShadowReplay.isOverlayOnlyRecording());
+        } finally {
+            InternalShadowRenderingState.end();
+        }
+    }
+
 }

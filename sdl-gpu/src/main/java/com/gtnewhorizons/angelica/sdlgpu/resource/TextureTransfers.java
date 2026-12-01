@@ -72,6 +72,40 @@ public final class TextureTransfers {
         }
     }
 
+    public static void uploadRepeatedStripe(Device device, FrameManager frames, ResourceManager resources,
+        int texture, int level, int x, int y, int z, int width, int height, int depth, int stripeHeight, ByteBuffer bytes) {
+        final ResourceManager.TextureMeta meta = resources.getTextureMeta(texture);
+        final long handle = resources.getTextureHandle(texture);
+        if (meta == null || handle == 0L) throw new IllegalStateException("Texture " + texture + " has no storage");
+        final long copyPass = frames.ensureCopyPass();
+        if (copyPass == 0L) throw new IllegalStateException("Texture upload requires an active frame");
+        resources.flushBatchedUploads(copyPass);
+        final long transfer = createTransfer(device, bytes.remaining(), SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes.remaining());
+            if (mapped == null) throw failure("map texture clear buffer");
+            try {
+                MemoryUtil.memCopy(bytes, mapped);
+            } finally {
+                SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
+            }
+            final SDL_GPUTextureTransferInfo source = SDL_GPUTextureTransferInfo.calloc(stack).transfer_buffer(transfer);
+            final SDL_GPUTextureRegion destination = SDL_GPUTextureRegion.calloc(stack).texture(handle).mip_level(level)
+                .x(x).w(width).d(1);
+            final boolean array = layered(meta.glTarget());
+            for (int slice = 0; slice < depth; slice++) {
+                destination.layer(array ? z + slice : 0).z(array ? 0 : z + slice);
+                for (int row = 0; row < height; row += stripeHeight) {
+                    destination.y(y + row).h(Math.min(stripeHeight, height - row));
+                    SDL_UploadToGPUTexture(copyPass, source, destination, false);
+                }
+            }
+            resources.markTextureWritten(handle);
+        } finally {
+            SDL_ReleaseGPUTransferBuffer(device.getDevice(), transfer);
+        }
+    }
+
     public static void download(Device device, ResourceManager resources, int texture, int level, int firstLayer,
         int width, int height, int depth, ByteBuffer output) {
         final ResourceManager.TextureMeta meta = resources.getTextureMeta(texture);

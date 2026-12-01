@@ -137,7 +137,7 @@ public final class FragmentKey {
         }
 
         // Damage overlay
-        if (GLStateManager.ctx().ffpInstancing.hasInstanceHead()) {
+        if (GLStateManager.ctx().ffpInstancing.hasInstanceMaterial()) {
             global |= (1L << BIT_OVERLAY_INSTANCED);
         } else if (GLStateManager.getOverlayA() != 0.0f) {
             global |= (1L << BIT_OVERLAY_ENABLED);

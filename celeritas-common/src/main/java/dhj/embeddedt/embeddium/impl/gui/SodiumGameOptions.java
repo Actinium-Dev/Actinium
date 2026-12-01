@@ -125,6 +125,12 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableEntityBatching = true;
         /** Draws cuboid model parts from a shared unit cube instead of per-part geometry. */
         public boolean enableCubeInstancing = true;
+        /** Stores shared cube descriptions and computes instance geometry on the active GPU backend. */
+        public boolean enableGpuCubeData = false;
+        /** Keeps texture-dependent geometry variants with fully transparent faces removed. */
+        public boolean enableModelFaceCulling = false;
+        /** Reuses stable font layouts within a bounded resource-generation cache. */
+        public boolean enableTextLayoutCache = false;
         /** Stitches one texture atlas across entity and block entity models so different textures batch together. */
         public boolean enableEntityTextureAtlas = true;
         /** Replays entity draws recorded in the shader shadow pass instead of running the renderer again. */
@@ -260,6 +266,12 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableProductionDiagnostics = true;
         public boolean enableEntityRenderDiagnostics = false;
         public boolean enableRenderInventory = false;
+        /** Enters the most recently played local world once after the title screen opens. */
+        public boolean autoEnterRecentWorld = false;
+        /** Seconds to render after the world and player are ready before a benchmark begins. */
+        public int benchmarkWarmupSeconds = 30;
+        /** Benchmark duration in seconds; zero keeps the entered world open. */
+        public int benchmarkDurationSeconds = 0;
         public boolean ignoreFramebufferErrors = false;
         public boolean enableActiniumGlDebug = false;
         public boolean enableLwjglDebug = false;

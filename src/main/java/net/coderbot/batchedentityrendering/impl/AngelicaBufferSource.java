@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.LightingSnapshot;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
@@ -306,10 +307,12 @@ public class AngelicaBufferSource implements Groupable {
             final Object[] segmentsArray = segments.elements();
             for (int i = 0, n = segmentsSize; i < n; i++) {
                 final BufferSegment segment = (BufferSegment) segmentsArray[i];
+                boolean inputsChanged = false;
                 if (!colorSet || segment.getEntityColor() != currentColor) {
                     colorSet = true;
                     currentColor = segment.getEntityColor();
                     setEntityColor(currentColor);
+                    inputsChanged = true;
                 }
                 if (segment.getEntityId() != currentEntity || segment.getRenderedBlockEntityId() != currentBlock
                     || segment.getItemId() != currentItem) {
@@ -317,6 +320,7 @@ public class AngelicaBufferSource implements Groupable {
                     currentBlock = segment.getRenderedBlockEntityId();
                     currentItem = segment.getItemId();
                     applyIdsAndRebind(currentEntity, currentBlock, currentItem);
+                    inputsChanged = true;
                 }
                 final SegmentedBufferBuilder.LayerBuffer owner = segment.getOwner();
                 if (owner != bound) {
@@ -329,6 +333,8 @@ public class AngelicaBufferSource implements Groupable {
                     owner.setupDraw();
                     bound = owner;
                     boundSetup = true;
+                } else if (inputsChanged && owner.uploadForDraw()) {
+                    owner.setupDraw();
                 }
                 bound.draw(segment.getFirstVertex(), segment.getVertexCount());
             }
@@ -435,7 +441,10 @@ public class AngelicaBufferSource implements Groupable {
     }
 
     public void setIdKind(GroupIdKind kind) {
-        this.idKind = kind;
+        if (this.idKind != kind) {
+            this.idKind = kind;
+            ModelDrawInputs.invalidateCurrent();
+        }
     }
 
     public void applyIdsAndRebind(int entityId, int blockEntityId, int itemId) {

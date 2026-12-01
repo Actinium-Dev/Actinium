@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
@@ -110,21 +111,37 @@ public final class DrawState {
     }
 
     public static int liveCull() {
-        final PolygonState polygon = GLSMRasterizer.getPolygonState();
-        final int cull = packCull(GLSMRasterizer.getCullState().isEnabled(), polygon.getCullFaceMode());
+        return liveCull(GLStateManager.ctx());
+    }
+
+    public static int liveCull(GLContextState ctx) {
+        final PolygonState polygon = ctx.polygonState;
+        final int cull = packCull(ctx.cullState.isEnabled(), polygon.getCullFaceMode());
         return cull != DISABLED && polygon.getFrontFace() == GL11.GL_CW ? cull | FRONT_FACE_CLOCKWISE : cull;
     }
 
     public static int liveCull(TesrMaterial material) {
-        return material.isNoCull() ? DISABLED : liveCull();
+        return liveCull(GLStateManager.ctx(), material);
+    }
+
+    public static int liveCull(GLContextState ctx, TesrMaterial material) {
+        return material.isNoCull() ? DISABLED : liveCull(ctx);
     }
 
     public static boolean liveLit(TesrMaterial material) {
-        return GLSMLighting.getLightingState().isEnabled() && !material.isUnlit();
+        return liveLit(GLStateManager.ctx(), material);
+    }
+
+    public static boolean liveLit(GLContextState ctx, TesrMaterial material) {
+        return ctx.lightingState.isEnabled() && !material.isUnlit();
     }
 
     public static boolean liveLightmap() {
-        return GLStateManager.getTextures().getTextureUnitStates(LIGHTMAP_UNIT).isEnabled();
+        return liveLightmap(GLStateManager.ctx());
+    }
+
+    public static boolean liveLightmap(GLContextState ctx) {
+        return ctx.textures.getTextureUnitStates(LIGHTMAP_UNIT).isEnabled();
     }
 
     public void apply() {

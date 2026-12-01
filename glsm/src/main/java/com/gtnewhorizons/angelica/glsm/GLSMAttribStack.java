@@ -102,12 +102,8 @@ public final class GLSMAttribStack {
     }
 
     public static void registerModifiedState(int id) {
-            final GLContextState glCtx = ctx();
-            if (glCtx.attribDepth > 0) {
-                final int depth = glCtx.attribDepth - 1;
-                glCtx.modifiedIds[depth][glCtx.modifiedCount[depth]++] = id;
-            }
-        }
+        registerModifiedState(ctx(), id);
+    }
 
     public static void registerModifiedState(GLContextState c, int id) {
         if (c.attribDepth > 0) {
@@ -171,6 +167,7 @@ public final class GLSMAttribStack {
     public static void replayStateToBackend() {
         rejectExitCapture();
             final GLContextState glCtx = ctx();
+            glCtx.invalidateModelDrawInputs();
 
         final var booleanStates = glCtx.allBooleanStates;
         final var booleanStateCount = booleanStates.size();

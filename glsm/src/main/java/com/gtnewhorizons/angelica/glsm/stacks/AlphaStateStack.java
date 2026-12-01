@@ -10,6 +10,8 @@ public final class AlphaStateStack extends AlphaState implements CowStateStack<A
     private final CowDepths cow = new CowDepths();
 
     @Setter private VanillaStateLayer<AlphaState> vanillaLayer;
+    /** Reuses storage when a restore compares the deferred vanilla alpha input. */
+    private final AlphaState modelInputsScratch = new AlphaState();
 
     public AlphaStateStack(int id) {
         cow.id = id;
@@ -27,6 +29,11 @@ public final class AlphaStateStack extends AlphaState implements CowStateStack<A
     @Override
     public boolean slotChanged(int slot) {
         return VanillaStateLayer.isHeld(vanillaLayer) || !sameAs(stack[slot]);
+    }
+
+    @Override
+    public boolean modelInputsChanged(int slot) {
+        return !readEffective(modelInputsScratch).sameAs(stack[slot]);
     }
 
     @Override

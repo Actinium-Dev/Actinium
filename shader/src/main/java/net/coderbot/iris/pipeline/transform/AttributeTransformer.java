@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowGlsl;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
@@ -17,7 +18,16 @@ import java.util.Map;
  */
 class AttributeTransformer {
 	public static void transform(Transformer transformer, AttributeParameters parameters, int version) {
-		// Always core profile — minimum GLSL version is 330 (see ShaderTransformer.getStageMinimumVersion)
+		if (parameters.instancing == Instancing.SHARED_CUBE) CoreTransformHelper.checkSharedCubeBindings(transformer);
+		if (parameters.type == ShaderType.VERTEX && parameters.instancing == Instancing.TEMPLATE_ATLAS) {
+			CoreTransformHelper.checkTemplateAtlasInputs(transformer);
+		}
+		if (parameters.instancing == Instancing.PROJECTED_SHADOW) {
+			if (parameters.hasGeometry || parameters.hasTesselation) {
+				throw new IllegalStateException("Projected shadows require vertex and fragment stages only");
+			}
+			CoreTransformHelper.checkProjectedShadowBindings(transformer);
+		}
 		CommonTransformer.transform(transformer, parameters, true, version);
 
 		// Entity ID and overlay color patching (uniform path)
@@ -29,15 +39,25 @@ class AttributeTransformer {
 
 	private static void transformCore(Transformer transformer, AttributeParameters parameters) {
 		final boolean instancedVertex = parameters.type == ShaderType.VERTEX && parameters.instancing != Instancing.NONE;
-		final boolean cubeVertex = instancedVertex && parameters.instancing == Instancing.CUBE;
+		final boolean cubeVertex = instancedVertex && parameters.instancing.isCube();
+		final boolean templateAtlasVertex = instancedVertex && parameters.instancing == Instancing.TEMPLATE_ATLAS;
+		final boolean sharedCubeVertex = instancedVertex && parameters.instancing == Instancing.SHARED_CUBE;
 		final boolean particleVertex = instancedVertex && parameters.instancing == Instancing.PARTICLE;
 		final boolean weatherVertex = instancedVertex && parameters.instancing == Instancing.WEATHER;
+		final boolean shadowVertex = instancedVertex && parameters.instancing.isShadow();
+		final boolean projectedShadowVertex = instancedVertex && parameters.instancing == Instancing.PROJECTED_SHADOW;
+		// Later declarations keep midpoint replacement from removing the transformer's insertion anchor.
+		if (parameters.type == ShaderType.VERTEX) patchMidTexCoordAlias(transformer);
 		CoreTransformHelper.injectMatrixUniforms(transformer, instancedVertex ? parameters.instancing : Instancing.NONE);
 
 		if (parameters.type == ShaderType.VERTEX) {
-			if (particleVertex || weatherVertex) {
+			if (projectedShadowVertex) {
+				transformer.injectVariable("bool iris_projectedShadowValid;");
+				transformer.appendMain("if (!iris_projectedShadowValid) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);");
+			}
+			if (particleVertex || weatherVertex || shadowVertex) {
 				// The quad layouts have no normal attribute.
-				transformer.injectVariable(weatherVertex
+				transformer.injectVariable(weatherVertex || shadowVertex
 					? "const vec3 iris_Normal = vec3(0.0, 1.0, 0.0);"
 					: "const vec3 iris_Normal = vec3(0.0, 0.0, 1.0);");
 				transformer.injectVariable("uniform vec4 iris_ColorModulator;");
@@ -45,9 +65,14 @@ class AttributeTransformer {
 			} else {
 				transformer.injectVariable("layout(location = 0) in vec4 iris_Vertex;");
 				// The cube layout carries its own texture net; the per-instance head replaces the lightmap.
-				transformer.injectVariable(cubeVertex
-					? "vec4 iris_MultiTexCoord0;"
-					: "layout(location = 2) in vec4 iris_MultiTexCoord0;");
+				if (templateAtlasVertex) {
+					transformer.injectVariable("layout(location = 2) in vec4 iris_TemplateTexCoord;");
+					transformer.injectVariable("vec4 iris_MultiTexCoord0;");
+				} else {
+					transformer.injectVariable(cubeVertex
+						? "vec4 iris_MultiTexCoord0;"
+						: "layout(location = 2) in vec4 iris_MultiTexCoord0;");
+				}
 				transformer.injectVariable(instancedVertex
 					? "vec4 iris_MultiTexCoord1;"
 					: "layout(location = 3) in vec4 iris_MultiTexCoord1;");
@@ -91,15 +116,13 @@ class AttributeTransformer {
 			transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
 			transformer.rename("gl_MultiTexCoord1", "iris_MultiTexCoord1");
 
-			if (transformer.hasVariable("gl_MultiTexCoord3") && !transformer.hasVariable("mc_midTexCoord")) {
-				transformer.rename("gl_MultiTexCoord3", "mc_midTexCoord");
-				transformer.injectVariable("in vec4 mc_midTexCoord;");
-			}
-
 			if (instancedVertex) {
 				foldConstantAttribute(transformer, "mc_Entity", "-1.0", "vec2(-1.0, -1.0)", "vec3(-1.0, -1.0, 0.0)", "vec4(-1.0, -1.0, 0.0, 1.0)");
 
 				final StringBuilder init = new StringBuilder(256).append("{ ");
+				if (sharedCubeVertex) {
+					init.append(InstancedGlslHelpers.sharedCubeLoad("iris_", " "));
+				}
 				if (particleVertex) {
 					// The quad is rebuilt from the instance centre and extent; the corner offset stays
 					// in the billboard basis the mesh baked in. Colour, texture rectangle and lightmap
@@ -109,6 +132,18 @@ class AttributeTransformer {
 					init.append(" iris_MultiTexCoord0 = ").append(InstancedGlslHelpers.particleUv("iris_InstUv", "iris_ParticleCorner")).append(';');
 					init.append(" iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0);");
 					assignMidTexCoord(transformer, init, "vec4((iris_InstUv.x + iris_InstUv.z) * 0.5, (iris_InstUv.y + iris_InstUv.w) * 0.5, 0.0, 1.0)");
+				} else if (projectedShadowVertex) {
+					init.append(ProjectedShadowGlsl.prologue("iris_", "iris_ShadowCorner",
+						"iris_Vertex", "iris_Color", "iris_MultiTexCoord0", "iris_MultiTexCoord1", " "));
+					init.append(" iris_InstOverlay = iris_shadowOverlay; iris_InstEntity = iris_shadowEntity;");
+					init.append(" iris_projectedShadowValid = iris_shadowValid;");
+					assignMidTexCoord(transformer, init, ProjectedShadowGlsl.midUv("iris_"));
+				} else if (shadowVertex) {
+					init.append("iris_Vertex = ").append(InstancedGlslHelpers.shadowPos("iris_InstShadowOrigin", "iris_InstShadowSpan", "iris_ShadowCorner")).append(';');
+					init.append(" iris_Color = iris_InstColor;");
+					init.append(" iris_MultiTexCoord0 = ").append(InstancedGlslHelpers.particleUv("iris_InstUv", "iris_ShadowCorner")).append(';');
+					init.append(" iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0);");
+					assignMidTexCoord(transformer, init, "vec4((iris_InstUv.xy + iris_InstUv.zw) * 0.5, 0.0, 1.0)");
 				} else if (weatherVertex) {
 					init.append(InstancedGlslHelpers.weatherPrologue("iris_", "iris_", "iris_WeatherCorner",
 						"iris_Vertex", "iris_Color", "iris_MultiTexCoord0", "iris_MultiTexCoord1", " "));
@@ -123,12 +158,45 @@ class AttributeTransformer {
 					init.append(" iris_MultiTexCoord1 = vec4(").append(cubeVertex ? "iris_InstLightmapScale.xy" : "iris_InstLightmap").append(", 0.0, 1.0);");
 					if (cubeVertex) {
 						appendCubeTexCoords(transformer, init);
+					} else if (templateAtlasVertex) {
+						appendTemplateAtlasTexCoords(transformer, init);
 					}
 				}
 				init.append(" }");
 				transformer.prependMain(init.toString());
 			}
 		}
+	}
+
+	private static void patchMidTexCoordAlias(Transformer transformer) {
+		if (!transformer.containsCall("gl_MultiTexCoord3")) return;
+		final int midType = transformer.findType("mc_midTexCoord");
+		if (midType == 0) {
+			transformer.rename("gl_MultiTexCoord3", "mc_midTexCoord");
+			transformer.injectVariable("in vec4 mc_midTexCoord;");
+			return;
+		}
+		final String alias = switch (midType) {
+			case GLSLLexer.VEC2 -> "vec4(mc_midTexCoord, 0.0, 1.0)";
+			case GLSLLexer.VEC3 -> "vec4(mc_midTexCoord, 1.0)";
+			case GLSLLexer.VEC4 -> "mc_midTexCoord";
+			default -> throw new IllegalStateException("Unsupported mc_midTexCoord type token " + midType + " for its legacy alias");
+		};
+		transformer.replaceExpression("gl_MultiTexCoord3", alias);
+	}
+
+	private static void appendTemplateAtlasTexCoords(Transformer transformer, StringBuilder init) {
+		init.append(" iris_MultiTexCoord0 = ").append(InstancedGlslHelpers.templateAtlasUv(
+			"iris_TemplateTexCoord", "iris_InstAtlasRect")).append(';');
+		final int midType = transformer.findType("mc_midTexCoord");
+		if (midType == 0) return;
+		final String name = vecName(midType);
+		if (name == null) throw new IllegalStateException("Unsupported mc_midTexCoord type token " + midType + " for template atlas");
+		transformer.removeVariable("mc_midTexCoord");
+		transformer.injectVariable("layout(location = " + ProgramCreator.MC_MID_TEX_COORD + ") in vec4 iris_TemplateMidTexCoord;");
+		transformer.injectVariable(name + " mc_midTexCoord;");
+		init.append(" mc_midTexCoord = (").append(InstancedGlslHelpers.templateAtlasUv(
+			"iris_TemplateMidTexCoord", "iris_InstAtlasRect")).append(')').append(swizzle(midType)).append(';');
 	}
 
 	private static void appendCubeTexCoords(Transformer transformer, StringBuilder init) {

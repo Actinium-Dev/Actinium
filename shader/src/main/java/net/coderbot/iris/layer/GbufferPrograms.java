@@ -2,6 +2,7 @@ package net.coderbot.iris.layer;
 
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
@@ -10,6 +11,8 @@ import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+
+import java.util.Objects;
 
 public class GbufferPrograms {
     private static final byte TRANSLUCENCY_UNDECLARED = -1;
@@ -302,6 +305,9 @@ public class GbufferPrograms {
 	}
 
 	private static void applyOverridePhase(PhaseOperations operations, WorldRenderingPhase phase) {
+		if (overridePhase != phase) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		overridePhase = phase;
 		operations.setOverridePhase(phase);
 	}
@@ -376,6 +382,9 @@ public class GbufferPrograms {
 	}
 
 	private static void applyDeclaredTranslucency(PhaseOperations operations, Boolean translucent) {
+		if (!Objects.equals(declaredTranslucent, translucent)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		declaredTranslucent = translucent;
 		operations.setDeclaredTranslucency(translucent);
 	}
@@ -413,6 +422,9 @@ public class GbufferPrograms {
 	}
 
 	private static void applySpecialCondition(PhaseOperations operations, SpecialCondition condition) {
+		if (currentSpecial != condition) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		currentSpecial = condition;
 		operations.setSpecialCondition(condition);
 	}
@@ -500,6 +512,7 @@ public class GbufferPrograms {
 	 * Owns a temporary entity phase and restores the phase active before entry.
 	 */
 	public static final class EntityPhase implements AutoCloseable {
+		private static final EntityPhase UNCHANGED = new EntityPhase(null, false, false);
 		private final PhaseOperations operations;
 		private final boolean changedPhase;
 		private final boolean restoreBlockEntities;
@@ -512,7 +525,7 @@ public class GbufferPrograms {
 		}
 
 		private static EntityPhase unchanged() {
-			return new EntityPhase(null, false, false);
+			return UNCHANGED;
 		}
 
 		private static EntityPhase changed(PhaseOperations operations, boolean restoreBlockEntities) {

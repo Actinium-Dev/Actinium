@@ -493,8 +493,6 @@ public final class ShaderManager {
             s0 = imgSplit[0];
             s1 = imgSplit[1];
             final int[] bufSplit = collectComputeStorageSplit(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, idToNewSet, idToNewBinding, StorageSplitOut.slotsOnly(roBufSlots), StorageSplitOut.slotsOnly(rwBufSlots), s0, s1, stack, CrossCompileUtil::isStorageBufferReadOnly);
-            s0 = bufSplit[0];
-            s1 = bufSplit[1];
             collectComputeUbos(resources, compiler, idToNewSet, idToNewBinding, uboSlots, uboDefault, uboSizes, stack);
             warnOnSeparateSamplers(resources, stack, "compute");
             return null;

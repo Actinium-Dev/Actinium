@@ -2,7 +2,7 @@ apply from: 'gradle/scripts/helpers.gradle'
 
 setDefaultProperty 'publish_to_maven', true, false
 
-def productionJar = tasks.named('downgradeJar')
+def productionJar = tasks.named('distributionJar')
 ['apiElements', 'runtimeElements'].each { configurationName ->
     configurations.named(configurationName) {
         outgoing.artifacts.clear()

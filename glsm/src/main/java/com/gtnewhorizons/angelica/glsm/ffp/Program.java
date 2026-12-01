@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -40,6 +41,8 @@ public class Program {
 
     // Current state defaults
     public int locCurrentNormal = -1;
+    private int locCubePartBase = -1;
+    private int cubePartBase = Integer.MIN_VALUE;
     int locWeatherParams0 = -1;
     int locWeatherParams1 = -1;
     int locWeatherParams2 = -1;
@@ -145,7 +148,16 @@ public class Program {
         coverMode = mode;
     }
 
+    void syncCubePartBase() {
+        if (locCubePartBase == -1) return;
+        final int partBase = GpuModelDrawState.partBase();
+        if (cubePartBase == partBase) return;
+        RENDER_BACKEND.uniform1i(locCubePartBase, partBase);
+        cubePartBase = partBase;
+    }
+
     private void resolveLocations() {
+        locCubePartBase = loc("actinium_CubePartBase");
         locModelViewMatrix = loc("u_ModelViewMatrix");
         locProjectionMatrix = loc("u_ProjectionMatrix");
         locMVPMatrix = loc("u_MVPMatrix");

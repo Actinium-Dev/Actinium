@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering.items;
 
 import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibility;
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
@@ -14,6 +15,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.rendering.SkippedGlintBlock;
 import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityMaterials;
@@ -66,9 +68,10 @@ public final class DroppedItemInstancer {
     private static final int ITEM_GLINT_COLOR = 0xFFCC4080;
     private static final int CAPTURE_BYTES = 16 * 1024;
     private static final EnumFacing[] FACINGS = EnumFacing.VALUES;
+    private static final int[] MODEL_SOURCE = new int[0];
 
     private static final ItemPropCache<ItemMesh> MESHES = new ItemPropCache<>(
-        AngelicaConfig::itemRendererCacheSize, ItemMesh::new, null);
+        AngelicaConfig::itemRendererCacheSize, ItemMesh::new, ItemMesh::retire);
     private static final BufferBuilder CAPTURE = new BufferBuilder(CAPTURE_BYTES);
 
     private static int scopeDepth;
@@ -82,7 +85,7 @@ public final class DroppedItemInstancer {
     private static long cached;
     private static long captured;
 
-    private static BailReason checkModel(ItemStack stack, IBakedModel model) {
+    private static BailReason checkModelEligibility(ItemStack stack, IBakedModel model) {
         if (stack == null || stack.isEmpty() || stack.getItem() == null || model == null) {
             return BailReason.STACK;
         }
@@ -100,6 +103,14 @@ public final class DroppedItemInstancer {
         }
         if (PulsarBatchCompatibility.requiresVertexTint() || CeleritasExtraBatchCompatibility.active()) {
             return BailReason.DYNAMIC_VERTICES;
+        }
+        return null;
+    }
+
+    private static BailReason checkModel(ItemStack stack, IBakedModel model) {
+        final BailReason reason = checkModelEligibility(stack, model);
+        if (reason != null) {
+            return reason;
         }
         return hasItemQuads(model) ? null : BailReason.FORMAT;
     }
@@ -217,33 +228,33 @@ public final class DroppedItemInstancer {
     }
 
     /** Runs after Forge applies the camera transform, with vanilla still owning the outer render state. */
-    public static void renderHeldItem(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model,
-                                      TransformType transform, Runnable drawVanilla) {
+    public static void renderHeldItem(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
+                                      TransformType transform) {
         final boolean entityBatchActive = ModelPartBatcher.INSTANCE.entitiesActive();
         final String bypassReason = transform != TransformType.THIRD_PERSON_LEFT_HAND
             && transform != TransformType.THIRD_PERSON_RIGHT_HAND ? "transform"
             : scopeDepth != 0 ? "item_scope" : !entityBatchActive ? "batch_inactive" : null;
         if (bypassReason != null) {
-            drawHeldItemVanilla(drawVanilla, stack, model, transform, bypassReason, entityBatchActive);
+            drawHeldItemVanilla(renderer, stack, model, transform, bypassReason, entityBatchActive);
             return;
         }
-        final long drawnFrom = queueItem(writer, colors, stack, model, EntityMaterials.ITEM_GLINT);
+        final long drawnFrom = queueItem(renderer, renderer.actinium$itemColors(), stack, model, EntityMaterials.ITEM_GLINT);
         if (drawnFrom != SKIP) {
             try {
-                drawHeldItemVanilla(drawVanilla, stack, model, transform, "instancing_fallback", entityBatchActive);
+                drawHeldItemVanilla(renderer, stack, model, transform, "instancing_fallback", entityBatchActive);
             } finally {
                 reportFallback(drawnFrom);
             }
         }
     }
 
-    private static void drawHeldItemVanilla(Runnable draw, ItemStack stack, IBakedModel model, TransformType transform,
+    private static void drawHeldItemVanilla(ItemRenderCalls renderer, ItemStack stack, IBakedModel model, TransformType transform,
                                             String route, boolean entityBatchActive) {
         final boolean logDiagnostics = entityBatchActive && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
         final long drawsBefore = logDiagnostics ? GLSMDraws.drawCalls : 0L;
         final Throwable trace = logDiagnostics ? new Throwable() : null;
         try {
-            draw.run();
+            renderer.actinium$renderItem(stack, model);
         } finally {
             final long draws = logDiagnostics ? GLSMDraws.drawCalls - drawsBefore : 0L;
             if (logDiagnostics && draws > 0L) {
@@ -262,7 +273,7 @@ public final class DroppedItemInstancer {
     private static long queueItem(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model,
                                   TesrMaterial glintMaterial) {
         final long drawsBefore = GLSMDraws.drawCalls;
-        final BailReason reason = checkModel(stack, model);
+        final BailReason reason = checkModelEligibility(stack, model);
         if (reason != null) {
             return bail(reason, reason == BailReason.STACK ? RUN : drawsBefore);
         }
@@ -292,11 +303,21 @@ public final class DroppedItemInstancer {
             || (held && (!ItemGlint.canResetStencil() || !ItemGlint.layersCoverSamePixels())))) {
             return bail(BailReason.GLINT, drawsBefore);
         }
-        final ItemMesh mesh = mesh(writer, colors, stack, model);
-        if (mesh == null) {
+
+        final ItemMesh owner = modelEntry(model);
+        final ItemModelGeometry geometry = owner.geometry;
+        if (!geometry.itemFormat()) {
+            return bail(BailReason.FORMAT, drawsBefore);
+        }
+        final List<BakedQuad>[] faces = geometry.faces();
+        final boolean layered = geometry.whiteColors() && whiteCurrentColor();
+        final ItemMesh mesh = layered ? owner : mesh(writer, colors, stack, model, faces);
+        if (mesh == null || geometry.quads().isEmpty()) {
             return bail(BailReason.GEOMETRY, drawsBefore);
         }
-        final TemplateBuffer glintTemplate = glint ? mesh.glintTemplate(writer, model) : null;
+        final TemplateBuffer[] layers = layered ? mesh.layerTemplates(writer) : null;
+        final int[] tintColors = layered ? geometry.layerColors(colors, -1, stack) : null;
+        final TemplateBuffer glintTemplate = glint ? owner.glintTemplate(writer, faces) : null;
         if (glint && glintTemplate == null) {
             return bail(BailReason.GLINT, drawsBefore);
         }
@@ -304,11 +325,20 @@ public final class DroppedItemInstancer {
         GLSMMatrices.glPushMatrix();
         try {
             GLSMMatrices.glTranslatef(-0.5F, -0.5F, -0.5F);
-            if (!batcher.queueTemplate(mesh.base, material)) {
-                return bail(BailReason.QUEUE, drawsBefore);
+            if (layered) {
+                for (int i = 0; i < layers.length; i++) {
+                    if (!batcher.queueTemplate(layers[i], material, ItemTintColors.toAbgr(tintColors[i]))) {
+                        if (i == 0) return bail(BailReason.QUEUE, drawsBefore);
+                        throw new IllegalStateException("Item tint layer submission failed after preflight");
+                    }
+                    BatchEligibility.onPartQueued();
+                }
+            } else {
+                if (!batcher.queueTemplate(mesh.base, material)) return bail(BailReason.QUEUE, drawsBefore);
+                BatchEligibility.onPartQueued();
             }
             instanced++;
-            BatchEligibility.onPartQueued();
+            geometry.markSpritesActive();
             if (glint) {
                 if (batcher.queueSkippedItemGlint(glintTemplate, glintMaterial, ITEM_GLINT_COLOR)) {
                     glintInstanced += 2;
@@ -326,6 +356,11 @@ public final class DroppedItemInstancer {
             GLSMMatrices.glPopMatrix();
         }
         return SKIP;
+    }
+
+    private static boolean whiteCurrentColor() {
+        final Color4 color = GLStateManager.ctx().color;
+        return color.getRed() == 1 && color.getGreen() == 1 && color.getBlue() == 1 && color.getAlpha() == 1;
     }
 
     /**
@@ -386,18 +421,6 @@ public final class DroppedItemInstancer {
         }
     }
 
-    private static List<BakedQuad> flatten(List<BakedQuad>[] faces) {
-        int size = 0;
-        for (List<BakedQuad> face : faces) {
-            size += face.size();
-        }
-        final List<BakedQuad> all = new ObjectArrayList<>(size);
-        for (List<BakedQuad> face : faces) {
-            all.addAll(face);
-        }
-        return all;
-    }
-
     /** Drops every cached mesh, on a texture reload or a shader pack change. */
     public static void clear() {
         forgetItemDraws();
@@ -416,8 +439,28 @@ public final class DroppedItemInstancer {
 
     /** The cache entry of this render, capturing it when the render was not seen before. */
     private static ItemMesh mesh(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
-        final List<BakedQuad>[] faces = gather(model);
-        final int[] tints = FastLitItemDisplayListCache.getQuadColors(colors, flatten(faces), -1, stack);
+        final ItemModelGeometry geometry = FastLitItemDisplayListCache.isStableModel(model)
+            ? modelGeometry(model) : ItemModelGeometry.sample(model);
+        return mesh(writer, colors, stack, model, geometry.faces());
+    }
+
+    /** Returns the source owned by the existing item cache after the caller has checked model stability. */
+    public static ItemModelGeometry modelGeometry(IBakedModel model) {
+        return modelEntry(model).geometry;
+    }
+
+    private static ItemMesh modelEntry(IBakedModel model) {
+        final ItemMesh hit = MESHES.get(model, MODEL_SOURCE);
+        if (hit != null) return hit;
+        final ItemModelGeometry geometry = ItemModelGeometry.sample(model);
+        final ItemMesh owner = MESHES.insert(model, MODEL_SOURCE);
+        owner.geometry = geometry;
+        return owner;
+    }
+
+    private static ItemMesh mesh(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model,
+                                 List<BakedQuad>[] faces) {
+        final int[] tints = FastLitItemDisplayListCache.getQuadColors(colors, faces, -1, stack);
         final ItemMesh hit = MESHES.get(model, tints);
         if (hit != null) {
             cached++;
@@ -429,7 +472,6 @@ public final class DroppedItemInstancer {
         }
         final ItemMesh mesh = MESHES.insert(model, tints);
         mesh.base = base;
-        mesh.untinted = untinted(tints);
         captured++;
         return mesh;
     }
@@ -441,6 +483,24 @@ public final class DroppedItemInstancer {
             }
         }
         return itemFormat(model.getQuads(null, null, 0L));
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<BakedQuad>[] gatherItemQuads(IBakedModel model) {
+        final List<BakedQuad>[] faces = new List[FACINGS.length + 1];
+        for (int i = 0; i < FACINGS.length; i++) {
+            final List<BakedQuad> quads = model.getQuads(null, FACINGS[i], 0L);
+            if (!itemFormat(quads)) {
+                return null;
+            }
+            faces[i] = quads;
+        }
+        final List<BakedQuad> general = model.getQuads(null, null, 0L);
+        if (!itemFormat(general)) {
+            return null;
+        }
+        faces[FACINGS.length] = general;
+        return faces;
     }
 
     private static boolean itemFormat(List<BakedQuad> quads) {
@@ -477,13 +537,16 @@ public final class DroppedItemInstancer {
         return template;
     }
 
-    private static boolean untinted(int[] tints) {
-        for (int tint : tints) {
-            if (tint != -1) {
-                return false;
-            }
+    private static TemplateBuffer emit(ItemQuadWriter writer, List<BakedQuad> quads) {
+        final int brightness = GLSMConfig.packedLastBrightness();
+        CAPTURE.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+        try {
+            writer.renderQuads(CAPTURE, quads, -1, ItemStack.EMPTY);
+            return TemplateCapture.fromItemBuffer(CAPTURE, brightness);
+        } finally {
+            CAPTURE.finishDrawing();
+            CAPTURE.reset();
         }
-        return true;
     }
 
     /** Why a dropped item was left to the vanilla draw. */
@@ -526,16 +589,6 @@ public final class DroppedItemInstancer {
         public static final BailReason[] VALUES = values();
     }
 
-    @SuppressWarnings("unchecked")
-    private static List<BakedQuad>[] gather(IBakedModel model) {
-        final List<BakedQuad>[] faces = new List[FACINGS.length + 1];
-        for (int i = 0; i < FACINGS.length; i++) {
-            faces[i] = model.getQuads(null, FACINGS[i], 0L);
-        }
-        faces[FACINGS.length] = model.getQuads(null, null, 0L);
-        return faces;
-    }
-
     private static long bail(BailReason reason, long drawsFrom) {
         if (diagnosticDepth > 0) {
             diagnosticFrames.get(diagnosticDepth - 1).bailReason = reason;
@@ -544,24 +597,45 @@ public final class DroppedItemInstancer {
         return drawsFrom;
     }
 
-    /** The meshes one model renders from: the tinted base and, once needed, the untinted glint. */
+    /** Owns one stable source, its shared tint runs, or an exact source-color variant. */
     private static final class ItemMesh {
+        private ItemModelGeometry geometry;
         private TemplateBuffer base;
-        private TemplateBuffer glint;
-        private boolean untinted;
+        private TemplateBuffer[] layers;
 
-        /**
-         * The glint geometry of this model. A render whose quads carry no tint index produces the
-         * untinted geometry already, so the base template serves both passes.
-         */
-        private TemplateBuffer glintTemplate(ItemQuadWriter writer, IBakedModel model) {
-            if (this.untinted) {
-                return this.base;
+        private void retire() {
+            if (base != null) ModelPartBatcher.INSTANCE.retireGeometry(base);
+            if (layers != null) {
+                for (TemplateBuffer layer : layers) {
+                    if (layer != base) ModelPartBatcher.INSTANCE.retireGeometry(layer);
+                }
             }
-            if (this.glint == null) {
-                this.glint = emit(writer, gather(model), -1, ItemStack.EMPTY);
+        }
+
+        private TemplateBuffer[] layerTemplates(ItemQuadWriter writer) {
+            if (layers != null) {
+                cached++;
+                return layers;
             }
-            return this.glint;
+            final ItemModelGeometry.Layer[] source = geometry.layers();
+            if (source.length == 1 && base != null) {
+                layers = new TemplateBuffer[] {base};
+                return layers;
+            }
+            final TemplateBuffer[] prepared = new TemplateBuffer[source.length];
+            for (int i = 0; i < source.length; i++) {
+                prepared[i] = emit(writer, source[i].quads());
+                captured++;
+            }
+            layers = prepared;
+            if (layers.length == 1) base = layers[0];
+            return layers;
+        }
+
+        /** Reuses one untinted geometry owner across every color variant and glint draw. */
+        private TemplateBuffer glintTemplate(ItemQuadWriter writer, List<BakedQuad>[] faces) {
+            if (base == null) base = emit(writer, faces, -1, ItemStack.EMPTY);
+            return base;
         }
     }
 }

@@ -1776,24 +1776,38 @@ public final class ResourceManager {
 
 
     public boolean arenaUpload(ByteBuffer data, long dstHandle, long dstOffset, boolean cycle) {
-        final FrameManager.FrameState f = frameManager.frame();
         final int size = data.remaining();
         if (size == 0) return true;
+        final int at = reserveArenaUpload(size);
+        if (at < 0) return false;
+        final FrameManager.FrameState f = frameManager.frame();
+        f.arenaMapped.position(at);
+        copyMappedFromData(f.arenaMapped, data, size, COPY_CALLSITE_ARENA);
+        commitArenaUpload(at, size, dstHandle, dstOffset, cycle);
+        return true;
+    }
+
+    /** Reserves transfer-backed bytes until the next arena submission, without copying source data. */
+    public int reserveArenaUpload(int size) {
+        final FrameManager.FrameState f = frameManager.frame();
         if (!f.arena.fits(size)) {
-            return false;
+            return -1;
         }
-        if (f.arenaCopyPass == 0 && !beginArenaBatch(f)) return false;
+        if (f.arenaCopyPass == 0 && !beginArenaBatch(f)) return -1;
         int at = f.arena.reserve(size);
         if (at < 0) {
             f.arena.requestGrow(f.arena.usedBytes() + size);
             if (Tracy.ENABLED) f.arenaOverflowFlushesThisFrame++;
             flushUploadArena(f);
-            if (!beginArenaBatch(f)) return false;
+            if (!beginArenaBatch(f)) return -1;
             at = f.arena.reserve(size);
-            if (at < 0) return false;
         }
-        f.arenaMapped.position(at);
-        copyMappedFromData(f.arenaMapped, data, size, COPY_CALLSITE_ARENA);
+        return at;
+    }
+
+    /** Records a previously filled arena range in the arena's existing upload command buffer. */
+    public void commitArenaUpload(int at, int size, long dstHandle, long dstOffset, boolean cycle) {
+        final FrameManager.FrameState f = frameManager.frame();
         try (var stack = stackPush()) {
             final SDL_GPUTransferBufferLocation src = SDL_GPUTransferBufferLocation.calloc(stack)
                 .transfer_buffer(f.arenaXfer)
@@ -1804,7 +1818,6 @@ public final class ResourceManager {
                 .size(size);
             SDL_UploadToGPUBuffer(f.arenaCopyPass, src, dst, cycle);
         }
-        return true;
     }
 
     private boolean beginArenaBatch(FrameManager.FrameState f) {

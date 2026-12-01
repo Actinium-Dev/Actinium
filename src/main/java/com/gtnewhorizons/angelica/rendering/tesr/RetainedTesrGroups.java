@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.render.model.ModelPoseBatch;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
@@ -10,17 +12,27 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.ffp.CombinedGlint;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
+import com.gtnewhorizons.angelica.glsm.ffp.CubeInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
 import net.coderbot.iris.pipeline.TesrInstancingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -35,6 +47,7 @@ import java.util.Arrays;
 import java.util.function.LongSupplier;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
@@ -85,11 +98,25 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     long redrawnInstances;
     long texMatrixRuns;
 
+    // Serialized input sizes describe selected routes; backend counters report actual upload traffic.
+    boolean submissionDiagnostics;
+    long templateParts, templateInputBytes;
+    long packedCubeParts, packedCubeInputBytes;
+    long compactCubeParts, compactCubeInputBytes;
+    long columnCubeParts, columnCubeInputBytes;
+
     private InstancedTemplateRenderer instanced;
+    private final Reference2ObjectOpenHashMap<RenderLayer, ShadowInstanceStream> shadowInstances = new Reference2ObjectOpenHashMap<>();
+    private EntityShadowInstancesRenderer shadowRenderer;
+    private boolean shadowInstancedActive;
     private boolean instancedActive;
+    private boolean gpuCubeDataActive;
+    private ModelPoseBatch localPoses;
     private TesrInstancingPipeline deferred;
     private final MeshBuffer fallbackMesh = new MeshBuffer();
     private ByteBuffer fallbackScratch;
+    private final NumericBuffer fallbackView = NumericKernels.buffer();
+    private final IntArrayList softwareSources = new IntArrayList();
 
     static final class TexRun {
         final Matrix4f matrix = new Matrix4f();
@@ -102,10 +129,14 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         int color;
         Matrix4fc matrixSource;
         boolean glintBase;
+        boolean ordered;
         TexRun sourceRun;
         long uploadOffset;
         long uploadPass = -1;
         int uploadRingEpoch, uploadBuffer;
+        boolean uploadGpu;
+        Instancing uploadKind = Instancing.NONE;
+        GpuCubeSlices gpuSlices;
         final ObjectArrayList<Object> uploadMeshes = new ObjectArrayList<>();
         final IntArrayList uploadCounts = new IntArrayList();
     }
@@ -315,8 +346,9 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     void replayInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int id,
         Matrix4fc transform, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        ModelDrawInputs.invalidateCurrent();
         if (replayed != null) replayed.reset();
-        final boolean cubes = !src.cubes.isEmpty();
+        final boolean cubes = !src.cubes.isEmpty() && (atlasSlot == null || instancesAtlasCubes(material));
         final Group group = streamsInstanced(material) && (!cubes || material.shader() == null) ? groupFor(layer, material, id) : null;
         if (group != null) touch(group, layer);
         if (group != null && drawsInstanced(group) && (group.probe == null || !group.probe.probing)) {
@@ -324,11 +356,13 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             final InstanceColumns dst = cubes ? group.cubeColumns : group.templateColumns;
             final TexRun run = group.openOrExtendRun(dst, texMatrix, false, keepsBaseUpload(replayed) && group.opaque);
             final int first = dst.size;
-            dst.appendReplayRange(src, start, end, transform, atlasSlot);
+            dst.appendReplayRange(src, start, end, transform, atlasSlot, cubes);
             run.last.end = dst.size;
             run.parts += end - start;
             final int instances = instanceCount(src, start, end, cubes);
             run.instances += instances;
+            if (cubes) recordColumnCubeInput(end - start, instances, group.gpuCubeData);
+            else recordTemplateInput(end - start, atlasSlot != null);
             if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
             if (replayed != null) replayed.set(dst, run, first, dst.size);
         } else {
@@ -388,6 +422,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void beginPass(Matrix4f base, double camX, double camY, double camZ, InstancedTemplateRenderer instancedRenderer, TesrInstancingPipeline deferred) {
+        submissionDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
+        templateParts = templateInputBytes = 0;
+        packedCubeParts = packedCubeInputBytes = 0;
+        compactCubeParts = compactCubeInputBytes = 0;
+        columnCubeParts = columnCubeInputBytes = 0;
+        if (localPoses != null) localPoses.clear();
         startSegment(base, camX, camY, camZ, instancedRenderer, deferred);
         passMark++;
         segment = 0;
@@ -400,8 +440,10 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private void startSegment(Matrix4f base, double camX, double camY, double camZ, InstancedTemplateRenderer instancedRenderer, TesrInstancingPipeline deferred) {
+        ModelDrawInputs.invalidateCurrent();
         if (glintCapture != null) glintCapture.invalidate();
         glintCapture = null;
+        for (ShadowInstanceStream stream : shadowInstances.values()) stream.clear();
         baseMV.set(base);
         baseMVInv.set(base).invert();
         this.camX = camX;
@@ -409,6 +451,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         this.camZ = camZ;
         this.instanced = instancedRenderer;
         this.instancedActive = instancedRenderer != null;
+        this.gpuCubeDataActive = instancedActive && instancedRenderer.gpuCubeDataEnabled();
+        this.shadowInstancedActive = instancedActive && EntityShadowInstancesRenderer.available();
         this.deferred = instancedRenderer != null ? deferred : null;
         frameMark++;
         nowMs = clock.getAsLong();
@@ -416,6 +460,20 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     boolean captureStillValid(Group group) {
         return group.frameMark == frameMark;
+    }
+
+    ModelPoseBatch localPoseBatch(TesrMaterial material) {
+        if (!supportsLocalPoses(material)) return null;
+        if (localPoses == null) localPoses = ModelPoseBatch.create();
+        return localPoses;
+    }
+
+    private boolean supportsLocalPoses(TesrMaterial material) {
+        if (!gpuCubeDataActive || !material.isStream() || material.shader() != null || !streamsInstanced(material)
+            || glintCapture != null || peelRecording || peelReplaying || EntityShadowReplay.isRecording()
+            || deferred != null && !deferred.hasInstancedVariant(instanced.gpuCubeInstancing())
+            || !instanced.gpuCubeProvider().supportsLocalPoses()) return false;
+        return true;
     }
 
     long captureVersion() { return frameMark; }
@@ -512,44 +570,172 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         promote(groupFor(layer, material, blockEntityId));
     }
 
+    /** Copies the vertices into the layer buffer before the caller may reuse the input array. */
     void streamVertices(RenderLayer layer, int id, int[] packed, int vertexCount, Matrix4fc mv) {
         EntityShadowReplay.rejectForeignDraw();
         storeVertices(layer, id, packed, vertexCount, mv);
     }
 
+    /** Copies both the layer vertices and any replay recording before the input array is reused. */
     void streamAndRecord(RenderLayer layer, int id, int[] packed, int vertexCount, Matrix4fc mv, EntityRenderCommands.DrawInputs inputs) {
         final boolean record = recordsEntitySubmission(inputs);
         storeVertices(layer, id, packed, vertexCount, mv);
         if (record) EntityShadowReplay.recordStream(mv, packed, vertexCount, id, inputs);
     }
 
+    boolean canInstanceShadows() {
+        return shadowInstancedActive
+            && (deferred == null || deferred.hasInstancedVariant(Instancing.SHADOW));
+    }
+
+    ShadowInstanceWriter beginShadowInstances(RenderLayer layer, Matrix4fc modelView, int light, long entityInfo, int overlay) {
+        return beginShadowInstances(layer, modelView, light, entityInfo, overlay, false);
+    }
+
+    ShadowInstanceWriter beginShadowInstances(RenderLayer layer, Matrix4fc modelView, int light, long entityInfo, int overlay,
+                                              boolean projectReceivers) {
+        ModelDrawInputs.invalidateCurrent();
+        if (glintCapture != null) glintCapture.invalidate();
+        EntityShadowReplay.rejectForeignDraw();
+        ShadowInstanceStream stream = shadowInstances.get(layer);
+        if (stream == null) {
+            stream = new ShadowInstanceStream(source, layer);
+            shadowInstances.put(layer, stream);
+        }
+        stream.begin(modelView, light, entityInfo, overlay, projectReceivers);
+        return stream;
+    }
+
     private void storeVertices(RenderLayer layer, int id, int[] packed, int vertexCount, Matrix4fc mv) {
+        ModelDrawInputs.invalidateCurrent();
         if (glintCapture != null) glintCapture.invalidate();
         source.getBuffer(layer, id).addPackedVertices(packed, vertexCount, mv, scratchVec);
         streamedInstances++;
     }
 
-    void queue(long scope, TemplateBuffer template, RenderLayer layer, TesrMaterial material, Matrix4f currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix) {
+    void queue(long scope, TemplateBuffer template, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix) {
         queue(scope, template, null, 1.0f, layer, material, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, id, texMatrix, null);
     }
 
     boolean instancesCubes(TesrMaterial material) {
-        return streamsInstanced(material) && material.shader() == null && glintCapture == null;
+        return material.shader() == null && glintCapture == null && streamsInstanced(material);
     }
 
-    void queue(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4f currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot) {
+    boolean instancesAtlasCubes(TesrMaterial material) {
+        return instancesCubes(material) && (deferred == null || deferred.hasInstancedVariant(Instancing.CUBE)
+            || gpuCubeDataActive && deferred.hasInstancedVariant(instanced.gpuCubeInstancing()));
+    }
+
+    boolean instancesAtlasTemplates(TesrMaterial material) {
+        return instancesCubes(material) && (deferred == null || deferred.hasInstancedVariant(Instancing.TEMPLATE_ATLAS));
+    }
+
+    /** Registered meshes require a shared-matrix draw that preserves the active program's matrix semantics. */
+    boolean acceptsRegisteredGeometry() {
+        return instancedActive && (deferred == null || deferred.hasInstancedVariant(Instancing.TEMPLATE));
+    }
+
+    void queue(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         storeModel(scope, template, cubes, scale, layer, material, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, id, texMatrix, atlasSlot, null);
     }
 
-    void queueAndRecord(TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, Matrix4f currentMV,
+    /** Reuses one selected group without repeating its lookup or frame initialization. */
+    static final class ModelTarget {
+        Group group;
+        GpuCubeGeometry geometry;
+        boolean instanced, packed, capturingBase, record, localPose;
+
+        void clear() {
+            group = null;
+            geometry = null;
+        }
+    }
+
+    void bindModelTarget(ModelTarget target, RenderLayer layer, int id, EntityRenderCommands.DrawInputs inputs) {
+        final boolean record = recordsEntitySubmission(inputs);
+        final Group group = groupFor(layer, inputs.material, id);
+        touch(group, layer);
+        target.group = group;
+        refreshModelTarget(target, record);
+    }
+
+    void refreshModelTarget(ModelTarget target, EntityRenderCommands.DrawInputs inputs) {
+        refreshModelTarget(target, recordsEntitySubmission(inputs));
+    }
+
+    private void refreshModelTarget(ModelTarget target, boolean record) {
+        final Group group = target.group;
+        target.instanced = drawsInstanced(group);
+        target.packed = packsModelInstances(group, null);
+        target.capturingBase = keepsBaseUpload(null);
+        target.record = record;
+        target.localPose = target.instanced && group.gpuCubeData && supportsLocalPoses(group.material);
+    }
+
+    void queueAndRecord(ModelTarget target, TemplateBuffer template, CubeParams[] cubes, float scale, Matrix4fc currentMV,
         int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix,
         EntityTextureAtlas.Slot atlasSlot, boolean cubesInsideTexture, EntityRenderCommands.DrawInputs inputs) {
+        final Group group = target.group;
+        final boolean record = target.record;
+        trackQueuedModel(group, target.instanced);
+        final InstanceColumns captured = storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR,
+            overlayABGR, entityInfo, id, texMatrix, atlasSlot, null, target.instanced, target.packed, target.capturingBase, target.geometry);
+        if (record) recordModel(captured, template, cubes, scale, group.layer, currentMV, packedLight, colorABGR,
+            overlayABGR, entityInfo, id, texMatrix, cubesInsideTexture, inputs);
+    }
+
+    void queueGeometry(ModelTarget target, TemplateBuffer template, Matrix4fc pose, int light, int color,
+                       int overlay, long info, int id, Matrix4f textureMatrix, EntityTextureAtlas.Slot atlasSlot,
+                       EntityRenderCommands.DrawInputs inputs) {
+        final Group group = target.group;
+        trackQueuedModel(group, target.instanced);
+        group.queuedThisFrame = true;
+        final InstanceColumns columns = group.templateColumns;
+        final TexRun run = group.openOrExtendRun(columns, textureMatrix);
+        columns.addTemplate(template, pose, light, color, overlay, info, atlasSlot);
+        recordTemplateInput(1, atlasSlot != null);
+        run.last.end = columns.size;
+        run.parts++;
+        run.instances++;
+        if (target.record) recordModel(columns, template, null, 1, group.layer, pose, light, color,
+            overlay, info, id, textureMatrix, template.atlasUvCompatible, inputs);
+    }
+
+    boolean queueLocalPart(ModelTarget target, CubeParams[] cubes, float scale, ModelPoseBatch poses, int node,
+                           int light, int color, int overlay, long info, Matrix4f textureMatrix,
+                           EntityTextureAtlas.Slot atlasSlot) {
+        final Group group = target.group;
+        if (poses != localPoses || !target.localPose) return false;
+        trackQueuedModel(group, true);
+        group.queuedThisFrame = true;
+        final InstanceColumns columns = group.cubeColumns;
+        final TexRun run = group.openOrExtendRun(columns, textureMatrix);
+        columns.addLocalCubes(cubes, scale, poses, node, light, color, overlay, info,
+            atlasSlot, target.geometry, instanced.gpuCubeProvider());
+        recordCompactCubeInput(cubes.length);
+        run.last.end = columns.size;
+        run.parts++;
+        run.instances += cubes.length;
+        return true;
+    }
+
+    void queueAndRecord(TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, Matrix4fc currentMV,
+        int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix,
+        EntityTextureAtlas.Slot atlasSlot, boolean cubesInsideTexture, EntityRenderCommands.DrawInputs inputs) {
+        ModelDrawInputs.invalidateCurrent();
         final boolean record = recordsEntitySubmission(inputs);
         final InstanceColumns captured = storeModel(0, template, cubes, scale, layer, inputs.material, currentMV, packedLight,
             colorABGR, overlayABGR, entityInfo, id, texMatrix, atlasSlot, null);
-        if (!record) return;
-        // Replay copies templates by index, so a range can only be shared when every instance has one.
+        if (record) recordModel(captured, template, cubes, scale, layer, currentMV, packedLight, colorABGR,
+            overlayABGR, entityInfo, id, texMatrix, cubesInsideTexture, inputs);
+    }
+
+    private void recordModel(InstanceColumns captured, TemplateBuffer template, CubeParams[] cubes, float scale,
+        RenderLayer layer, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo,
+        int id, Matrix4f texMatrix, boolean cubesInsideTexture, EntityRenderCommands.DrawInputs inputs) {
+        // Replay ranges require a template for every instance.
         final InstanceColumns source = captured != null && captured.templates.size() == captured.size ? captured : null;
         final EntityRenderCommands.Model entry = EntityShadowReplay.recordModel(source, layer, inputs, id, cubesInsideTexture, currentMV, texMatrix);
         if (entry != null && source == null) {
@@ -573,21 +759,51 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return replayed != null && replayed.reuseUpload || glintCapture != null && glintCapture.keepsBaseUpload();
     }
 
-    private InstanceColumns storeModel(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4f currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+    private InstanceColumns storeModel(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
         final Group group = groupFor(layer, material, id);
         touch(group, layer);
         if (group.couplable) linkDepthScope(group, scope);
+        return storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo,
+            id, texMatrix, atlasSlot, replayed, drawsInstanced(group), packsModelInstances(group, replayed), keepsBaseUpload(replayed), null);
+    }
+
+    private boolean packsModelInstances(Group group, InstanceRange replayed) {
+        return group.packedStream && deferred == null && glintCapture == null && replayed == null
+            && !peelRecording && !peelReplaying && !EntityShadowReplay.isRecording();
+    }
+
+    private InstanceColumns storeModel(Group group, TemplateBuffer template, CubeParams[] cubes, float scale,
+        Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id,
+        Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed,
+        boolean instancedPath, boolean packed, boolean capturingBase, GpuCubeGeometry geometry) {
+        final RenderLayer layer = group.layer;
+        if (instancedPath && cubes != null && cubes.length > 1 && group.costSelectable
+            && (atlasSlot == null || template.atlasUvCompatible) && templateInputAvailable(group, atlasSlot != null)) {
+            if (group.selectTemplateInput(template, cubes.length, atlasSlot != null)) cubes = null;
+        }
         group.queuedThisFrame = true;
         if (group.streamPath) {
-            final boolean instancedPath = drawsInstanced(group);
             final boolean segments = !instancedPath && template.drawMode == layer.getDrawMode();
             if (group.probe != null && group.probe.probing && (instancedPath || segments)) {
                 probe(group, template, currentMV, packedLight, colorABGR, texMatrix);
             }
-            final boolean capturingBase = keepsBaseUpload(replayed);
-            if (instancedPath && cubes != null && material.shader() == null) {
+            if (instancedPath && cubes != null && group.shaderEntry == null) {
                 final TexRun run = group.openOrExtendRun(group.cubeColumns, texMatrix, false, capturingBase && group.opaque);
-                group.cubeColumns.addCubes(deferred != null ? template : null, cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
+                if (packed && group.gpuCubeData) {
+                    group.cubeColumns.addCompactCubes(cubes, scale, currentMV, packedLight, colorABGR, overlayABGR,
+                        entityInfo, atlasSlot, geometry, instanced.gpuCubeProvider());
+                    recordCompactCubeInput(cubes.length);
+                } else if (packed) {
+                    group.cubeColumns.addPackedCubes(cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
+                    if (submissionDiagnostics) {
+                        packedCubeParts++;
+                        packedCubeInputBytes += (long) cubes.length * CubeInstancedAttribs.STRIDE;
+                    }
+                } else {
+                    group.cubeColumns.addCubes(deferred != null ? template : null, cubes, scale, currentMV, packedLight,
+                        colorABGR, overlayABGR, entityInfo, atlasSlot, geometry);
+                    recordColumnCubeInput(1, cubes.length, group.gpuCubeData);
+                }
                 run.last.end = group.cubeColumns.size;
                 run.parts++;
                 run.instances += cubes.length;
@@ -597,7 +813,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             }
             if (instancedPath) {
                 final TexRun run = group.openOrExtendRun(group.templateColumns, texMatrix, false, capturingBase && group.opaque);
-                group.templateColumns.add(template, currentMV, packedLight, colorABGR, overlayABGR, entityInfo);
+                if (packed) {
+                    group.templateColumns.addPackedTemplate(template, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
+                } else {
+                    group.templateColumns.addTemplate(template, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
+                }
+                recordTemplateInput(1, atlasSlot != null);
                 run.last.end = group.templateColumns.size;
                 run.parts++;
                 run.instances++;
@@ -634,7 +855,38 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return null;
     }
 
+    private void recordTemplateInput(int parts, boolean atlas) {
+        if (!submissionDiagnostics) return;
+        templateParts += parts;
+        templateInputBytes += (long) parts * (atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE);
+    }
+
+    private void recordCompactCubeInput(int cubes) {
+        if (!submissionDiagnostics) return;
+        compactCubeParts++;
+        compactCubeInputBytes += GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE;
+    }
+
+    private void recordColumnCubeInput(int parts, int cubes, boolean gpu) {
+        if (!submissionDiagnostics) return;
+        columnCubeParts += parts;
+        columnCubeInputBytes += gpu ? (long) parts * GpuCubeLayout.PART_STRIDE
+            + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE : (long) cubes * CubeInstancedAttribs.STRIDE;
+    }
+
+    private boolean templateInputAvailable(Group group, boolean atlas) {
+        final int kind = atlas ? NEED_ATLAS : NEED_MATRIX;
+        if ((group.checkedTemplateInputs & kind) == 0) {
+            if (deferred == null || deferred.hasInstancedVariant(atlas ? Instancing.TEMPLATE_ATLAS : Instancing.TEMPLATE)) {
+                group.availableTemplateInputs |= kind;
+            }
+            group.checkedTemplateInputs |= kind;
+        }
+        return (group.availableTemplateInputs & kind) != 0;
+    }
+
     void copyInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int packedLight, int colorABGR, int overlayABGR, Matrix4f texMatrix) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         final Group group = groupFor(layer, material, 0);
         touch(group, layer);
@@ -652,11 +904,14 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         run.last.end = dst.size;
         run.parts += end - start;
         run.instances += instances;
+        if (cubes) recordColumnCubeInput(end - start, instances, group.gpuCubeData);
+        else recordTemplateInput(end - start, false);
         if (glintCapture != null) glintCapture.record(group, dst, run, first, dst.size, instances);
     }
 
     void queueReplay(TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material,
-        Matrix4f modelView, int light, int color, int overlay, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        Matrix4fc modelView, int light, int color, int overlay, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        ModelDrawInputs.invalidateCurrent();
         if (replayed != null) replayed.reset();
         final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
         state.pushEntityState();
@@ -668,7 +923,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private void storeReplay(TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material,
-        Matrix4f modelView, int light, int color, int overlay, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        Matrix4fc modelView, int light, int color, int overlay, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
         final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
         state.setCurrentEntityAndItem(InstancedAttribs.unpackId(entityInfo, 0), InstancedAttribs.unpackId(entityInfo, 32));
         state.setCurrentBlockEntity(InstancedAttribs.unpackId(entityInfo, 16));
@@ -770,6 +1025,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         if (set.anchorFrame != passMark && set.anchor.stale(camX, camY, camZ)) set.anchor.moveTo(camX, camY, camZ);
         set.anchorFrame = passMark;
         if ((set.streamMembers > 0 || set.instanced) && set.instanced != allCanInstance(set)) {
+            ModelDrawInputs.invalidateCurrent();
             set.instanced = !set.instanced;
             set.effectiveFrame = passMark - 1;
         }
@@ -780,17 +1036,18 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         if (instanced) {
             promote(group);
         } else {
+            ModelDrawInputs.invalidateCurrent();
             group.streamPath = false;
             clearPromotionTracking(group);
         }
     }
 
-    private void toAnchorRelative(Group group, Matrix4f currentMV) {
+    private void toAnchorRelative(Group group, Matrix4fc currentMV) {
         scratchMat.set(baseMVInv).mul(currentMV);
         TesrAnchorMath.toAnchorRelative(scratchMat, camX, camY, camZ, group.anchor.x, group.anchor.y, group.anchor.z);
     }
 
-    private void probe(Group group, TemplateBuffer template, Matrix4f currentMV, int packedLight, int colorABGR, Matrix4f texMatrix) {
+    private void probe(Group group, TemplateBuffer template, Matrix4fc currentMV, int packedLight, int colorABGR, Matrix4f texMatrix) {
         toAnchorRelative(group, currentMV);
         scratchMat.get(matScratch);
         group.probe.record(template, matScratch, packedLight, colorABGR, texMatrix, instanceHash(template, scratchMat, packedLight, colorABGR, texMatrix));
@@ -816,6 +1073,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     @Override
     public boolean hasDraws(RenderLayer layer) {
+        final ShadowInstanceStream shadows = shadowInstances.get(layer);
+        if (shadows != null && shadows.size() != 0) return true;
         final ObjectArrayList<Group> list = segmentGroups(layer);
         if (list == null) return false;
         final var listSize = list.size();
@@ -827,6 +1086,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void referenceInstances(InstanceColumns src, int start, int end, RenderLayer layer, TesrMaterial material, int colorABGR, Matrix4f texMatrix) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         final Group group = groupFor(layer, material, 0);
         touch(group, layer);
@@ -842,6 +1102,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void referenceGlintLayers(InstanceColumns src, TexRun sourceRun, int start, int end, RenderLayer layer, TesrMaterial material, int colorABGR, Matrix4f first, Matrix4f second) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         final Group group = groupFor(layer, material, 0);
         touch(group, layer);
@@ -856,7 +1117,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         dst.referencedParts += end - start;
     }
 
-    void queueGlintLayers(TemplateBuffer template, RenderLayer layer, TesrMaterial material, Matrix4f currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, Matrix4f first, Matrix4f second) {
+    void queueGlintLayers(TemplateBuffer template, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, Matrix4f first, Matrix4f second) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         final Group group = groupFor(layer, material, 0);
         touch(group, layer);
@@ -871,11 +1133,13 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void replayRange(Group group, InstanceColumns columns, TexRun original, int start, int end, int instances, Matrix4f matrix) {
+        ModelDrawInputs.invalidateCurrent();
         EntityShadowReplay.rejectForeignDraw();
         group.replayRange(columns, original, start, end, instances, matrix, false);
     }
 
     void sweep(long now) {
+        ModelDrawInputs.invalidateCurrent();
         segmentGroups.values().removeIf(index -> index.frameMark != frameMark);
         Arrays.fill(recentGroups, null);
         for (final ObjectArrayList<Group> list : byLayer.values()) {
@@ -885,6 +1149,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 final Group group = (Group) listArray[i];
                 if (now - group.lastUsedMs <= GROUP_TTL_MS) continue;
                 group.mesh.delete();
+                group.deletePackedInstances();
+                group.clearScratch();
                 list.remove(i);
                 final DepthEqualSet set = group.depthEqualSet;
                 if (set != null) {
@@ -931,6 +1197,10 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             }
             group.queuedThisFrame = false;
             group.frameMark = frameMark;
+            group.gpuCubeData = gpuCubeDataActive && group.material.shader() == null
+                && (deferred == null || deferred.hasInstancedVariant(instanced.gpuCubeInstancing()));
+            group.checkedTemplateInputs = 0;
+            group.availableTemplateInputs = 0;
             group.passMark = passMark;
             addToSegment(group);
             group.lastUsedMs = nowMs;
@@ -945,7 +1215,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             }
             source.declareUse(layer);
         }
-        if (drawsInstanced(group)) {
+        trackQueuedModel(group, drawsInstanced(group));
+    }
+
+    private void trackQueuedModel(Group group, boolean instancedPath) {
+        final RenderLayer layer = group.layer;
+        if (instancedPath) {
             TranslucentPeel.queuedUnordered(layer);
         } else if (group.streamPath) {
             TranslucentPeel.queued(layer, source, layer);
@@ -974,6 +1249,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     private void switchSetNextFrame(DepthEqualSet set, boolean instanced) {
         if (set.instanced == instanced) return;
+        ModelDrawInputs.invalidateCurrent();
         set.instanced = instanced;
         set.effectiveFrame = passMark;
     }
@@ -999,6 +1275,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private static void resetPromotion(Group group) {
+        if (group.streamPath != group.stream) ModelDrawInputs.invalidateCurrent();
         group.streamPath = group.stream;
         clearPromotionTracking(group);
     }
@@ -1010,6 +1287,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void clear() {
+        ModelDrawInputs.invalidateCurrent();
+        if (localPoses != null) localPoses.delete();
+        localPoses = null;
+        shadowInstances.clear();
+        if (shadowRenderer != null) shadowRenderer.delete();
+        shadowRenderer = null;
         for (final ObjectArrayList<Group> list : byLayer.values()) {
             final var listSize = list.size();
             final Object[] listArray = list.elements();
@@ -1017,6 +1300,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 final Group group = (Group) listArray[i];
                 group.clearInstances();
                 group.mesh.delete();
+                group.deletePackedInstances();
+                group.clearScratch();
             }
         }
         byLayer.clear();
@@ -1031,26 +1316,41 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         openWriters.clear();
         Arrays.fill(recentGroups, null);
         fallbackMesh.delete();
+        fallbackView.clear();
         fallbackScratch = null;
         texApplied = false;
         instanced = null;
         instancedActive = false;
+        shadowInstancedActive = false;
         deferred = null;
     }
 
     @Override
     public void drawLayer(RenderLayer layer) {
+        ModelDrawInputs.invalidateCurrent();
         if (glintCapture != null) glintCapture.invalidate();
+        final ShadowInstanceStream shadows = shadowInstances.get(layer);
+        if (shadows != null && shadows.size() != 0) {
+            if (shadowRenderer == null) shadowRenderer = new EntityShadowInstancesRenderer(TesrBatchRenderer.INSTANCE.instanceRing());
+            try {
+                instancedDraws += shadows.draw(shadowRenderer, deferred);
+                instancedInstances += shadows.size();
+            } finally {
+                if (deferred != null) deferred.rebindCurrentPass();
+            }
+        }
         final ObjectArrayList<Group> list = segmentGroups(layer);
         if (list == null) return;
         boolean matrixAvailable = true;
+        boolean atlasAvailable = true;
         boolean cubeAvailable = true;
         if (deferred != null && anyQueuedInstanced(list)) {
             deferred.rebindCurrentPass();
             matrixAvailable = deferred.hasInstancedVariant(Instancing.TEMPLATE);
+            atlasAvailable = deferred.hasInstancedVariant(Instancing.TEMPLATE_ATLAS);
             cubeAvailable = deferred.hasInstancedVariant(Instancing.CUBE);
         }
-        final int need = drawUninstanced(list, matrixAvailable, cubeAvailable);
+        final int need = drawUninstanced(list, matrixAvailable, atlasAvailable, cubeAvailable);
         restoreMV();
         if ((need & NEED_MATRIX) != 0) {
             boolean bound = true;
@@ -1061,23 +1361,28 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 bound = layerShader == null || TesrShaderPrograms.bindInstanced(layerShader);
             }
             if (bound) {
-                drawMatrixVariant(list, cubeAvailable);
+                drawMatrixVariant(list, cubeAvailable, NEED_MATRIX);
             } else {
                 drawMatrixCpu(list, cubeAvailable);
                 restoreMV();
             }
         }
+        if ((need & NEED_ATLAS) != 0) {
+            if (deferred != null) deferred.bindInstancedVariant(Instancing.TEMPLATE_ATLAS);
+            drawMatrixVariant(list, cubeAvailable, NEED_ATLAS);
+        }
         if ((need & NEED_CUBE) != 0) {
-            if (deferred != null) deferred.bindInstancedVariant(Instancing.CUBE);
-            drawCubeVariant(list);
+            drawCubeVariant(list, cubeAvailable);
         }
         if (need != 0 && deferred != null) {
             deferred.rebindCurrentPass();
         }
+        for (int i = 0, n = list.size(); i < n; i++) list.get(i).finishModelInputHints();
     }
 
     private static final int NEED_MATRIX = 1;
     private static final int NEED_CUBE = 2;
+    private static final int NEED_ATLAS = 4;
 
     private boolean live(Group g) {
         return g.frameMark == frameMark && (g.templateColumns.hasInstances() || g.cubeColumns.hasInstances());
@@ -1095,7 +1400,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return false;
     }
 
-    private int drawUninstanced(ObjectArrayList<Group> list, boolean matrixAvailable, boolean cubeAvailable) {
+    private static int templateKind(InstanceColumns columns) {
+        return columns.anyAtlasSlot ? NEED_ATLAS : NEED_MATRIX;
+    }
+
+    private int drawUninstanced(ObjectArrayList<Group> list, boolean matrixAvailable, boolean atlasAvailable, boolean cubeAvailable) {
+        final int available = (matrixAvailable ? NEED_MATRIX : 0) | (atlasAvailable ? NEED_ATLAS : 0);
         int need = 0;
         for (int i = 0, n = list.size(); i < n; i++) {
             final Group group = list.get(i);
@@ -1105,35 +1415,34 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 continue;
             }
             if (group.templateColumns.hasInstances()) {
-                if (matrixAvailable) {
-                    need |= NEED_MATRIX;
-                } else {
-                    drawInstancesCpu(group, group.templateColumns);
-                }
+                final int kind = templateKind(group.templateColumns);
+                if ((available & kind) != 0) need |= kind;
+                else drawInstancesCpu(group, group.templateColumns);
             }
             if (group.cubeColumns.hasInstances()) {
-                if (cubeAvailable) {
+                if (cubeAvailable || group.gpuCubeData) {
                     need |= NEED_CUBE;
-                } else if (matrixAvailable && !group.cubeColumns.anyAtlasSlot) {
-                    need |= NEED_MATRIX;
                 } else {
-                    drawInstancesCpu(group, group.cubeColumns);
+                    final int kind = templateKind(group.cubeColumns);
+                    if ((available & kind) != 0) need |= kind;
+                    else drawInstancesCpu(group, group.cubeColumns);
                 }
             }
         }
         return need;
     }
 
-    private void drawMatrixVariant(ObjectArrayList<Group> list, boolean cubeAvailable) {
+    private void drawMatrixVariant(ObjectArrayList<Group> list, boolean cubeAvailable, int kind) {
         for (int i = 0, n = list.size(); i < n; i++) {
             final Group group = list.get(i);
             if (!live(group) || !queuedInstanced(group)) continue;
-            if (group.templateColumns.hasInstances()) {
+            if (group.templateColumns.hasInstances() && templateKind(group.templateColumns) == kind) {
                 final boolean fixedFunction = deferred == null && GLSMPrograms.getActiveProgram() == 0;
-                drawTemplateRuns(group.templateColumns, group.material.special().isGlint() && fixedFunction, group.material == EntityMaterials.ITEM_GLINT);
+                drawTemplateRuns(group, group.templateColumns, group.material.special().isGlint() && fixedFunction, group.material == EntityMaterials.ITEM_GLINT);
             }
-            if (!cubeAvailable && group.cubeColumns.hasInstances() && !group.cubeColumns.anyAtlasSlot) {
-                drawTemplateRuns(group.cubeColumns, group.material.special().isGlint() && deferred == null, false);
+            if (!cubeAvailable && !group.gpuCubeData && group.cubeColumns.hasInstances()
+                && templateKind(group.cubeColumns) == kind) {
+                drawTemplateRuns(group, group.cubeColumns, group.material.special().isGlint() && deferred == null, false);
             }
         }
         restoreTexMatrix();
@@ -1143,15 +1452,19 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         for (int i = 0, n = list.size(); i < n; i++) {
             final Group group = list.get(i);
             if (!live(group) || !queuedInstanced(group)) continue;
-            if (group.templateColumns.hasInstances()) drawInstancesCpu(group, group.templateColumns);
-            if (!cubeAvailable && group.cubeColumns.hasInstances()) drawInstancesCpu(group, group.cubeColumns);
+            if (group.templateColumns.hasInstances() && !group.templateColumns.anyAtlasSlot) drawInstancesCpu(group, group.templateColumns);
+            if (!cubeAvailable && !group.gpuCubeData && group.cubeColumns.hasInstances()
+                && !group.cubeColumns.anyAtlasSlot) drawInstancesCpu(group, group.cubeColumns);
         }
     }
 
-    private void drawCubeVariant(ObjectArrayList<Group> list) {
+    private void drawCubeVariant(ObjectArrayList<Group> list, boolean cubeAvailable) {
         for (int i = 0, n = list.size(); i < n; i++) {
             final Group group = list.get(i);
-            if (!live(group) || !queuedInstanced(group) || !group.cubeColumns.hasInstances()) continue;
+            if (!live(group) || !queuedInstanced(group) || !group.cubeColumns.hasInstances()
+                || (!cubeAvailable && !group.gpuCubeData)) continue;
+            instanced.selectGpuCubePath(group.gpuCubeData);
+            if (deferred != null) deferred.bindInstancedVariant(instanced.cubeInstancing());
             drawCubeInstances(group);
         }
         restoreTexMatrix();
@@ -1174,6 +1487,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private void drawRetained(Group group) {
+        source.applyIdsAndRebind(group.state.entity, group.state.block, group.state.item);
+        AngelicaBufferSource.setEntityColor(group.entityColor);
         if (peelReplaying) {
             draw(group);
             return;
@@ -1248,6 +1563,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void setPeelReplay(boolean recording, boolean replaying) {
+        if (peelRecording != recording || peelReplaying != replaying) ModelDrawInputs.invalidateCurrent();
         peelRecording = recording;
         peelReplaying = replaying;
         // Promoting deletes the mesh the peel replays draw, so promotions wait until the peel ends
@@ -1259,10 +1575,15 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private boolean replays(TexRun run) {
-        return peelReplaying && run.uploadPass == frameMark && instanced.canRedraw(run.uploadRingEpoch, run.uploadBuffer);
+        return peelReplaying && run.uploadPass == frameMark
+            && instanced.canRedraw(run.uploadGpu, run.uploadRingEpoch, run.uploadBuffer);
     }
 
-    private void drawTemplateRuns(InstanceColumns cols, boolean combineGlint, boolean itemStencil) {
+    private boolean replaysCubes(TexRun run) {
+        return run.uploadGpu == instanced.usesGpuCubes() && replays(run);
+    }
+
+    private void drawTemplateRuns(Group group, InstanceColumns cols, boolean combineGlint, boolean itemStencil) {
         for (int r = 0, n = cols.runs.size(); r < n; r++) {
             final TexRun run = cols.runs.get(r);
             applyTexMatrix(run);
@@ -1277,7 +1598,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 GLSMDepthStencilAlpha.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_INCR);
             }
             try {
-                if (canRedraw(run)) {
+                if (canRedrawTemplates(run)) {
                     instancedDraws += instanced.redrawTemplates(run.sourceRun, run.color);
                     redrawnInstances += run.parts;
                 } else if (replays(run)) {
@@ -1285,7 +1606,9 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                     redrawnInstances += run.parts;
                 } else {
                     final boolean record = run.glintBase || peelRecording;
-                    instancedDraws += instanced.drawTemplates(cols, run, nowMs, record);
+                    final int draws = instanced.drawTemplates(cols, run, nowMs, record);
+                    instancedDraws += draws;
+                    group.recordTemplateDraws(draws);
                     if (record) recordUpload(run);
                 }
                 instancedInstances += run.parts;
@@ -1299,20 +1622,38 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     private void drawCubeInstances(Group group) {
         final InstanceColumns cols = group.cubeColumns;
+        if (instanced.usesGpuCubes()) {
+            if (group.material.special().isGlint() && deferred == null) {
+                for (int index = 0; index < cols.runs.size(); index++) {
+                    final TexRun run = cols.runs.get(index);
+                    applyTexMatrix(run);
+                    final boolean combined = index + 1 < cols.runs.size() && combineRuns(cols, run, cols.runs.get(index + 1));
+                    try {
+                        drawPreparedCubeRuns(cols, index, index + 1);
+                    } finally {
+                        if (combined) CombinedGlint.end();
+                    }
+                    if (combined) index++;
+                }
+            } else {
+                drawPreparedCubeRuns(cols, 0, cols.runs.size());
+            }
+            return;
+        }
         for (int r = 0, n = cols.runs.size(); r < n; r++) {
             final TexRun run = cols.runs.get(r);
             applyTexMatrix(run);
             final boolean combined = group.material.special().isGlint() && deferred == null && r + 1 < n && combineRuns(cols, run, cols.runs.get(r + 1));
             try {
-                if (canRedraw(run)) {
+                if (!instanced.usesGpuCubes() && canRedrawCubes(run)) {
                     instanced.redrawCubes(run.sourceRun.uploadOffset, run.instances, run.color);
                     redrawnInstances += run.instances;
-                } else if (replays(run)) {
-                    instanced.replayCubes(run.uploadOffset, run.instances);
+                } else if (replaysCubes(run)) {
+                    instanced.replayCubes(run.uploadOffset, run.instances, run.uploadGpu);
                     redrawnInstances += run.instances;
                 } else {
                     run.uploadOffset = instanced.drawCubes(cols, run);
-                    if (run.glintBase || peelRecording) recordUpload(run);
+                    if (run.glintBase || peelRecording) recordCubeUpload(run);
                 }
                 instancedDraws++;
                 cubeInstances += run.instances;
@@ -1323,15 +1664,56 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
     }
 
+    private void drawPreparedCubeRuns(InstanceColumns columns, int firstRun, int endRun) {
+        instanced.beginCubePreparation(columns, firstRun, endRun, frameMark, peelReplaying);
+        TexRun applied = null;
+        while (instanced.prepareCubeBatch()) {
+            try {
+                for (int index = 0; index < instanced.preparedCubeDraws(); index++) {
+                    final GpuCubeSlices.Slice slice = instanced.preparedCubeDraw(index);
+                    if (applied != slice.run) {
+                        applyTexMatrix(slice.run);
+                        applied = slice.run;
+                    }
+                    instanced.drawPreparedCubes(slice);
+                    instancedDraws++;
+                    cubeInstances += slice.cubes;
+                    if (slice.replayed) redrawnInstances += slice.cubes;
+                }
+            } finally {
+                instanced.finishCubeBatch();
+            }
+        }
+    }
+
     private boolean canRedraw(TexRun run) {
         final TexRun base = run.sourceRun;
-        return base != null && base.uploadPass == frameMark && base.parts == run.parts && base.instances == run.instances && instanced.canRedraw(base.uploadRingEpoch, base.uploadBuffer);
+        return base != null && !base.uploadGpu && base.uploadPass == frameMark && base.parts == run.parts
+            && base.instances == run.instances && instanced.canRedraw(base.uploadRingEpoch, base.uploadBuffer);
+    }
+
+    private boolean canRedrawTemplates(TexRun run) {
+        return canRedraw(run) && (run.sourceRun.uploadKind == Instancing.TEMPLATE
+            || run.sourceRun.uploadKind == Instancing.TEMPLATE_ATLAS);
+    }
+
+    private boolean canRedrawCubes(TexRun run) {
+        return canRedraw(run) && run.sourceRun.uploadKind == Instancing.CUBE;
     }
 
     private void recordUpload(TexRun run) {
+        run.uploadGpu = false;
         run.uploadPass = frameMark;
         run.uploadRingEpoch = instanced.ringEpoch();
         run.uploadBuffer = instanced.ringBuffer();
+    }
+
+    private void recordCubeUpload(TexRun run) {
+        run.uploadKind = instanced.cubeInstancing();
+        run.uploadGpu = instanced.usesGpuCubes();
+        run.uploadPass = frameMark;
+        run.uploadRingEpoch = instanced.cubeEpoch();
+        run.uploadBuffer = instanced.cubeBuffer();
     }
 
     private static boolean combineRuns(InstanceColumns cols, TexRun first, TexRun second) {
@@ -1393,28 +1775,46 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                     }
                     source.applyIdsAndRebind(entityFromInfo(info), blockEntityFromInfo(info), itemFromInfo(info));
                     AngelicaBufferSource.setEntityColor(overlay);
+                    final SoftwareVertexTransforms transforms = TesrBatchRenderer.INSTANCE.softwareTransforms(format);
                     int start = sub;
                     while (start < subEnd) {
                         final int drawMode = templates.get(start).drawMode;
                         int end = start;
                         int totalVerts = 0;
+                        int tiles = 0;
                         while (end < subEnd && templates.get(end).drawMode == drawMode) {
-                            totalVerts += templates.get(end).vertexCount;
+                            final int vertices = templates.get(end).vertexCount;
+                            totalVerts += vertices;
+                            tiles += (vertices + SoftwareVertexBatch.TILE_VERTICES - 1) / SoftwareVertexBatch.TILE_VERTICES;
                             end++;
                         }
-                        fallbackScratch = MeshBuffer.ensureCapacity(fallbackScratch, format.getVertexSize() * totalVerts, false);
-                        fallbackScratch.clear();
-                        final long base = memAddress0(fallbackScratch);
-                        long ptr = base;
-                        for (int i = start; i < end; i++) {
-                            scratchMat.set(data.matrices, i * 16);
-                            final int color = head.source != null ? head.color : data.colors.getInt(i);
-                            final EntityTextureAtlas.Slot slot = data.atlasSlot(head, i);
-                            ptr = VertexTransform.writeInstance(ptr, format, templates.get(i), scratchMat, scratchVec, color, data.lights.getInt(i), slot != null ? slot.uvMatrix : texMatrix);
+                        if (prefersSoftwareCompute(transforms, templates, start, end, totalVerts, tiles)) {
+                            transforms.begin(totalVerts, end - start);
+                            for (int i = start; i < end; i++) {
+                                scratchMat.set(data.matrices, i * 16);
+                                final int color = head.source != null ? head.color : data.colors.getInt(i);
+                                final EntityTextureAtlas.Slot slot = data.atlasSlot(head, i);
+                                TesrBatchRenderer.addSoftwareTemplate(transforms, templates.get(i), softwareSources.getInt(i - start), scratchMat, color,
+                                    data.lights.getInt(i), slot != null ? slot.uvMatrix : texMatrix);
+                            }
+                            transforms.prepare();
+                            fallbackMesh.borrowGpu(format, drawMode, transforms.bufferId(), transforms.outputOffset(), totalVerts);
+                        } else {
+                            fallbackScratch = MeshBuffer.ensureCapacity(fallbackScratch, format.getVertexSize() * totalVerts, false);
+                            fallbackView.bind(fallbackScratch);
+                            fallbackScratch.clear();
+                            int written = 0;
+                            for (int i = start; i < end; i++) {
+                                scratchMat.set(data.matrices, i * 16);
+                                final int color = head.source != null ? head.color : data.colors.getInt(i);
+                                final EntityTextureAtlas.Slot slot = data.atlasSlot(head, i);
+                                written = VertexTransform.writeInstance(fallbackView, written, format, templates.get(i), scratchMat,
+                                    scratchVec, color, data.lights.getInt(i), slot != null ? slot.uvMatrix : texMatrix);
+                            }
+                            fallbackScratch.position(written);
+                            fallbackScratch.flip();
+                            fallbackMesh.upload(format, drawMode, fallbackScratch, totalVerts);
                         }
-                        fallbackScratch.position((int) (ptr - base));
-                        fallbackScratch.flip();
-                        fallbackMesh.upload(format, drawMode, fallbackScratch, totalVerts);
                         fallbackMesh.render();
                         streamedInstances += end - start;
                         start = end;
@@ -1425,7 +1825,22 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
     }
 
+    private boolean prefersSoftwareCompute(SoftwareVertexTransforms transforms, ObjectArrayList<TemplateBuffer> templates,
+                                            int start, int end, int vertices, int tiles) {
+        if (transforms == null || !transforms.prefersCompute(vertices, end - start, 0, tiles)) return false;
+        softwareSources.clear();
+        int dynamicVertices = 0;
+        for (int i = start; i < end; i++) {
+            final TemplateBuffer template = templates.get(i);
+            final int handle = template.softwareSource(transforms);
+            softwareSources.add(handle);
+            if (handle == 0) dynamicVertices += template.vertexCount;
+        }
+        return transforms.prefersCompute(vertices, end - start, dynamicVertices, tiles);
+    }
+
     private void promote(Group group) {
+        ModelDrawInputs.invalidateCurrent();
         group.streamPath = true;
         if (!group.stream) streamPromotions++;
         if (group.probe == null) group.probe = new Probe();
@@ -1460,6 +1875,9 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         final LongArrayList infos = new LongArrayList();
         final ObjectArrayList<TexRun> runs = new ObjectArrayList<>();
         float[] matrices = new float[16 * 64];
+        PackedInstanceRecords packed;
+        CompactCubeRecords compact;
+        final ObjectArrayList<GpuCubeGeometry> geometryEntries = new ObjectArrayList<>();
         int size;
         int referencedParts;
         long version;
@@ -1474,14 +1892,147 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
 
         void add(TemplateBuffer templateOrNull, Matrix4fc mv, int light, int color, int overlay, long info) {
+            prepareColumns(1);
             reserveMatrices(1);
             mv.get(matrices, size * 16);
-            if (templateOrNull != null) templates.add(templateOrNull);
+            if (templateOrNull != null) {
+                if (templates.size() != size) templates.size(size);
+                templates.add(templateOrNull);
+            }
             lights.add(light);
             colors.add(color);
             overlays.add(overlay);
             infos.add(info);
             size++;
+        }
+
+        void addPackedTemplate(TemplateBuffer template, Matrix4fc mv, int light, int color, int overlay, long info) {
+            addPackedTemplate(template, mv, light, color, overlay, info, null);
+        }
+
+        void addPackedTemplate(TemplateBuffer template, Matrix4fc mv, int light, int color, int overlay, long info,
+                               EntityTextureAtlas.Slot slot) {
+            if (packed == null) packed = new PackedInstanceRecords();
+            packed.addTemplate(size, mv, light, color, overlay, info, slot);
+            templates.add(template);
+            addAtlasSlot(slot);
+            size++;
+        }
+
+        void addTemplate(TemplateBuffer template, Matrix4fc mv, int light, int color, int overlay, long info,
+                         EntityTextureAtlas.Slot slot) {
+            addAtlasSlot(slot);
+            add(template, mv, light, color, overlay, info);
+        }
+
+        private void addAtlasSlot(EntityTextureAtlas.Slot slot) {
+            atlasSlots.size(size);
+            atlasSlots.add(slot);
+            anyAtlasSlot |= slot != null;
+        }
+
+        void addPackedCubes(CubeParams[] cubeParams, float scale, Matrix4fc mv, int light, int color,
+                            int overlay, long info, EntityTextureAtlas.Slot atlasSlot) {
+            if (packed == null) packed = new PackedInstanceRecords();
+            packed.addCubes(size, cubeParams, scale, mv, light, color, overlay, info, atlasSlot);
+            cubes.add(cubeParams);
+            anyAtlasSlot |= atlasSlot != null;
+            size++;
+        }
+
+        void addCompactCubes(CubeParams[] cubeParams, float scale, Matrix4fc mv, int light, int color,
+                             int overlay, long info, EntityTextureAtlas.Slot atlasSlot,
+                             GpuCubeGeometry geometry, GpuCubeInstances backend) {
+            if (compact == null) compact = new CompactCubeRecords();
+            final EntityTextureAtlas.Slot region = atlasSlot != null ? atlasSlot : EntityTextureAtlas.Slot.WHOLE_TEXTURE;
+            final int descriptor = geometry != null ? geometry.descriptor(backend, atlasSlot)
+                : backend.register(cubeParams, atlasSlot, region.u, region.v, region.w, region.h);
+            compact.add(size, descriptor, mv, scale, light, color, overlay, info);
+            cubes.add(cubeParams);
+            atlasSlots.size(size);
+            atlasSlots.add(atlasSlot);
+            anyAtlasSlot |= atlasSlot != null;
+            size++;
+        }
+
+        void addLocalCubes(CubeParams[] cubeParams, float scale, ModelPoseBatch poses, int node,
+                           int light, int color, int overlay, long info, EntityTextureAtlas.Slot atlasSlot,
+                           GpuCubeGeometry geometry, GpuCubeInstances backend) {
+            if (compact == null) compact = new CompactCubeRecords();
+            final EntityTextureAtlas.Slot region = atlasSlot != null ? atlasSlot : EntityTextureAtlas.Slot.WHOLE_TEXTURE;
+            final int descriptor = geometry != null ? geometry.descriptor(backend, atlasSlot)
+                : backend.register(cubeParams, atlasSlot, region.u, region.v, region.w, region.h);
+            compact.addLocal(size, descriptor, poses, node, scale, light, color, overlay, info);
+            cubes.add(cubeParams);
+            atlasSlots.size(size);
+            atlasSlots.add(atlasSlot);
+            anyAtlasSlot |= atlasSlot != null;
+            size++;
+        }
+
+        GpuCubeGeometry geometry(int part) {
+            return part < geometryEntries.size() ? geometryEntries.get(part) : null;
+        }
+
+        private void prepareColumns(int count) {
+            if (compact != null) compact.markColumns(size, count);
+            if (packed != null) packed.markColumns(size, count);
+            if (compact == null && packed == null) return;
+            if (lights.size() == size) return;
+            lights.size(size);
+            colors.size(size);
+            overlays.size(size);
+            infos.size(size);
+        }
+
+        void writeTemplate(long ptr, int part, boolean overrideColor, int color) {
+            if (!overrideColor && packed != null && packed.contains(part)) {
+                packed.copyTemplateHead(ptr, part);
+                return;
+            }
+            InstancedAttribs.writeHead(ptr, matrices, part * 16,
+                overrideColor ? color : colors.getInt(part), overlays.getInt(part), infos.getLong(part));
+            InstancedAttribs.writeLightmap(ptr + InstancedAttribs.OFFSET_LIGHTMAP, lights.getInt(part));
+        }
+
+        void writeTemplateAtlas(long pointer, int part, boolean overrideColor, int color) {
+            writeTemplate(pointer, part, overrideColor, color);
+            final EntityTextureAtlas.Slot slot = overrideColor ? null : atlasSlot(part);
+            final EntityTextureAtlas.Slot region = slot == null ? EntityTextureAtlas.Slot.WHOLE_TEXTURE : slot;
+            TemplateAtlasInstancedAttribs.writeRect(pointer, region.u, region.v, region.w, region.h);
+        }
+
+        long writeCubeRange(long ptr, int first, int end, boolean overrideColor, int color) {
+            for (int i = first; i < end;) {
+                if (!overrideColor && compact != null && compact.contains(i)) {
+                    ptr = compact.writeCubes(ptr, i, cubes.get(i), atlasSlot(i));
+                    i++;
+                    continue;
+                }
+                if (!overrideColor && packed != null && packed.contains(i)) {
+                    final int next = packed.contiguousEnd(i, end);
+                    ptr += packed.copyTo(ptr, i, next);
+                    i = next;
+                    continue;
+                }
+                final int off = i * 16;
+                final float scale = scales.getFloat(i);
+                final int partColor = overrideColor ? color : colors.getInt(i);
+                final int light = lights.getInt(i);
+                final int overlay = overlays.getInt(i);
+                final long info = infos.getLong(i);
+                final EntityTextureAtlas.Slot slot = overrideColor ? null : atlasSlot(i);
+                final EntityTextureAtlas.Slot region = slot != null ? slot : EntityTextureAtlas.Slot.WHOLE_TEXTURE;
+                for (CubeParams cube : cubes.get(i)) {
+                    cube.writeRows(ptr, matrices, off, scale);
+                    InstancedAttribs.writeTail(ptr, partColor, overlay, info);
+                    InstancedAttribs.writeLightmap(ptr + CubeInstancedAttribs.OFFSET_LIGHTMAP_SCALE, light);
+                    cube.writeTexture(ptr, region.u, region.v, region.w, region.h);
+                    ptr += CubeInstancedAttribs.STRIDE;
+                }
+                i++;
+            }
+            return ptr;
         }
 
         EntityTextureAtlas.Slot atlasSlot(int i) {
@@ -1497,7 +2048,18 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
 
         void addCubes(TemplateBuffer templateOrNull, CubeParams[] cubeParams, float scale, Matrix4fc mv, int light, int color, int overlay, long info, EntityTextureAtlas.Slot atlasSlot) {
+            addCubes(templateOrNull, cubeParams, scale, mv, light, color, overlay, info, atlasSlot, null);
+        }
+
+        void addCubes(TemplateBuffer templateOrNull, CubeParams[] cubeParams, float scale, Matrix4fc mv, int light,
+                      int color, int overlay, long info, EntityTextureAtlas.Slot atlasSlot, GpuCubeGeometry geometry) {
+            geometryEntries.size(size);
+            geometryEntries.add(geometry);
             cubes.add(cubeParams);
+            if (packed != null || compact != null) {
+                atlasSlots.size(size);
+                scales.size(size);
+            }
             atlasSlots.add(atlasSlot);
             anyAtlasSlot |= atlasSlot != null;
             scales.add(scale);
@@ -1506,9 +2068,11 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
         void appendRange(InstanceColumns src, int start, int end, int light, int color, int overlay) {
             final int n = end - start;
+            prepareColumns(n);
             reserveMatrices(n);
             System.arraycopy(src.matrices, start * 16, matrices, size * 16, n * 16);
             if (src.templates.size() == src.size) {
+                if (templates.size() != size) templates.size(size);
                 final Object[] srcTemplatesArray = src.templates.elements();
                 for (int i = start; i < end; i++) templates.add((TemplateBuffer) srcTemplatesArray[i]);
             }
@@ -1516,6 +2080,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 final Object[] srcCubesArray = src.cubes.elements();
                 for (int i = start; i < end; i++) cubes.add((CubeParams[]) srcCubesArray[i]);
                 atlasSlots.size(size + n);
+                scales.size(size);
                 scales.addElements(scales.size(), src.scales.elements(), start, n);
             }
             fill(lights, n, light);
@@ -1526,7 +2091,13 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
 
         void appendReplayRange(InstanceColumns src, int start, int end, Matrix4fc transform, EntityTextureAtlas.Slot atlasSlot) {
+            appendReplayRange(src, start, end, transform, atlasSlot, !src.cubes.isEmpty());
+        }
+
+        void appendReplayRange(InstanceColumns src, int start, int end, Matrix4fc transform,
+                               EntityTextureAtlas.Slot atlasSlot, boolean copyCubes) {
             final int n = end - start;
+            prepareColumns(n);
             reserveMatrices(n);
             // Modelview matrices are affine, so only the 3x4 upper part needs multiplying.
             // Also, JOML would copy each matrix into a Matrix4f and back out, so this is faster to do by hand
@@ -1550,20 +2121,22 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                 d[out + 14] = t02 * x + t12 * y + t22 * z + t32;
                 d[out + 15] = 1.0f;
             }
+            if (templates.size() != size) templates.size(size);
             appendObjects(templates, src.templates, start, n);
             lights.addElements(lights.size(), src.lights.elements(), start, n);
             colors.addElements(colors.size(), src.colors.elements(), start, n);
             overlays.addElements(overlays.size(), src.overlays.elements(), start, n);
             infos.addElements(infos.size(), src.infos.elements(), start, n);
-            if (!src.cubes.isEmpty()) {
+            if (copyCubes) {
                 appendObjects(cubes, src.cubes, start, n);
+                geometryEntries.size(size);
+                for (int i = start; i < end; i++) geometryEntries.add(src.geometry(i));
+                scales.size(size);
                 scales.addElements(scales.size(), src.scales.elements(), start, n);
-                atlasSlots.size(size + n);
-                if (atlasSlot != null) {
-                    Arrays.fill(atlasSlots.elements(), size, size + n, atlasSlot);
-                    anyAtlasSlot = true;
-                }
             }
+            atlasSlots.size(size + n);
+            Arrays.fill(atlasSlots.elements(), size, size + n, atlasSlot);
+            anyAtlasSlot |= atlasSlot != null;
             size += n;
         }
 
@@ -1583,6 +2156,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             cubes.clear();
             atlasSlots.clear();
             anyAtlasSlot = false;
+            geometryEntries.clear();
             scales.clear();
             lights.clear();
             colors.clear();
@@ -1591,6 +2165,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             runs.clear();
             size = 0;
             referencedParts = 0;
+            if (packed != null) packed.clear();
+            if (compact != null) compact.clear();
         }
     }
 
@@ -1610,6 +2186,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         final boolean stream;
         final boolean mergeRuns;
         final boolean couplable;
+        final boolean costSelectable;
         long coupledScope;
         Class<?> renderableClass;
         int rebakesWindow;
@@ -1631,8 +2208,16 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         private int runPoolUsed;
         final Snapshot snapshot = new Snapshot();
         boolean dirty;
+        boolean gpuCubeData;
+        private int checkedTemplateInputs, availableTemplateInputs;
+        private ReferenceOpenHashSet<TemplateBuffer> modelInputMeshes;
+        private TemplateBuffer lastModelInput;
+        private int previousModelMeshes, previousModelRuns, previousTemplateDrawMeshes;
+        private int templateDrawMeshes;
+        private boolean keptMultiCubes;
         DepthEqualSet depthEqualSet;
         final TesrShaderPrograms.Entry shaderEntry;
+        final boolean packedStream;
 
         int builtCount = -1;
         int builtVertexCount;
@@ -1643,6 +2228,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         Probe probe;
         final MeshBuffer mesh = new MeshBuffer();
         ByteBuffer scratch;
+        final NumericBuffer scratchView = NumericKernels.buffer();
         int meshBytes;
 
         void addTexMatrix(Matrix4f src) {
@@ -1762,18 +2348,83 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             run.source = null;
             run.matrixSource = null;
             run.glintBase = false;
+            run.ordered = !opaque || material.special() != TesrMaterial.SpecialRender.NONE
+                || material.isDepthEqual() || material.isNoDepthWrite() || material.shader() != null;
             run.sourceRun = null;
             run.uploadPass = -1;
+            run.uploadGpu = false;
+            run.uploadKind = Instancing.NONE;
             run.last = run;
             return run;
         }
 
         void clearInstances() {
+            if (modelInputMeshes != null) modelInputMeshes.clear();
+            lastModelInput = null;
+            templateDrawMeshes = 0;
+            keptMultiCubes = false;
             templateColumns.clear();
             cubeColumns.clear();
             instTexMatrices.clear();
             texMatrixPoolUsed = 0;
             runPoolUsed = 0;
+        }
+
+        private boolean selectTemplateInput(TemplateBuffer template, int cubes, boolean atlas) {
+            if (modelInputMeshes == null) modelInputMeshes = new ReferenceOpenHashSet<>();
+            if (lastModelInput != template) {
+                modelInputMeshes.add(template);
+                lastModelInput = template;
+            }
+            final int observedMeshes = modelInputMeshes.size();
+            final int knownMeshes = previousTemplateDrawMeshes == 0 ? previousModelMeshes
+                : Math.min(previousModelMeshes, previousTemplateDrawMeshes);
+            final int meshes = knownMeshes + Math.max(0, observedMeshes - previousModelMeshes);
+            final int runs = Math.max(previousModelRuns, Math.max(templateColumns.runs.size(), cubeColumns.runs.size()));
+            final int stride = atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE;
+            final long cubeBytes = gpuCubeData ? GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE
+                : (long) cubes * CubeInstancedAttribs.STRIDE;
+            final boolean selected = MultiCubeInputPolicy.useTemplate(cubes, stride, cubeBytes, meshes, runs);
+            keptMultiCubes |= !selected;
+            return selected;
+        }
+
+        /** Records actual mesh draws produced by the existing template buckets. */
+        void recordTemplateDraws(int draws) {
+            templateDrawMeshes = Math.max(templateDrawMeshes, draws);
+        }
+
+        /** Keeps primitive cost hints and releases this segment's temporary geometry references. */
+        void finishModelInputHints() {
+            if (modelInputMeshes == null || modelInputMeshes.isEmpty()) return;
+            previousModelMeshes = modelInputMeshes.size();
+            previousModelRuns = Math.max(templateColumns.runs.size(), cubeColumns.runs.size());
+            if (!keptMultiCubes && templateDrawMeshes > 0) previousTemplateDrawMeshes = templateDrawMeshes;
+            previousTemplateDrawMeshes = Math.min(previousTemplateDrawMeshes, previousModelMeshes);
+            modelInputMeshes.clear();
+            lastModelInput = null;
+            templateDrawMeshes = 0;
+            keptMultiCubes = false;
+        }
+
+        void deletePackedInstances() {
+            if (cubeColumns.compact != null) {
+                cubeColumns.compact.delete();
+                cubeColumns.compact = null;
+            }
+            if (templateColumns.packed != null) {
+                templateColumns.packed.delete();
+                templateColumns.packed = null;
+            }
+            if (cubeColumns.packed != null) {
+                cubeColumns.packed.delete();
+                cubeColumns.packed = null;
+            }
+        }
+
+        void clearScratch() {
+            scratchView.clear();
+            scratch = null;
         }
 
         Group(RenderLayer layer, TesrMaterial material, int blockEntityId, DrawStateKey state) {
@@ -1784,21 +2435,29 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             this.itemId = state.item;
             this.entityColor = state.color;
             this.opaque = material.transparency() == TesrMaterial.Transparency.OPAQUE;
+            this.costSelectable = opaque && material.special() == TesrMaterial.SpecialRender.NONE
+                && !material.isDepthEqual() && !material.isNoDepthWrite() && material.shader() == null
+                && !RENDER_BACKEND.isSDLGPU();
             this.stream = material.isStream();
             this.mergeRuns = material.isDepthEqual() && material.isNoDepthWrite();
             this.streamPath = stream;
             this.couplable = material.isDepthEqual() || !material.isNoDepthWrite();
             this.shaderEntry = TesrShaderPrograms.entryFor(material);
+            this.packedStream = stream && shaderEntry == null;
         }
     }
 
     long retainedBytes() {
-        long bytes = 0;
+        long bytes = shadowRenderer == null ? 0 : shadowRenderer.allocatedBytes();
+        if (localPoses != null) bytes += localPoses.allocatedBytes();
         for (final ObjectArrayList<Group> list : byLayer.values()) {
             for (int i = 0, n = list.size(); i < n; i++) {
                 final Group group = list.get(i);
                 bytes += group.meshBytes;
                 if (group.scratch != null) bytes += group.scratch.capacity();
+                if (group.templateColumns.packed != null) bytes += group.templateColumns.packed.capacity();
+                if (group.cubeColumns.packed != null) bytes += group.cubeColumns.packed.capacity();
+                if (group.cubeColumns.compact != null) bytes += group.cubeColumns.compact.capacity();
             }
         }
         return bytes;
@@ -1847,31 +2506,46 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         final VertexFormat format = group.layer.getVertexFormat();
         final InstanceColumns cols = group.templateColumns;
         int totalVerts = 0;
+        int tiles = 0;
         for (int i = 0, n = cols.templates.size(); i < n; i++) {
-            totalVerts += cols.templates.get(i).vertexCount;
+            final int vertices = cols.templates.get(i).vertexCount;
+            totalVerts += vertices;
+            tiles += (vertices + SoftwareVertexBatch.TILE_VERTICES - 1) / SoftwareVertexBatch.TILE_VERTICES;
         }
         final int bytes = format.getVertexSize() * totalVerts;
-        group.scratch = MeshBuffer.ensureCapacity(group.scratch, bytes, false);
-        group.scratch.clear();
-        final long base = memAddress0(group.scratch);
-        long ptr = base;
-        for (int i = 0, n = cols.size; i < n; i++) {
-            scratchMat.set(cols.matrices, i * 16);
-            ptr = VertexTransform.writeInstance(ptr, format, cols.templates.get(i), scratchMat, scratchVec, cols.colors.getInt(i), cols.lights.getInt(i), group.instTexMatrices.get(i));
+        final SoftwareVertexTransforms transforms = TesrBatchRenderer.INSTANCE.softwareTransforms(format);
+        if (prefersSoftwareCompute(transforms, cols.templates, 0, cols.size, totalVerts, tiles)) {
+            transforms.begin(totalVerts, cols.size);
+            for (int i = 0, count = cols.size; i < count; i++) {
+                scratchMat.set(cols.matrices, i * 16);
+                TesrBatchRenderer.addSoftwareTemplate(transforms, cols.templates.get(i), softwareSources.getInt(i), scratchMat,
+                    cols.colors.getInt(i), cols.lights.getInt(i), group.instTexMatrices.get(i));
+            }
+            transforms.prepare();
+            group.mesh.copyFromGpu(format, group.layer.getDrawMode(), transforms.bufferId(),
+                transforms.outputOffset(), totalVerts);
+        } else {
+            group.scratch = MeshBuffer.ensureCapacity(group.scratch, bytes, false);
+            group.scratchView.bind(group.scratch);
+            group.scratch.clear();
+            int written = 0;
+            for (int i = 0, n = cols.size; i < n; i++) {
+                scratchMat.set(cols.matrices, i * 16);
+                written = VertexTransform.writeInstance(group.scratchView, written, format, cols.templates.get(i), scratchMat,
+                    scratchVec, cols.colors.getInt(i), cols.lights.getInt(i), group.instTexMatrices.get(i));
+            }
+            group.scratch.position(written);
+            group.scratch.flip();
+            group.mesh.upload(format, group.layer.getDrawMode(), group.scratch, totalVerts, true);
         }
         group.snapshot.copyFrom(cols, group.instTexMatrices, hashSum);
-        group.scratch.position((int) (ptr - base));
-        group.scratch.flip();
         group.builtVertexCount = totalVerts;
-        group.mesh.upload(format, group.layer.getDrawMode(), group.scratch, group.builtVertexCount, true);
-        group.meshBytes = bytes;
+        group.meshBytes = Math.toIntExact(group.mesh.allocatedBytes());
         group.builtCount = cols.size;
     }
 
     private void draw(Group group) {
         retainedDraws++;
-        source.applyIdsAndRebind(group.state.entity, group.state.block, group.state.item);
-        AngelicaBufferSource.setEntityColor(group.entityColor);
         drawMV.set(baseMV).translate((float) (group.anchor.x - camX), (float) (group.anchor.y - camY), (float) (group.anchor.z - camZ));
         saveMV();
         GLSMMatrices.setModelViewMatrix(drawMV);

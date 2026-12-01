@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -51,7 +52,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.COLOR_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.LIGHT_INDEX;
@@ -211,6 +211,36 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void changingTintReusesTheStableLayerGeometryInTheProductionQueue() {
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, 0, -1), genericQuad(-1, -1));
+        final long capturedBefore = DroppedItemInstancer.statCaptured();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model));
+        final long capturedAfterFirst = DroppedItemInstancer.statCaptured();
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(false), model));
+        assertEquals(capturedBefore + 2, capturedAfterFirst);
+        assertEquals(capturedAfterFirst, DroppedItemInstancer.statCaptured());
+        assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
+    }
+
+    @Test
+    void aPreviouslyCapturedGlintSourceAlsoServesOneDynamicTintRun() {
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, 0, -1), genericQuad(0, -1));
+        GLSMCurrentAttribs.glColor4f(0.5F, 1, 1, 1);
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model));
+        final long capturedBefore = DroppedItemInstancer.statCaptured();
+        GLSMCurrentAttribs.glColor4f(1, 1, 1, 1);
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(true), model));
+        assertEquals(capturedBefore, DroppedItemInstancer.statCaptured());
+    }
+
+    @Test
     void theGlintQueuesBothLayersAndLeavesTheStateTheSkippedBlockWould() {
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         final long glintPasses = ModelPartBatcher.INSTANCE.statGlintPassReuses();
@@ -250,21 +280,21 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         DroppedItemInstancer.exitScope();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
-        final AtomicInteger immediateDraws = new AtomicInteger();
+        final HeldItemProbe renderer = new HeldItemProbe();
         final long baseBefore = DroppedItemInstancer.statInstanced();
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         try {
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_LEFT_HAND, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
-            assertEquals(0, immediateDraws.get());
+            assertEquals(0, renderer.immediateDraws);
 
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.FIRST_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.GUI, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.FIRST_PERSON_RIGHT_HAND);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.GUI);
             GLSMDepthStencilAlpha.glDepthMask(false);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
-            assertEquals(3, immediateDraws.get());
+            assertEquals(3, renderer.immediateDraws);
         } finally {
             GLSMDepthStencilAlpha.glDepthMask(true);
             BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
@@ -355,6 +385,25 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
                 LightUtil.renderQuadColor(buffer, quads.get(i), resolved[i]);
             }
         };
+    }
+
+    private static final class HeldItemProbe implements ItemRenderCalls {
+        private int immediateDraws;
+
+        @Override
+        public void actinium$renderItem(ItemStack stack, IBakedModel model) {
+            immediateDraws++;
+        }
+
+        @Override
+        public void actinium$renderQuads(BufferBuilder buffer, List<BakedQuad> quads, int color, ItemStack stack) {
+            QUADS.renderQuads(buffer, quads, color, stack);
+        }
+
+        @Override
+        public ItemColors actinium$itemColors() {
+            return COLORS;
+        }
     }
 
     /** The draw the vanilla renderer would have made for one item. */

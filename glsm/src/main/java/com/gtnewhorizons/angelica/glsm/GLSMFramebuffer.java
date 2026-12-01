@@ -137,11 +137,15 @@ public final class GLSMFramebuffer {
         rejectExitCapture();
         if (target == GL30.GL_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer && ctx().readFramebuffer == framebuffer) return;
-            if (ctx().drawFramebuffer != framebuffer) ctx().drawFramebufferGeneration++;
+            if (ctx().drawFramebuffer != framebuffer) {
+                ctx().invalidateModelDrawInputs();
+                ctx().drawFramebufferGeneration++;
+            }
             ctx().drawFramebuffer = framebuffer;
             ctx().readFramebuffer = framebuffer;
         } else if (target == GL30.GL_DRAW_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer) return;
+            ctx().invalidateModelDrawInputs();
             ctx().drawFramebufferGeneration++;
             ctx().drawFramebuffer = framebuffer;
         } else if (target == GL30.GL_READ_FRAMEBUFFER) {
@@ -154,7 +158,10 @@ public final class GLSMFramebuffer {
 
     public static void glDeleteFramebuffers(int framebuffer) {
         rejectExitCapture();
-        if (ctx().drawFramebuffer == framebuffer) ctx().drawFramebuffer = 0;
+        if (ctx().drawFramebuffer == framebuffer) {
+            ctx().invalidateModelDrawInputs();
+            ctx().drawFramebuffer = 0;
+        }
         if (ctx().readFramebuffer == framebuffer) ctx().readFramebuffer = 0;
         // Slots of a deleted framebuffer no longer keep their textures alive.
         final int[] slots = ctx().framebufferTextures.remove(framebuffer);
@@ -282,6 +289,7 @@ public final class GLSMFramebuffer {
     private static int swapDrawFramebuffer(int framebuffer) {
         final GLContextState glCtx = ctx();
         final int previous = glCtx.drawFramebuffer;
+        if (previous != framebuffer) glCtx.invalidateModelDrawInputs();
         glCtx.drawFramebuffer = framebuffer;
         RENDER_BACKEND.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         return previous;

@@ -11,6 +11,8 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.tileentity.TileEntity;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,7 @@ import org.lwjgl.opengl.GL30;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -115,6 +118,23 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
         final int glow = GLSMFramebuffer.glGenFramebuffers();
         final IntList targets = new IntArrayList();
         final Runnable draw = () -> DepthEcho.submit(() -> targets.add(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)));
+        final TileEntity tile = new TileEntity() {};
+        final BufferBuilder buffer = new BufferBuilder(128);
+        final TileEntitySpecialRenderer<TileEntity> renderer = new TileEntitySpecialRenderer<>() {
+            @Override
+            public void renderTileEntityFast(TileEntity actualTile, double x, double y, double z,
+                                             float partialTicks, int destroyStage, float alpha, BufferBuilder actualBuffer) {
+                assertSame(tile, actualTile);
+                assertSame(buffer, actualBuffer);
+                assertEquals(-3.25, x);
+                assertEquals(16.75, y);
+                assertEquals(9.125, z);
+                assertEquals(0.35f, partialTicks);
+                assertEquals(-1, destroyStage);
+                assertEquals(0.8f, alpha);
+                draw.run();
+            }
+        };
         try {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, source);
             GLSMEnable.glEnable(GL11.GL_BLEND);
@@ -123,7 +143,7 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
             GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
             DepthEcho.arm(glow, source);
             DepthEcho.beginTracking();
-            TesrGlowReplay.drawImmediate(draw);
+            TesrGlowReplay.drawFast(renderer, tile, -3.25, 16.75, 9.125, 0.35f, -1, 0.8f, buffer);
             PendingTesrDraws.hold(new PendingTesrDraws.Pending() {
                 @Override
                 public boolean canWaitFor(TileEntity next) { return false; }

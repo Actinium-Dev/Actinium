@@ -72,6 +72,7 @@ public final class GLSMRasterizer {
         final boolean needsUpdate = BYPASS_CACHE || !caching || oldValue != mode;
 
         if (needsUpdate) {
+            if (oldValue != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().shadeModelState).setValue(mode);
             }
@@ -122,6 +123,7 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().polygonState.getCullFaceMode() != mode) {
+            if (ctx().polygonState.getCullFaceMode() != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().polygonState).setCullFaceMode(mode);
             }
@@ -140,6 +142,7 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().polygonState.getFrontFace() != mode) {
+            if (ctx().polygonState.getFrontFace() != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().polygonState).setFrontFace(mode);
             }
@@ -245,6 +248,7 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().polygonState.getOffsetFactor() != factor || ctx().polygonState.getOffsetUnits() != units) {
+            if (ctx().polygonState.getOffsetFactor() != factor || ctx().polygonState.getOffsetUnits() != units) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().polygonState).setOffsetFactor(factor);
                 mod(ctx().polygonState).setOffsetUnits(units);
@@ -351,6 +355,7 @@ public final class GLSMRasterizer {
             ctx().exitCapture.write(ExitStateCapture.OFFSET_VALUES);
             final boolean caching = isCachingEnabled();
             if (BYPASS_CACHE || !caching || ctx().polygonState.getOffsetFactor() != factor || ctx().polygonState.getOffsetUnits() != units || ctx().polygonState.getOffsetClamp() != clamp) {
+                if (ctx().polygonState.getOffsetFactor() != factor || ctx().polygonState.getOffsetUnits() != units || ctx().polygonState.getOffsetClamp() != clamp) ctx().invalidateModelDrawInputs();
                 if (caching) {
                     mod(ctx().polygonState).setOffsetFactor(factor);
                     mod(ctx().polygonState).setOffsetUnits(units);

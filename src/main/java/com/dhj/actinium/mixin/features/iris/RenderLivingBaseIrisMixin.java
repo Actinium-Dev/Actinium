@@ -1,8 +1,12 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.render.entity.EntityNames;
+import com.dhj.actinium.render.model.PreparedModelAnimation;
+import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
+import com.gtnewhorizons.angelica.rendering.tesr.ModelTextureBindings;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.dhj.actinium.mixinterface.features.iris.LivingEntityColorAccess;
+import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.ItemIdManager;
@@ -13,23 +17,59 @@ import net.minecraft.entity.EntityLivingBase;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(RenderLivingBase.class)
-public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase> {
-    @WrapOperation(method = "renderModel", at = @At(value = "INVOKE",
-        target = "Lnet/minecraft/client/model/ModelBase;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
-    private void actinium$accountMainModel(ModelBase model, Entity entity, float swing, float amount, float age,
-                                           float yaw, float pitch, float scale, Operation<Void> original) {
-        TesrBrackets.expectedDraws(() -> original.call(model, entity, swing, amount, age, yaw, pitch, scale));
+public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
+    implements LivingEntityColorAccess, LivingEntityLayerAccess {
+    @Invoker("getColorMultiplier")
+    public abstract int actinium$getColorMultiplier(EntityLivingBase entity, float brightness, float partialTicks);
+
+    @Invoker("getMainModel")
+    public abstract ModelBase actinium$getMainModel();
+
+    @Override
+    public boolean actinium$isRenderOutline() {
+        return ((RenderLivingBase<?>) (Object) this).renderOutlines;
     }
 
-    @WrapOperation(
-        method = {
-            "setBrightness(Lnet/minecraft/entity/EntityLivingBase;FZ)Z",
-            "func_177092_a(Lnet/minecraft/entity/EntityLivingBase;FZ)Z",
-            "a(Lvp;FZ)Z"
-        },
+    @Invoker("setBrightness")
+    public abstract boolean actinium$setBrightness(EntityLivingBase entity, float partialTicks, boolean combineTextures);
+
+    @Invoker("unsetBrightness")
+    public abstract void actinium$unsetBrightness();
+
+    @Redirect(method = "applyRotations(Lnet/minecraft/entity/EntityLivingBase;FFF)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/util/text/TextFormatting;getTextWithoutFormattingCodes(Ljava/lang/String;)Ljava/lang/String;"))
+    private String actinium$compareRotationName(String name) {
+        return EntityNames.rotationName(name);
+    }
+
+    @Redirect(method = "renderModel", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/entity/RenderLivingBase;bindEntityTexture(Lnet/minecraft/entity/Entity;)Z"))
+    private boolean actinium$collectBaseTexture(RenderLivingBase<?> renderer, Entity entity) {
+        return ModelTextureBindings.bindEntity((EntityTextureBinder) renderer, entity);
+    }
+
+    @Redirect(method = "renderModel", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/model/ModelBase;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
+    private void actinium$accountMainModel(ModelBase model, Entity entityIn, float limbSwing, float limbSwingAmount, float ageInTicks,
+                                           float netHeadYaw, float headPitch, float scale) {
+        TesrBrackets.renderModel(model, entityIn, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale);
+    }
+
+    @Redirect(method = "doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/model/ModelBase;setRotationAngles(FFFFFFLnet/minecraft/entity/Entity;)V"))
+    private void actinium$prepareModelAnimation(ModelBase model, float limbSwing, float limbSwingAmount,
+                                                float ageInTicks, float netHeadYaw, float headPitch,
+                                                float scale, Entity entity) {
+        PreparedModelAnimation.prepare(model, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale, entity);
+    }
+
+    @Redirect(
+        method = "setBrightness(Lnet/minecraft/entity/EntityLivingBase;FZ)Z",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/entity/RenderLivingBase;getColorMultiplier(Lnet/minecraft/entity/EntityLivingBase;FF)I"
@@ -38,27 +78,22 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase> {
     )
     private int actinium$captureEntityColor(
         RenderLivingBase<T> instance,
-        T entity,
+        T entitylivingbaseIn,
         float lightBrightness,
-        float partialTicks,
-        Operation<Integer> original
+        float partialTickTime
     ) {
-        int color = original.call(instance, entity, lightBrightness, partialTicks);
+        int color = ((LivingEntityColorAccess) instance).actinium$getColorMultiplier(entitylivingbaseIn, lightBrightness, partialTickTime);
         float a = (color >> 24 & 255) / 255.0F;
         float r = (color >> 16 & 255) / 255.0F;
         float g = (color >> 8 & 255) / 255.0F;
         float b = (color & 255) / 255.0F;
         CapturedRenderingState.INSTANCE.setCurrentEntityColor(r, g, b, a);
-        ShaderRegressionDebug.logEntityColor("setBrightness-color-multiplier", entity, r, g, b, a);
+        ShaderRegressionDebug.logEntityColor("setBrightness-color-multiplier", entitylivingbaseIn, r, g, b, a);
         return color;
     }
 
     @Inject(
-        method = {
-            "doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V",
-            "func_76986_a(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V",
-            "a(Lvp;DDDFF)V"
-        },
+        method = "doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V",
         at = @At("RETURN"),
         require = 0
     )
@@ -71,21 +106,18 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase> {
         float partialTicks,
         CallbackInfo ci
     ) {
+        PreparedModelAnimation.clearPrepared();
         CapturedRenderingState.INSTANCE.setCurrentEntityColor(0.0F, 0.0F, 0.0F, 0.0F);
         ShaderRegressionDebug.logEntityColor("render-end-reset", entity, 0.0F, 0.0F, 0.0F, 0.0F);
     }
 
     @Inject(
-        method = {
-            "renderLayers(Lnet/minecraft/entity/EntityLivingBase;FFFFFFF)V",
-            "func_177093_a(Lnet/minecraft/entity/EntityLivingBase;FFFFFFF)V",
-            "a(Lvp;FFFFFFF)V"
-        },
+        method = "renderLayers(Lnet/minecraft/entity/EntityLivingBase;FFFFFFF)V",
         at = @At("RETURN"),
         require = 0
     )
     private void actinium$resetItemIdAfterLayers(
-        T entity,
+        T entitylivingbaseIn,
         float limbSwing,
         float limbSwingAmount,
         float partialTicks,

@@ -15,7 +15,6 @@ import net.minecraft.tileentity.TileEntity;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 /** Gives each shadow FastTESR its own Forge batch while independent models use the shared tessellator. */
 public final class ShadowFastTesr {
@@ -26,60 +25,92 @@ public final class ShadowFastTesr {
     private ShadowFastTesr() {}
 
     /** Limits fast dispatch to ShadowRenderer's tile calls and their nested renderers. */
-    public static void dispatch(Runnable draw) {
-        dispatchDepth++;
+    public static void dispatch(TileEntityRendererDispatcher dispatcher, TileEntity tile,
+                                double x, double y, double z, float partialTicks) {
+        beginDispatch();
         try {
-            draw.run();
+            dispatcher.render(tile, x, y, z, partialTicks);
         } finally {
-            dispatchDepth--;
+            endDispatch();
         }
+    }
+
+    /** Opens the shadow dispatcher scope without allocating a callback. */
+    public static void beginDispatch() {
+        dispatchDepth++;
+    }
+
+    /** Closes the scope opened before the corresponding dispatcher call. */
+    public static void endDispatch() {
+        dispatchDepth--;
     }
 
     public static boolean active() {
         return dispatchDepth > 0;
     }
 
-    /** Keeps shadow submissions inside the tile's NBT-aware ID scope. */
-    public static void withBlockEntity(TileEntity tile, Runnable draw) {
+    /** Opens the tile's NBT-aware ID scope and reports whether it belongs to the shadow pass. */
+    static boolean beginBlockEntity(TileEntity tile) {
         final CapturedRenderingState ids = CapturedRenderingState.INSTANCE;
         if (!active()) {
             ids.setCurrentBlockEntity(blockEntityId(tile));
-            try {
-                draw.run();
-            } finally {
-                ids.setCurrentBlockEntity(0);
-            }
-            return;
+            return false;
         }
 
         ShadowTesrDraws.flushPending();
         PendingTesrDraws.beforeTileEntity(tile);
         ids.pushCurrentBlockEntity();
-        Throwable failure = null;
         try {
             ids.setCurrentBlockEntity(blockEntityId(tile));
-            draw.run();
-            ShadowTesrDraws.flushPending();
         } catch (Throwable t) {
-            failure = t;
+            try {
+                ids.popCurrentBlockEntity();
+            } catch (Throwable cleanup) {
+                RenderFailures.suppress(t, cleanup);
+            }
+            RenderFailures.rethrow(t);
+        }
+        return true;
+    }
+
+    /** Flushes or discards this tile before restoring its parent ID and propagating failures. */
+    static void endBlockEntity(boolean shadow, Throwable failure) {
+        final CapturedRenderingState ids = CapturedRenderingState.INSTANCE;
+        if (!shadow) {
+            try {
+                ids.setCurrentBlockEntity(0);
+            } catch (Throwable cleanup) {
+                failure = RenderFailures.suppress(failure, cleanup);
+            }
+            RenderFailures.rethrow(failure);
+            return;
+        }
+        if (failure == null) {
+            try {
+                ShadowTesrDraws.flushPending();
+            } catch (Throwable thrown) {
+                failure = thrown;
+            }
+        }
+        if (failure != null) {
             try {
                 ShadowTesrDraws.discardPending();
             } catch (Throwable cleanup) {
                 failure = RenderFailures.suppress(failure, cleanup);
             }
-        } finally {
-            try {
-                ids.popCurrentBlockEntity();
-            } catch (Throwable cleanup) {
-                failure = RenderFailures.suppress(failure, cleanup);
-            }
+        }
+        try {
+            ids.popCurrentBlockEntity();
+        } catch (Throwable cleanup) {
+            failure = RenderFailures.suppress(failure, cleanup);
         }
         RenderFailures.rethrow(failure);
     }
 
     /** Runs inside Forge's crash-report bracket after it has selected the fast renderer. */
     public static void render(TileEntityRendererDispatcher dispatcher, TileEntitySpecialRenderer<TileEntity> renderer,
-                              TileEntity tile, double x, double y, double z, Consumer<BufferBuilder> draw) {
+                              TileEntity tile, double x, double y, double z, float partialTicks,
+                              int destroyStage, float alpha) {
         if (batchDepth == frames.size()) frames.add(new Frame());
         final Frame frame = frames.get(batchDepth++);
         final Tessellator parentBuffer = dispatcher.batchBuffer;
@@ -100,15 +131,13 @@ public final class ShadowFastTesr {
             TesrBatchRenderer.INSTANCE.beginScope();
             scoped = true;
             TesrAttribution.currentRenderable = tile.getClass();
-            TesrGlowReplay.drawImmediate(() -> {
-                if (!TesrProviderDispatch.tryRender(renderer, tile, x, y, z)) draw.accept(buffer);
-            });
+            TesrGlowReplay.drawFastWithProvider(renderer, tile, x, y, z, partialTicks, destroyStage, alpha, buffer);
             ShadowTesrDraws.flushPending();
             if (buffer.getVertexCount() > 0) {
                 frame.state.restoreForAtlas();
                 CapturedRenderingState.INSTANCE.setCurrentBlockEntity(blockEntityId);
                 buffer.setTranslation(0, 0, 0);
-                ShadowTesrDraws.drawForgeBatch(buffer, () -> dispatcher.drawBatch(0));
+                ShadowTesrDraws.drawForgeBatch(buffer, dispatcher);
             }
         } catch (Throwable t) {
             failure = t;

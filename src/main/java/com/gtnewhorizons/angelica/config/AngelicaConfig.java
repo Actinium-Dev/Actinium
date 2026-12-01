@@ -31,6 +31,31 @@ public final class AngelicaConfig {
         return performance().enableCubeInstancing;
     }
 
+    /** Whether shared GPU cube data was requested in the settings. */
+    public static boolean enableGpuCubeData() {
+        return performance().enableGpuCubeData;
+    }
+
+    /** Whether cube batching permits the backend to select shared GPU data. */
+    public static boolean gpuCubeDataEnabled() {
+        return cubeInstancingEnabled() && gpuModelDataEnabled();
+    }
+
+    /** Enables optional GPU-resident model inputs independently of the cube representation. */
+    public static boolean gpuModelDataEnabled() {
+        return enableEntityBatching() && enableGpuCubeData();
+    }
+
+    /** Allows static cutout models to keep texture-dependent face variants. */
+    public static boolean enableModelFaceCulling() {
+        return enableEntityBatching() && performance().enableModelFaceCulling;
+    }
+
+    /** Allows the font module to retain stable layouts across draw calls. */
+    public static boolean enableTextLayoutCache() {
+        return performance().enableTextLayoutCache;
+    }
+
     /** Whether entity and block entity models share one stitched texture atlas. */
     public static boolean enableEntityTextureAtlas() {
         return performance().enableEntityTextureAtlas;
@@ -71,8 +96,8 @@ public final class AngelicaConfig {
         return enableEntityBatching() && enableEntityShadowReplay();
     }
 
-    /** The texture atlas only helps when cube instancing merges the parts that sample it. */
+    /** Allows cube and template instances to share model texture pages. */
     public static boolean entityTextureAtlasEnabled() {
-        return cubeInstancingEnabled() && enableEntityTextureAtlas();
+        return enableEntityBatching() && enableEntityTextureAtlas();
     }
 }

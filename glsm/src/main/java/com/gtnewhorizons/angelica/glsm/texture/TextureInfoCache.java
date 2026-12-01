@@ -55,6 +55,7 @@ public class TextureInfoCache {
         if (texture <= 0) return;
         final TextureInfo info = getInfo(texture);
         if (info == null || info.writtenOutsideUploads) return;
+        info.invalidateModelDrawInputs();
         info.writtenOutsideUploads = true;
         info.changeStamp++;
     }
@@ -158,6 +159,7 @@ public class TextureInfoCache {
 
     public void onDeleteTexture(int id) {
         if (id < 0) return;
+        GLStateManager.ctx().invalidateModelDrawInputs();
         deleteCount++;
 
         if (GLStateManager.isSplashComplete()) {

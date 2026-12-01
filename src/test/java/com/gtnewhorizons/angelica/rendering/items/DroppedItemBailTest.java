@@ -31,12 +31,16 @@ import org.junit.jupiter.api.Test;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -169,6 +173,69 @@ class DroppedItemBailTest {
     }
 
     @Test
+    void modelCheckSamplesEveryFaceAndTheGeneralQuadList() {
+        final CountingQuads quads = new CountingQuads();
+
+        assertNull(DroppedItemInstancer.check(stack(), quads.model));
+        assertEquals(EnumFacing.VALUES.length, quads.faces.getCalls(),
+            "the model check queries every directional face once");
+        assertEquals(EnumFacing.VALUES.length + 1, quads.iterations(),
+            "the model check validates each directional list and the general list once");
+    }
+
+    @Test
+    void renderSamplingCollectsEveryFaceAndTheGeneralQuadListOnce() {
+        final CountingQuads quads = new CountingQuads();
+
+        assertNotNull(DroppedItemInstancer.gatherItemQuads(quads.model));
+        assertEquals(EnumFacing.VALUES.length, quads.faces.getCalls(),
+            "the render sample queries every directional face once");
+        assertEquals(EnumFacing.VALUES.length + 1, quads.iterations(),
+            "the render sample checks each directional list and the general list once");
+    }
+
+    @Test
+    void closedBatchRejectsBeforeSamplingModelQuads() {
+        final CountingQuads quads = new CountingQuads();
+        final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
+        final long drawsBefore = GLSMDraws.drawCalls;
+
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model),
+            "the rejected item remains on the vanilla path with its expected draw count");
+        assertEquals(0, quads.faces.getCalls(), "a closed batch rejects before querying directional quads");
+        assertEquals(0, quads.iterations(), "a closed batch rejects before iterating quad lists");
+        assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void faceArrayQuadColorsPreserveFaceOrderAndTintResolution() {
+        final List<BakedQuad>[] faces = new List[] {
+            List.of(quad(DefaultVertexFormats.ITEM, 7), quad(DefaultVertexFormats.ITEM, -1)),
+            List.of(quad(DefaultVertexFormats.ITEM, 2))
+        };
+        final List<BakedQuad> flattened = new ArrayList<>();
+        flattened.addAll(faces[0]);
+        flattened.addAll(faces[1]);
+        final List<Integer> requestedTints = new ArrayList<>();
+        final ItemColors colors = new ItemColors() {
+            @Override
+            public int colorMultiplier(ItemStack itemStack, int tintIndex) {
+                requestedTints.add(tintIndex);
+                return tintIndex;
+            }
+        };
+        final ItemStack tintedStack = stack();
+
+        final int[] fromFaces = FastLitItemDisplayListCache.getQuadColors(colors, faces, -1, tintedStack);
+        final int[] fromList = FastLitItemDisplayListCache.getQuadColors(colors, flattened, -1, tintedStack);
+
+        assertArrayEquals(fromList, fromFaces, "face grouping keeps the same per-quad tint sequence");
+        assertEquals(List.of(7, 2, 7, 2), requestedTints,
+            "both overloads resolve tinted quads in the original face order");
+    }
+
+    @Test
     void anAcceptedModelReportsTheDrawItLeavesToVanilla() {
         assertNull(DroppedItemInstancer.check(stack(), model()), "the model itself has to be accepted");
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
@@ -209,7 +276,86 @@ class DroppedItemBailTest {
         return faces;
     }
 
+    private static final class CountingQuads {
+        private final CountingFaceMap faces = new CountingFaceMap();
+        private final CountingList general = new CountingList(quad(DefaultVertexFormats.ITEM));
+        private final SimpleBakedModel model;
+
+        private CountingQuads() {
+            for (EnumFacing facing : EnumFacing.VALUES) {
+                this.faces.put(facing, new CountingList(quad(DefaultVertexFormats.ITEM)));
+            }
+            this.model = new SimpleBakedModel(this.general, this.faces, false, true, null,
+                ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
+            this.faces.resetCounts();
+            this.general.resetIterations();
+            for (List<BakedQuad> quads : this.faces.values()) {
+                ((CountingList) quads).resetIterations();
+            }
+        }
+
+        private int iterations() {
+            int count = this.general.iterations();
+            for (List<BakedQuad> quads : this.faces.values()) {
+                count += ((CountingList) quads).iterations();
+            }
+            return count;
+        }
+    }
+
+    private static final class CountingFaceMap extends EnumMap<EnumFacing, List<BakedQuad>> {
+        private static final long serialVersionUID = 1L;
+
+        private int gets;
+
+        private CountingFaceMap() {
+            super(EnumFacing.class);
+        }
+
+        @Override
+        public List<BakedQuad> get(Object key) {
+            this.gets++;
+            return super.get(key);
+        }
+
+        private int getCalls() {
+            return this.gets;
+        }
+
+        private void resetCounts() {
+            this.gets = 0;
+        }
+    }
+
+    private static final class CountingList extends ArrayList<BakedQuad> {
+        private static final long serialVersionUID = 1L;
+
+        private int iterations;
+
+        private CountingList(BakedQuad quad) {
+            super(Collections.singletonList(quad));
+        }
+
+        @Override
+        public Iterator<BakedQuad> iterator() {
+            this.iterations++;
+            return super.iterator();
+        }
+
+        private int iterations() {
+            return this.iterations;
+        }
+
+        private void resetIterations() {
+            this.iterations = 0;
+        }
+    }
+
     private static BakedQuad quad(VertexFormat format) {
+        return quad(format, 0);
+    }
+
+    private static BakedQuad quad(VertexFormat format, int tintIndex) {
         final int stride = format.getIntegerSize();
         final int[] vertexData = new int[stride * 4];
         for (int vertex = 0; vertex < 4; vertex++) {
@@ -219,7 +365,7 @@ class DroppedItemBailTest {
                 vertexData[at + element] = 0xFFFFFFFF;
             }
         }
-        return new BakedQuad(vertexData, 0, EnumFacing.NORTH, null, true, format);
+        return new BakedQuad(vertexData, tintIndex, EnumFacing.NORTH, null, true, format);
     }
 
     /** A model whose class the instancer has no stability guarantee for. */

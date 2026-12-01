@@ -23,17 +23,10 @@ public final class FontProviderUnicode implements FontProvider {
         return offset;
     }
 
-    private FontProviderUnicode() {
-        // A single InputStream.read(byte[]) call is not guaranteed to fill the buffer:
-        // jar-backed resource streams return partial reads, which would leave most of
-        // glyphWidth zeroed and make every unicode glyph "unavailable" (invisible text).
-        try (InputStream inputstream = Minecraft.getMinecraft().getResourceManager()
-            .getResource(new ResourceLocation("font/glyph_sizes.bin")).getInputStream()) {
-            if (readFully(inputstream, this.glyphWidth) != this.glyphWidth.length)
-                throw new IOException("Incomplete font/glyph_sizes.bin");
-        }
-        catch (IOException ioexception) {
-            throw new RuntimeException(ioexception);
+    /** Reads one resource generation without taking ownership of the supplied stream. */
+    FontProviderUnicode(InputStream inputstream) throws IOException {
+        if (readFully(inputstream, this.glyphWidth) != this.glyphWidth.length) {
+            throw new IOException("Incomplete font/glyph_sizes.bin");
         }
     }
 
@@ -43,7 +36,16 @@ public final class FontProviderUnicode implements FontProvider {
     }
 
     private static synchronized FontProviderUnicode initialize() {
-        if (instance == null) instance = new FontProviderUnicode();
+        if (instance == null) {
+            FontProviderUnicode loaded;
+            try (InputStream inputstream = Minecraft.getMinecraft().getResourceManager()
+                .getResource(new ResourceLocation("font/glyph_sizes.bin")).getInputStream()) {
+                loaded = new FontProviderUnicode(inputstream);
+            } catch (IOException ioexception) {
+                throw new RuntimeException(ioexception);
+            }
+            instance = loaded;
+        }
         return instance;
     }
 
@@ -52,6 +54,7 @@ public final class FontProviderUnicode implements FontProvider {
      */
     public static void reload() {
         instance = null;
+        FontLayoutCache.reload();
     }
 
     private static final ResourceLocation[] unicodePageLocations = new ResourceLocation[256];
@@ -73,6 +76,26 @@ public final class FontProviderUnicode implements FontProvider {
     @Override
     public boolean isGlyphAvailable(char chr) {
         return this.glyphWidth[chr] != 0;
+    }
+
+    @Override
+    public boolean readGlyphMetrics(char chr, GlyphMetrics metrics) {
+        int packedWidth = this.glyphWidth[chr];
+        if (packedWidth == 0) {
+            return false;
+        }
+        float startColumn = (packedWidth >>> 4) & 15;
+        float endColumn = (packedWidth & 15) + 1;
+        float width = endColumn - startColumn;
+        float glyphWidth = width - 0.02F;
+        metrics.set(
+            ((float) (chr % 16 * 16) + startColumn + 0.21F) / 256.0F,
+            ((float) ((chr & 255) / 16 * 16) + 0.21F) / 256.0F,
+            width / 2.0F + 1.0F,
+            glyphWidth / 2.0F + 1.0F,
+            (glyphWidth - 0.42F) / 256.0F,
+            (16.0F - 0.42F) / 256.0F);
+        return true;
     }
 
     @Override

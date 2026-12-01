@@ -1,31 +1,18 @@
 package com.dhj.actinium.mixin.features.iris;
 
-import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
+import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import net.minecraft.client.renderer.entity.RenderLivingBase;
 import net.minecraft.client.renderer.entity.layers.LayerRenderer;
 import net.minecraft.entity.EntityLivingBase;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
-/**
- * Routes the layer calls the deferred overlay takes over.
- *
- * <p>1.12.2 drives armor and auras through {@link LayerRenderer} instances instead of the 1.7.10
- * {@code renderPassModel}. The capture point is the {@code doRenderLayer} call itself, so the real
- * renderer and the real layer instance are recorded and the same layer is re-invoked at flush time;
- * nothing is substituted for it. Only registered layers of registered entity types are touched,
- * every other layer keeps vanilla's inline path.</p>
- *
- * <p>The call is wrapped rather than conditionally skipped because the shadow pass has to run the
- * layer inline while keeping its model draws out of the record: that window only exists while the
- * original call is in progress.</p>
- */
 @Mixin(RenderLivingBase.class)
 public abstract class RenderLivingBaseDeferredOverlayMixin {
 
-    @WrapOperation(
+    @Redirect(
         method = "renderLayers",
         at = @At(
             value = "INVOKE",
@@ -42,24 +29,9 @@ public abstract class RenderLivingBaseDeferredOverlayMixin {
         float ageInTicks,
         float netHeadYaw,
         float headPitch,
-        float scale,
-        Operation<Void> original
+        float scale
     ) {
-        final RenderLivingBase renderer = (RenderLivingBase) (Object) this;
-        final DeferredEntityOverlay.LayerAction action = DeferredEntityOverlay.beginLayer(
-            renderer.getMainModel(), renderer.renderOutlines,
-            () -> renderer.setBrightness(entity, partialTicks, layer.shouldCombineTextures()),
-            renderer::unsetBrightness,
+        EntityRenderCalls.renderLayer((LivingEntityLayerAccess) this,
             layer, entity, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
-        if (action == DeferredEntityOverlay.LayerAction.SKIP) {
-            return;
-        }
-        try {
-            original.call(layer, entity, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
-        } finally {
-            if (action == DeferredEntityOverlay.LayerAction.RUN_SUPPRESSED) {
-                DeferredEntityOverlay.endLayer();
-            }
-        }
     }
 }

@@ -133,19 +133,28 @@ public final class ShadowFastTesrProbe {
         }
     }
 
+    private static void withinShadowDispatch(Runnable draw) {
+        ShadowFastTesr.beginDispatch();
+        try {
+            draw.run();
+        } finally {
+            ShadowFastTesr.endDispatch();
+        }
+    }
+
     private static void dispatchScope() {
         RuntimeException failure = new IllegalStateException("nested dispatch failure");
         assertFalse(ShadowFastTesr.active());
-        ShadowFastTesr.dispatch(() -> {
+        withinShadowDispatch(() -> {
             assertTrue(ShadowFastTesr.active());
-            assertSame(failure, assertThrows(IllegalStateException.class, () -> ShadowFastTesr.dispatch(() -> {
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> withinShadowDispatch(() -> {
                 assertTrue(ShadowFastTesr.active());
                 throw failure;
             })));
             assertTrue(ShadowFastTesr.active());
         });
         assertFalse(ShadowFastTesr.active());
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> ShadowFastTesr.dispatch(() -> {
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> withinShadowDispatch(() -> {
             throw failure;
         })));
         ShadowFastTesr.clear();
@@ -506,7 +515,7 @@ public final class ShadowFastTesrProbe {
     }
 
     private static void shadow(Tile tile) {
-        ShadowFastTesr.dispatch(() -> render(tile));
+        withinShadowDispatch(() -> render(tile));
     }
 
     private static void render(Tile tile) {

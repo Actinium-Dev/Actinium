@@ -4,6 +4,7 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.vao.IndexBuffer;
+import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -41,7 +42,6 @@ import org.lwjgl.opengl.GL20;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
-import java.util.Comparator;
 import java.util.Objects;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.stackPush;
@@ -81,6 +81,51 @@ public class BatchingFontRenderer {
     /** Location of the primary font atlas to bind. */
     protected final ResourceLocation locationFontTexture;
     private final TextureManager textureManager;
+    private final GlyphMetrics glyphMetrics = new GlyphMetrics();
+    private final FontLayoutCache.Inputs layoutInputs = new FontLayoutCache.Inputs();
+    private final FontLayoutCache.Glyph randomLayoutGlyph = new FontLayoutCache.Glyph();
+    private FontLayoutCache layoutCache;
+
+    private final FontLayoutCache.Resolver layoutResolver = new FontLayoutCache.Resolver() {
+        @Override
+        public boolean resolve(char character, FontLayoutCache.Glyph output) {
+            final FontProvider provider = FontStrategist.resolveGlyph(isSGA, bookMode, character, layoutInputs.unicode, glyphMetrics);
+            if (provider == null) return false;
+            output.whitespace = character == ' ' || character == '\u00A0' || character == '\u202F';
+            if (output.whitespace) return true;
+            output.texture = provider.getTexture(character);
+            output.u = glyphMetrics.uStart;
+            output.v = glyphMetrics.vStart;
+            output.uSize = glyphMetrics.uSize;
+            output.vSize = glyphMetrics.vSize;
+            output.advance = glyphMetrics.xAdvance * layoutInputs.scaleX;
+            output.width = glyphMetrics.glyphWidth * layoutInputs.scaleX;
+            output.north = (underlying.FONT_HEIGHT - 1.0F) * (0.5F - layoutInputs.scaleY * provider.getYScaleMultiplier() / 2);
+            output.height = (underlying.FONT_HEIGHT - 1.0F) * layoutInputs.scaleY * provider.getYScaleMultiplier();
+            output.shadowOffset = provider.getShadowOffset();
+            output.unicode = character > 255;
+            return true;
+        }
+
+        @Override
+        public char random(char character) {
+            return FontProviderMC.get(isSGA).getRandomReplacement(character);
+        }
+    };
+
+    private final FontLayoutCache.Sink layoutSink = new FontLayoutCache.Sink() {
+        @Override
+        public void glyph(FontLayoutCache.Glyph glyph, float x, float y, int color, int shadowColor, int style, boolean shadow) {
+            appendLayoutGlyph(glyph, x, y, color, shadowColor, style, shadow);
+        }
+
+        @Override
+        public void rectangle(float x, float y, float width, float height, int color) {
+            final int start = idxWriterIndex;
+            pushUntexRect(x, y, width, height, color);
+            pushDrawCmd(start, 6, null, false);
+        }
+    };
 
     final boolean isSGA;
     final boolean isSplash;
@@ -236,18 +281,16 @@ public class BatchingFontRenderer {
     }
 
     private static void populateEBO(SharedGlResources resources, int capacity) {
-        final int quadCount = capacity * 6;
+        final int quadCount = capacity / 4;
         final ByteBuffer data = memAlloc(quadCount * 6 * 2);
         long ptr = memAddress0(data);
         for (int i = 0; i < quadCount; i++) {
             int base = (i * 4);
 
-            // triangle 1
             memPutShort(ptr, (short) base);
             memPutShort(ptr + 2, (short) (base + 1));
             memPutShort(ptr + 4, (short) (base + 2));
 
-            // triangle 2
             memPutShort(ptr + 6, (short) (base + 2));
             memPutShort(ptr + 8, (short) (base + 1));
             memPutShort(ptr + 10, (short) (base + 3));
@@ -302,22 +345,17 @@ public class BatchingFontRenderer {
     private void pushVtx(float x, float y, int rgba, float u, float v, float uMin, float uMax, float vMin, float vMax) {
         final long ptr = vertexDataAddress + vertexDataPos;
 
-        // v, v
         memPutFloat(ptr, x);
         memPutFloat(ptr + 4, y);
 
-        // t, t
         memPutFloat(ptr + 8, u);
         memPutFloat(ptr + 12, v);
 
-        // c, c, c, c
-        // 0xAARRGGBB
         memPutByte(ptr + 16, (byte) ((rgba >> 16) & 0xFF));
         memPutByte(ptr + 17, (byte) ((rgba >> 8) & 0xFF));
         memPutByte(ptr + 18, (byte) (rgba & 0xFF));
         memPutByte(ptr + 19, (byte) ((rgba >> 24) & 0xFF));
 
-        // tb, tb, tb, tb
         memPutFloat(ptr + 20, uMin);
         memPutFloat(ptr + 24, uMax);
         memPutFloat(ptr + 28, vMin);
@@ -352,7 +390,7 @@ public class BatchingFontRenderer {
         if (!batchCommands.isEmpty()) {
             final FontDrawCmd lastCmd = batchCommands.get(batchCommands.size() - 1);
             final int prevEndVtx = lastCmd.startVtx + lastCmd.idxCount;
-            if (prevEndVtx == startIdx && lastCmd.texture == texture) {
+            if (prevEndVtx == startIdx && Objects.equals(lastCmd.texture, texture)) {
                 lastCmd.idxCount += idxCount;
                 return;
             }
@@ -409,9 +447,6 @@ public class BatchingFontRenderer {
                 + ']';
         }
 
-        public static final Comparator<FontDrawCmd> DRAW_ORDER_COMPARATOR = Comparator.comparing((FontDrawCmd fdc) -> fdc.texture,
-            Comparator.nullsLast(Comparator.comparing(ResourceLocation::getNamespace)
-                .thenComparing(ResourceLocation::getPath))).thenComparing(fdc -> fdc.startVtx);
     }
 
     /**
@@ -454,8 +489,6 @@ public class BatchingFontRenderer {
         vboCapacity = StreamingUploader.upload(vertexData, vboCapacity);
 
         final int prevProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-
-        batchCommands.sort(FontDrawCmd.DRAW_ORDER_COMPARATOR);
 
         final boolean isAlphaTestEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_ALPHA_TEST);
         final boolean isBlendEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_BLEND);
@@ -599,19 +632,15 @@ public class BatchingFontRenderer {
         GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, resources.vbo);
         resources.ebo.bind();
 
-        // position
         GLSMVertexInput.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, VERTEX_SIZE, 0);
         GLSMVertexInput.glEnableVertexAttribArray(0);
 
-        // color
         GLSMVertexInput.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, VERTEX_SIZE, 16);
         GLSMVertexInput.glEnableVertexAttribArray(1);
 
-        // texcoords
         GLSMVertexInput.glVertexAttribPointer(2, 2, GL11.GL_FLOAT, false, VERTEX_SIZE, 8);
         GLSMVertexInput.glEnableVertexAttribArray(2);
 
-        // tex bounds
         GLSMVertexInput.glVertexAttribPointer(3, 4, GL11.GL_FLOAT, false, VERTEX_SIZE, 20);
         GLSMVertexInput.glEnableVertexAttribArray(3);
 
@@ -668,6 +697,16 @@ public class BatchingFontRenderer {
             stringLength = MathHelper.clamp(stringLength, 0, totalStringLength - stringOffset);
             if (stringLength <= 0) {
                 return 0;
+            }
+            if (!isSplash && AngelicaConfig.enableTextLayoutCache()) {
+                configureLayoutInputs(unicodeFlag);
+                if (layoutCache == null) layoutCache = new FontLayoutCache(4L * 1024 * 1024);
+                final FontLayoutCache.Layout layout = layoutCache.select(string, stringOffset, stringLength, layoutInputs, layoutResolver);
+                return layout.emit(anchorX, anchorY, color, colorCode, enableShadow, layoutResolver, randomLayoutGlyph, layoutSink);
+            }
+            if (layoutCache != null) {
+                layoutCache.clear();
+                layoutCache = null;
             }
             final int stringEnd = stringOffset + stringLength;
 
@@ -760,27 +799,26 @@ public class BatchingFontRenderer {
                     chr = FontProviderMC.get(this.isSGA).getRandomReplacement(chr);
                 }
 
-                FontProvider fontProvider = FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, unicodeFlag);
-                if (!fontProvider.isGlyphAvailable(chr)) {
+                FontProvider fontProvider = FontStrategist.resolveGlyph(this.isSGA, this.bookMode, chr, unicodeFlag, glyphMetrics);
+                if (fontProvider == null) {
                     continue;
                 }
 
                 heightNorth = anchorY + (underlying.FONT_HEIGHT - 1.0f) * (0.5f - glyphScaleY * fontProvider.getYScaleMultiplier() / 2);
                 float heightSouth = (underlying.FONT_HEIGHT - 1.0f) * glyphScaleY * fontProvider.getYScaleMultiplier();
 
-                // Check ASCII space, NBSP, NNBSP
                 if (chr == ' ' || chr == '\u00A0' || chr == '\u202F') {
                     curX += 4 * this.getWhitespaceScale() + (curBold ? 1 : 0);
                     continue;
                 }
 
-                final float uStart = fontProvider.getUStart(chr);
-                final float vStart = fontProvider.getVStart(chr);
-                final float xAdvance = fontProvider.getXAdvance(chr) * glyphScaleX;
-                final float glyphW = fontProvider.getGlyphW(chr) * glyphScaleX;
-                final float uSz = fontProvider.getUSize(chr);
-                final float vSz = fontProvider.getVSize(chr);
-                final float itOff = curItalic ? 1.0F : 0.0F; // italic offset
+                final float uStart = glyphMetrics.uStart;
+                final float vStart = glyphMetrics.vStart;
+                final float xAdvance = glyphMetrics.xAdvance * glyphScaleX;
+                final float glyphW = glyphMetrics.glyphWidth * glyphScaleX;
+                final float uSz = glyphMetrics.uSize;
+                final float vSz = glyphMetrics.vSize;
+                final float itOff = curItalic ? 1.0F : 0.0F;
                 final float shadowOffset = fontProvider.getShadowOffset();
                 final int shadowCopies = FontConfig.shadowCopies;
                 final int boldCopies = FontConfig.boldCopies;
@@ -840,6 +878,58 @@ public class BatchingFontRenderer {
         }
         return curX + (enableShadow ? 1.0f : 0.0f);
     }
+
+    private void configureLayoutInputs(boolean unicode) {
+        layoutInputs.generation = FontLayoutCache.generation();
+        layoutInputs.widths = charWidth;
+        layoutInputs.unicode = unicode;
+        layoutInputs.bidi = underlying.getBidiFlag();
+        layoutInputs.book = bookMode;
+        layoutInputs.sga = isSGA;
+        layoutInputs.custom = FontConfig.enableCustomFont;
+        layoutInputs.fontHeight = underlying.FONT_HEIGHT;
+        layoutInputs.scaleX = getGlyphScaleX();
+        layoutInputs.scaleY = getGlyphScaleY();
+        layoutInputs.whitespace = getWhitespaceScale();
+        layoutInputs.spacing = getGlyphSpacing();
+        layoutInputs.shadow = FontConfig.fontShadowOffset;
+        layoutInputs.unicodeShadow = FontConfig.fontShadowOffsetUC;
+        layoutInputs.shadowCopies = FontConfig.shadowCopies;
+        layoutInputs.boldCopies = FontConfig.boldCopies;
+    }
+
+    private void appendLayoutGlyph(FontLayoutCache.Glyph glyph, float x, float y, int color, int shadowColor, int style, boolean shadow) {
+        final int start = idxWriterIndex;
+        final boolean bold = (style & FontLayoutCache.BOLD) != 0;
+        final float italic = (style & FontLayoutCache.ITALIC) != 0 ? 1.0F : 0;
+        final float north = y + glyph.north;
+        int copies = 1;
+        if (shadow) {
+            for (int n = 1; n <= layoutInputs.shadowCopies; n++) {
+                final float offset = glyph.shadowOffset * ((float) n / layoutInputs.shadowCopies);
+                pushTexRect(x + offset, north + offset, glyph.width - 1.0F, glyph.height, italic, shadowColor,
+                    glyph.u, glyph.v, glyph.uSize, glyph.vSize);
+                if (bold) pushTexRect(x + 2.0F * offset, north + offset, glyph.width - 1.0F, glyph.height, italic, shadowColor,
+                    glyph.u, glyph.v, glyph.uSize, glyph.vSize);
+            }
+            copies += layoutInputs.shadowCopies * (bold ? 2 : 1);
+        }
+        pushTexRect(x, north, glyph.width - 1.0F, glyph.height, italic, color, glyph.u, glyph.v, glyph.uSize, glyph.vSize);
+        if (bold) {
+            for (int n = 1; n <= layoutInputs.boldCopies; n++) {
+                final float offset = glyph.shadowOffset * ((float) n / layoutInputs.boldCopies);
+                pushTexRect(x + offset, north, glyph.width - 1.0F, glyph.height, italic, color, glyph.u, glyph.v, glyph.uSize, glyph.vSize);
+            }
+            copies += layoutInputs.boldCopies;
+        }
+        pushDrawCmd(start, copies * 6, glyph.texture, glyph.unicode);
+    }
+
+    /** Estimated retained layout bytes; the cache is allocated only after the option is enabled. */
+    public long cachedLayoutBytes() { return layoutCache == null ? 0 : layoutCache.cachedBytes(); }
+
+    /** Number of currently retained formatted strings. */
+    public int cachedLayoutCount() { return layoutCache == null ? 0 : layoutCache.size(); }
 
     public float getCharWidthFine(char chr) {
         if (chr == FORMATTING_CHAR) { return -1; }

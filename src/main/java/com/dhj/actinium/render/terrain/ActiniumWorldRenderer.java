@@ -5,6 +5,8 @@ import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
+import com.dhj.actinium.render.entity.BoxVisibility;
+import com.dhj.actinium.render.entity.EntityVisibility;
 import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
@@ -51,7 +53,6 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.entity.Entity;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
-import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraftforge.client.MinecraftForgeClient;
 import org.jetbrains.annotations.Nullable;
 
@@ -66,11 +67,13 @@ import java.util.function.Consumer;
  * Provides an extension to vanilla's {@link net.minecraft.client.renderer.RenderGlobal}.
  */
 public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, VintageRenderSectionManager, BlockRenderLayer, TileEntity, ActiniumWorldRenderer.TileEntityRenderContext>
-    implements WorldRendererCompat {
-    private static final double MAX_ENTITY_CHECK_VOLUME = 16 * 16 * 16 * 15;
+    implements WorldRendererCompat, BoxVisibility {
     private boolean portalCamera;
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
+    // World-height bounds are stable until the renderer is rebuilt.
+    private int minimumBuildHeight;
+    private int maximumBuildHeight;
     private @Nullable WorldRenderInventory worldRenderInventory;
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
@@ -92,6 +95,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     protected void initRenderer(CommandList commandList) {
         this.closeRenderInventory();
+        this.minimumBuildHeight = DepthsUpdateCompat.getMinBuildHeight(this.world);
+        this.maximumBuildHeight = this.world.getHeight();
         super.initRenderer(commandList);
     }
 
@@ -137,12 +142,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     public int getMinimumBuildHeight() {
-        return DepthsUpdateCompat.getMinBuildHeight(this.world);
+        return this.minimumBuildHeight;
     }
 
     @Override
     public int getMaximumBuildHeight() {
-        return this.world.getHeight();
+        return this.maximumBuildHeight;
     }
 
     @Override
@@ -181,7 +186,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             y = Camera.INSTANCE.getPos().y;
             z = Camera.INSTANCE.getPos().z;
         }
-        this.prepareTerrainPasses(createChunkRenderMatrices(), x, y, z);
+        ChunkRenderMatrices matrices = createChunkRenderMatrices();
+        this.prepareTerrainPasses(matrices, x, y, z);
 
         RenderDebugHooksHolder.check("actinium:draw-chunk-layer:" + renderLayer + ":before-super");
         boolean layered = renderLayer == BlockRenderLayer.TRANSLUCENT && TranslucencyLayers.INSTANCE.active()
@@ -191,7 +197,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             TranslucencyLayers.INSTANCE.begin(TranslucentLayer.TERRAIN);
         }
         try {
-            super.drawChunkLayer(renderLayer, x, y, z);
+            super.drawChunkLayer(renderLayer, matrices, x, y, z);
         } finally {
             if (layered) {
                 TranslucencyLayers.INSTANCE.end();
@@ -291,6 +297,9 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
      * them. The section manager owns the culling backend and keeps the preparation pending across the shadow pass.
      */
     private void prepareTerrainPasses(ChunkRenderMatrices matrices, double x, double y, double z) {
+        if (!this.renderSectionManager.needsTerrainPreparation()) {
+            return;
+        }
         this.renderSectionManager.prepareTerrainPasses(matrices, this.getLastViewport().getTransform(),
             new CameraTransform(x, y, z));
     }
@@ -518,31 +527,13 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
     }
 
-    /**
-     * Returns whether or not the entity intersects with any visible chunks in the graph.
-     * @return True if the entity is visible, otherwise false
-     */
+    /** Keeps annotated entities visible when their box misses the visible chunk graph. */
     public boolean isEntityVisible(Entity entity) {
         if (!ActiniumRuntime.options().performance.useEntityCulling || this.renderSectionManager.isInShadowPass()) {
             return true;
         }
 
-        // Ensure entities with outlines or nametags are always visible
-        if (entity.isGlowing() || entity.getAlwaysRenderNameTagForRender()) {
-            return true;
-        }
-
-        AxisAlignedBB box = entity.getRenderBoundingBox();
-        if (box == null) {
-            return true;
-        }
-
-        double volume = (box.maxX - box.minX) * (box.maxY - box.minY) * (box.maxZ - box.minZ);
-        if (volume <= 0.0D || volume > MAX_ENTITY_CHECK_VOLUME) {
-            return true;
-        }
-
-        return this.isBoxVisible(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return EntityVisibility.isVisible(entity, this);
     }
 
     private ChunkVertexType chooseVertexType() {

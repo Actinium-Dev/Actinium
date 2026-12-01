@@ -10,11 +10,13 @@ import com.dhj.actinium.compat.neverenoughanimations.NeverEnoughAnimationsAlphaO
 import com.dhj.actinium.config.ActiniumConfig;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.debug.ActiniumDiagnostics;
+import com.dhj.actinium.debug.AutoEnterRecentWorldDebug;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderer;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
+import com.dhj.actinium.render.entity.LivingRenderEvents;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
@@ -25,6 +27,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBri
 import com.gtnewhorizon.gtnhlib.compat.Mods;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.compat.FogDistanceModeBridge;
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -34,6 +37,7 @@ import com.gtnewhorizons.angelica.iris.ShaderWarmup;
 import com.gtnewhorizons.angelica.proxy.ClientProxy;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityTextureAtlas;
+import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLifecycle;
 import com.mojang.realmsclient.gui.ChatFormatting;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
@@ -99,7 +103,22 @@ public class Actinium {
             (entity, partialTicks) -> ((AccessorEntityRenderer) Minecraft.getMinecraft().entityRenderer)
                 .invokeGetNightVisionBrightness(entity, partialTicks));
         WorldRendererCompatBridge.setProvider(ActiniumWorldRenderer::instanceNullable);
-        InstancingSupportProvider.setProvider(AngelicaConfig::cubeInstancingEnabled);
+        InstancingSupportProvider.setProvider(new InstancingSupportProvider.Provider() {
+            @Override
+            public boolean cubeInstancingEnabled() {
+                return AngelicaConfig.cubeInstancingEnabled();
+            }
+
+            @Override
+            public boolean gpuCubeDataEnabled() {
+                return AngelicaConfig.gpuCubeDataEnabled();
+            }
+
+            @Override
+            public boolean templateAtlasEnabled() {
+                return AngelicaConfig.enableEntityBatching() && AngelicaConfig.enableEntityTextureAtlas();
+            }
+        });
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
             @Override
@@ -184,6 +203,7 @@ public class Actinium {
         GLSMPerfDebugHooks.setEnabledChangeListener(Actinium::reloadShaderPipelineForPerfDebug);
 
         GLSMHooks.textureBindSyncCallback = VanillaTextureMirrorCompat.createCallback();
+        LivingRenderEvents.setBeforeDispatch(DeferredTextureBinding::consumeNow);
 
         ActiniumDiagnostics.logConstruction();
         initializeDistantHorizonsCompat();
@@ -205,7 +225,10 @@ public class Actinium {
 
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
                 .registerReloadListener(resourceManager -> MissingModelCompat.onResourceManagerReload());
-        GLSMHooks.TEXTURE_DELETE.addListener(deletion -> EntityTextureAtlas.INSTANCE.onTextureDeleted(deletion.textureId));
+        GLSMHooks.TEXTURE_DELETE.addListener(deletion -> {
+            EntityTextureAtlas.INSTANCE.onTextureDeleted(deletion.textureId);
+            ModelPartBatcher.INSTANCE.invalidateModelTexture(deletion.textureId);
+        });
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
                 .registerReloadListener(resourceManager -> TesrLifecycle.reset());
         MinecraftForge.EVENT_BUS.register(new AngelicaTesrMeshCache.ReloadListener());
@@ -280,6 +303,7 @@ public class Actinium {
         if (Iris.enabled) {
             ShaderWarmup.start();
         }
+        AutoEnterRecentWorldDebug.registerIfEnabled();
     }
 
     /**
@@ -328,7 +352,8 @@ public class Actinium {
             strings.add(kirinoStatus);
         }
 
-        for (int i = 0; i < strings.size(); i++) {
+        var size = strings.size();
+        for (int i = 0; i < size; i++) {
             String str = strings.get(i);
 
             if (str.startsWith("Allocated:")) {

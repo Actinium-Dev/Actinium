@@ -1,8 +1,11 @@
 package com.gtnewhorizons.angelica.rendering;
 
+import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
+import com.dhj.actinium.render.particle.ParticleViewportCulling;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
+import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
@@ -14,6 +17,7 @@ import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.entity.Entity;
 
 /**
  * Splits a particle run between {@code gbuffers_particles} and {@code gbuffers_particles_translucent}.
@@ -41,6 +45,34 @@ public final class ParticleRunSplitter {
     private static Particle independentDrawOwner;
 
     private ParticleRunSplitter() {}
+
+    /** Culls and submits a particle while preserving the owning run's draw boundary. */
+    public static void renderParticle(Particle particle, Viewport viewport, BufferBuilder buffer, Entity entity,
+                                      float partialTicks, float rotationX, float rotationZ,
+                                      float rotationYZ, float rotationXY, float rotationXZ) {
+        if (!ParticleViewportCulling.isVisible(particle, viewport)) return;
+        if (particle instanceof IndependentParticleDraw) {
+            renderIndependent(particle, buffer, entity, partialTicks,
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+            return;
+        }
+        splitIfNeeded(particle, buffer);
+        if (!ParticleInstancer.renderParticle(particle, buffer, entity, partialTicks,
+            rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ)) {
+            particle.renderParticle(buffer, entity, partialTicks,
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+        }
+    }
+
+    /** Culls a self-drawing lit particle without starting a shared buffer run. */
+    public static void renderLitParticle(Particle particle, Viewport viewport, BufferBuilder buffer, Entity entity,
+                                         float partialTicks, float rotationX, float rotationZ,
+                                         float rotationYZ, float rotationXY, float rotationXZ) {
+        if (ParticleViewportCulling.isVisible(particle, viewport)) {
+            renderWithTranslucency(particle, buffer, entity, partialTicks,
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+        }
+    }
 
     /**
      * Opens the particle pass and declares it opaque.
@@ -95,22 +127,27 @@ public final class ParticleRunSplitter {
     }
 
     /** Selects the particle program without taking ownership of the renderer's buffer. */
-    public static void renderWithTranslucency(Particle particle, Runnable render) {
+    public static void renderWithTranslucency(Particle particle, BufferBuilder buffer, Entity entity,
+                                              float partialTicks, float rotationX, float rotationZ,
+                                              float rotationYZ, float rotationXY, float rotationXZ) {
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
         try {
-            render.run();
+            particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
         } finally {
             GbufferPrograms.endTranslucencyDeclaration(previous);
         }
     }
 
     /** Runs a particle that owns its draw, with its own translucency and the shared builder idle. */
-    public static void renderIndependent(Particle particle, Runnable render) {
+    public static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
+                                         float partialTicks, float rotationX, float rotationZ,
+                                         float rotationYZ, float rotationXY, float rotationXZ) {
         final boolean reopen = beforeNestedDraw();
         final Particle previousOwner = independentDrawOwner;
         if (reopen) independentDrawOwner = particle;
         try {
-            renderWithTranslucency(particle, render);
+            renderWithTranslucency(particle, buffer, entity, partialTicks,
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
         } finally {
             independentDrawOwner = previousOwner;
             afterNestedDraw(reopen);

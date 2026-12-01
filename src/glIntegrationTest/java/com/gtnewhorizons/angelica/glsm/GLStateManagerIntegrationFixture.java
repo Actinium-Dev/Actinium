@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
@@ -75,6 +76,7 @@ public abstract class GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void createGlContext() {
+        ClientRenderThread.bind(Thread.currentThread());
         if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
         Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
         Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);

@@ -29,6 +29,7 @@ class TesrMixinSignatureTest {
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final String WRAP_METHOD = "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;";
     private static final String WRAP_OPERATION = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
+    private static final String REDIRECT = "Lorg/spongepowered/asm/mixin/injection/Redirect;";
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String CALLBACK_INFO = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;";
     private static final String CALLBACK_RETURNABLE = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;";
@@ -37,12 +38,15 @@ class TesrMixinSignatureTest {
     private static final String[] MIXINS = {
         "com/dhj/actinium/mixin/features/tesr/MixinShadowRendererTesr",
         "com/dhj/actinium/mixin/features/tesr/MixinShadowRendererEntities",
-        "com/dhj/actinium/mixin/features/tesr/MixinRenderManagerBatchEligibility",
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntityRendererDispatcherTesr",
+        "com/dhj/actinium/mixin/features/tesr/MixinTileEntityRendererDispatcherTesrLight",
         "com/dhj/actinium/mixin/features/iris/RenderIrisMixin",
         "com/dhj/actinium/mixin/features/iris/RenderLivingBaseIrisMixin",
+        "com/dhj/actinium/mixin/features/iris/RenderLivingBaseDeferredOverlayMixin",
+        "com/dhj/actinium/mixin/features/iris/RenderManagerIrisMixin",
+        "com/dhj/actinium/mixin/features/iris/ParticleManagerCullingMixin",
+        "com/dhj/actinium/mixin/features/iris/TileEntityBeaconRendererIrisMixin",
         "com/dhj/actinium/mixin/features/tesr/MixinLayerArmorBaseGlint",
-        "com/dhj/actinium/mixin/features/tesr/MixinLayerHeldBlockBatchEligibility",
         "com/dhj/actinium/mixin/features/tesr/MixinRenderEntityFireBatch",
         "com/dhj/actinium/mixin/features/tesr/MixinRenderEntityShadowBatch",
         "com/dhj/actinium/mixin/features/tesr/MixinRenderItemHeldInstancing",
@@ -94,11 +98,20 @@ class TesrMixinSignatureTest {
 
     @Test
     void wrapOperationHandlersTakeTheCalledMethodParameters() throws Exception {
+        verifyCallHandlers(WRAP_OPERATION);
+    }
+
+    @Test
+    void redirectHandlersKeepPrimitiveParametersAndReturnTypes() throws Exception {
+        verifyCallHandlers(REDIRECT);
+    }
+
+    private static void verifyCallHandlers(String annotationDescriptor) throws Exception {
         for (String mixinName : MIXINS) {
             final ClassNode mixin = classes.get(mixinName);
             final ClassNode owner = classes.get(targetOf(mixin));
-            for (MethodNode handler : annotatedMethods(mixin, WRAP_OPERATION)) {
-                final AnnotationNode annotation = annotation(handler, WRAP_OPERATION);
+            for (MethodNode handler : annotatedMethods(mixin, annotationDescriptor)) {
+                final AnnotationNode annotation = annotation(handler, annotationDescriptor);
                 final AnnotationNode at = (AnnotationNode) value(annotation, "at");
                 final String label = mixinName + "." + handler.name;
                 assertNotNull(at, label + " has no injection point");
@@ -120,8 +133,19 @@ class TesrMixinSignatureTest {
                 if (call.getOpcode() != Opcodes.INVOKESTATIC) {
                     expected.addFirst("L" + call.owner + ";");
                 }
-                assertEquals(expected, handlerParameterTypes(handler.desc),
-                    label + " must take the called method's receiver and parameters before the Operation");
+                if (annotationDescriptor.equals(WRAP_OPERATION)) {
+                    assertEquals(expected, handlerParameterTypes(handler.desc),
+                        label + " must take the called method's receiver and parameters before the Operation");
+                } else {
+                    final List<String> actual = parameterTypes(handler.desc);
+                    assertTrue(actual.size() >= expected.size(), label + " omits called method parameters");
+                    assertEquals(expected, actual.subList(0, expected.size()),
+                        label + " must keep the called method's receiver and primitive parameters");
+                    assertEquals(Type.getReturnType(call.desc), Type.getReturnType(handler.desc),
+                        label + " must return the called method's original type");
+                    assertEquals((body.access & Opcodes.ACC_STATIC) != 0, (handler.access & Opcodes.ACC_STATIC) != 0,
+                        label + " must match the containing method's staticness");
+                }
             }
         }
     }

@@ -83,20 +83,26 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
     @ValueSource(booleans = {false, true})
     void independentBeamDrawResumesTheOriginalParticleRun(boolean hasVanillaRunBoundary) {
         final BufferBuilder run = Tessellator.getInstance().getBuffer();
-        final Particle laser = new CaptureParticle();
+        final Particle laser = new CaptureParticle() {
+            @Override
+            public void renderParticle(BufferBuilder buffer, Entity entity, float partialTicks,
+                                       float rotationX, float rotationZ, float rotationYZ,
+                                       float rotationXY, float rotationXZ) {
+                if (hasVanillaRunBoundary && !ParticleRunSplitter.ownsIndependentBoundary(this)) {
+                    draw(buffer);
+                }
+                buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
+                draw(buffer);
+                if (hasVanillaRunBoundary && !ParticleRunSplitter.ownsIndependentBoundary(this)) {
+                    buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
+                }
+            }
+        };
         beginRun(run);
         try {
             assertFalse(ParticleRunSplitter.ownsIndependentBoundary(laser));
-            ParticleRunSplitter.renderIndependent(laser, () -> {
-                if (hasVanillaRunBoundary && !ParticleRunSplitter.ownsIndependentBoundary(laser)) {
-                    draw(run);
-                }
-                run.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
-                draw(run);
-                if (hasVanillaRunBoundary && !ParticleRunSplitter.ownsIndependentBoundary(laser)) {
-                    run.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
-                }
-            });
+            ParticleRunSplitter.renderIndependent(laser, run, null, 0.5F,
+                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ);
             assertFalse(ParticleRunSplitter.ownsIndependentBoundary(laser));
             assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());
         } finally {
@@ -156,8 +162,8 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
                     draw(run);
                 }
             };
-            ParticleRunSplitter.renderIndependent(collection,
-                () -> collection.renderParticle(run, null, 0.5F, ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ));
+            ParticleRunSplitter.renderIndependent(collection, run, null, 0.5F,
+                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ);
 
             assertEquals(drawsBefore + 1, ParticleInstancer.getDraws());
             assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());
