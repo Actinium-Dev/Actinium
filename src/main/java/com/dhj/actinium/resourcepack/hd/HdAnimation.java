@@ -16,7 +16,9 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
     record Frame(int tile, int duration) {}
 
     static HdAnimation parse(ResourceLocation file, Properties p, BufferedImage strip, BufferedImage target) {
-        int x = integer(p, "x", -1), y = integer(p, "y", -1);
+        boolean legacy = file.getPath().startsWith("mcpatcher/");
+        int defaultOrigin = legacy ? 0 : -1;
+        int x = integer(p, "x", defaultOrigin), y = integer(p, "y", defaultOrigin);
         int w = integer(p, "w", 0), h = integer(p, "h", 0);
         if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > target.getWidth() - w || y > target.getHeight() - h) {
             throw new IllegalArgumentException("Invalid animation target rectangle");
@@ -46,10 +48,28 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
         List<Frame> frames = new ArrayList<>();
         boolean explicit = p.containsKey("tile.0");
         for (int i = 0; explicit ? p.containsKey("tile." + i) : i < count; i++) {
-            int tile = integer(p, "tile." + i, i);
-            int ticks = duration(file, p, "duration." + i, duration);
-            if (tile < 0 || tile >= count) throw new IllegalArgumentException("Invalid animation frame " + i);
-            frames.add(new Frame(tile, ticks));
+            String key = "tile." + i;
+            String value = !explicit && legacy ? null : p.getProperty(key);
+            int tile;
+            try {
+                tile = value == null ? i : Integer.parseInt(value.trim());
+                if (legacy && value != null && !value.trim().matches("[0-9]+")) {
+                    LOGGER.warn("Ending explicit frame list at {}={} in {}", key, value, file);
+                    break;
+                }
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Invalid tile.{}={} in {}", i, value, file);
+                if (legacy) break;
+                tile = i;
+            }
+            if (legacy) tile %= count;
+            else if (tile < 0 || tile >= count) LOGGER.warn("Skipping uploads for tile.{}={} in {}", i, tile, file);
+            frames.add(new Frame(tile, duration(file, p, "duration." + i, duration)));
+        }
+        if (frames.isEmpty()) {
+            for (int i = 0; i < count; i++) {
+                frames.add(new Frame(i, duration(file, p, "duration." + i, duration)));
+            }
         }
         return new HdAnimation(x, y, w, h, tiles, List.copyOf(frames), Boolean.parseBoolean(p.getProperty("interpolate")), skip);
     }
@@ -89,13 +109,14 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
 
         int[] tick() {
             Frame frame = frames.get(index);
-            int[] current = tiles[frame.tile];
+            int[] current = pixels(frame);
             int[] result = null;
             int next = (index + 1) % frames.size();
             if (elapsed == 0) {
                 result = current;
-            } else if (mixed != null && (skip <= 1 || elapsed % skip == 0)) {
-                int[] target = tiles[frames.get(next).tile];
+            } else if (current != null && mixed != null && (skip <= 1 || elapsed % skip == 0)
+                    && pixels(frames.get(next)) != null) {
+                int[] target = pixels(frames.get(next));
                 double fraction = (double) elapsed / frame.duration;
                 for (int i = 0; i < mixed.length; i++) mixed[i] = mix(current[i], target[i], fraction);
                 result = mixed;
@@ -106,6 +127,10 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
             }
             return result;
         }
+    }
+
+    private int[] pixels(Frame frame) {
+        return frame.tile >= 0 && frame.tile < tiles.length ? tiles[frame.tile] : null;
     }
 
     private static int mix(int from, int to, double f) {

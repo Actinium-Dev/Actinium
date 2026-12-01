@@ -78,6 +78,50 @@ class HdAnimationTest {
     }
 
     @Test
+    void outOfRangeFramesWrapForLegacyAndSkipUploadsForModernAnimations() {
+        var properties = properties(1, 1);
+        properties.putAll(Map.of("tile.0", "0", "tile.1", "2", "tile.2", "1", "duration", "2", "interpolate", "true"));
+        int red = 0xffff0000, blue = 0xff0000ff;
+        var source = strip(1, 1, red, blue);
+        var target = image(1, 1);
+        var modern = HdAnimation.parse(RULE, properties, source, target).cursor();
+        for (int cycle = 0; cycle < 2; cycle++) {
+            assertEquals(red, modern.tick()[0]);
+            assertNull(modern.tick());
+            assertNull(modern.tick());
+            assertNull(modern.tick());
+            assertEquals(blue, modern.tick()[0]);
+            assertEquals(0xff7f007f, modern.tick()[0]);
+        }
+        properties.remove("x");
+        properties.remove("y");
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties, source, target));
+        var legacy = HdAnimation.parse(new ResourceLocation("mcpatcher/anim/test.properties"), properties, source, target);
+        assertEquals(0, legacy.x());
+        assertEquals(0, legacy.y());
+        var cursor = legacy.cursor();
+        assertEquals(red, cursor.tick()[0]);
+        assertEquals(red, cursor.tick()[0]);
+        assertEquals(red, cursor.tick()[0]);
+        assertEquals(0xff7f007f, cursor.tick()[0]);
+        assertEquals(blue, cursor.tick()[0]);
+    }
+
+    @Test
+    void sparseFrameOverridesOnlyApplyToModernImplicitSequences() {
+        var properties = properties(1, 1);
+        properties.setProperty("tile.1", "0");
+        int red = 0xffff0000, blue = 0xff0000ff;
+        var source = strip(1, 1, red, blue);
+        var modern = HdAnimation.parse(RULE, properties, source, image(1, 1)).cursor();
+        var legacy = HdAnimation.parse(new ResourceLocation("mcpatcher/anim/test.properties"), properties, source, image(1, 1)).cursor();
+        assertEquals(red, modern.tick()[0]);
+        assertEquals(red, modern.tick()[0]);
+        assertEquals(red, legacy.tick()[0]);
+        assertEquals(blue, legacy.tick()[0]);
+    }
+
+    @Test
     void rejectsIncompleteFramesAndOutOfBoundsRectangles() {
         assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(2, 2), image(4, 6), image(2, 2)));
         assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(1, 2), image(4, 1), image(1, 2)));
