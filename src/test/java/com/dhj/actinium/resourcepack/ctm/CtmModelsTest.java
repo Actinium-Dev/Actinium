@@ -224,8 +224,8 @@ class CtmModelsTest {
         assertEquals(BlockRenderLayer.TRANSLUCENT, output.getFirst().layer());
         assertUvBounds(output.getFirst().quad(), 0, 8, 0, 8);
         var preview = baked.getQuads(null, null, 0).getFirst();
-        assertSame(sprites.get(SOURCE), preview.getSprite());
-        assertUvBounds(preview, 0, 16, 0, 16);
+        assertSame(sprites.get(REPLACEMENT), preview.getSprite());
+        assertUvBounds(preview, 8, 16, 8, 16);
 
         var metadata = CtmMcmetaParser.parse(SOURCE, JsonParser.parseString("""
                 {"ctm_version":1,"type":"test:split","textures":["test:blocks/replacement"],
