@@ -24,9 +24,9 @@ G5 的 CIT 模型名支持从原版模型根目录引用 `item/` 和 `block/`。
 
 ### 自定义颜色与光照图
 
-G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor.png`、`swampgrasscolor.png`、`swampfoliagecolor.png`、`skycolor0.png`、`fogcolor0.png`、`underwatercolor.png`、`underlavacolor.png`、`redstonecolor.png`、`stemcolor.png`、`myceliumparticlecolor.png`。本地对这十一项仅查找主文件名。验收时可仅提供纯红的 `colormap/birchcolor.png`，检查白桦叶取色；再添加纯蓝的 `birch.png`，应选主文件。对两张图片各配一个同名属性文件，可同时检查属性是否来自实际选中的调色板。[颜色资源加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java)
+G5 的命名调色板还识别以下旧文件名：`pinecolor.png`、`birchcolor.png`、`swampgrasscolor.png`、`swampfoliagecolor.png`、`skycolor0.png`、`fogcolor0.png`、`underwatercolor.png`、`underlavacolor.png`、`redstonecolor.png`、`stemcolor.png`、`myceliumparticlecolor.png`。加载器已支持这十一项别名，主文件名优先。验收时可仅提供纯红的 `colormap/birchcolor.png`，检查白桦叶取色；再添加纯蓝的 `birch.png`，应选主文件。对两张图片各配一个同名属性文件，可同时检查属性是否来自实际选中的调色板。[颜色资源加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java)
 
-水粒子颜色键 `drop.water` 是 `particle.water` 的旧写法。G5 优先读取 `particle.water`，本地属性筛选会忽略 `drop.water`，渲染入口只查询 `particle.water`。可在同一测试包中用白色水调色板排除水体染色干扰，单设 `drop.water=ff0000` 时检查粒子为红色，再增加 `particle.water=0000ff` 检查蓝色优先。[颜色属性筛选](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [粒子取色](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java)
+水粒子颜色键 `drop.water` 是 `particle.water` 的旧写法。加载器已将旧键映射到 `particle.water`，两个有效键同时出现时使用 `particle.water`。可在同一测试包中用白色水调色板排除水体染色干扰，单设 `drop.water=ff0000` 时检查粒子为红色，再增加 `particle.water=0000ff` 检查蓝色优先。[颜色属性筛选](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [粒子取色](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java)
 
 光照图的尺寸和夜视行为需要分版本验收。本地接受高度 32 或 64 的图片，宽度可小于 16；32 行图按夜视强度提亮，64 行图按强度混合普通行和夜视行。这与旧 MCPatcher 的规则一致。G5 要求宽度至少为 16，夜视更新要求高度至少为 64。验收输入包括宽 15、高 32 的白天图，以及宽 16 的 32 行和 64 行图。后两者分别检查夜视时是否应用自定义图，以及夜视行的颜色。已有单元测试覆盖本地夜视混合；对照两套格式时还须从实际光照图更新入口检查最终结果。[光照图更新](../../src/main/java/com/dhj/actinium/resourcepack/color/ResourcePackColors.java) · [夜视测试](../../src/test/java/com/dhj/actinium/resourcepack/color/LightmapPaletteTest.java)
 

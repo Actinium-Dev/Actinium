@@ -1,13 +1,48 @@
 package com.dhj.actinium.resourcepack.color;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import javax.imageio.ImageIO;
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class ColorPaletteTest {
+    @Test
+    void paletteAliasesLoadTheirOwnPropertiesAndYieldToPrimaryNames(@TempDir Path directory) throws Exception {
+        Path root = Files.createDirectories(directory.resolve("assets/minecraft/optifine/colormap"));
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+        ImageIO.write(image, "png", root.resolve("birchcolor.png").toFile());
+        Files.writeString(root.resolve("birchcolor.properties"), "format=fixed\ncolor=ff0000");
+        Path settings = root.getParent().resolve("color.properties");
+        Files.writeString(settings, "drop.water=123456");
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(packs);
+        var module = new ColorPackModule();
+        var legacy = module.prepare(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(0xff0000, legacy.palettes().get("birch").defaultColor());
+        assertEquals(0x123456, legacy.colors().get("particle.water").intValue());
+
+        ImageIO.write(image, "png", root.resolve("birch.png").toFile());
+        Files.writeString(root.resolve("birch.properties"), "format=fixed\ncolor=0000ff");
+        Files.writeString(settings, "particle.water=abcdef\ndrop.water=123456");
+        manager.reloadResources(packs);
+        var modern = module.prepare(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(0x0000ff, modern.palettes().get("birch").defaultColor());
+        assertEquals(0xabcdef, modern.colors().get("particle.water").intValue());
+    }
+
     @Test
     void gridUsesBiomeAndAdjustedHeightAndKeepsItsOwnPixels() {
         var image = new BufferedImage(3, 4, BufferedImage.TYPE_INT_RGB);

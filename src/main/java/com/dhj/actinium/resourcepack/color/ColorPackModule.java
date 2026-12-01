@@ -30,6 +30,12 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
     private static final String[] PALETTES = {"grass", "foliage", "swampgrass", "swampfoliage", "pine", "birch",
             "water", "underwater", "underlava", "fog0", "sky0", "redstone", "stem", "pumpkinstem", "melonstem",
             "lavadrop", "myceliumparticle", "xporb", "durability"};
+    private static final Map<String, String> PALETTE_ALIASES = Map.ofEntries(
+            Map.entry("water", "watercolorx"), Map.entry("pine", "pinecolor"), Map.entry("birch", "birchcolor"),
+            Map.entry("swampgrass", "swampgrasscolor"), Map.entry("swampfoliage", "swampfoliagecolor"),
+            Map.entry("sky0", "skycolor0"), Map.entry("fog0", "fogcolor0"), Map.entry("underwater", "underwatercolor"),
+            Map.entry("underlava", "underlavacolor"), Map.entry("redstone", "redstonecolor"),
+            Map.entry("stem", "stemcolor"), Map.entry("myceliumparticle", "myceliumparticlecolor"));
 
     @Override
     public String option() {
@@ -53,6 +59,8 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
                     float value = Float.parseFloat(properties.getProperty(key));
                     if (!Float.isFinite(value) || value <= 0) throw new IllegalArgumentException("Expected a positive period");
                     xpPeriod = value;
+                } else if (key.equals("drop.water")) {
+                    colors.putIfAbsent("particle.water", parseRgb(properties.getProperty(key)));
                 } else if (isColor(key)) {
                     colors.put(key, parseRgb(properties.getProperty(key)));
                 } else if (key.equals("clouds")) {
@@ -70,7 +78,9 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
 
         for (String name : PALETTES) {
             var file = choose(index, "colormap/" + name + ".png");
-            if (file == null && name.equals("water")) file = choose(index, "colormap/watercolorx.png");
+            if (file == null && PALETTE_ALIASES.containsKey(name)) {
+                file = choose(index, "colormap/" + PALETTE_ALIASES.get(name) + ".png");
+            }
             if (file == null) continue;
             var definition = replaceExtension(file, ".properties");
             try {
