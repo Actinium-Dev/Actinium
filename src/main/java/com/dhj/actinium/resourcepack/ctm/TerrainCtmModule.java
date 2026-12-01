@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -262,28 +263,51 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
         return root.has(CtmMcmetaParser.SECTION_NAME) ? root.getAsJsonObject(CtmMcmetaParser.SECTION_NAME) : null;
     }
 
-    private static Map<String, CtmCustomLogic> loadLogics(ResourcePackIndex index) {
+    static Map<String, CtmCustomLogic> loadLogics(ResourcePackIndex index) {
         Map<String, CtmCustomLogic> logics = new HashMap<>();
-        for (ResourceLocation manifest : index.find(id -> id.getPath().equals("ctm.json"))) {
+        var manifests = new LinkedHashSet<>(index.find(id -> id.getPath().equals("ctm.json")));
+        for (String domain : index.manager().getResourceDomains()) {
+            var id = new ResourceLocation(domain, "ctm.json");
+            if (index.exists(id)) {
+                manifests.add(id);
+            }
+        }
+        for (ResourceLocation manifest : manifests) {
+            var names = new LinkedHashSet<String>();
             try {
-                JsonObject json = readJson(index, manifest);
-                if (json.has("logics")) {
-                    for (var entry : json.getAsJsonArray("logics")) {
-                        String name = entry.getAsString();
-                        ResourceLocation id = new ResourceLocation(manifest.getNamespace(), "ctm_logic/" + name + ".json");
-                        try {
-                            logics.put((id.getNamespace() + ":" + name).toLowerCase(Locale.ROOT),
-                                    CtmLogicBakery.bake(CtmLogicDefinition.fromJson(readJson(index, id))));
+                if (index.priority(manifest) < 0) {
+                    collectLogicNames(readJson(index, manifest), names);
+                } else {
+                    for (var resource : index.manager().getAllResources(manifest)) {
+                        try (resource; var reader = new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8)) {
+                            collectLogicNames(JsonParser.parseReader(reader).getAsJsonObject(), names);
                         } catch (Exception ex) {
-                            warn(index, id, ex);
+                            CtmRuleTypes.LOGGER.warn("Invalid CTM manifest {} in {}", manifest, resource.getResourcePackName(), ex);
                         }
                     }
                 }
             } catch (Exception ex) {
                 warn(index, manifest, ex);
             }
+            for (String name : names) {
+                try {
+                    var id = new ResourceLocation(manifest.getNamespace(), "ctm_logic/" + name + ".json");
+                    logics.put((id.getNamespace() + ":" + name).toLowerCase(Locale.ROOT),
+                            CtmLogicBakery.bake(CtmLogicDefinition.fromJson(readJson(index, id))));
+                } catch (Exception ex) {
+                    CtmRuleTypes.LOGGER.warn("Invalid CTM logic '{}' in namespace {}", name, manifest.getNamespace(), ex);
+                }
+            }
         }
         return logics;
+    }
+
+    private static void collectLogicNames(JsonObject manifest, Set<String> names) {
+        if (manifest.has("logics")) {
+            for (var entry : manifest.getAsJsonArray("logics")) {
+                names.add(entry.getAsString());
+            }
+        }
     }
 
     private static JsonObject readJson(ResourcePackIndex index, ResourceLocation id) throws IOException {

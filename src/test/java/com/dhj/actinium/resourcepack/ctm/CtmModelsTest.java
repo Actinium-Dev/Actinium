@@ -245,6 +245,34 @@ class CtmModelsTest {
     }
 
     @Test
+    void stackedManifestsMergeNamesAndResolveDefinitionsFromTheHighestPack() throws Exception {
+        String logic = """
+                {"positions":[],"submaps":{"tile":{"width":%d,"height":1}},
+                 "rules":[{"output":"tile0,0"}]}
+                """;
+        write("ctm.json", "{\"logics\":[\"lower\",\"shared\"]}");
+        write("ctm_logic/lower.json", logic.formatted(1));
+        write("ctm_logic/shared.json", logic.formatted(1));
+        Path broken = directory.resolve("broken");
+        Path upper = directory.resolve("upper");
+        Files.createDirectories(broken.resolve("assets/test"));
+        Files.createDirectories(upper.resolve("assets/test/ctm_logic"));
+        Files.writeString(broken.resolve("assets/test/ctm.json"), "[");
+        Files.writeString(upper.resolve("assets/test/ctm.json"), "{\"logics\":[\"upper\"]}");
+        Files.writeString(upper.resolve("assets/test/ctm_logic/upper.json"), logic.formatted(2));
+        Files.writeString(upper.resolve("assets/test/ctm_logic/shared.json"), logic.formatted(4));
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()),
+                new FolderResourcePack(broken.toFile()), new FolderResourcePack(upper.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResources(packs);
+        var logics = TerrainCtmModule.loadLogics(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(Set.of("test:lower", "test:upper", "test:shared"), logics.keySet());
+        assertEquals(16f, logics.get("test:lower").getOutput(0).uvs().width);
+        assertEquals(8f, logics.get("test:upper").getOutput(0).uvs().width);
+        assertEquals(4f, logics.get("test:shared").getOutput(0).uvs().width);
+    }
+
+    @Test
     void customFacesClipInBlockCoordinatesAcrossAllSixDirections() {
         var model = ModelBlock.deserialize("""
                 {"textures":{"source":"test:blocks/source"},
