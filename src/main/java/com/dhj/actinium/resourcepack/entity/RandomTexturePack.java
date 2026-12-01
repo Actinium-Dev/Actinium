@@ -69,12 +69,21 @@ final class RandomTexturePack {
         for (String prefix : List.of(LEGACY, MODERN)) {
             sources.forEach((source, textures) -> {
                 if (!source.prefix.equals(prefix)) return;
-                int priority = textures.values().stream().mapToInt(index::priority).max().orElse(-1);
                 ResourceLocation file = properties.get(source);
                 if (file == null) {
                     ResourceLocation parent = parent(source.texture);
                     if (parent != null) file = properties.get(new Source(prefix, parent));
                 }
+                if (file == null && prefix.equals(MODERN)) {
+                    // G5 starts by probing 2..11 and extends the upper bound once for each hit.
+                    long limit = 11;
+                    for (var it = textures.navigableKeySet().iterator(); it.hasNext();) {
+                        if (it.next() > limit) it.remove();
+                        else limit++;
+                    }
+                    if (textures.isEmpty()) return;
+                }
+                int priority = textures.values().stream().mapToInt(index::priority).max().orElse(-1);
                 if (file != null) priority = Math.max(priority, index.priority(file));
                 if (result.containsKey(source.texture) && result.get(source.texture).priority > priority) return;
                 textures.put(1, source.texture);

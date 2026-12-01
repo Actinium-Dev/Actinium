@@ -2,6 +2,7 @@ package com.dhj.actinium.resourcepack.entity;
 
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
@@ -31,6 +32,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -106,6 +108,38 @@ class RandomTextureRulesTest {
     }
 
     private static TreeSet<Integer> textures() { return new TreeSet<>(List.of(1, 2, 4)); }
+
+    @Test
+    void implicitModernDiscoveryExtendsOnlyForReachableVariants(@TempDir Path directory) throws IOException {
+        Path assets = directory.resolve("assets/minecraft");
+        Files.createFile(Files.createDirectories(assets.resolve("textures/entity")).resolve("wolf.png"));
+        Path variants = Files.createDirectories(assets.resolve("optifine/random/entity"));
+        Files.createFile(variants.resolve("wolf12.png"));
+        List<IResourcePack> packs = List.of(new FolderResourcePack(directory.toFile()));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var base = new ResourceLocation("textures/entity/wolf.png");
+        var twelve = new ResourceLocation("optifine/random/entity/wolf12.png");
+        var seed = subject(2, "minecraft:plains", 64, null, 20, "clear");
+        manager.reloadResources(packs);
+        var loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertFalse(loaded.contains(base));
+
+        Files.createFile(Files.createDirectories(assets.resolve("mcpatcher/mob")).resolve("wolf2.png"));
+        loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(new ResourceLocation("mcpatcher/mob/wolf2.png"),
+                loaded.select(base, subject(1, "minecraft:plains", 64, null, 20, "clear")));
+
+        Path eleven = Files.createFile(variants.resolve("wolf11.png"));
+        Files.createFile(variants.resolve("wolf14.png"));
+        loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(twelve, loaded.select(base, seed));
+        assertEquals(base, loaded.select(base, subject(3, "minecraft:plains", 64, null, 20, "clear")));
+
+        Files.delete(eleven);
+        Files.writeString(variants.resolve("wolf.properties"), "textures.1=12");
+        loaded = RandomTexturePack.load(ResourcePackTestSupport.index(manager, packs));
+        assertEquals(twelve, loaded.select(base, seed));
+    }
 
     @Test
     void numberedTextureCanBeAVariantOfTwoExistingBaseNames(@TempDir Path directory) throws IOException {
