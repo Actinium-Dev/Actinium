@@ -64,7 +64,7 @@ class HdAnimationTest {
     }
 
     @Test
-    void bilinearScalingKeepsNonSquareStripAspectRatio() {
+    void nonSquareStripsUseFormatSpecificHeightAndBilinearSampling() {
         BufferedImage source = image(4, 6);
         for (int y = 0; y < 6; y++) {
             source.setRGB(0, y, 0xff000000);
@@ -72,9 +72,19 @@ class HdAnimationTest {
             source.setRGB(2, y, 0xff808080);
             source.setRGB(3, y, 0xffffffff);
         }
-        var animation = HdAnimation.parse(RULE, properties(2, 1), source, image(2, 1));
-        assertEquals(3, animation.frames().size());
-        for (int[] frame : animation.tiles()) assertArrayEquals(new int[]{0xff404040, 0xffc0c0c0}, frame);
+        source.setRGB(0, 2, 4, 2, new int[8], 0, 4);
+        var properties = properties(2, 1);
+        var target = image(2, 1);
+        var modern = HdAnimation.parse(RULE, properties, source, target);
+        var legacy = HdAnimation.parse(new ResourceLocation("mcpatcher/anim/test.properties"), properties, source, target);
+        int[] shaded = {0xff404040, 0xffc0c0c0};
+        assertEquals(2, modern.frames().size());
+        assertArrayEquals(shaded, modern.tiles()[0]);
+        assertArrayEquals(shaded, modern.tiles()[1]);
+        assertEquals(3, legacy.frames().size());
+        assertArrayEquals(shaded, legacy.tiles()[0]);
+        assertArrayEquals(new int[]{0, 0}, legacy.tiles()[1]);
+        assertArrayEquals(shaded, legacy.tiles()[2]);
     }
 
     @Test
@@ -123,7 +133,7 @@ class HdAnimationTest {
 
     @Test
     void rejectsIncompleteFramesAndOutOfBoundsRectangles() {
-        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(2, 2), image(4, 6), image(2, 2)));
+        assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(2, 3), image(4, 8), image(2, 3)));
         assertThrows(IllegalArgumentException.class, () -> HdAnimation.parse(RULE, properties(1, 2), image(4, 1), image(1, 2)));
         var properties = properties(2, 2);
         properties.setProperty("x", "1");

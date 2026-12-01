@@ -24,7 +24,9 @@ record HdAnimation(int x, int y, int width, int height, int[][] tiles, List<Fram
             throw new IllegalArgumentException("Invalid animation target rectangle");
         }
         if (strip.getWidth() != w) {
-            int scaledHeight = Math.toIntExact((long) strip.getHeight() * w / strip.getWidth());
+            int scaledHeight = legacy
+                    ? Math.toIntExact((long) strip.getHeight() * w / strip.getWidth())
+                    : Math.multiplyExact(strip.getHeight() / strip.getWidth(), w);
             if (scaledHeight < h) throw new IllegalArgumentException("Animation strip is smaller than one frame");
             BufferedImage scaled = new BufferedImage(w, scaledHeight, BufferedImage.TYPE_INT_ARGB);
             Graphics2D graphics = scaled.createGraphics();
