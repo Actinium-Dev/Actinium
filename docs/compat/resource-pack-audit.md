@@ -48,11 +48,11 @@ G5 实体动画的 18 个数值参数和 14 个布尔参数在本地均有对应
 | --- | --- | --- |
 | 默认帧时长 `duration=0`，或单帧 `duration.1=0`（已修复） | 两者都将对应时长提升到 1 tick。默认时长为 3、单帧值为非数字时，两者都让该帧使用 3 tick。 | 两个目录均通过两帧目录包的连续两周期测试。`optifine/` 接受带符号整数并将小于 1 的值提升到 1；`mcpatcher/` 的逐帧值只接受无符号十进制数字，无效时沿用默认时长。 |
 | 省略目标坐标 `x`、`y`（已修复） | 旧 MCPatcher 使用左上角 (0, 0)，G5 要求显式指定两个坐标。 | `mcpatcher/anim` 中每个缺省坐标取 0；`optifine/anim` 要求两个坐标均存在。 |
-| 下层包提供目标图，上层包只提供配置和源图 | G5 要求提供配置的包同时是目标纹理的实际提供者。旧 MCPatcher 通过当前资源栈找到目标纹理。 | 上层动画可以覆盖下层目标；已有 ZIP 测试依赖此行为。两种语义需分别验收。 |
-| 将 4×6 源图缩至宽 2，每帧高 1 | G5 先用整数除法计算高宽比，缩放后高 2；旧 MCPatcher 先乘目标宽度再除源宽度，缩放后高 3。 | 现有实现缩至 2×3，已有像素测试覆盖。差异影响帧数和取样，并非只有缩放滤镜的区别。 |
+| 下层包提供目标图，上层包只提供配置和源图 | G5 要求提供配置的包同时是目标纹理的实际提供者。旧 MCPatcher 通过当前资源栈找到目标纹理。 | 两个包提供同名 `optifine/anim` 配置时，使用目标图所在包的配置；若目标图被第三个无配置的包覆盖，则两份动画均跳过。`mcpatcher/anim` 仍允许上层包替换下层目标图的局部动画。目录包和 ZIP 测试覆盖添加与移除覆盖包。 |
+| 将 4×6 源图缩至宽 2，每帧高 1 | G5 先用整数除法计算高宽比，缩放后高 2；旧 MCPatcher 先乘目标宽度再除源宽度，缩放后高 3。 | 将中央两行设为透明，`optifine/anim` 得到两个不透明帧，`mcpatcher/anim` 得到三个帧，中间一帧透明。像素测试同时检查水平方向的双线性取样。 |
 | 两帧源图设置 `tile.0=2`、`tile.1=1`（已修复） | 旧 MCPatcher 将编号按源图帧数取余，得到 0、1。G5 保留编号，正向越界帧在上传时跳过，后续有效帧继续播放。 | `mcpatcher/anim` 对有效编号取余；`optifine/anim` 保留越界帧的时长，跳过涉及它的上传和插值。省略 `tile.0` 时，前者播放源图默认序列，后者可用 `tile.1` 单独替换第二帧。 |
 
-独立动画的首帧时序也有区别。G5 从编号 0 的计时器开始，更新时先增加计数再决定上传；旧 MCPatcher 第一次更新会进入编号 0。本地游标第一次更新返回编号 0。验收时应让目标图初始像素区别于两张源帧，分别记录重载时和后续 tick 的上传结果。[帧游标](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdAnimation.java) · [资源包选择](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdTextureAnimation.java)
+`optifine/anim` 在资源快照发布时更新一次。若每帧时长为 2 tick 且关闭插值，重载时保留目标图原色，下一个纹理 tick 上传第 1 帧。`mcpatcher/anim` 在目标纹理加载后的第一次纹理 tick 上传第 0 帧。开启插值后，离屏测试覆盖普通纹理和两级 mipmap，分别在红蓝立体模式开启和关闭时读取插值结果。实机可用绿色目标图和红、蓝两张源帧核对 F3+T 前后的显示顺序。[播放入口](../../src/main/java/com/dhj/actinium/resourcepack/hd/ResourcePackHd.java) · [帧游标](../../src/main/java/com/dhj/actinium/resourcepack/hd/HdAnimation.java) · [像素回读](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/hd/HdAnimationGLTest.java)
 
 ## 覆盖范围与剩余核对
 
