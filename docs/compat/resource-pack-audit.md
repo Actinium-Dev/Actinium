@@ -43,6 +43,8 @@ CIT 的 `model` 和 `model.<状态>` 已支持从模型根目录引用 `item/` �
 
 ### 自定义颜色与光照图
 
+旧包只放置 `assets/minecraft/mcpatcher/colormap/blocks/rock/stone.png`，也能为石头指定调色板。加载器按图片所属命名空间和文件名匹配方块，子目录名不参与匹配。若上层包通过 `blocks=minecraft:dirt` 和 `source=./rock/stone.png` 将这张图用于泥土，它只给泥土取色；移除上层包后恢复给石头取色。[方块调色板加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [目录包重载测试](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
+
 `palette.block.~/colormap/tiles.png=minecraft:stone` 按 `tiles.properties` 的设置给石头取色。上层包可以只提供这个属性文件：`format=fixed` 配合 `color=00ff00` 得到绿色，`source=./alternate.png` 从调色板所在目录查找替代图。目录包测试验证了这两种覆盖，以及移除上层包后恢复 `tiles.png` 的颜色。`optifine/color.properties` 要求键名引用的 PNG 存在；`mcpatcher/color.properties` 也允许直接引用固定颜色的 `.properties`，无需配图。[调色板加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [跨包取色测试](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)
 
 `color.properties` 的 `egg.shell.<实体名>` 和 `egg.spots.<实体名>` 同时支持注册名及 1.12.2 的实体旧名。用 `egg.shell.PigZombie=112233` 和 `egg.spots.PigZombie=00ff00` 可分别修改僵尸猪人刷怪蛋的底色和斑点色。对同一图层，带命名空间的注册名优先，其次是省略命名空间的路径，最后是旧名。在 `.properties` 键中写完整注册名时，冒号须转义，如 `egg.shell.minecraft\:zombie_pigman=221100`。目录包回归使用实际刷怪蛋物品栈检查两层取色，并验证移除包后恢复原色。[颜色加载](../../src/main/java/com/dhj/actinium/resourcepack/color/ColorPackModule.java) · [刷怪蛋回归](../../src/test/java/com/dhj/actinium/resourcepack/color/ColorPaletteTest.java)

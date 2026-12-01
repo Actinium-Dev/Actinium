@@ -16,10 +16,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -79,6 +81,8 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
 
         resolveEggNames(colors);
 
+        var unusedImages = new HashSet<>(index.find(id -> id.getPath().startsWith("mcpatcher/colormap/blocks/")
+                && id.getPath().endsWith(".png")));
         for (String name : PALETTES) {
             var file = choose(index, "colormap/" + name + ".png");
             if (file == null && PALETTE_ALIASES.containsKey(name)) {
@@ -87,7 +91,7 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
             if (file == null) continue;
             var definition = replaceExtension(file, ".properties");
             try {
-                palettes.put(name, palette(index, definition, read(index, definition), defaultFormat));
+                palettes.put(name, palette(index, definition, read(index, definition), defaultFormat, unusedImages));
             } catch (IOException | IllegalArgumentException e) {
                 warn(index, file, name, e);
             }
@@ -95,14 +99,14 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
 
         var files = new ArrayList<ResourceLocation>();
         index.find(id -> BLOCK_MAP.matcher(id.getPath()).matches()).forEach(files::add);
-        files.sort(Comparator.comparingInt((ResourceLocation id) -> index.priority(id)).reversed()
+        var paletteOrder = Comparator.comparingInt((ResourceLocation id) -> index.priority(id)).reversed()
                 .thenComparing(id -> !id.getPath().startsWith("optifine/"))
-                .thenComparing(ResourceLocation::toString));
+                .thenComparing(ResourceLocation::toString);
+        files.sort(paletteOrder);
         for (ResourceLocation file : files) {
             var definition = read(index, file);
-            String path = file.getPath();
-            String blocks = definition.getProperty("blocks", file.getNamespace() + ':' + path.substring(path.lastIndexOf('/') + 1, path.length() - 11));
-            loadRules(index, file, definition, defaultFormat, blocks, rules);
+            String blocks = definition.getProperty("blocks", blockName(file));
+            loadRules(index, file, definition, defaultFormat, blocks, rules, unusedImages);
         }
         for (String key : new TreeSet<>(properties.stringPropertyNames())) {
             if (!key.startsWith("palette.block.")) continue;
@@ -119,10 +123,14 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
                 }
                 ResourceLocation file = replaceExtension(image, ".properties");
                 Properties definition = index.exists(file) ? index.readProperties(file) : new Properties();
-                loadRules(index, file, definition, defaultFormat, properties.getProperty(key), rules);
+                loadRules(index, file, definition, defaultFormat, properties.getProperty(key), rules, unusedImages);
             } catch (IOException | IllegalArgumentException e) {
                 warn(index, config, key, e);
             }
+        }
+
+        for (ResourceLocation image : unusedImages.stream().sorted(paletteOrder).toList()) {
+            loadRules(index, image, new Properties(), defaultFormat, blockName(image), rules, unusedImages);
         }
 
         var dimensions = new TreeSet<Integer>();
@@ -178,11 +186,16 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         return Integer.parseInt(rgb, 16);
     }
 
+    private static String blockName(ResourceLocation file) {
+        String path = file.getPath();
+        return file.getNamespace() + ':' + path.substring(path.lastIndexOf('/') + 1, path.lastIndexOf('.'));
+    }
+
     private static void loadRules(ResourcePackIndex index, ResourceLocation file, Properties props, String format,
-                                  String selectors, Map<Block, List<BlockColorRule>> rules) {
+                                  String selectors, Map<Block, List<BlockColorRule>> rules, Set<ResourceLocation> unusedImages) {
         ColorPalette palette;
         try {
-            palette = palette(index, file, props, format);
+            palette = palette(index, file, props, format, unusedImages);
         } catch (IOException | IllegalArgumentException e) {
             warn(index, file, "invalid block palette", e);
             return;
@@ -199,7 +212,7 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
     }
 
     private static ColorPalette palette(ResourcePackIndex index, ResourceLocation definition, Properties props,
-                                        String defaultFormat) throws IOException {
+                                        String defaultFormat, Set<ResourceLocation> unusedImages) throws IOException {
         var format = ColorPalette.Format.valueOf(props.getProperty("format", defaultFormat).trim().toUpperCase(Locale.ROOT));
         String color = props.getProperty("color");
         int defaultColor = color == null ? -1 : parseRgb(color);
@@ -209,8 +222,10 @@ final class ColorPackModule implements ResourcePackReload.Module<ColorSnapshot, 
         ResourceLocation image = source(definition, props.getProperty("source"));
         int variance = Integer.parseInt(props.getProperty("yVariance", "0").trim());
         if (variance < 0) throw new IllegalArgumentException("yVariance must be nonnegative");
-        return new ColorPalette(format, image(index, image), defaultColor, variance,
+        var palette = new ColorPalette(format, image(index, image), defaultColor, variance,
                 Integer.parseInt(props.getProperty("yOffset", "0").trim()));
+        unusedImages.remove(image);
+        return palette;
     }
 
     static ResourceLocation source(ResourceLocation definition, String source) {

@@ -29,6 +29,28 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ColorPaletteTest {
+    @Test
+    void unusedLegacyBlockImageMatchesItsFilenameUntilClaimed(@TempDir Path directory) throws Exception {
+        Bootstrap.register();
+        Path lower = directory.resolve("lower"), upper = directory.resolve("upper");
+        String root = "assets/minecraft/mcpatcher/colormap/blocks/";
+        Path maps = Files.createDirectories(lower.resolve(root + "rock"));
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, 0x113355);
+        ImageIO.write(image, "png", maps.resolve("stone.png").toFile());
+        Path rules = Files.createDirectories(upper.resolve(root));
+        Files.writeString(rules.resolve("override.properties"), "blocks=minecraft:dirt\nsource=./rock/stone.png");
+        var base = new FolderResourcePack(lower.toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        assertEquals(0x113355, stoneColor(manager, List.of(base)));
+        List<IResourcePack> packs = List.of(base, new FolderResourcePack(upper.toFile()));
+        manager.reloadResources(packs);
+        var snapshot = new ColorPackModule().prepare(ResourcePackTestSupport.index(manager, packs));
+        assertNull(snapshot.blocks().get(Blocks.STONE));
+        assertEquals(0x113355, snapshot.blocks().get(Blocks.DIRT).getFirst().palette().sample(1, 1, 1, 0, 64, 0));
+        assertEquals(0x113355, stoneColor(manager, List.of(base)));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"optifine", "mcpatcher"})
     void referencedBlockPaletteReadsItsOwnPropertiesAcrossPacks(String formatRoot, @TempDir Path directory) throws Exception {
