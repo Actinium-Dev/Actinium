@@ -32,6 +32,9 @@ public final class CitPaths {
         String name = path.getPath();
         if (name.startsWith("~/")) name = root(rule) + name.substring(2);
         else if (name.startsWith("/")) name = name.substring(1);
+        else if (extension.equals(".json") && (name.startsWith("item/") || name.startsWith("block/"))) {
+            name = "models/" + name;
+        }
         else if (!absolute(name)) {
             if (text.contains(":")) name = (extension.equals(".json") ? "models/" : "textures/") + name;
             else name = rule.getPath().substring(0, rule.getPath().lastIndexOf('/') + 1) + name;

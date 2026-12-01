@@ -38,6 +38,29 @@ class CitItemFilterTest {
     static void bootstrap() { Bootstrap.register(); }
 
     @Test
+    void selectsRootAndRuleRelativeModelsFromTheSameCitRule() throws Exception {
+        Path assets = Files.createDirectories(directory.resolve("assets/minecraft"));
+        Path rule = Files.createDirectories(assets.resolve("optifine/cit/bows"));
+        Files.createDirectories(rule.resolve("item"));
+        Files.createDirectories(assets.resolve("models/item"));
+        Files.createDirectories(assets.resolve("models/block"));
+        Files.writeString(assets.resolve("models/item/shared.json"), "{}");
+        Files.writeString(assets.resolve("models/block/charged.json"), "{}");
+        Files.writeString(rule.resolve("item/shared.json"), "{}");
+        Files.writeString(rule.resolve("bow.properties"), """
+                items=minecraft:bow
+                model=item/shared
+                model.bow_pulling_0=./item/shared
+                model.bow_pulling_1=block/charged.json
+                """);
+        var selected = load().first(CitRule.Type.ITEM, new ItemStack(Items.BOW), CitConditions.Hand.MAIN);
+        assertNotNull(selected);
+        assertEquals(new ResourceLocation("models/item/shared.json"), selected.models().get(""));
+        assertEquals(new ResourceLocation("optifine/cit/bows/item/shared.json"), selected.models().get("bow_pulling_0"));
+        assertEquals(new ResourceLocation("models/block/charged.json"), selected.models().get("bow_pulling_1"));
+    }
+
+    @Test
     void resolvesMixedListsReversedIdsAndImplicitItems() throws Exception {
         String root = "optifine/cit/";
         Path folder = Files.createDirectories(directory.resolve("assets/minecraft/" + root));
