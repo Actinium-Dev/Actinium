@@ -31,11 +31,19 @@ import org.apache.logging.log4j.Logger;
 final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, CitSnapshot> {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/CIT");
     private static final Pattern ITEM_RANGE = Pattern.compile("([0-9]+)-([0-9]+)");
-    static final Comparator<CitRule> ORDER = Comparator.comparingInt(CitRule::selectionGroup)
-        .thenComparing(Comparator.comparingInt(CitRule::weight).reversed())
+    private static final Comparator<CitRule> SPECIAL_ORDER = Comparator.comparingInt(CitRule::weight).reversed()
         .thenComparing(Comparator.comparingInt(CitRule::priority).reversed())
         .thenComparing(rule -> rule.potionImage() != null && !rule.potionImage().modern())
         .thenComparing(rule -> rule.source().toString());
+    private static final Comparator<CitRule> ORDINARY_ORDER = Comparator.comparingInt(CitRule::layer)
+        .thenComparing(Comparator.comparingInt(CitRule::weight).reversed())
+        .thenComparing(rule -> rule.source().getPath().startsWith("mcpatcher/"))
+        .thenComparing(CitRule::sortPath).thenComparing(CitRule::sortName)
+        .thenComparing(Comparator.comparingInt(CitRule::priority).reversed()).thenComparing(CitRule::source);
+    static final Comparator<CitRule> ORDER = Comparator.comparingInt(CitRule::selectionGroup)
+        .thenComparing(CitRule::type).thenComparing((left, right) ->
+            (left.potionImage() != null || left.type() == CitRule.Type.ENCHANTMENT ? SPECIAL_ORDER : ORDINARY_ORDER)
+                .compare(left, right));
 
     static final class Prepared {
         final List<CitRule> rules;
@@ -121,7 +129,15 @@ final class CitModule implements ResourcePackReload.Module<CitModule.Prepared, C
             if (texture == null) throw new IllegalArgumentException("Enchantment rule requires a texture");
             glint = CitGlint.parse(p, texture, path, armorScales.read(p, path, texture), legacy ? 0 : armorScales.textureWidth(texture));
         }
-        return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), type,
+        int layer = 0;
+        if (!legacy && type != CitRule.Type.ENCHANTMENT && p.containsKey("layer")) {
+            try {
+                layer = Integer.parseInt(p.getProperty("layer").trim());
+            } catch (NumberFormatException ex) {
+                LOGGER.warn("Ignoring layer={} in {}", p.getProperty("layer"), path);
+            }
+        }
+        return new CitRule(path, index.priority(path), Integer.parseInt(p.getProperty("weight", "0").trim()), layer, type,
             items, conditions, textures, models, glint, null);
     }
 

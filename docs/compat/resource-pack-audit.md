@@ -18,7 +18,7 @@
 
 ### CIT 物品与模型
 
-G5 的普通物品规则按 `layer` 升序、`weight` 降序，再按目录和文件名比较。旧 MCPatcher 的普通规则先比较权重，再比较资源名。本地普通规则先比较选择组、权重和包优先级，普通物品规则没有保存 `layer`。例如同一包中给同一物品提供 `a.properties`（`layer=1`）与 `z.properties`（`layer=0`），权重相同且纹理不同，G5 选择后者，本地选择前者。旧 MCPatcher 的验收样例可让低优先级包提供 `a.properties`、高优先级包提供 `z.properties`，保持相同权重。附魔光效另有按附魔或按层的选择入口，调整普通规则排序时应保留两组现有光效测试。[普通规则排序](../../src/main/java/com/dhj/actinium/resourcepack/item/CitModule.java) · [光效规则选择](../../src/main/java/com/dhj/actinium/resourcepack/item/CitGlintRules.java)
+普通 CIT 规则已按格式排序。G5 先比较 `layer`（升序）和 `weight`（降序），再按目录和文件名选择。旧 MCPatcher 先比较权重，再按完整资源名选取。多个包提供同一路径时，加载高优先级包中的文件。两种格式的不同路径同时匹配且排序层与权重相同时，本地优先选择 `optifine/`。目录包测试覆盖盔甲纹理的层、权重、子目录顺序、跨包选择和同路径覆盖。[普通规则排序](../../src/main/java/com/dhj/actinium/resourcepack/item/CitModule.java) · [目录包测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
 CIT 的 `model` 和 `model.<状态>` 已支持从模型根目录引用 `item/` 和 `block/`。显式写 `./item/` 时，从规则所在目录查找。目录包回归验证了同一条弓规则的三个引用：基础模型 `item/shared`、第一阶段拉弓的相对模型 `./item/shared`，以及第二阶段的 `block/charged.json`。实机待验弓在各拉弓阶段的显示结果。[模型路径解析](../../src/main/java/com/dhj/actinium/resourcepack/item/CitPaths.java) · [资源选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 

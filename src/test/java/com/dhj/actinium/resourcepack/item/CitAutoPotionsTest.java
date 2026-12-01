@@ -77,7 +77,7 @@ class CitAutoPotionsTest {
         ResourceLocation explicitFile = new ResourceLocation("mcpatcher/cit/custom_water.properties");
         Properties properties = new Properties();
         properties.setProperty("nbt.display.Name", "Special water");
-        CitRule explicit = new CitRule(explicitFile, 0, -100, CitRule.Type.ITEM, Set.of(Items.POTIONITEM),
+        CitRule explicit = new CitRule(explicitFile, 0, -100, 0, CitRule.Type.ITEM, Set.of(Items.POTIONITEM),
             CitConditions.parse(properties, explicitFile), Map.of(), Map.of(), null, null);
         CitRule other = automatic("mcpatcher", "normal/other", 9);
         CitRule water = automatic("optifine", "normal/water", 5);

@@ -38,6 +38,47 @@ class CitItemFilterTest {
     static void bootstrap() { Bootstrap.register(); }
 
     @Test
+    void modernArmorSortsByLayerThenWeightThenDirectoryBeforeFilename() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/optifine/cit"));
+        Path nested = Files.createDirectories(folder.resolve("a"));
+        Files.createFile(folder.resolve("root.png"));
+        Files.createFile(nested.resolve("inner.png"));
+        String armor = "type=armor\nitems=iron_helmet\n";
+        Files.writeString(folder.resolve("z.properties"), armor + "texture=root\nlayer=0\nweight=1");
+        Path other = nested.resolve("a.properties");
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        var root = new ResourceLocation("optifine/cit/root.png");
+        var inner = new ResourceLocation("optifine/cit/a/inner.png");
+        Files.writeString(other, armor + "texture=inner\nlayer=1\nweight=10");
+        assertEquals(root, load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY).textures().get(""));
+        Files.writeString(other, armor + "texture=inner\nweight=10");
+        assertEquals(inner, load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY).textures().get(""));
+        Files.writeString(other, armor + "texture=inner\nweight=1");
+        assertEquals(root, load().first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY).textures().get(""));
+    }
+
+    @Test
+    void legacyArmorUsesFullResourceNamesAfterWeightAndLoadsOverridesFromTheTopPack() throws Exception {
+        Path low = directory.resolve("low");
+        Path high = directory.resolve("high");
+        Path a = Files.createDirectories(low.resolve("assets/minecraft/mcpatcher/cit/a"));
+        Path z = Files.createDirectories(high.resolve("assets/minecraft/mcpatcher/cit"));
+        Files.createFile(a.resolve("low.png"));
+        Files.createFile(z.resolve("high.png"));
+        String armor = "type=armor\nitems=iron_helmet\n";
+        Files.writeString(a.resolve("first.properties"), armor + "texture=low\nlayer=9");
+        Files.writeString(z.resolve("last.properties"), armor + "texture=high");
+        List<IResourcePack> packs = List.of(new FolderResourcePack(low.toFile()), new FolderResourcePack(high.toFile()));
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        assertEquals(new ResourceLocation("mcpatcher/cit/a/low.png"),
+            load(packs).first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY).textures().get(""));
+        Files.createDirectories(z.resolve("a"));
+        Files.writeString(z.resolve("a/first.properties"), armor + "texture=../high");
+        assertEquals(new ResourceLocation("mcpatcher/cit/high.png"),
+            load(packs).first(CitRule.Type.ARMOR, helmet, CitConditions.Hand.ANY).textures().get(""));
+    }
+
+    @Test
     void selectsRootAndRuleRelativeModelsFromTheSameCitRule() throws Exception {
         Path assets = Files.createDirectories(directory.resolve("assets/minecraft"));
         Path rule = Files.createDirectories(assets.resolve("optifine/cit/bows"));

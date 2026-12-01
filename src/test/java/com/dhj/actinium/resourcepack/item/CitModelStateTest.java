@@ -78,7 +78,7 @@ class CitModelStateTest {
         ItemStack bow = new ItemStack(Items.BOW);
         ResourceLocation modelFile = new ResourceLocation("optifine/cit/pulling.json");
         ResourceLocation textureFile = new ResourceLocation("optifine/cit/bow.png");
-        CitRule rule = new CitRule(modelFile, 0, 0, CitRule.Type.ITEM, Set.of(Items.BOW), null,
+        CitRule rule = new CitRule(modelFile, 0, 0, 0, CitRule.Type.ITEM, Set.of(Items.BOW), null,
             Map.of("", textureFile), Map.of("bow_pulling_0", modelFile), null, null);
         TextureAtlasSprite original = sprite("minecraft:items/bow", 0);
         TextureAtlasSprite texture = sprite(textureFile.toString(), 16);
@@ -121,7 +121,7 @@ class CitModelStateTest {
     }
 
     private static CitRule rule(Map<String, ResourceLocation> models) {
-        return new CitRule(new ResourceLocation("optifine/cit/bow.properties"), 0, 0, CitRule.Type.ITEM,
+        return new CitRule(new ResourceLocation("optifine/cit/bow.properties"), 0, 0, 0, CitRule.Type.ITEM,
             Set.of(Items.BOW), null, Map.of(), models, null, null);
     }
 
