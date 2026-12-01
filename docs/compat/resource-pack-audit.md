@@ -19,9 +19,11 @@
 
 旧 MCPatcher 天空在省略 `fade` 时的默认曲线也与 G5 不同。当前实现选用 G5 曲线，旧包可显式写 `fade=true`。这是已有记录的兼容选择，与随机变体缺号规则一样，需要先明确共享语法的预期。[天空兼容记录](resource-pack-features.md)
 
-### MCPatcher CTM 方法名
+### MCPatcher CTM 方法名与底面选图
 
 `mcpatcher/ctm/` 的 `method` 忽略大小写，支持 `default`（`ctm`）、`static`（`fixed`）、`sandstone`（`top`）和 `pattern`（`repeat`）。目录包回归覆盖四种写法的地形选图。使用 `method=PaTtErN`、5×3 网格和 `symmetry=opposite` 时，坐标 `(-9, 11, -6)` 的南面选中 8 号贴图。可用带编号的贴图在游戏内核对。[规则加载](../../src/main/java/com/dhj/actinium/resourcepack/ctm/TerrainCtmModule.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
+
+普通石块使用 `method=repeat` 时，Actinium 和 G5 都按 `(x, -z-1)` 选取底面贴图。Angelica 的 MCPatcher 移植按相邻方块的方向计算：`fixBottomFaceUV` 关闭时底面使用顶面的方向表，取 `(x, z)`；开启时使用底面的方向表，取 `(-x, z)`。以 `tiles=0-14`、`width=5`、`height=3` 为例，在 `(-9, 11, -6)` 从下方看石块，Actinium 的模型测试选中 11 号；按 Angelica 两种设置的公式分别得到 1 号和 4 号。实机对照时须记录该开关状态。[底面投影](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/processor/simple/RepeatSpriteProvider.java) · [六面选图测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 ### CIT 物品与模型
 
