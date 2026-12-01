@@ -753,6 +753,7 @@ def glIntegrationLwjglNatives = glIntegrationOsKey == null
 ext.lwjglNativesClassifier = glIntegrationLwjglNatives
 
 dependencies {
+    glIntegrationTestImplementation sourceSets.test.output
     glIntegrationTestImplementation "org.lwjgl:lwjgl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-sdl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-glfw:${lwjglVersion}"

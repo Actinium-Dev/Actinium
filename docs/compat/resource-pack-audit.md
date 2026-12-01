@@ -25,6 +25,8 @@
 
 CIT 的 `model` 和 `model.<状态>` 已支持从模型根目录引用 `item/` 和 `block/`。显式写 `./item/` 时，从规则所在目录查找。目录包回归验证了同一条弓规则的三个引用：基础模型 `item/shared`、第一阶段拉弓的相对模型 `./item/shared`，以及第二阶段的 `block/charged.json`。实机待验弓在各拉弓阶段的显示结果。[模型路径解析](../../src/main/java/com/dhj/actinium/resourcepack/item/CitPaths.java) · [资源选择测试](../../src/test/java/com/dhj/actinium/resourcepack/item/CitItemFilterTest.java)
 
+铁剑的 CIT 规则选用 `optifine/cit/blade.png` 时，可由上层包单独提供同目录的 `blade_glow.png`。离屏测试在同一图集上执行两次拼接：启用上层包时，检查发光图的像素及替换后的模型面所用的发光精灵；移除上层包后，模型面继续使用 `blade.png`，图集中的发光配对为空。实机待验：在暗处手持铁剑，切换上层包，观察发光区域是否随之变化。[图集与物品模型回归](../../src/glIntegrationTest/java/com/dhj/actinium/resourcepack/item/CitEmissiveReloadTest.java)
+
 ### 独立实体发光纹理
 
 设置 `optifine/emissive.properties` 的 `suffix.emissive=_glow` 后，绑定 `example:textures/entity/coat.png` 会从当前资源包中查找同目录的 `coat_glow.png`。目录包测试覆盖基础纹理和发光图分属两个包、添加和移除发光图所在包，以及直接绑定 `coat_glow.png` 时跳过二次配对。实机待验：在暗处观察实体，按 F3+T 移除发光图后确认基础纹理仍正常显示。[资源配对](../../src/main/java/com/dhj/actinium/resourcepack/entity/IndependentEmissive.java) · [目录包回归](../../src/test/java/com/dhj/actinium/resourcepack/entity/IndependentEmissiveTest.java)
