@@ -70,14 +70,31 @@ final class LightmapPalette {
     }
 
     record Weather(LightmapPalette clear, LightmapPalette rain, LightmapPalette thunder) {
+        private static final float MIN_WEIGHT = 1.0e-4f;
+
         void render(int[] out, float sun, float torch, float vision, float gamma, float rainStrength, float thunderStrength) {
-            clear.render(out, sun, torch, vision, gamma);
-            if (rainStrength <= 0 || (rain == null && thunder == null)) return;
+            if (rainStrength <= MIN_WEIGHT || (rain == null && thunder == null)) {
+                clear.render(out, sun, torch, vision, gamma);
+                return;
+            }
             // Undo the rain scaling applied by World#getThunderStrength before weighting the weather ramps.
             float thunderWeight = thunderStrength / rainStrength;
-            float rainWeight = Math.max(0, rainStrength - thunderWeight);
+            float rainWeight = rainStrength - thunderWeight;
+            float clearWeight = 1 - rainStrength;
             LightmapPalette wet = rain == null ? clear : rain;
             LightmapPalette storm = thunder == null ? wet : thunder;
+            if (clearWeight <= MIN_WEIGHT && rainWeight <= MIN_WEIGHT) {
+                storm.render(out, sun, torch, vision, gamma);
+                return;
+            }
+            if (thunderWeight <= MIN_WEIGHT && (clearWeight <= MIN_WEIGHT || rainWeight <= MIN_WEIGHT)) {
+                (clearWeight > MIN_WEIGHT ? clear : wet).render(out, sun, torch, vision, gamma);
+                return;
+            }
+            clearWeight = clearWeight > MIN_WEIGHT ? clearWeight : 0;
+            rainWeight = rainWeight > MIN_WEIGHT ? rainWeight : 0;
+            thunderWeight = thunderWeight > MIN_WEIGHT ? thunderWeight : 0;
+            clear.render(out, sun, torch, vision, gamma);
             int[] rainPixels = new int[out.length];
             int[] thunderPixels = new int[out.length];
             wet.render(rainPixels, sun, torch, vision, gamma);
@@ -85,7 +102,7 @@ final class LightmapPalette {
             for (int i = 0; i < out.length; i++) {
                 int color = 0xff000000;
                 for (int shift = 0; shift < 24; shift += 8) {
-                    int channel = Math.round(((out[i] >> shift) & 255) * (1 - rainStrength)
+                    int channel = (int) (((out[i] >> shift) & 255) * clearWeight
                             + ((rainPixels[i] >> shift) & 255) * rainWeight
                             + ((thunderPixels[i] >> shift) & 255) * thunderWeight);
                     color |= Math.min(255, channel) << shift;

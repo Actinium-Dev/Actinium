@@ -13,10 +13,10 @@ class LightmapWeatherTest {
         var pixels = new int[256];
 
         weather.render(pixels, 1, 0, 0, 0, 0.5f, 0.125f);
-        for (int color : pixels) assertEquals(0xff804040, color);
+        for (int color : pixels) assertEquals(0xff7f3f3f, color);
 
         weather.render(pixels, 1, 0, 0, 0, 0.5f, 0.25f);
-        for (int color : pixels) assertEquals(0xff800080, color);
+        for (int color : pixels) assertEquals(0xff7f007f, color);
     }
 
     @Test
@@ -26,6 +26,20 @@ class LightmapWeatherTest {
 
         weather.render(pixels, 1, 0, 0, 0, 0.5f, 0.375f);
         for (int color : pixels) assertEquals(0xffbf00ff, color);
+    }
+
+    @Test
+    void missingWeatherImagesUseThePrecedingRampAndSingleRampsKeepTheirColor() {
+        var clear = palette(0xff0000);
+        var rain = palette(0x00ff00);
+        var thunder = palette(0x0000ff);
+        var pixels = new int[256];
+        new LightmapPalette.Weather(clear, null, thunder).render(pixels, 1, 0, 0, 0, 1, 0);
+        for (int color : pixels) assertEquals(0xffff0000, color);
+        new LightmapPalette.Weather(clear, rain, null).render(pixels, 1, 0, 0, 0, 1, 1);
+        for (int color : pixels) assertEquals(0xff00ff00, color);
+        new LightmapPalette.Weather(clear, rain, thunder).render(pixels, 1, 0, 0, 0, 0.99999f, 0);
+        for (int color : pixels) assertEquals(0xff00ff00, color);
     }
 
     private static LightmapPalette palette(int rgb) {
