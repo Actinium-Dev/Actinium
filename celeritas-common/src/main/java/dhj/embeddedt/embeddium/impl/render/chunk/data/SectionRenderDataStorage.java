@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveT
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.CachedBatch;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
+import dhj.embeddedt.embeddium.impl.runtime.EmbeddiumRuntimeOptions;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
@@ -408,11 +409,10 @@ public class SectionRenderDataStorage {
         }
     }
 
-    /**
-     * Deletes a batch while keeping its GL buffer alive for the next batch in the same slot.
-     */
     private void discardCachedBatch(CachedBatch batch) {
-        this.batchBufferRecycler.retire(batch.detachBuffer(), GlMutableBuffer::delete);
+        if (EmbeddiumRuntimeOptions.reuseIndirectTerrainBuffers()) {
+            this.batchBufferRecycler.retire(batch.detachBuffer(), GlMutableBuffer::delete);
+        }
         batch.delete();
     }
 
