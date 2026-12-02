@@ -3,9 +3,11 @@ package com.dhj.actinium.test.font;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.test.font.mixinterface.FontTextureBinding;
 import com.gtnewhorizons.angelica.client.font.FontProviderMC;
 import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
 import com.gtnewhorizons.angelica.config.FontConfig;
+import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
 import com.mojang.authlib.properties.PropertyMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
@@ -21,6 +23,7 @@ import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Session;
+import org.lwjgl.opengl.GL11;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -35,6 +38,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercises transformed FontRenderer entry points and captures geometry before device submission. */
@@ -111,6 +115,7 @@ public final class HdFontProbe {
         assertEquals(16, splash.position());
         draw(splash, "§lAA");
         assertEquals(14, splash.position());
+        verifySplashTextureBinding(splash, font);
 
         draw(font, "AAAA");
         assertEquals(!Boolean.getBoolean("actinium.disableFontBatcher"), batchDrawing);
@@ -191,6 +196,28 @@ public final class HdFontProbe {
         }
     }
 
+    private static void verifySplashTextureBinding(FontRenderer splash, FontRenderer clientFont) {
+        FontTextureBinding binder = (FontTextureBinding) ((FontRendererAccessor) splash).angelica$getBatcher();
+        clientFont.getCharWidth('A');
+        bindings.clear();
+        int textureId = binder.actinium$bindFontTexture(SplashProbeFont.TEXTURE);
+        assertSame(SplashProbeFont.TEXTURE, bindings.getLast());
+        assertEquals(System.identityHashCode(SplashProbeFont.TEXTURE), textureId);
+
+        ResourceLocation equalPath = new ResourceLocation(SplashProbeFont.TEXTURE.toString());
+        assertEquals(SplashProbeFont.TEXTURE, equalPath);
+        assertThrows(IllegalArgumentException.class, () -> binder.actinium$bindFontTexture(equalPath));
+        ResourceLocation unicodePage = new ResourceLocation("textures/font/unicode_page_04.png");
+        assertThrows(IllegalArgumentException.class, () -> binder.actinium$bindFontTexture(unicodePage));
+        assertSame(SplashProbeFont.TEXTURE, bindings.getLast());
+    }
+
+    /** Models the driver query after the owning renderer has accepted its texture. */
+    public static int boundTexture(int name) {
+        if (name != GL11.GL_TEXTURE_BINDING_2D) throw new AssertionError("Unexpected driver query: " + name);
+        return System.identityHashCode(bindings.getLast());
+    }
+
     public static void texture(float nextU, float nextV) { u = nextU; }
 
     public static void batchTexture(ResourceLocation texture) { bindings.add(texture); }
@@ -229,7 +256,7 @@ public final class HdFontProbe {
 
         @Override
         protected void bindTexture(ResourceLocation location) {
-            assertSame(TEXTURE, location);
+            if (location != TEXTURE) throw new IllegalArgumentException("Splash font accepts only its own texture object");
             bindings.add(location);
         }
     }

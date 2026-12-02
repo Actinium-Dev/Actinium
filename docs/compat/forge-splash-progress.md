@@ -50,11 +50,16 @@ provider 的纹理和字宽数组。启动线程已设置自身字体后，客�
 
 修复后，每个 `BatchingFontRenderer` 独立持有 `FontProviderMC`，保留所属渲染器的原始纹理对象及
 字宽数组引用。资源重载对原数组的更新继续可见。启动字体跳过 HD 纹理、字宽、排版和混合覆盖，
-提交时绑定自身原始 `locationFontTexture`；普通客户端字体继续使用资源包配置。
+提交时把命令的原始纹理对象交给所属渲染器绑定；普通客户端字体继续使用资源包配置。
+
+Cleanroom 0.6.13-alpha 的启动字体只接受自身的 `locationFontTexture`，请求 Unicode 页等其他纹理时
+抛出 `IllegalArgumentException`。批处理保留该检查；必须保留每条命令的纹理对象，禁止将其他纹理
+替换为启动字体图集，否则 Unicode 页会从 ASCII 图集错误采样。测试直接调用 `bindFontTexture`，验证同路径
+的另一纹理对象及 Unicode 页请求都触发原生身份校验异常。
 
 ### 2026-12-02 验证记录
 
 - `FontProviderMCTest` 覆盖路径相等、对象不同的字体纹理，以及各实例字宽和原数组更新的隔离。
-- `HdFontIntegrationTest` 在批处理开启、关闭两种模式下，覆盖启动字体原始纹理身份、字宽、空格和粗体，并保留普通 HD 字体回归。
+- `HdFontIntegrationTest` 在批处理开启、关闭两种模式下，覆盖启动字体原始纹理身份、字宽、空格和粗体，并保留普通 HD 字体回归。测试还直接执行批处理纹理绑定方法，确认非原始纹理对象触发启动字体的身份校验；临时恢复无条件替换纹理的旧实现时，两种模式均失败。
 - `./gradlew check --no-daemon` 与 `./gradlew build --no-daemon` 通过。
 - 用户替换构建产物后确认元素之诗整合包正常启动且兼容龙核。

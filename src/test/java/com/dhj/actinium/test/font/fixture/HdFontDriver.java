@@ -1,6 +1,7 @@
 package com.dhj.actinium.test.font.fixture;
 
 import com.dhj.actinium.test.font.HdFontProbe;
+import com.dhj.actinium.test.font.mixinterface.FontTextureBinding;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
@@ -10,6 +11,7 @@ import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL20;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -72,6 +74,17 @@ abstract class HdFontBackend {
     private void textureUnits(int name, CallbackInfoReturnable<Integer> ci) {
         if (name != GL20.GL_MAX_TEXTURE_IMAGE_UNITS) throw new AssertionError("Unexpected driver query: " + name);
         ci.setReturnValue(8);
+    }
+}
+
+@Mixin(value = BatchingFontRenderer.class, remap = false)
+abstract class HdFontBatchBinding implements FontTextureBinding {
+    @Invoker("bindFontTexture")
+    public abstract int actinium$bindFontTexture(ResourceLocation texture);
+
+    @Redirect(method = "bindFontTexture", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glGetInteger(I)I"))
+    private int boundTexture(int name) {
+        return HdFontProbe.boundTexture(name);
     }
 }
 

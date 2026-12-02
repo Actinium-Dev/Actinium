@@ -904,7 +904,7 @@ public class BatchingFontRenderer {
     }
 
     private int bindFontTexture(ResourceLocation texture) {
-        texture = isSplash ? locationFontTexture : ResourcePackHd.fontTexture(texture);
+        if (!isSplash) texture = ResourcePackHd.fontTexture(texture);
         if (textureManager == null) {
             ((FontRendererAccessor) underlying).angelica$bindTexture(texture);
             return GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
