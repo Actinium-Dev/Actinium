@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -59,6 +60,39 @@ class ResourcePackIndexTest {
         var afterRemoval = new ResourcePackIndex(nextManager, List.of(folder), List.of());
         assertFalse(afterRemoval.exists(onlyServer));
         assertEquals("horizontal", afterRemoval.readProperties(shared).getProperty("method"));
+    }
+
+    @Test
+    void resolvesEachIndexedPriorityOncePerReload() throws Exception {
+        Path models = Files.createDirectories(directory.resolve("base/assets/minecraft/models"));
+        for (int i = 0; i < 32; i++) {
+            Files.createFile(models.resolve(i + ".json"));
+        }
+        Path overrideRoot = Files.createDirectory(directory.resolve("overrides"));
+        var probes = new AtomicInteger();
+        var overrides = new FolderResourcePack(overrideRoot.toFile()) {
+            @Override
+            public boolean resourceExists(ResourceLocation id) {
+                probes.incrementAndGet();
+                return super.resourceExists(id);
+            }
+        };
+        var base = new FolderResourcePack(directory.resolve("base").toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var index = new ResourcePackIndex(manager, List.of(base, overrides), List.of());
+        var ids = index.find(id -> true);
+        assertEquals(32, ids.size());
+        assertEquals(ids.size(), probes.get());
+        for (var id : ids) {
+            assertEquals(0, index.priority(id));
+            assertEquals(base.getPackName(), index.packName(id));
+        }
+        assertEquals(ids.size(), probes.get());
+        Path updated = Files.createDirectories(overrideRoot.resolve("assets/minecraft/models"));
+        Files.createFile(updated.resolve("0.json"));
+        var reloaded = new ResourcePackIndex(manager, List.of(base, overrides), List.of());
+        assertEquals(new ResourceLocation("models/0.json"), reloaded.find(id -> true).getFirst());
+        assertEquals(1, reloaded.priority(new ResourceLocation("models/0.json")));
     }
 
     @Test

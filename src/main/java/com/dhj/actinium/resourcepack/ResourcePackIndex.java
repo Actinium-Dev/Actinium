@@ -91,10 +91,11 @@ public final class ResourcePackIndex {
                 });
             }
         }
+        priorities.replaceAll(this::resolveAbove);
         this.priorities = Map.copyOf(priorities);
         this.external = Map.copyOf(external);
-        this.locations = priorities.keySet().stream()
-                .sorted(Comparator.comparingInt(this::priority).reversed().thenComparing(ResourceLocation::toString))
+        this.locations = this.priorities.keySet().stream()
+                .sorted(Comparator.<ResourceLocation>comparingInt(this.priorities::get).reversed().thenComparing(ResourceLocation::toString))
                 .toList();
     }
 
@@ -183,7 +184,10 @@ public final class ResourcePackIndex {
     /** Returns the pack's Forge order, with the last loaded pack having the highest value. */
     public int priority(ResourceLocation id) {
         Integer indexed = priorities.get(id);
-        int minimum = indexed == null ? -1 : indexed;
+        return indexed == null ? resolveAbove(id, -1) : indexed;
+    }
+
+    private int resolveAbove(ResourceLocation id, int minimum) {
         for (int i = packs.size() - 1; i > minimum; i--) {
             if (packs.get(i).resourceExists(id)) {
                 return i;
