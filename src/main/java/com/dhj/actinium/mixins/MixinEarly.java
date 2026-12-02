@@ -2,6 +2,7 @@ package com.dhj.actinium.mixins;
 
 import com.dhj.actinium.loading.fml.transformers.BetterFoliageHbmCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.GnetumHudCachingCompatTransformer;
+import com.dhj.actinium.loading.fml.transformers.GuiWorldFrameTransformer;
 import com.dhj.actinium.loading.fml.transformers.LateRedirectorInstaller;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextLifecycleTransformer;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextVersionTransformer;
@@ -60,6 +61,7 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
         transformers.add(SdlGpuHostTransformer.class.getName());
         transformers.add(StellarCoreHudCachingCompatTransformer.class.getName());
         transformers.add(GnetumHudCachingCompatTransformer.class.getName());
+        transformers.add(GuiWorldFrameTransformer.class.getName());
         transformers.add("com.gtnewhorizons.angelica.loading.fml.transformers.EarlyRedirectorTransformer");
         transformers.add(BetterFoliageHbmCompatTransformer.class.getName());
         return transformers.toArray(new String[0]);

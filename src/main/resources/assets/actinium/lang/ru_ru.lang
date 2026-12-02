@@ -230,3 +230,5 @@ options.actinium.resource_packs.custom_sky=Пользовательское не
 options.actinium.resource_packs.custom_sky.tooltip=Отрисовывает пользовательские слои неба, когда CleanSkyboxes не установлен.
 options.actinium.resource_packs.extended_textures=Расширенные текстуры
 options.actinium.resource_packs.extended_textures.tooltip=Применяет анимации текстур, пользовательские шрифты, циферблаты, панорамы и фоны загрузки.
+options.actinium.fpsReducer.guiWorldLimit=FPS мира за игровым меню
+options.actinium.fpsReducer.guiWorldLimit.tooltip=Ограничивает частоту отрисовки мира при открытом игровом экране. Интерфейс использует обычное ограничение FPS. Значение 0 отключает ограничение мира.

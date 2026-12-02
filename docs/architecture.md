@@ -55,6 +55,10 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 渲染选项的持久化字段、注册页面与实现落点见 `docs/options.md`。
 
+启用 FPS 减速器后，`reducer.guiWorldFpsLimit` 控制窗口可见且有焦点时游戏内界面背后的世界帧率。默认值为 15，设为 0 关闭。渲染线程在世界后处理结束后、HUD 开始前复制主 framebuffer 的颜色。复用帧通过 GLSM 的全屏颜色 blit 恢复背景，随后继续执行物品激活动画、HUD、界面和呈现。blit 使用显式读写 framebuffer 和像素范围，临时关闭裁剪，保留调用方的 viewport、program、纹理单元、混合和深度状态。关闭界面或离开限帧模式时释放颜色纹理。
+
+打开 F3 后，`Display`、`World` 和 `Reuse` 分别显示采样期间每秒呈现、实际绘制世界和复用背景的次数。括号内为对应帧从主循环开始到呈现完成的平均耗时。实机验证场景见[世界与 GUI 绘制频率](fps-reducer-world-render-rate.md)。
+
 ## SDL-GPU 后端
 
 `sdl-gpu` 子项目依赖 GLSM，通过根项目合并进分发 jar。上游来源为 Angelica `8e099e95`，包含 GPU device、命令缓冲、纹理与缓冲资源、GLSL 交叉编译、管线与交换链呈现。开发环境使用 Outlands `feat/non-gl-render-backend-lifecycle` 的窗口事件接口（本地依赖 `2026.11.11-2`），LWJGL Java 绑定与 native 包统一为 `3.4.3`。

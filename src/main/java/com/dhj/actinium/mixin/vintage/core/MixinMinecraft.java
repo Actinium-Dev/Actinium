@@ -8,6 +8,7 @@ import com.dhj.actinium.render.BufferBuilderStreamingDrawer;
 import com.dhj.actinium.render.EndPortalCompositeRenderer;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.fps.FpsReducer;
+import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -66,6 +67,7 @@ public class MixinMinecraft {
 
     @Inject(method = "runGameLoop", at = @At("HEAD"))
     private void beginRenderFrame(CallbackInfo ci) {
+        GuiWorldFrames.beginDisplayFrame();
         if (!actinium$displayListsChecked) {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
@@ -127,6 +129,12 @@ public class MixinMinecraft {
     )
     private void actinium$finishDisplaySwap(CallbackInfo ci) {
         GlFlightRecording.endSwap();
+        GuiWorldFrames.displayed();
+    }
+
+    @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"))
+    private void actinium$releaseWorldFrame(CallbackInfo ci) {
+        GuiWorldFrames.discard();
     }
 
     /**

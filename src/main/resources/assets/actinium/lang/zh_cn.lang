@@ -230,3 +230,5 @@ actinium.dynamic_lights.max_wait_ticks=最长重建等待时间
 actinium.dynamic_lights.max_wait_ticks.desc=视锥外区块段因动态光变化等待重建的最长时间。
 actinium.dynamic_lights.blocks=%s 格
 actinium.dynamic_lights.ticks=%s 刻
+options.actinium.fpsReducer.guiWorldLimit=界面背景世界帧率上限
+options.actinium.fpsReducer.guiWorldLimit.tooltip=打开游戏内界面时，限制背景世界的绘制频率。界面使用显示帧率上限。设为 0 可关闭。
