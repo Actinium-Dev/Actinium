@@ -61,17 +61,18 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
 
     private void renderEntry(float scale, boolean single, boolean gibbed) {
         if (part.isHidden || !part.showModel) return;
-        if (ModelPartBatcher.isBatchingActive() && !DisplayListManager.isRecording()) {
+        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
+        if (batching && !DisplayListManager.isRecording()) {
             final GLContextState ctx = GLStateManager.ctx();
             if (ctx.matrixMode.getMode() == GL11.GL_MODELVIEW) {
-                final ModelPoseBatch local = ModelPartBatcher.INSTANCE.localPoseBatch();
+                final ModelPoseBatch local = ModelPartBatcher.INSTANCE.localPoseBatch(ctx);
                 if (local != null) {
                     renderLocalPose(scale, local, -1, local.addRoot(ctx.modelViewMatrix, ctx, ctx.mvGeneration), single, gibbed);
-                } else renderPose(scale, ctx.modelViewMatrix, single, gibbed);
+                } else renderPose(scale, ctx.modelViewMatrix, single, gibbed, ctx);
                 return;
             }
         }
-        renderLegacy(scale, single, gibbed);
+        renderLegacy(scale, single, gibbed, batching);
     }
 
     @Override
@@ -121,12 +122,16 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
 
     @Override
     public void renderPose(float scale, Matrix4fc parentPose, boolean single, boolean gibbed) {
+        renderPose(scale, parentPose, single, gibbed, null);
+    }
+
+    private void renderPose(float scale, Matrix4fc parentPose, boolean single, boolean gibbed, GLContextState context) {
         if (part.isHidden || !part.showModel) return;
-        final Matrix4f pose = pushPose(parentPose);
+        final Matrix4f pose = reservePose();
         try {
-            ModelPartPose.apply(pose, part, scale, single);
+            ModelPartPose.compose(parentPose, pose, part, scale, single);
             rendered = true;
-            if (!part.cubeList.isEmpty() && !ModelPartBatcher.partDraw(part, scale, null, pose)) {
+            if (!part.cubeList.isEmpty() && !ModelPartBatcher.partDraw(part, scale, null, pose, context)) {
                 GLSMMatrices.glPushMatrix();
                 try {
                     loadPose(pose);
@@ -161,7 +166,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         }
     }
 
-    private void renderLegacy(float scale, boolean single, boolean gibbed) {
+    private void renderLegacy(float scale, boolean single, boolean gibbed, boolean batching) {
         if (!single) GLSMMatrices.glTranslatef(part.offsetX, part.offsetY, part.offsetZ);
         final boolean pushed = single || part.rotateAngleX != 0 || part.rotateAngleY != 0 || part.rotateAngleZ != 0;
         if (pushed) GLSMMatrices.glPushMatrix();
@@ -178,7 +183,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
             }
             rendered = true;
             if (!part.cubeList.isEmpty()
-                && (!ModelPartBatcher.isBatchingActive() || !ModelPartBatcher.partDraw(part, scale, null))) {
+                && (!batching || !ModelPartBatcher.partDraw(part, scale, null))) {
                 drawGeometry(scale, gibbed);
             }
             if (!single && part.childModels != null) {
@@ -300,10 +305,6 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         final Matrix4f[] result = new Matrix4f[count];
         for (int i = 0; i < count; i++) result[i] = new Matrix4f();
         return result;
-    }
-
-    private static Matrix4f pushPose(Matrix4fc parent) {
-        return reservePose().set(parent);
     }
 
     private static Matrix4f reservePose() {

@@ -24,6 +24,7 @@ final class ShadowInstanceStream implements ProjectedShadowWriter {
     private ByteBuffer data;
     private ByteBuffer receiverData;
     private ByteBuffer entityData;
+    private int quadCapacity, receiverCapacity, entityCapacity;
     private int size;
     private int quadCount;
     private int receiverCount;
@@ -82,12 +83,15 @@ final class ShadowInstanceStream implements ProjectedShadowWriter {
     public void quad(float minX, float y, float minZ, float maxX, float maxZ,
                      float u0, float v0, float u1, float v1, int colorABGR) {
         openRun(false, quadCount);
-        data = MeshBuffer.ensureCapacity(data, ShadowInstancedAttribs.STRIDE, true);
+        if (quadCount == quadCapacity) {
+            if (data != null) data.position(quadCount * ShadowInstancedAttribs.STRIDE);
+            data = MeshBuffer.ensureCapacity(data, ShadowInstancedAttribs.STRIDE, true);
+            quadCapacity = data.capacity() / ShadowInstancedAttribs.STRIDE;
+        }
         ShadowInstancedAttribs.put(data, quadCount, minX, y, minZ, maxX, maxZ, u0, v0, u1, v1,
             colorABGR, light, entityInfo, overlay);
         quadCount++;
         size++;
-        data.position(quadCount * ShadowInstancedAttribs.STRIDE);
     }
 
     @Override
@@ -95,19 +99,26 @@ final class ShadowInstanceStream implements ProjectedShadowWriter {
                          float blockY, float brightness) {
         openRun(true, receiverCount);
         if (projectedEntity < 0) {
-            entityData = MeshBuffer.ensureCapacity(entityData, ProjectedShadowInstancedAttribs.ENTITY_STRIDE, true);
+            if (entityCount == entityCapacity) {
+                if (entityData != null)
+                    entityData.position(entityCount * ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
+                entityData = MeshBuffer.ensureCapacity(entityData, ProjectedShadowInstancedAttribs.ENTITY_STRIDE, true);
+                entityCapacity = entityData.capacity() / ProjectedShadowInstancedAttribs.ENTITY_STRIDE;
+            }
             projectedEntity = entityCount++;
             ProjectedShadowInstancedAttribs.putEntity(entityData, projectedEntity,
                 projectionX, projectionY, projectionZ, shadowSize, fractionX, fractionY, fractionZ,
                 shadowAlpha, light, entityInfo, overlay);
-            entityData.position(entityCount * ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
         }
-        receiverData = MeshBuffer.ensureCapacity(receiverData, ProjectedShadowInstancedAttribs.STRIDE, true);
+        if (receiverCount == receiverCapacity) {
+            if (receiverData != null) receiverData.position(receiverCount * ProjectedShadowInstancedAttribs.STRIDE);
+            receiverData = MeshBuffer.ensureCapacity(receiverData, ProjectedShadowInstancedAttribs.STRIDE, true);
+            receiverCapacity = receiverData.capacity() / ProjectedShadowInstancedAttribs.STRIDE;
+        }
         ProjectedShadowInstancedAttribs.putReceiver(receiverData, receiverCount, minX, minY, minZ,
             maxX, maxZ, blockY, brightness, projectedEntity);
         receiverCount++;
         size++;
-        receiverData.position(receiverCount * ProjectedShadowInstancedAttribs.STRIDE);
     }
 
     private void openRun(boolean projected, int offset) {

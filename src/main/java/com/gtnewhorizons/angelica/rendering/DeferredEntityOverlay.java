@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.rendering;
 
-import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
+import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -34,29 +34,7 @@ import java.nio.FloatBuffer;
 import java.util.List;
 
 /**
- * Defers entity overlay layers (the charged creeper aura and the wither armor aura) to after every
- * entity has been drawn, and replays them with depth writes disabled so their coplanar shells stop
- * z-fighting with the model they wrap.
- *
- * <p>1.12.2 replaced the 1.7.10 {@code renderPassModel} / {@code shouldRenderPass} pair with
- * {@link LayerRenderer} instances that {@code RenderLivingBase.renderLayers} visits one by one.
- * Deferral therefore skips a single iteration of that loop and records the real
- * renderer and the real {@link LayerRenderer} instance, then
- * re-invokes {@code layer.doRenderLayer} on the same instances during the flush. Mod subclasses, mod
- * layers and the armor layer's four-slot walk keep running their own code; no model is
- * substituted.</p>
- *
- * <p>Two capture points feed the same flush. The main view captures the layer where it would have
- * run and skips it there. The shadow pass draws the layer inline, because the shadow map only stores
- * depth and a replay with depth writes off would drop the aura's shadow, and records the same layer
- * so the main pass can queue it: when the shadow pass recorded the entity, the main view does not run
- * the renderer at all, so nothing else would queue the overlay. A recorded overlay is therefore drawn
- * exactly once per view.</p>
- *
- * <p>Replay runs outside {@code renderLayers}, so it never re-enters the entity's main model or the
- * other layers. The state a layer reads back from the renderer, its brightness texture environment,
- * the current colour and the gbuffer pass are captured with the entry and restored around the replay
- * call.</p>
+ * Defers registered overlay layers while retaining their renderer state for replay.
  */
 public final class DeferredEntityOverlay {
 
@@ -77,10 +55,13 @@ public final class DeferredEntityOverlay {
     private static final Matrix4f RECORDED_MATRIX = new Matrix4f();
 
     private static boolean replaying;
+    private static ClassValue<LayerRule> layerRules = new LayerRules();
+    private static Class<?> lastLayerType;
+    private static LayerRule lastLayerRule;
 
     static {
-        register(LayerCreeperCharge.class, entity -> entity instanceof EntityCreeper creeper && creeper.getPowered());
-        register(LayerWitherAura.class, entity -> entity instanceof EntityWither wither && wither.isArmored());
+        registerInactiveLayer(LayerCreeperCharge.class, entity -> entity instanceof EntityCreeper creeper && creeper.getPowered());
+        registerInactiveLayer(LayerWitherAura.class, entity -> entity instanceof EntityWither wither && wither.isArmored());
     }
 
     private DeferredEntityOverlay() {
@@ -88,7 +69,15 @@ public final class DeferredEntityOverlay {
 
     /** Registers one deferred layer type. Subclasses of the registered type are deferred as well. */
     public static void register(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
-        LAYERS.add(new LayerRule(layerType, predicate));
+        LAYERS.add(new LayerRule(layerType, predicate, false));
+        layerRules = new LayerRules();
+        lastLayerType = null;
+    }
+
+    private static void registerInactiveLayer(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
+        LAYERS.add(new LayerRule(layerType, predicate, true));
+        layerRules = new LayerRules();
+        lastLayerType = null;
     }
 
     /** Whether the given layer type is registered, so its layers may be deferred. */
@@ -131,7 +120,12 @@ public final class DeferredEntityOverlay {
                                          float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
                                          float scale) {
         final boolean outlineActive = renderer.actinium$isRenderOutline();
-        if (replaying || outlineActive || !matches(layer, entity)) return LayerAction.RUN;
+        if (replaying || outlineActive) return LayerAction.RUN;
+        final LayerRule rule = ruleFor(layer.getClass());
+        if (rule == null) return LayerAction.RUN;
+        if (!rule.predicate.shouldDefer(entity)) {
+            return rule.skipInactive && layer.getClass() == rule.layerType ? LayerAction.SKIP : LayerAction.RUN;
+        }
 
         if (ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
             if (EntityShadowReplay.isRecording()) {
@@ -333,15 +327,23 @@ public final class DeferredEntityOverlay {
     }
 
     private static LayerRule ruleFor(Class<?> layerType) {
-        final var layersSize = LAYERS.size();
-        final Object[] layersArray = LAYERS.elements();
-        for (int i = 0; i < layersSize; i++) {
-            final LayerRule rule = (LayerRule) layersArray[i];
-            if (rule.layerType.isAssignableFrom(layerType)) {
-                return rule;
+        if (lastLayerType == layerType) return lastLayerRule;
+        final LayerRule rule = layerRules.get(layerType);
+        lastLayerType = layerType;
+        lastLayerRule = rule;
+        return rule;
+    }
+
+    private static final class LayerRules extends ClassValue<LayerRule> {
+        @Override
+        protected LayerRule computeValue(Class<?> type) {
+            final Object[] rules = LAYERS.elements();
+            for (int i = 0; i < LAYERS.size(); i++) {
+                final LayerRule rule = (LayerRule) rules[i];
+                if (rule.layerType.isAssignableFrom(type)) return rule;
             }
+            return null;
         }
-        return null;
     }
 
     private static DeferredEntry capture(LivingEntityLayerAccess renderer, LayerRenderer<?> layer,
@@ -395,10 +397,12 @@ public final class DeferredEntityOverlay {
     private static final class LayerRule {
         final Class<? extends LayerRenderer<?>> layerType;
         final LayerPredicate predicate;
+        final boolean skipInactive;
 
-        LayerRule(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
+        LayerRule(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate, boolean skipInactive) {
             this.layerType = layerType;
             this.predicate = predicate;
+            this.skipInactive = skipInactive;
         }
     }
 

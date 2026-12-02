@@ -23,6 +23,9 @@ import java.nio.ByteBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelTextureBindingsGLTest extends GLStateManagerIntegrationFixture {
@@ -58,6 +61,41 @@ class ModelTextureBindingsGLTest extends GLStateManagerIntegrationFixture {
         ActiniumRuntime.options().performance.enableEntityTextureAtlas = atlas;
         ShaderManager.disable();
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void alternatingAtlasTexturesRefreshAfterUploadsAndRejectChangedFilters() {
+        final int other = GLSMTextures.glGenTextures();
+        selected = GLSMTextures.glGenTextures();
+        final TextureManager textures = new TextureManager(null);
+        final EntityTextureAtlas atlas = new EntityTextureAtlas(() -> textures);
+        try {
+            for (int texture : new int[]{selected, other}) {
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+                GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 2, 2, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            }
+            final EntityTextureAtlas.Slot first = atlas.slotFor(selected, false);
+            assertNotNull(first);
+            assertNotNull(atlas.slotFor(other, false));
+            assertSame(first, atlas.slotFor(selected, false));
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, selected);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            atlas.slotFor(other, false);
+            assertNull(atlas.slotFor(selected, false));
+            atlas.slotFor(other, false);
+            assertNull(atlas.slotFor(selected, false));
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 4, 2, 0,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            atlas.slotFor(other, false);
+            assertEquals(4, atlas.slotFor(selected, false).width);
+        } finally {
+            atlas.clear();
+            GLSMTextures.glDeleteTextures(other);
+        }
     }
 
     @Test

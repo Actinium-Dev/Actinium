@@ -81,6 +81,35 @@ class EntityLightingVanillaOracleTest {
     }
 
     @Test
+    void neighboringSamplesReuseTheCenterChunkAndLocateOnlyCrossChunkNeighbors() {
+        for (int coordinate : new int[]{8, 15}) {
+            final OracleWorld world = new OracleWorld(true);
+            final Probe entity = new Probe(world);
+            entity.posX = coordinate + 0.5D;
+            entity.posY = 40;
+            entity.posZ = coordinate + 0.5D;
+            final BlockPos eye = eye(entity);
+            world.load(0, 0);
+            world.load(1, 0);
+            world.load(0, 1);
+            world.put(eye, Blocks.STONE_SLAB.getDefaultState(), 5, 3);
+            for (int i = 0; i < 5; i++) world.put(neighbor(eye, i), Blocks.AIR.getDefaultState(), i + 6, i + 2);
+            final int expected = entity.getBrightnessForRender();
+            final EntityLighting lighting = new EntityLightingImpl(EntityLightSourceImpl::new);
+            final int scope = lighting.begin(entity);
+            world.resetCounts();
+            try {
+                assertEquals(expected, lighting.packedLight(entity));
+                final int locatedChunks = coordinate == 8 ? 1 : 3;
+                assertEquals(locatedChunks, world.chunkQueries);
+                assertEquals(locatedChunks, world.loadQueries);
+            } finally {
+                lighting.end(scope);
+            }
+        }
+    }
+
+    @Test
     void preservesTheCoveredNullSectionDifferenceBetweenPackedAndFloatingLight() {
         final OracleWorld world = new OracleWorld(true);
         final Probe entity = new Probe(world);
@@ -210,7 +239,7 @@ class EntityLightingVanillaOracleTest {
     private static final class OracleWorld extends World {
         final Map<Long, Chunk> chunks = new HashMap<>();
         final Map<Long, Chunk> missing = new HashMap<>();
-        int chunkQueries, packedQueries, floatQueries;
+        int chunkQueries, packedQueries, floatQueries, loadQueries;
 
         OracleWorld(boolean sky) {
             super(new SaveHandlerMP(), new WorldInfo(new WorldSettings(0L, GameType.SURVIVAL,
@@ -239,7 +268,7 @@ class EntityLightingVanillaOracleTest {
         }
 
         void resetCounts() {
-            chunkQueries = packedQueries = floatQueries = 0;
+            chunkQueries = packedQueries = floatQueries = loadQueries = 0;
         }
 
         @Override
@@ -267,6 +296,7 @@ class EntityLightingVanillaOracleTest {
 
         @Override
         protected boolean isChunkLoaded(int x, int z, boolean allowEmpty) {
+            loadQueries++;
             return chunks.containsKey(key(x, z));
         }
 

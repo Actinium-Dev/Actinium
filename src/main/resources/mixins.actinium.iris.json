@@ -41,6 +41,7 @@
     "features.iris.RenderItemIrisMixin",
     "features.iris.RenderLivingBaseDeferredOverlayMixin",
     "features.iris.RenderLivingBaseIrisMixin",
+    "features.iris.RenderLivingNameMixin",
     "features.iris.RenderManagerIrisMixin",
     "features.iris.TextureUtilIrisMixin",
     "features.iris.TexturedQuadAccessor",

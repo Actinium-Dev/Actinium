@@ -4,7 +4,9 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
+import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
+import net.coderbot.iris.layer.PassOverride;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -140,6 +142,29 @@ class MultiCubeInputSelectionTest {
         groups.queue(0, meshes[0], cubes(1), 1, layer, STREAM, pose, 0, -1, 0, 0, 0, null, null);
         assertEquals(1, onlyGroup(groups).cubeColumns.size);
         assertEquals(0, onlyGroup(groups).templateColumns.size);
+    }
+
+    @Test
+    void scopedTargetsSelectTheirOwnTemplateVariantAndRefreshAfterPassChanges() {
+        final EntityRenderCommands.DrawInputs inputs = new EntityRenderCommands.DrawInputs().set(
+            null, 0, STREAM, PassOverride.NONE, false, 0, 0, ShaderGlint.NO_TINT, DrawState.DISABLED, false, true, false);
+        final RetainedTesrGroups.ModelTarget target = new RetainedTesrGroups.ModelTarget();
+        final RenderLayer layer = layerFor(STREAM);
+        final TemplateBuffer mesh = template();
+        final EntityTextureAtlas.Slot slot = new EntityTextureAtlas.Slot(null, 0, 0, 16, 16);
+        for (boolean matrix : new boolean[]{false, true}) {
+            for (boolean atlas : new boolean[]{false, true}) {
+                begin(matrix, atlas);
+                groups.bindModelTarget(target, layer, 0, inputs);
+                groups.queueAndRecord(target, mesh, cubes, 1, pose, 0, -1, 0, 0, 0, null, null, true, inputs);
+                final RetainedTesrGroups.Group group = onlyGroup(groups);
+                assertEquals(matrix ? 1 : 0, group.templateColumns.size);
+                assertEquals(matrix ? 0 : 1, group.cubeColumns.size);
+                groups.queueAndRecord(target, mesh, cubes, 1, pose, 0, -1, 0, 0, 0, null, slot, true, inputs);
+                assertEquals((matrix ? 1 : 0) + (atlas ? 1 : 0), group.templateColumns.size);
+                assertEquals((matrix ? 0 : 1) + (atlas ? 0 : 1), group.cubeColumns.size);
+            }
+        }
     }
 
     private void begin(boolean matrix, boolean atlas) {

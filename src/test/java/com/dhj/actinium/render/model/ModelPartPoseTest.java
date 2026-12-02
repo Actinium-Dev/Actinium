@@ -24,6 +24,9 @@ class ModelPartPoseTest {
                 final Matrix4f actual = new Matrix4f(parent);
                 ModelPartPose.apply(actual, part, scale, single);
                 assertMatrixEquals(vanilla(parent, part, scale, single), actual);
+                final Matrix4f composed = new Matrix4f().zero();
+                ModelPartPose.compose(parent, composed, part, scale, single);
+                assertMatrixEquals(actual, composed);
             }
         }
     }
@@ -60,6 +63,28 @@ class ModelPartPoseTest {
         final Matrix4f single = new Matrix4f(base);
         ModelPartPose.apply(single, part, 0.0625f, true);
         assertMatrixEquals(base, single);
+    }
+
+    @Test
+    void directCompositionHandlesTranslationAndIdentityWithAffineAndProjectiveParents() {
+        final ModelRenderer part = new ModelRenderer(new ModelBase() {
+        });
+        for (Matrix4f parent : new Matrix4f[]{
+            new Matrix4f().translation(2, -3, 4).rotateXYZ(0.2F, -0.4F, 0.8F).scale(-1, 2, 0.5F),
+            new Matrix4f().perspective(1.1F, 1.5F, 0.1F, 100F)
+        }) {
+            for (int variant = 0; variant < 4; variant++) {
+                part.offsetX = (variant & 1) == 0 ? 0 : 0.7F;
+                part.rotationPointY = (variant & 2) == 0 ? 0 : -3F;
+                for (boolean single : new boolean[]{false, true}) {
+                    final Matrix4f saved = new Matrix4f(parent);
+                    final Matrix4f result = new Matrix4f().zero();
+                    ModelPartPose.compose(parent, result, part, -0.25F, single);
+                    assertMatrixEquals(vanilla(saved, part, -0.25F, single), result);
+                    assertMatrixEquals(saved, parent);
+                }
+            }
+        }
     }
 
     private static ModelRenderer part(Random random) {

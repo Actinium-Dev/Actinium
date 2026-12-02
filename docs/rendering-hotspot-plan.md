@@ -57,7 +57,7 @@ GL 标量的 `getFlag`、`HashMap.getNode`、fair read lock 判定、`ThreadLoca
 
 ### 1. 客户端实体同步数据读取
 
-第一优先级是 `EntityDataManager.getEntry`。实施前的 [EntityDataEntriesTransformer](../src/main/java/com/dhj/actinium/loading/fml/transformers/EntityDataEntriesTransformer.java) 只替换构造时的 Map；[EntityDataMapImpl](../src/main/java/com/dhj/actinium/render/entity/EntityDataMapImpl.java) 已按整数 ID 使用数组，外层读锁和 `Map.get(Object)` 入口当时仍然保留。
+第一优先级是 `EntityDataManager.getEntry`。实施前的 [EntityDataEntriesTransformer](../src/main/java/com/dhj/actinium/loading/fml/transformers/EntityDataEntriesTransformer.java) 只替换构造时的 Map；`EntityDataMapImpl` 已按整数 ID 使用数组，外层读锁和 `Map.get(Object)` 入口当时仍然保留。
 
 已在客户端实体的数据读取入口按 primitive ID 取得现有 `DataEntry`，移除正常客户端读取的逐次 read lock 和 ID 装箱。`getFlag`、年龄、自定义名字、layer 参数和外部正常 `get` 调用共用该入口。原 Map 字段、集合视图与已完成的集合修正继续使用同一份数据，禁止增加第二份全实体快照或逐帧复制全部参数。
 

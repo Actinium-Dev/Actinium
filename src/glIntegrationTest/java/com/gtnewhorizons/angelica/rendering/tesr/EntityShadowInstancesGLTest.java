@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
+import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
+import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -23,10 +25,13 @@ import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ShadowInstancedAttribs;
+import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
+import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -376,6 +381,29 @@ class EntityShadowInstancesGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             Program.unbind();
             program.destroy();
+        }
+    }
+
+    @Test
+    void streamGrowthAndReusePreserveAllWrittenQuads() {
+        final ShadowInstanceStream stream = new ShadowInstanceStream(
+            new AngelicaBufferSource(), RenderLayer.tesr(null, TesrMaterial.CURRENT_STATE, PassOverride.NONE, 0f, 0f, ShaderGlint.NO_TINT, DrawState.DISABLED, false, true));
+        final Matrix4f view = shadowView(0, 0);
+        final ByteBuffer oracle = BufferUtils.createByteBuffer(ShadowInstancedAttribs.STRIDE);
+        ShadowInstancedAttribs.put(oracle, 0, -0.5F, 0, -0.5F, 0.5F, 0.5F,
+            0, 0, 1, 1, 0x08FFFFFF, 0, 0L, 0);
+        for (int count : new int[]{73, 3, 151}) {
+            stream.clear();
+            stream.begin(view, 0, 0L, 0);
+            clear();
+            for (int i = 0; i < count; i++) drawOracle(oracle, 0, view);
+            final ByteBuffer expected = read();
+            clear();
+            for (int i = 0; i < count; i++) {
+                stream.quad(-0.5F, 0, -0.5F, 0.5F, 0.5F, 0, 0, 1, 1, 0x08FFFFFF);
+            }
+            stream.draw(renderer, null);
+            assertPixels(expected, read());
         }
     }
 

@@ -28,7 +28,7 @@ final class BatchStateFallback {
         BatchStateGuard.batchingAllowed = BatchEligibility::batchingAllowed;
     }
 
-    private static void flush() {
+    static void flush() {
         final ModelPartBatcher models = ModelPartBatcher.INSTANCE;
         final TesrBatchRenderer tesrs = TesrBatchRenderer.INSTANCE;
         if (!models.isActive() && !tesrs.hasPendingGeometry()) return;

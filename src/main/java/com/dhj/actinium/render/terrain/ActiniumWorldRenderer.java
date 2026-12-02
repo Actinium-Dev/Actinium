@@ -527,13 +527,15 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
     }
 
+    private final BoxVisibility entityBoxVisibility = this::isBoxVisibleWithinVolume;
+
     /** Keeps annotated entities visible when their box misses the visible chunk graph. */
     public boolean isEntityVisible(Entity entity) {
         if (!ActiniumRuntime.options().performance.useEntityCulling || this.renderSectionManager.isInShadowPass()) {
             return true;
         }
 
-        return EntityVisibility.isVisible(entity, this);
+        return EntityVisibility.isVisible(entity, entityBoxVisibility);
     }
 
     private ChunkVertexType chooseVertexType() {

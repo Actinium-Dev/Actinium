@@ -434,16 +434,15 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
     }
 
     public boolean isBoxVisible(double x1, double y1, double z1, double x2, double y2, double z2) {
-        // Boxes outside the valid world height will never map to a rendered chunk
-        // Always render these boxes or they'll be culled incorrectly!
-        if (y2 < getMinimumBuildHeight() + 0.5D || y1 > getMaximumBuildHeight() - 0.5D) {
-            return true;
-        }
+        final double volume = (x2 - x1) * (y2 - y1) * (z2 - z1);
+        return volume > MAX_ENTITY_CHECK_VOLUME || isBoxVisibleWithinVolume(x1, y1, z1, x2, y2, z2);
+    }
 
-        double entityVolume = (x2 - x1) * (y2 - y1) * (z2 - z1);
-        if (entityVolume > MAX_ENTITY_CHECK_VOLUME) {
-            return true;
-        }
+    /**
+     * Queries terrain sections after the caller has accepted the box volume.
+     */
+    protected final boolean isBoxVisibleWithinVolume(double x1, double y1, double z1, double x2, double y2, double z2) {
+        if (y2 < getMinimumBuildHeight() + 0.5D || y1 > getMaximumBuildHeight() - 0.5D) return true;
 
         int minX = PositionUtil.posToSectionCoord(x1 - 0.5D);
         int minY = PositionUtil.posToSectionCoord(y1 - 0.5D);

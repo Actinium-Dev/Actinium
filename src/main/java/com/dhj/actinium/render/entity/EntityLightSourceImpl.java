@@ -77,8 +77,9 @@ final class EntityLightSourceImpl implements EntityLightSource {
             final Chunk chunk;
             final int sampledSky;
             final int sampledBlock;
-            if (world.isValid(position) && world.isBlockLoaded(position)) {
-                chunk = world.getChunk(position);
+            final boolean sameChunk = (position.getX() >> 4) == center.x && (position.getZ() >> 4) == center.z;
+            if (world.isValid(position) && (sameChunk || world.isBlockLoaded(position))) {
+                chunk = sameChunk ? center : world.getChunk(position);
                 sampledSky = sky ? chunk.getLightFor(EnumSkyBlock.SKY, position) : 0;
                 sampledBlock = chunk.getLightFor(EnumSkyBlock.BLOCK, position);
             } else {

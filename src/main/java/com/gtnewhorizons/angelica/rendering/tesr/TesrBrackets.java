@@ -68,7 +68,8 @@ public final class TesrBrackets {
 
     private static void endEntity(Render<?> renderer, Entity entity, int scope, boolean completed) {
         final byte state = (byte) scope;
-        final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
+        final byte observed = BatchEligibility.end(state, GLSMDraws.drawCalls);
+        final byte next = completed ? observed : BatchEligibility.DENIED;
         if ((scope & 0x100) != 0) {
             EntityShadowReplay.endRenderer(completed, next);
         }
@@ -81,7 +82,7 @@ public final class TesrBrackets {
     /** Accounts for a model call without allocating a callback or boxed animation parameters. */
     public static void renderModel(ModelBase model, Entity entity, float swing, float amount, float age,
                                    float yaw, float pitch, float scale) {
-        final boolean batching = ModelPartBatcher.isBatchingActive();
+        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
         BatchEligibility.beginExpectedDraws(GLSMDraws.drawCalls);
         try {
             if (batching) ModelPartBatcher.INSTANCE.beginModelSubmission();
@@ -105,7 +106,7 @@ public final class TesrBrackets {
     public static void renderLayer(LayerRenderer<?> layer, EntityLivingBase entity, float limbSwing,
                                    float limbSwingAmount, float partialTicks, float ageInTicks,
                                    float netHeadYaw, float headPitch, float scale) {
-        final boolean batching = ModelPartBatcher.isBatchingActive();
+        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
         if (batching) ModelPartBatcher.INSTANCE.beginModelSubmission();
         try {
             if (layer instanceof LayerHeldBlock && ModelPartBatcher.INSTANCE.entitiesActive()) {

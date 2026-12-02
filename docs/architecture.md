@@ -122,7 +122,7 @@ alpha test 与混合覆盖，只替换 program，因此状态归属仍在 `Pass`
 
 `TEMPLATE_ATLAS` 使用 88B 实例记录保存原 72B 属性与 atlas 区域，静态源 UV 保持不变。`SHARED_CUBE` 使用 80B 部件与 8B cube 引用，OpenGL 4.3 的顶点 storage 与 SDL GPU 各自直接读取静态描述。普通 `TEMPLATE/CUBE` 继续使用自身能力范围。准备阶段按合法段和实际容量分片，完成需要的上传和 compute 后再沿原顺序绘制；重放引用保留原 buffer、偏移、epoch 与完成同步。
 
-默认关闭的 GPU 模型数据选项控制局部姿态、软件顶点预变换和脚下阴影投影等额外资源。标准模型将局部 offset、pivot、角度与父节点提交到 GPU，根矩阵、节点和求值顺序仅追加上传；自定义调用所需矩阵按需在 CPU 合成。软件 compute 输出既有 36B 顶点格式，按真实 pass 的格式与扩展属性要求选择。临时绘制借用输出范围，retained rebake 将结果复制到持久 mesh。脚下阴影保留 CPU 方块采样，由 GPU 计算接收面的投影属性。
+默认关闭的 GPU 模型数据选项控制局部姿态和软件顶点预变换等额外资源。脚下阴影投影由独立的 GPU 阴影投影选项控制，默认关闭，运行时还须满足后端顶点 storage 与当前程序变体要求。标准模型将局部 offset、pivot、角度与父节点提交到 GPU，根矩阵、节点和求值顺序仅追加上传；自定义调用所需矩阵按需在 CPU 合成。软件 compute 输出既有 36B 顶点格式，按真实 pass 的格式与扩展属性要求选择。临时绘制借用输出范围，retained rebake 将结果复制到持久 mesh。脚下阴影保留 CPU 方块采样，由 GPU 计算接收面的投影属性。
 
 `ModelPoseSource` 可提供借用的节点深度数组，本地模型收集直接提供已维护的数据。全量求值借用 source 的 depth order 与分组；增量按已有深度只组织新增节点，通用 source 从自身 depth order 筛选新增范围。dispatch 不再保留第二份节点深度缓存。GL/SDL 的稳定 source 调用仅保存恢复其实际修改的 SSBO 槽位 3、4；source 更新时完整处理求值需要的绑定。
 
@@ -173,19 +173,19 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 
 `TesrBrackets` 为启用批处理的主模型和每次实际执行的 layer 建立模型提交范围。`ModelPartBatcher` 在首个有效部件解析 `GLContextState`、材质、pass 与实例属性，按普通纹理和 atlas 分别绑定 `RetainedTesrGroups.ModelTarget`。后续部件直接使用已绑定的 group，继续提交自己的 mesh、pose 和原有 run、Peel、glint、阴影记录。地形每个 layer 共用一份矩阵，并在后续准备前检查 pending；世界 min/max height 在 `initRenderer` 缓存，随世界切换和 renderer reload 更新。上述 CPU 数据准备使用所属 pass 的 framebuffer、program、viewport、texture unit 与深度/混合设置。
 
-模板缓存命中的首部件共用一次资格检查，冷 capture 在外部 builder 回调后重新解析其实际状态。local-pose 资格由模型目标绑定和 refresh 保存，已有状态失效通知负责更新。已清空的提交范围直接返回，常规 packed 收集复用 group 构造时已有的 shader 解析结果。
+模板缓存命中的首部件共用一次资格检查，冷 capture 在外部 builder 回调后重新解析其实际状态。local-pose 资格与普通纹理、atlas 的模板变体能力由模型目标绑定和 refresh 保存，已有状态失效通知负责更新。多 cube 的 mesh/run 成本继续按实际提交计算。CPU 姿态合成由父矩阵直接写出首个有效平移，随后按原顺序执行剩余变换，工作矩阵沿原池复用。已清空的提交范围直接返回，常规 packed 收集复用 group 构造时已有的 shader 解析结果。
 
 MV 与 UV 矩阵缓存同时比较 `GLContextState` 对象身份和对应 generation，切换上下文时重新读取。模型提交目标由 `ModelDrawInputsInvalidator` 主动失效：GLSM 在有效输入实际改变时清除 context 订阅并通知，shader 和其它逻辑状态通过轻量 `ModelDrawInputs` 通知当前订阅者。该桥接类只持通知接口；没有活动提交目标时，通知直接返回。模型范围重新解析目标后再订阅。
 
 提交目标的失效覆盖材质与纹理、UV、实例属性、ID、pass、资格、资源变更，以及属性恢复、批次切换和递归调用。模型位姿以显式矩阵逐部件传入。范围栈与目标对象预分配并复用，嵌套进入时解除父目标，结束时清理当前引用；入队过程中收到通知时，在完成当前记录的 `finally` 中清理，以保留该次记录使用的输入。
 
-`EntityVisibility` 先判断有效 bounding box 的地形可见性，可见时直接返回，遮挡时再查询 glowing 和 always-visible-name metadata。`EntityDataEntriesTransformer` 替换 `EntityDataManager` 构造时的 Map，并在客户端主线程的 `getEntry` 入口通过公开的 `EntityDataMap.get(int)` 直接访问同一份数组，跳过单值读锁、装箱和静态转发。实现类保留在功能包内部。数组保存真实 null，既有 occupied 位图区分缺失键与 present-null；集合视图、注册、dirty、通知、序列化与原异常报告继续使用该存储。服务端和其他线程执行原锁路径。客户端直读采用主线程更新规则，外部异步 metadata 写入与该路径不互斥。
+`EntityVisibility` 先判断有效 bounding box 的地形可见性，可见时直接返回，遮挡时再查询 glowing 和 always-visible-name metadata。`EntityDataEntriesTransformer` 将 `EntityDataManager` 构造时的 Map 替换为 fastutil `Int2ObjectOpenHashMap`，客户端主线程的 `getEntry` 通过 `Int2ObjectMap.get(int)` 读取同一份存储，跳过单值读锁和装箱。注册、dirty、通知、序列化与原异常报告继续使用该存储，集合自身接受任意 int 键，metadata 协议范围由上层数据管理器决定。服务端和其他线程执行原锁路径。客户端直读采用主线程更新规则，外部异步 metadata 写入与该路径不互斥。
 
 `LivingRenderEvents` 在首次取得各事件 `ListenerList` 后，按实际 bus ID 查询当前监听器。`RenderLivingEvent.Pre/Post` 与 `Specials.Pre/Post` 的空监听路径跳过事件构造；有监听时创建原事件并交给真实 `EventBus.post`，保留动态注册、取消与异常处理。
 
 `ClientRenderThread` 由显示创建与 GLSM 初始化显式注册，类本身不依赖 Minecraft 或 GL 初始化。GLSM 注册时先采用调用线程已绑定的 context，再更新主线程身份与 `mainCtx`；辅助 drawable、splash 的绑定不改变主线程身份。SDL 的渲染线程与窗口线程分别沿原有 frame 生命周期和 `MainThreadPump` 执行。
 
-`EntityRenderCalls` 在主绘制和 multipass 入口开启 `EntityLighting` scope，复用坐标、World 与已定位 Chunk。已注册客户端线程直接取得稳定实例，其他线程使用独立 ThreadLocal，嵌套调用保留父 scope。packed light 与 float brightness 分别缓存；float 按需通过 Chunk 的 `getLightSubtracted` 和当前天空衰减取亮度，或沿 World 亮度入口采样，动态实体光照在 packed 路径合并。scope 结束清除实体、World 与 Chunk 引用。
+`EntityRenderCalls` 在主绘制和 multipass 入口开启 `EntityLighting` scope，复用坐标、World 与已定位 Chunk。已注册客户端线程直接取得稳定实例，其他线程使用独立 ThreadLocal，嵌套调用保留父 scope。packed light 与 float brightness 分别缓存；float 按需通过 Chunk 的 `getLightSubtracted` 和当前天空衰减取亮度，或沿 World 亮度入口采样，动态实体光照在 packed 路径合并。五邻点采光中，与中心同区块的有效位置直接复用已定位 Chunk，跨区块位置继续检查加载状态。scope 结束清除实体、World 与 Chunk 引用。
 
 `EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断直接逐字符比较去格式结果，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
 
@@ -856,3 +856,5 @@ OpenGL 状态恢复、画面正确性、驱动差异和性能仍需运行客户�
 - `docs/project-structure-plan.md`：项目结构重构计划与最终结构。
 - `docs/compat/*.md`：单模组兼容研究记录（如 `draconic-evolution.md`）。
 - `docs/archive/`：历史方案归档（仅追溯决策）。
+
+实体 atlas 为每张已驻留纹理保存有效 slot 对应的变更标记，混合实体切换纹理时直接复用。删除计数、纹理变更与 PBR holder 更新使查询重新验证，重新验证失败的 slot 不进入快速路径。普通生物名字牌先检查强制显示与准星指向条件，再调用父类的队伍和可见性判断，外层 Forge 名字事件仍在原入口执行。阴影 stream 按记录数维护容量，只有扩容时调整 ByteBuffer position 以复制已写数据，上传使用明确的记录数确定范围。

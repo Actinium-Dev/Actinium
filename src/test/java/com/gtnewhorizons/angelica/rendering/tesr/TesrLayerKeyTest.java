@@ -3,6 +3,8 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrShader;
 import com.gtnewhorizons.angelica.api.tesr.TesrShaders;
+import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
+import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.PassOverride;
 import net.minecraft.util.ResourceLocation;
@@ -21,6 +23,24 @@ class TesrLayerKeyTest {
     private static final PassOverride NO_PASS = PassOverride.NONE;
     private static final PassOverride EYES = PassOverride.of(SpecialCondition.ENTITY_EYES, null, null);
     private static final PassOverride TRANSLUCENT = PassOverride.of(null, Boolean.TRUE, null);
+
+    @Test
+    void modelLayersFollowTextureAndLightingAcrossRepeatedHitsAndEvictions() {
+        final ResourceLocation[] textures = new ResourceLocation[12];
+        final boolean[] lighting = {true, true, false, true};
+        for (int i = 0; i < textures.length; i++) textures[i] = new ResourceLocation("test", "skin/" + i);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < textures.length; i++) {
+                final ResourceLocation texture = textures[pass == 0 ? i : textures.length - 1 - i];
+                for (boolean lit : lighting) {
+                    final RenderLayer expected = RenderLayer.tesr(texture, EntityMaterials.SOLID, NO_PASS,
+                        0, 0, ShaderGlint.NO_TINT, DrawState.DISABLED, lit, true);
+                    assertSame(expected, ModelPartBatcher.INSTANCE.layerFor(texture, EntityMaterials.SOLID, NO_PASS,
+                        0, 0, ShaderGlint.NO_TINT, DrawState.DISABLED, lit, true, false));
+                }
+            }
+        }
+    }
 
     @Test
     void scratchProbeMatchesCopiedKey() {

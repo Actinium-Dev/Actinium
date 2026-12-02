@@ -12,20 +12,20 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.ffp.CombinedGlint;
-import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
-import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
-import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
-import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
-import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeInstancedAttribs;
+import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -46,7 +46,6 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.LongSupplier;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
@@ -618,16 +617,24 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     boolean instancesCubes(TesrMaterial material) {
-        return material.shader() == null && glintCapture == null && streamsInstanced(material);
+        return instancedActive && glintCapture == null && material.isStream() && material.shader() == null;
     }
 
     boolean instancesAtlasCubes(TesrMaterial material) {
-        return instancesCubes(material) && (deferred == null || deferred.hasInstancedVariant(Instancing.CUBE)
-            || gpuCubeDataActive && deferred.hasInstancedVariant(instanced.gpuCubeInstancing()));
+        return instancesCubes(material) && hasCubeAtlasProgram();
     }
 
     boolean instancesAtlasTemplates(TesrMaterial material) {
-        return instancesCubes(material) && (deferred == null || deferred.hasInstancedVariant(Instancing.TEMPLATE_ATLAS));
+        return instancesCubes(material) && hasTemplateAtlasProgram();
+    }
+
+    boolean hasCubeAtlasProgram() {
+        return deferred == null || deferred.hasInstancedVariant(Instancing.CUBE)
+            || gpuCubeDataActive && deferred.hasInstancedVariant(instanced.gpuCubeInstancing());
+    }
+
+    boolean hasTemplateAtlasProgram() {
+        return deferred == null || deferred.hasInstancedVariant(Instancing.TEMPLATE_ATLAS);
     }
 
     /** Registered meshes require a shared-matrix draw that preserves the active program's matrix semantics. */
@@ -641,15 +648,21 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         storeModel(scope, template, cubes, scale, layer, material, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, id, texMatrix, atlasSlot, null);
     }
 
-    /** Reuses one selected group without repeating its lookup or frame initialization. */
-    static final class ModelTarget {
-        Group group;
-        GpuCubeGeometry geometry;
-        boolean instanced, packed, capturingBase, record, localPose;
-
-        void clear() {
-            group = null;
-            geometry = null;
+    private void refreshModelTarget(ModelTarget target, boolean record) {
+        final Group group = target.group;
+        target.instanced = drawsInstanced(group);
+        target.packed = packsModelInstances(group, null);
+        target.capturingBase = keepsBaseUpload(null);
+        target.record = record;
+        target.localPose = target.instanced && group.gpuCubeData && supportsLocalPoses(group.material);
+        target.templateInputs = 0;
+        if (target.instanced && group.costSelectable) {
+            if (deferred == null) {
+                target.templateInputs = NEED_MATRIX | NEED_ATLAS;
+            } else {
+                if (templateInputAvailable(group, false)) target.templateInputs |= NEED_MATRIX;
+                if (templateInputAvailable(group, true)) target.templateInputs |= NEED_ATLAS;
+            }
         }
     }
 
@@ -665,15 +678,6 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         refreshModelTarget(target, recordsEntitySubmission(inputs));
     }
 
-    private void refreshModelTarget(ModelTarget target, boolean record) {
-        final Group group = target.group;
-        target.instanced = drawsInstanced(group);
-        target.packed = packsModelInstances(group, null);
-        target.capturingBase = keepsBaseUpload(null);
-        target.record = record;
-        target.localPose = target.instanced && group.gpuCubeData && supportsLocalPoses(group.material);
-    }
-
     void queueAndRecord(ModelTarget target, TemplateBuffer template, CubeParams[] cubes, float scale, Matrix4fc currentMV,
         int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix,
         EntityTextureAtlas.Slot atlasSlot, boolean cubesInsideTexture, EntityRenderCommands.DrawInputs inputs) {
@@ -681,9 +685,21 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         final boolean record = target.record;
         trackQueuedModel(group, target.instanced);
         final InstanceColumns captured = storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR,
-            overlayABGR, entityInfo, id, texMatrix, atlasSlot, null, target.instanced, target.packed, target.capturingBase, target.geometry);
+            overlayABGR, entityInfo, id, texMatrix, atlasSlot, null, target.instanced, target.packed, target.capturingBase, target.geometry,
+            (target.templateInputs & (atlasSlot == null ? NEED_MATRIX : NEED_ATLAS)) != 0);
         if (record) recordModel(captured, template, cubes, scale, group.layer, currentMV, packedLight, colorABGR,
             overlayABGR, entityInfo, id, texMatrix, cubesInsideTexture, inputs);
+    }
+
+    private InstanceColumns storeModel(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
+        final Group group = groupFor(layer, material, id);
+        touch(group, layer);
+        if (group.couplable) linkDepthScope(group, scope);
+        final boolean instancedPath = drawsInstanced(group);
+        final boolean templateInput = instancedPath && cubes != null && cubes.length > 1 && group.costSelectable
+            && (atlasSlot == null || template.atlasUvCompatible) && templateInputAvailable(group, atlasSlot != null);
+        return storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo,
+            id, texMatrix, atlasSlot, replayed, instancedPath, packsModelInstances(group, replayed), keepsBaseUpload(replayed), null, templateInput);
     }
 
     void queueGeometry(ModelTarget target, TemplateBuffer template, Matrix4fc pose, int light, int color,
@@ -759,26 +775,13 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         return replayed != null && replayed.reuseUpload || glintCapture != null && glintCapture.keepsBaseUpload();
     }
 
-    private InstanceColumns storeModel(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
-        final Group group = groupFor(layer, material, id);
-        touch(group, layer);
-        if (group.couplable) linkDepthScope(group, scope);
-        return storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo,
-            id, texMatrix, atlasSlot, replayed, drawsInstanced(group), packsModelInstances(group, replayed), keepsBaseUpload(replayed), null);
-    }
-
-    private boolean packsModelInstances(Group group, InstanceRange replayed) {
-        return group.packedStream && deferred == null && glintCapture == null && replayed == null
-            && !peelRecording && !peelReplaying && !EntityShadowReplay.isRecording();
-    }
-
     private InstanceColumns storeModel(Group group, TemplateBuffer template, CubeParams[] cubes, float scale,
         Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id,
         Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed,
-        boolean instancedPath, boolean packed, boolean capturingBase, GpuCubeGeometry geometry) {
+                                       boolean instancedPath, boolean packed, boolean capturingBase, GpuCubeGeometry geometry, boolean templateInput) {
         final RenderLayer layer = group.layer;
         if (instancedPath && cubes != null && cubes.length > 1 && group.costSelectable
-            && (atlasSlot == null || template.atlasUvCompatible) && templateInputAvailable(group, atlasSlot != null)) {
+            && (atlasSlot == null || template.atlasUvCompatible) && templateInput) {
             if (group.selectTemplateInput(template, cubes.length, atlasSlot != null)) cubes = null;
         }
         group.queuedThisFrame = true;
@@ -853,6 +856,24 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             group.dirty = true;
         }
         return null;
+    }
+
+    private boolean packsModelInstances(Group group, InstanceRange replayed) {
+        return group.packedStream && deferred == null && glintCapture == null && replayed == null
+            && !peelRecording && !peelReplaying && !EntityShadowReplay.isRecording();
+    }
+
+    /** Reuses one selected group without repeating its lookup or frame initialization. */
+    static final class ModelTarget {
+        Group group;
+        GpuCubeGeometry geometry;
+        boolean instanced, packed, capturingBase, record, localPose;
+        int templateInputs;
+
+        void clear() {
+            group = null;
+            geometry = null;
+        }
     }
 
     private void recordTemplateInput(int parts, boolean atlas) {
@@ -2251,6 +2272,11 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             final int part = cols.size;
             final boolean identity = texMatrix == null;
             final int size = list.size();
+            if (identity && size != 0) {
+                final TexRun tail = list.get(size - 1);
+                if (tail.identity && tail.reusedFrom == null && tail.source == null
+                    && tail.glintBase == glintBase && tail.last.end == part) return tail;
+            }
             int floor = Math.max(0, mergeRuns ? size - MERGE_SCAN : size - 1);
             final Object[] listArray = list.elements();
             for (int i = size - 1; i >= floor; i--) {

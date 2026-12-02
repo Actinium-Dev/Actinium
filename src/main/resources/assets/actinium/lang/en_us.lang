@@ -40,7 +40,7 @@ sodium.options.actinium.entity_batching.name=Entity Batching
 sodium.options.actinium.entity_batching.tooltip=Batches tile entity renderers and entity model parts through the instanced batching path, so model parts, held items and shadows with the same texture and state are submitted together instead of one draw per part. It takes model parts over from Model Renderer Batching and works under shader packs as well. Cube instancing and entity shadow replay build on this switch. Requires restarting the game to take effect.
 sodium.options.actinium.cube_instancing.name=Cube Instancing
 sodium.options.actinium.gpu_cube_data.name=GPU Model Data
-sodium.options.actinium.gpu_cube_data.tooltip=Shares model geometry and poses on the GPU and processes compatible vertex and projection calculations. Uses additional GPU buffers and enables paths supported by the active backend and program. Disabled by default. Requires a game restart.
+sodium.options.actinium.gpu_cube_data.tooltip=Shares model geometry and poses on the GPU and processes compatible vertex calculations. Uses additional GPU buffers and enables paths supported by the active backend and program. Disabled by default. Requires a game restart.
 sodium.options.actinium.cube_instancing.tooltip=Draws cuboid model parts from one shared unit cube and per-part transforms instead of building rotated geometry per part. Requires entity batching and a restart of the game.
 sodium.options.actinium.entity_texture_atlas.name=Entity Texture Atlas
 sodium.options.actinium.entity_texture_atlas.tooltip=Stitches entity and block entity model textures into one atlas so models with different textures draw together. Requires entity batching and a restart of the game. Compatible cube and template instances share the atlas.
@@ -218,3 +218,9 @@ sodium.options.actinium.model_face_culling.name=Static Model Transparent Faces
 sodium.options.actinium.model_face_culling.tooltip=Cache texture-dependent geometry for standard static cutout models and remove fully transparent faces. Uses additional cache memory. Requires eligible static sampling without a shader pack. Disabled by default.
 sodium.options.actinium.text_layout_cache.name=Text Layout Cache
 sodium.options.actinium.text_layout_cache.tooltip=Cache stable text layouts and geometry using additional memory. Font and resource changes invalidate layouts; obfuscated glyphs remain dynamic. Disabled by default.
+
+sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
+sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.
+
+sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
+sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.

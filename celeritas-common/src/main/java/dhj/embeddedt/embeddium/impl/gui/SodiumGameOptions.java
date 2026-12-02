@@ -127,6 +127,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableCubeInstancing = true;
         /** Stores shared cube descriptions and computes instance geometry on the active GPU backend. */
         public boolean enableGpuCubeData = false;
+
+        public boolean enableGpuShadowProjection = false;
         /** Keeps texture-dependent geometry variants with fully transparent faces removed. */
         public boolean enableModelFaceCulling = false;
         /** Reuses stable font layouts within a bounded resource-generation cache. */

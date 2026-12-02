@@ -665,6 +665,32 @@ class RetainedTesrGroupsTest {
     }
 
     @Test
+    void consecutiveRunExtensionPreservesMatrixAndRecordingBoundaries() {
+        final TesrMaterial material = TesrMaterial.builder().stream().build();
+        groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring));
+        groups.queue(SCOPE, template(), layer, material, new Matrix4f(), 0, -1, 0, 0L, 5, null);
+        final RetainedTesrGroups.Group group = onlyGroup(groups);
+        final var columns = group.templateColumns;
+        final var first = columns.runs.get(0);
+        assertSame(first, group.openOrExtendRun(columns, null));
+        final Matrix4f textureMatrix = new Matrix4f().translation(0.5f, 0, 0);
+        final var textured = group.openOrExtendRun(columns, textureMatrix);
+        assertEquals(textureMatrix, textured.matrix);
+        assertSame(textured, group.openOrExtendRun(columns, textureMatrix));
+        final var plain = group.openOrExtendRun(columns, null);
+        assertTrue(plain != textured);
+        final var glint = group.openOrExtendRun(columns, null, false, true);
+        assertTrue(glint != plain);
+        assertSame(glint, group.openOrExtendRun(columns, null, false, true));
+        group.clearInstances();
+        final var next = group.openOrExtendRun(columns, null);
+        assertEquals(0, next.start);
+        assertFalse(next.glintBase);
+        assertTrue(next.identity);
+        assertEquals(1, columns.runs.size());
+    }
+
+    @Test
     void sweepEvictsIdleGroupsAndKeepsLive() {
         final TemplateBuffer template = template();
 

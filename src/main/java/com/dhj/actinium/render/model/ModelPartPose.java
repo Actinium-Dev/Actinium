@@ -2,6 +2,7 @@ package com.dhj.actinium.render.model;
 
 import net.minecraft.client.model.ModelRenderer;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 
 /** Computes the same local transforms as the 1.12.2 model renderer. */
 public final class ModelPartPose {
@@ -10,12 +11,23 @@ public final class ModelPartPose {
 
     /** Applies the local pose; the single-part entry omits offsets and changes rotation order. */
     public static void apply(Matrix4f pose, ModelRenderer part, float scale, boolean single) {
+        compose(pose, pose, part, scale, single);
+    }
+
+    /**
+     * Writes a part pose directly from its parent without a separate matrix copy before translation.
+     */
+    public static void compose(Matrix4fc parent, Matrix4f pose, ModelRenderer part, float scale, boolean single) {
         recordCpuComposition();
+        final boolean pivot = part.rotationPointX != 0 || part.rotationPointY != 0 || part.rotationPointZ != 0;
         if (!single && (part.offsetX != 0 || part.offsetY != 0 || part.offsetZ != 0)) {
-            pose.translate(part.offsetX, part.offsetY, part.offsetZ);
-        }
-        if (part.rotationPointX != 0 || part.rotationPointY != 0 || part.rotationPointZ != 0) {
-            pose.translate(part.rotationPointX * scale, part.rotationPointY * scale, part.rotationPointZ * scale);
+            parent.translate(part.offsetX, part.offsetY, part.offsetZ, pose);
+            if (pivot)
+                pose.translate(part.rotationPointX * scale, part.rotationPointY * scale, part.rotationPointZ * scale);
+        } else if (pivot) {
+            parent.translate(part.rotationPointX * scale, part.rotationPointY * scale, part.rotationPointZ * scale, pose);
+        } else {
+            pose.set(parent);
         }
         if (single) {
             rotateY(pose, part.rotateAngleY);

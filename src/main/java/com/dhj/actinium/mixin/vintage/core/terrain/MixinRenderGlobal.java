@@ -1,52 +1,64 @@
 package com.dhj.actinium.mixin.vintage.core.terrain;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
-import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
-import com.dhj.actinium.render.entity.EntityRendererList;
-import com.dhj.actinium.render.entity.EntityRendererSelection;
-import com.llamalad7.mixinextras.sugar.Local;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
 import com.dhj.actinium.debug.GlStateDiffProbe;
+import com.dhj.actinium.debug.WorldRenderInventory;
+import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.WeatherRenderer;
-import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
+import com.dhj.actinium.render.entity.EntityGatherer;
+import com.dhj.actinium.render.entity.EntityRendererList;
+import com.dhj.actinium.render.entity.EntityRendererSelection;
+import com.dhj.actinium.render.entity.EntityVisibility;
+import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
+import com.dhj.actinium.render.terrain.LeafRenderQuality;
+import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
-import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
+import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.sugar.Local;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
+import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.layer.GbufferPrograms;
-import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
-import net.minecraft.client.renderer.*;
+import net.minecraft.client.renderer.DestroyBlockProgress;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.RenderGlobal;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
 import net.minecraft.client.renderer.culling.ICamera;
-import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.entity.Render;
+import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.settings.GameSettings;
-import net.minecraftforge.client.MinecraftForgeClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
-import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
-import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
+import net.minecraftforge.client.MinecraftForgeClient;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -55,15 +67,11 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import com.dhj.actinium.render.entity.EntityGatherer;
-import com.dhj.actinium.render.entity.EntityVisibility;
-import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
-import com.dhj.actinium.render.terrain.LeafRenderQuality;
-import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
-import com.dhj.actinium.runtime.ActiniumRuntime;
 
-import java.util.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 @Mixin(RenderGlobal.class)
 public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<ActiniumWorldRenderer> {
@@ -458,6 +466,8 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         long entitiesStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
         long renderCallNanos = 0L;
         int checkedEntities = 0;
+        int frustumCheckedEntities = 0;
+        int frustumAcceptedEntities = 0;
         int visibleEntities = 0;
         int renderedEntities = 0;
         int outlinedEntities = 0;
@@ -471,6 +481,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     continue;
                 }
 
+                frustumCheckedEntities++;
                 final Render<Entity> entityRenderer = this.renderManager.getEntityRenderObject(entity);
                 final int rendererScope = rendererSelection.begin(entity, entityRenderer);
                 try {
@@ -479,6 +490,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                         continue;
                     }
 
+                    frustumAcceptedEntities++;
                     if(!worldRenderer.isEntityVisible(entity)) {
                         continue;
                     }
@@ -530,6 +542,10 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     outlinedEntities,
                     multipassEntities
             );
+            RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
+                "entities-frustum", pass, 0L, frustumCheckedEntities, frustumAcceptedEntities, 0, 0, 0);
+            RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
+                "entities-terrain-culling", pass, 0L, frustumAcceptedEntities, visibleEntities, 0, 0, 0);
             RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
                     "entities-render-call",
                     pass,

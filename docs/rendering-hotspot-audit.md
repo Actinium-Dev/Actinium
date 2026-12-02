@@ -101,3 +101,46 @@ SDL 每个 run 的 pose apply 都会 flush upload arena，并为 scatter 单独�
 3. **装备遍历分配。** `DynamicLightRules.equipmentLuminance` 的两次 Iterable 遍历，在旧 B59 分配观测中约产生 1.70 MiB/s 的 iterator 权重。可改为六个标准槽的虚调用，直接复用库存；扩展 Iterable 增加非标准装备槽的模组需使用对应槽入口。stack/NBT、handler、水敏感和资源重载仍按每次实际采样计算，已有 `LightTracker` 已控制采样周期。
 
 首次 `layerFor`/`groupFor` 仍位于新样本中，现有 8 项/4 项 recent cache 与本次 ModelTarget 已在复用。后续先核对首次绑定中的字段比较与 group 访问，再决定是否调整查询顺序。GPU local part 的 80B 输入、额外 pose 上传与按 run 提交继续作为独立结构候选，当前清理保持原数据格式和默认关闭配置。
+
+
+## 四项热点处理与 metadata 锁核对
+
+`ShaderRegressionDebug` 在类初始化时读取一次 `actinium.glDebug`，GUI bridge 仍逐次读取当前设置。`IrisDebugOptions` 已处理 bridge 尚未注册的情况，查询直接返回 bridge 结果。模型姿态将父矩阵复制和首个平移合为一次写入，保留 offset、pivot、旋转顺序、负 scale 与投影矩阵行为。五邻点采光复用中心区块，内部采样只定位一次 Chunk，在 x/z 均跨边界的测试中定位中心与两个相邻 Chunk。模型目标绑定时保存普通模板与 atlas 模板能力，多 cube 输入选择仍按当前 mesh/run 数与字节成本决定。
+
+`EntityDataManager.getEntry` 的读锁覆盖 entries 查询，与 `setEntry` 插入、`setEntryValues` 批量更新所持写锁配对。注册和迭代期间的容器结构由该锁保护。`get` 在读锁释放后才读取 `DataEntry.value`，普通 `set` 的 value、dirty 和通知处理发生在查询之外；`DataEntry.value` 与 dirty 均为普通字段。客户端 `handleEntityMetadata` 与 `handleSpawnMob` 先执行 `PacketThreadUtil.checkThreadAndEnqueue`，在客户端主线程应用同步数据。
+
+本轮在同一混合实体存档副本中使用 [Arthas 技能](C:/Users/a1896/.codex/skills/arthas/SKILL.md) 核对实际加载字节码。客户端线程的五次 `getEntry` trace 均依次调用 `canReadDirect`、`DataParameter.getId` 与 `Int2ObjectMap.get`。村民的三次条件观测均为客户端世界与已注册客户端线程，返回 true。按同一客户端线程过滤的 false-return 观察持续 8 秒，命中数为零。实际字节码保留原错误报告和其余调用方的锁路径。记录保存在 [诊断目录](D:/gradle/actinium-four-hotspots-20261201/)，`arthas-getentry-trace.json`、`arthas-gate-false.json`、`runtime-EntityDataManager.java` 分别记录实际子调用、条件观测和加载后源码。
+
+全局移除锁会改变注册、批量更新及其他线程访问之间的同步。当前标准客户端渲染已在 `getEntry` 入口执行原始整数查询并返回，省去读锁和 boxed lookup。四项修改前的已有 JFR（`scoped-input-final-cpu-profile-gl/client.jfr`，20:08:50 至 20:09:32）中，客户端线程的 `getEntry` 376 个帧与 `get` 373 个帧均标记为 Inlined。若在 `get(DataParameter)` 另设直读入口，还需执行相同线程及 world 判定，并保留查找异常报告，其额外收益需要单独测量。
+
+两类增强均已 reset，诊断服务端口关闭，实例配置、JAR 与原存档校验恢复。该会话与原生测试并行，且使用 Arthas 增强，归档中已标记为诊断会话。
+
+
+四项处理后的 `check build` 通过。主工程 2002 项测试、4 项既有跳过，GTNHLib 22 项和 SDL CPU 315 项均无失败。主模型 GL 集成测试 6 项通过，覆盖颜色、深度、冷模板回调与自定义子部件。最终分发 JAR 的 SHA-256 为 `19570b7ebae7c851f2c773452f6d6e6bc9dad25f8bf720401b92c246608558d0`，构建记录见 [最终构建日志](D:/gradle/actinium-hotpath-cleanup-20261201/four-hotspots-release-check-build.log)。本轮未建立四项修改的独立帧率 A/B 结果。
+
+
+## 最新包的客户端连续对照
+
+OpenGL、Java 25 标量、GPU 模型数据关闭，计时调试、JFR 和 GPU timer 关闭。两次均使用同一压测存档副本来源，1920×1051、固定相机，预热 90 秒后采样 45 秒。对照包为上次正式测试的 `25324df2`，最新包为 `19570b7e`，两包差异包含 fastutil metadata 存储替换及四项热点处理。
+
+| 指标 | 对照包 | 最新包 |
+| --- | ---: | ---: |
+| 平均 FPS | 165.22 | 180.99 |
+| 平均帧时间，ms | 6.053 | 5.525 |
+| P95，ms | 9.601 | 8.788 |
+| P99，ms | 11.973 | 9.694 |
+
+本轮平均帧时间减少 0.527 ms（8.71%），平均 FPS 增加 9.54%。最新包截图中爬行者、村民和羊驼的主体与材质可见，采样阶段未记录渲染错误。两轮存档源 hash、配置和固定相机一致，退出后原存档、实例 JAR 与配置均校验恢复。记录见 [对照包结果](D:/gradle/actinium-hotpath-cleanup-20261201/four-hotspots-ab-control-gl/frame-summary.json)、[最新包结果](D:/gradle/actinium-hotpath-cleanup-20261201/four-hotspots-ab-candidate-gl/frame-summary.json) 与 [截图](D:/gradle/actinium-hotpath-cleanup-20261201/four-hotspots-ab-candidate-gl/scene.png)。
+
+
+## Atlas、名字牌与阴影记录处理
+
+实体 atlas 在已有 Entry 中保存成功驻留时的纹理变更标记、删除计数与 PBR 状态。混合实体切换纹理时复用有效 slot，跳过 TextureInfo 查询与资格重算。资格检查失败时清除有效标记，避免过滤改变后的旧 slot 再次进入快速路径。atlas 的纹理管理器在构造时提供，原生测试使用独立 TextureManager 验证交替查询、过滤改变与尺寸重传。
+
+RenderLiving 的默认名字牌判断先执行强制显示与准星指向条件，通过后再调用父类队伍和可见性判断。RenderLivingBase 外层 Specials.Pre/Post 仍由原方法执行。普通未指向实体省去自定义名字和父类资格查询，子类自行覆写 canRenderName 的行为仍由子类执行。
+
+ShadowInstanceStream 按记录数保存三个缓冲的容量，仅在扩容时设置 ByteBuffer position 并复制有效数据。逐记录写入使用绝对偏移，上传按实际记录数确定范围。GPU 阴影投影改为 performance.enableGpuShadowProjection 独立选项，默认关闭，GUI 中可调整。后端顶点 storage 能力和当前 shader 变体继续决定能否实际启用。
+
+最终 check build 通过。主工程 2003 项测试含 4 项既有跳过，GTNHLib 22 项、SDL CPU 315 项均无失败，12 项原生 GL 测试全部通过，其中阴影增长与复用用例执行像素对照。分发包 SHA-256 为 6196e88c6e1d1f2c48f7ce5363c74f8bcaa7cbfa41a18d849c536bfe133865c0。记录见 D:/gradle/actinium-four-hotspots-20261201/atlas-name-shadow-final.log 与 atlas-name-shadow-validation.json。
+
+客户端对照首次启动被 LunaLauncher 数据目录锁阻止。脚本已恢复实例 JAR、配置和原存档，当前安装包 SHA-256 仍为 6c590b455febe70c6a48c5326850a9d1f7a007342f633a32a484ad021a47be98。GL 新旧包与 GL/Vulkan 阴影投影对照等待释放启动器锁后执行。

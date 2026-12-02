@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
+import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.TexturedQuadAccess;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
@@ -212,6 +212,63 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         beginScope();
         assertTrue(ModelPartBatcher.partDraw(part, 1, changesEligibility));
         assertEquals(1, captures[0], "a new submission scope reuses the captured geometry");
+    }
+
+    @Test
+    void stateChangeDrawsQueuedPartsAndCleanObservationRestoresBatching() {
+        drawAt(-0.6F);
+        endScope();
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+
+        assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        beginScope();
+        GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
+        drawAt(-0.2F);
+        BatchStateGuard.beforeChange();
+        assertFalse(BatchEligibility.batchingAllowed());
+        assertPixel(-0.6F, 255, 0, 0);
+        assertPixel(-0.2F, 0, 255, 0);
+        endScope();
+        assertEquals(BatchEligibility.UNKNOWN, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+
+        assertFalse(BatchEligibility.begin(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+        BatchEligibility.onPartFallback(GLSMDraws.drawCalls, GLSMDraws.drawCalls);
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+
+        assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        beginScope();
+        GLSMCurrentAttribs.glColor4f(0, 0, 1, 1);
+        drawAt(0.6F);
+        endScope();
+        batcher.flush();
+        assertPixel(0.6F, 0, 0, 255);
+    }
+
+    @Test
+    void stateChangeStillChecksForeignDrawsAndDeniedRenderersStayImmediate() {
+        drawAt(0);
+        BatchEligibility.onUncapturedState();
+        endScope();
+        assertEquals(BatchEligibility.DENIED,
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls + 1));
+        assertFalse(BatchEligibility.begin(BatchEligibility.DENIED, GLSMDraws.drawCalls));
+        BatchEligibility.onPartFallback(GLSMDraws.drawCalls, GLSMDraws.drawCalls);
+        assertEquals(BatchEligibility.DENIED,
+            BatchEligibility.end(BatchEligibility.DENIED, GLSMDraws.drawCalls));
+    }
+
+    @Test
+    void immediateDrawBoundarySubmitsQueuedModelBeforeDrawing() {
+        drawAt(0);
+        assertTrue(batcher.hasQueuedGeometry());
+        final long before = GLSMDraws.drawCalls;
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+        assertFalse(batcher.hasQueuedGeometry());
+        assertTrue(GLSMDraws.drawCalls > before);
+        assertFalse(BatchEligibility.batchingAllowed());
+        assertPixel(0, 255, 0, 0);
+        BatchStateGuard.beforeDraw();
+        assertFalse(batcher.hasQueuedGeometry());
     }
 
     @Test

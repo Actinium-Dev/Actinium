@@ -20,11 +20,13 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/** Shares one indexed entry store and bypasses the read lock for serial client metadata reads. */
+/**
+ * Shares one primitive-keyed entry store and bypasses the read lock for serial client metadata reads.
+ */
 public final class EntityDataEntriesTransformer implements ExplicitClassTransformer {
     public static final String TARGET = "net.minecraft.network.datasync.EntityDataManager";
     private static final String FACTORY = "com/dhj/actinium/render/entity/EntityDataEntries";
-    private static final String ENTRIES = "com/dhj/actinium/render/entity/EntityDataMap";
+    private static final String ENTRIES = "it/unimi/dsi/fastutil/ints/Int2ObjectMap";
     private static final String ENTITY = "net/minecraft/entity/Entity";
     private static final String PARAMETER = "net/minecraft/network/datasync/DataParameter";
     private static final Logger LOGGER = LogManager.getLogger("Actinium");

@@ -25,6 +25,13 @@ public final class EntityNames {
         return entry == null ? GENERIC.get("generic") : ((EntityNameTranslationAccess) entry).actinium$getTranslatedName();
     }
 
+    /**
+     * Rejects ordinary unpointed nameplates before team and visibility lookups.
+     */
+    public static boolean hasNameplateCandidate(Entity entity, Entity pointedEntity) {
+        return entity.getAlwaysRenderNameTagForRender() || entity == pointedEntity && entity.hasCustomName();
+    }
+
     /** Invalidates resolved defaults after the language singleton changes. */
     public static synchronized void invalidateTranslations() {
         translationGeneration++;
