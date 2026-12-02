@@ -308,17 +308,18 @@ public final class ModelPartBatcher {
     private static int lastBoundGlId = -1;
     private static int lastBoundGlintSlot = ShaderGlint.NO_TINT;
 
-    static final class BoundTexture {
+    /** Preserves the batch material's texture and glint selection across temporary bindings. */
+    public static final class BoundTexture {
         ResourceLocation location;
         int id, glintSlot;
 
-        void capture() {
+        public void capture() {
             id = GLSMTextures.getBoundTextureForServerState(0);
             location = id == lastBoundGlId ? lastBoundLocation : null;
             glintSlot = id == lastBoundGlId ? lastBoundGlintSlot : ShaderGlint.NO_TINT;
         }
 
-        void apply() {
+        public void apply() {
             if (GLSMTextures.getBoundTextureForServerState(0) != id) return;
             setBoundTexture(location, id, glintSlot);
         }

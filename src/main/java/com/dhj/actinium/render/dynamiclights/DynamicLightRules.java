@@ -13,6 +13,7 @@ import com.dhj.actinium.api.dynamiclights.DynamicLightHandlers;
 import com.dhj.actinium.api.dynamiclights.ItemLightSources;
 import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.ExplosiveMode;
 import com.dhj.actinium.render.dynamiclights.rules.DynamicLightFluids;
+import com.dhj.actinium.render.dynamiclights.rules.PackLightDefinitions;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.entity.Entity;
@@ -35,7 +36,7 @@ import java.util.function.BooleanSupplier;
 /** Evaluates vanilla and registered light sources for the client renderer. */
 public final class DynamicLightRules {
     private static final BooleanSupplier DRY = () -> false;
-    private static final int MAX_LIGHT = 14;
+    private static final int MAX_LIGHT = 15;
     private static final int VANILLA_TNT_FUSE = 80;
 
     private DynamicLightRules() {
@@ -51,6 +52,10 @@ public final class DynamicLightRules {
 
         BooleanSupplier bodySubmerged = settings.waterSensitiveCheck ? () -> DynamicLightFluids.isBodyInLiquid(entity) : DRY;
         int luminance = DynamicLightHandlers.getLuminanceFrom(entity, bodySubmerged);
+        int configured = PackLightDefinitions.entity(entity);
+        if (configured >= 0) {
+            return Math.max(luminance, configured);
+        }
         if (entity instanceof EntityLivingBase living) {
             BooleanSupplier eyesSubmerged = eyesInLiquid(living, settings);
             luminance = Math.max(luminance, equipmentLuminance(living.getHeldEquipment(), eyesSubmerged));

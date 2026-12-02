@@ -2,6 +2,7 @@ package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.entity.EntityNames;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
+import com.dhj.actinium.resourcepack.cem.CemRenderContext;
 import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelTextureBindings;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
@@ -65,6 +66,7 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
     private void actinium$prepareModelAnimation(ModelBase model, float limbSwing, float limbSwingAmount,
                                                 float ageInTicks, float netHeadYaw, float headPitch,
                                                 float scale, Entity entity) {
+        CemRenderContext.animation(limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale);
         PreparedModelAnimation.prepare(model, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale, entity);
     }
 

@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.dhj.actinium.mixin",
+  "mixins": ["features.iris.RenderGlobalIrisMixin", "resourcepack.sky.MixinResourcePackSky"],
+  "injectors": {"defaultRequire": 1}
+}

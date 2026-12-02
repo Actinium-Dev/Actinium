@@ -30,4 +30,7 @@ public interface ModelPartRenderer {
 
     /** Includes empty rendered parents so geometry consumers can visit their children. */
     boolean hasRenderedModel();
+
+    /** Marks externally drawn CEM geometry for later model traversal. */
+    void markRenderedModel();
 }

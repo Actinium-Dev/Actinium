@@ -170,7 +170,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             ChunkAnimationProvider animationProvider = ChunkAnimationProviderHolder.getProvider();
             float[] animationOffsetBuffer = animationProvider != null ? new float[3] : null;
 
-            useBlockFaceCulling = useBlockFaceCulling && !renderPass.isSorted();
+            useBlockFaceCulling = useBlockFaceCulling && renderPass.allowsBlockFaceCulling() && !renderPass.isSorted();
             var cacheParams = this.batchCacheParams(useBlockFaceCulling);
 
             while (iterator.hasNext()) {

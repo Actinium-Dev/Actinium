@@ -35,7 +35,7 @@ public abstract class MixinTileEntityEnderChestRenderer {
                                             @Local(argsOnly = true) int destroyStage,
                                             @Local(argsOnly = true, ordinal = 1) float alpha,
                                             @Share("texture") LocalRef<ResourceLocation> boundTexture) {
-        if (destroyStage < 0 && alpha == 1.0f && chest.hasWorld() && VanillaModelMeshes.canRenderCached()) {
+        if (destroyStage < 0 && alpha == 1.0f && chest.hasWorld() && VanillaModelMeshes.canRenderCached(model)) {
             VanillaModelMeshes.renderChest(model, boundTexture.get(), false);
         } else {
             model.renderAll();

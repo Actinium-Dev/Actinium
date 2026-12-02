@@ -1,6 +1,9 @@
 package com.dhj.actinium.render.model;
 
 import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
+import com.dhj.actinium.resourcepack.cem.CemDraw;
+import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
+import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
@@ -61,7 +64,9 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
 
     private void renderEntry(float scale, boolean single, boolean gibbed) {
         if (part.isHidden || !part.showModel) return;
-        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
+        if (!gibbed && CemDraw.render(part, scale, single)) return;
+        final boolean batching = !IndependentEmissiveDraw.active()
+            && ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
         if (batching && !DisplayListManager.isRecording()) {
             final GLContextState ctx = GLStateManager.ctx();
             if (ctx.matrixMode.getMode() == GL11.GL_MODELVIEW) {
@@ -98,7 +103,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
             if (single || part.childModels == null) return;
             for (int index = 0; index < part.childModels.size(); index++) {
                 final ModelRenderer child = part.childModels.get(index);
-                if (child.getClass() == ModelRenderer.class) {
+                if (child.getClass() == ModelRenderer.class && ResourcePackModels.part(child) == null) {
                     ((ModelPartAccess) child).actinium$modelPartRenderer().renderLocalPose(scale, local, node, root, false, gibbed);
                 } else {
                     if (cpuPose == null) {
@@ -151,7 +156,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         if (children == null) return;
         for (int i = 0; i < children.size(); i++) {
             final ModelRenderer child = children.get(i);
-            if (child.getClass() == ModelRenderer.class) {
+            if (child.getClass() == ModelRenderer.class && ResourcePackModels.part(child) == null) {
                 ((ModelPartAccess) child).actinium$modelPartRenderer().renderPose(scale, parentPose, false, gibbed);
             } else {
                 GLSMMatrices.glPushMatrix();
@@ -211,7 +216,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
             if (!gibbed && (!batchQuads || IrisApi.getInstance().isShaderPackInUse())) {
                 final ModelPartAccess access = (ModelPartAccess) part;
                 if (!access.actinium$isVanillaCompiled()) access.actinium$compileVanillaDisplayList(scale);
-                GLSMDraws.glCallList(access.actinium$getVanillaDisplayList());
+                IndependentEmissiveDraw.callList(access.actinium$getVanillaDisplayList());
                 return;
             }
             if (batchQuads) {
@@ -226,7 +231,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
                 final int scaleBits = Float.floatToIntBits(scale);
                 if (displayList != 0 && displayListScaleBits != scaleBits) resetDisplayList();
                 if (displayList == 0) compileDisplayList(scale, scaleBits);
-                GLSMDraws.glCallList(displayList);
+                IndependentEmissiveDraw.callList(displayList);
                 return;
             }
             if (!gibbed) resetDisplayList();
@@ -295,6 +300,9 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         displayList = 0;
         displayListScaleBits = 0;
     }
+
+    @Override
+    public void markRenderedModel() { rendered = true; }
 
     @Override
     public boolean hasRenderedModel() {

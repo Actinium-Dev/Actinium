@@ -119,6 +119,7 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
             this.activeProgram.getInterface()
                     .setupState(pass);
         }
+        pass.setupDrawingState();
     }
 
     protected void end(TerrainRenderPass pass) {
@@ -136,6 +137,7 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     public void delete(CommandList commandList) {
         this.programs.values().stream().filter(Objects::nonNull)
                 .forEach(GlProgram::delete);
+        this.renderPassConfiguration.getAllKnownRenderPasses().forEach(TerrainRenderPass::delete);
     }
 
     @Override

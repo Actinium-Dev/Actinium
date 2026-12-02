@@ -3,15 +3,12 @@ package com.gtnewhorizons.angelica.client.font;
 import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlyphMetricsTest {
@@ -83,27 +80,30 @@ class GlyphMetricsTest {
     }
 
     @Test
-    void unicodeMatchesExistingGettersAcrossPagesAndPackedWidths() throws IOException {
+    void unicodeMatchesExistingGettersAcrossPagesAndPackedWidths() {
         byte[] widths = new byte[65536];
         for (int i = 0; i < widths.length; i++) {
             widths[i] = (byte) i;
         }
-        FontProvider provider = new FontProviderUnicode(new ByteArrayInputStream(widths));
+        FontProviderUnicode.reload(widths);
+        FontProvider provider = FontProviderUnicode.get();
 
         assertAllGlyphsMatch(provider, new GlyphMetrics());
     }
 
     @Test
-    void reusingScratchReadsTheNextUnicodeResourceGeneration() throws IOException {
+    void reusingScratchReadsTheNextUnicodeResourceGeneration() {
         byte[] widths = new byte[65536];
         widths['汉'] = (byte) 0x17;
-        FontProvider first = new FontProviderUnicode(new ByteArrayInputStream(widths));
+        FontProviderUnicode.reload(widths);
+        FontProvider first = FontProviderUnicode.get();
         GlyphMetrics metrics = new GlyphMetrics();
         assertTrue(first.readGlyphMetrics('汉', metrics));
         float previousAdvance = metrics.xAdvance;
 
         widths['汉'] = (byte) 0x3D;
-        FontProvider next = new FontProviderUnicode(new ByteArrayInputStream(widths));
+        FontProviderUnicode.reload(widths);
+        FontProvider next = FontProviderUnicode.get();
         assertTrue(next.readGlyphMetrics('汉', metrics));
 
         assertMatchesGetters(next, '汉', metrics);
@@ -113,8 +113,14 @@ class GlyphMetricsTest {
     }
 
     @Test
-    void unicodeRejectsAnIncompleteResource() {
-        assertThrows(IOException.class, () -> new FontProviderUnicode(new ByteArrayInputStream(new byte[255])));
+    void unicodeReloadCopiesTheSuppliedWidths() {
+        byte[] widths = new byte[65536];
+        widths['A'] = (byte) 0x17;
+        FontProviderUnicode.reload(widths);
+        FontProvider provider = FontProviderUnicode.get();
+        float advance = provider.getXAdvance('A');
+        widths['A'] = (byte) 0x3D;
+        assertEquals(advance, provider.getXAdvance('A'));
     }
 
     @Test

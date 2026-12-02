@@ -457,6 +457,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                     pass.startDrawing();
                     override.bind();
                     override.getInterface().setupState(pass);
+                    pass.setupDrawingState();
                     this.activeProgram = (GlProgram<ChunkShaderInterface>) override;
                     this.actiniumProgram = override;
                     this.usingActiniumProgram = true;

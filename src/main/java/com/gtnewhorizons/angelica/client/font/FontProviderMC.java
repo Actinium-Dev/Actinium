@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.client.font;
 
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import it.unimi.dsi.fastutil.chars.Char2ShortOpenHashMap;
 import net.minecraft.util.ResourceLocation;
@@ -50,13 +51,14 @@ public final class FontProviderMC implements FontProvider {
         if (lutIndex == -1) {
             return false;
         }
-        int width = charWidth[lutIndex];
+        float width = ResourcePackHd.fontWidth(locationFontTexture, lutIndex, charWidth[lutIndex]);
+        boolean hd = ResourcePackHd.hasFont(locationFontTexture);
         metrics.set(
             ((lutIndex % 16) * 8) / 128.0F,
             (float) ((lutIndex / 16) * 8) / 128.0F,
             width,
-            width - 0.01F,
-            (width - 1.01F) / 128.0F,
+            hd ? 7.99F : width - 0.01F,
+            (hd ? 6.99F : width - 1.01F) / 128.0F,
             7.99F / 128.0F);
         return true;
     }
@@ -67,7 +69,8 @@ public final class FontProviderMC implements FontProvider {
             int randomReplacementIndex;
             do {
                 randomReplacementIndex = fontRandom.nextInt(this.charWidth.length);
-            } while (this.charWidth[lutIndex] != this.charWidth[randomReplacementIndex]);
+            } while (Math.round(ResourcePackHd.fontWidth(locationFontTexture, lutIndex, charWidth[lutIndex]))
+                    != Math.round(ResourcePackHd.fontWidth(locationFontTexture, randomReplacementIndex, charWidth[randomReplacementIndex])));
 
             lutIndex = randomReplacementIndex;
             return MCFONT_CHARS.charAt(lutIndex);
@@ -90,19 +93,19 @@ public final class FontProviderMC implements FontProvider {
     @Override
     public float getXAdvance(char chr) {
         int lutIndex = lookupMcFontPosition(chr);
-        return charWidth[lutIndex];
+        return ResourcePackHd.fontWidth(locationFontTexture, lutIndex, charWidth[lutIndex]);
     }
 
     @Override
     public float getGlyphW(char chr) {
         int lutIndex = lookupMcFontPosition(chr);
-        return charWidth[lutIndex] - 0.01F;
+        return ResourcePackHd.hasFont(locationFontTexture) ? 7.99F : charWidth[lutIndex] - 0.01F;
     }
 
     @Override
     public float getUSize(char chr) {
         int lutIndex = lookupMcFontPosition(chr);
-        return (charWidth[lutIndex] - 1.01F) / 128.0F;
+        return (ResourcePackHd.hasFont(locationFontTexture) ? 6.99F : charWidth[lutIndex] - 1.01F) / 128.0F;
     }
 
     @Override
@@ -117,7 +120,7 @@ public final class FontProviderMC implements FontProvider {
 
     @Override
     public ResourceLocation getTexture(char chr) {
-        return locationFontTexture;
+        return ResourcePackHd.fontTexture(locationFontTexture);
     }
 
     @Override

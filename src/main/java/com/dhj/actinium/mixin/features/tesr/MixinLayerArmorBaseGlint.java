@@ -1,5 +1,7 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import com.dhj.actinium.resourcepack.item.ItemPackRendering;
+
 import com.dhj.actinium.render.ArmorGlintBatching;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.tesr.GlintCapture;
@@ -32,7 +34,7 @@ public abstract class MixinLayerArmorBaseGlint {
     private void actinium$captureArmorBase(ModelBase model, Entity entityIn, float limbSwing, float limbSwingAmount, float ageInTicks,
                                            float netHeadYaw, float headPitch, float scale,
                                            @Local(name = "itemstack") ItemStack stack, @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
-        base.set(ArmorGlintBatching.captureBase(model, entityIn, stack, skipRenderGlint,
+        base.set(ArmorGlintBatching.captureBase(model, entityIn, stack, skipRenderGlint || ItemPackRendering.overridesEquipmentGlint(stack),
             limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale));
     }
 
@@ -40,8 +42,9 @@ public abstract class MixinLayerArmorBaseGlint {
         target = "Lnet/minecraft/client/renderer/entity/layers/LayerArmorBase;renderEnchantedGlint(Lnet/minecraft/client/renderer/entity/RenderLivingBase;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/client/model/ModelBase;FFFFFFF)V"))
     private void actinium$queueArmorGlint(RenderLivingBase<?> p_188364_0_, EntityLivingBase p_188364_1_, ModelBase model,
                                           float p_188364_3_, float p_188364_4_, float p_188364_5_, float p_188364_6_, float p_188364_7_, float p_188364_8_,
-                                          float p_188364_9_, @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
-        ArmorGlintBatching.renderGlint(base.get(), p_188364_0_, p_188364_1_, model, ENCHANTED_ITEM_GLINT_RES,
+                                          float p_188364_9_, @Share("armorBase") LocalRef<ArmorGlintBatching> base,
+                                          @Local(name = "itemstack") ItemStack stack) {
+        ArmorGlintBatching.renderGlint(stack, base.get(), p_188364_0_, p_188364_1_, model, ENCHANTED_ITEM_GLINT_RES,
             p_188364_3_, p_188364_4_, p_188364_5_, p_188364_6_, p_188364_7_, p_188364_8_, p_188364_9_);
     }
 

@@ -811,6 +811,7 @@ def glIntegrationLwjglNatives = glIntegrationOsKey == null
 ext.lwjglNativesClassifier = glIntegrationLwjglNatives
 
 dependencies {
+    glIntegrationTestImplementation sourceSets.test.output
     glIntegrationTestImplementation "org.lwjgl:lwjgl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-sdl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
@@ -917,6 +918,10 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'META-INF/MANIFEST.MF',
             'THIRD_PARTY_NOTICES.md',
             'LICENSE-REESES-SODIUM-OPTIONS.md',
+            'META-INF/actinium-continuity-LGPL-3.0.txt',
+            'META-INF/actinium-mcpatcher-notice.txt',
+            'actinium-builtin-packs/Actinium-Connected-Textures.zip',
+            'actinium-builtin-packs/Actinium-Glass-Pane-Culling-Fix.zip',
             'META-INF/licenses/CeleritasDynamicLights-MIT.txt',
             'META-INF/licenses/LambDynamicLights-MIT.txt',
             'META-INF/licenses/Angelica-LGPL-3.0.txt',
@@ -952,6 +957,7 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'joml-1.10.5.jar',
             'mixins.actinium.iris.json',
             'mixins.actinium.vintage.json',
+            'mixins.actinium.resourcepacks.json',
             'META-INF/services/com.gtnewhorizons.angelica.glsm.backend.RenderBackend'
         ]
 

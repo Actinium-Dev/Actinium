@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.api.shader.buffer;
 
 import net.minecraft.block.state.IBlockState;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 
 import javax.annotation.Nullable;
 
@@ -17,14 +18,15 @@ public final class VanillaQuadContext {
     /** Preserves an explicit shader material override while deferred state data is resolved. */
     private final boolean blockStateIdOverridden;
     private final boolean allowRenderPassOptimization;
+    private final @Nullable Material renderMaterial;
 
     public VanillaQuadContext(int localPosX, int localPosY, int localPosZ, int blockStateId, short renderType, byte lightValue) {
-        this(localPosX, localPosY, localPosZ, blockStateId, renderType, lightValue, null, false, true);
+        this(localPosX, localPosY, localPosZ, blockStateId, renderType, lightValue, null, false, true, null);
     }
 
     /** Creates a context whose block ID and light value will be resolved during chunk conversion. */
     public VanillaQuadContext(int localPosX, int localPosY, int localPosZ, IBlockState deferredBlockState, short renderType) {
-        this(localPosX, localPosY, localPosZ, -1, renderType, (byte) 0, deferredBlockState, false, true);
+        this(localPosX, localPosY, localPosZ, -1, renderType, (byte) 0, deferredBlockState, false, true, null);
     }
 
     private VanillaQuadContext(
@@ -36,7 +38,8 @@ public final class VanillaQuadContext {
             byte lightValue,
             @Nullable IBlockState deferredBlockState,
             boolean blockStateIdOverridden,
-            boolean allowRenderPassOptimization
+            boolean allowRenderPassOptimization,
+            @Nullable Material renderMaterial
     ) {
         this.localPosX = localPosX;
         this.localPosY = localPosY;
@@ -47,6 +50,7 @@ public final class VanillaQuadContext {
         this.deferredBlockState = deferredBlockState;
         this.blockStateIdOverridden = blockStateIdOverridden;
         this.allowRenderPassOptimization = allowRenderPassOptimization;
+        this.renderMaterial = renderMaterial;
     }
 
     public int localPosX() {
@@ -86,7 +90,8 @@ public final class VanillaQuadContext {
                 this.lightValue,
                 this.deferredBlockState,
                 true,
-                this.allowRenderPassOptimization
+                this.allowRenderPassOptimization,
+                this.renderMaterial
         );
     }
 
@@ -101,7 +106,8 @@ public final class VanillaQuadContext {
                 lightValue,
                 null,
                 false,
-                this.allowRenderPassOptimization
+                this.allowRenderPassOptimization,
+                this.renderMaterial
         );
     }
 
@@ -113,7 +119,18 @@ public final class VanillaQuadContext {
     /** Keeps an explicitly selected render pass during chunk conversion. */
     public VanillaQuadContext keepRenderPass() {
         return new VanillaQuadContext(this.localPosX, this.localPosY, this.localPosZ, this.blockStateId,
-                this.renderType, this.lightValue, this.deferredBlockState, this.blockStateIdOverridden, false);
+                this.renderType, this.lightValue, this.deferredBlockState, this.blockStateIdOverridden, false, this.renderMaterial);
+    }
+
+    /** Carries a pack-selected material through immediate and deferred vanilla vertex conversion. */
+    public VanillaQuadContext withRenderMaterial(Material material) {
+        return new VanillaQuadContext(this.localPosX, this.localPosY, this.localPosZ, this.blockStateId,
+                this.renderType, this.lightValue, this.deferredBlockState, this.blockStateIdOverridden, false, material);
+    }
+
+    @Nullable
+    public Material renderMaterial() {
+        return this.renderMaterial;
     }
 
     public short renderType() {

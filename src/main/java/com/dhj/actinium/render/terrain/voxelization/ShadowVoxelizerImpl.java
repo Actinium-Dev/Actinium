@@ -80,7 +80,7 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         int regions = lists.getNumRegions();
         for (int index = 0; index < regions; index++) {
             ChunkRenderList list = lists.getRegion(pass.isReverseOrder() ? regions - index - 1 : index);
-            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && !pass.isSorted(), sink);
+            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(), sink);
         }
     }
 

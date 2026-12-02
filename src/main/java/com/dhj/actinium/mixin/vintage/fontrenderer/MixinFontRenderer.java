@@ -1,9 +1,9 @@
 package com.dhj.actinium.mixin.vintage.fontrenderer;
 
 import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizon.gtnhlib.util.font.IFontParameters;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
-import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
@@ -27,6 +27,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.awt.image.BufferedImage;
 import java.io.InputStream;
+
 
 @Mixin(FontRenderer.class)
 public abstract class MixinFontRenderer implements FontRendererAccessor, IFontParameters {
@@ -154,11 +155,8 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
 
     @Override
     public BatchingFontRenderer angelica$getBatcher() {
-        // Third-party renderers (e.g. StellarCore's CachedRGBFontRenderer) may replace
-        // Minecraft.fontRenderer without registering a resource reload listener, leaving charWidth
-        // permanently zeroed. Backfill only when Actinium's batcher is actually going to be used;
-        // NFR owns rendering when it is loaded and must not have its font state touched here.
-        if (this.charWidth[65] == 0) {
+        // Third-party renderers can omit reload registration. Explicit zero-width glyphs are already initialized.
+        if (this.charWidth[65] == 0 && ResourcePackHd.fontWidth(locationFontTexture, 65, -1) != 0) {
             try {
                 this.onResourceManagerReload(Minecraft.getMinecraft().getResourceManager());
             } catch (Exception e) {
@@ -188,7 +186,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
 
     @Inject(method = "onResourceManagerReload", at = @At("RETURN"))
     private void actinium$reloadUnicodeMetrics(IResourceManager resourceManager, CallbackInfo ci) {
-        FontProviderUnicode.reload();
+        BatchingFontRenderer.reloadLayouts();
     }
 
     @Inject(method = "getCharWidth", at = @At("HEAD"), cancellable = true)

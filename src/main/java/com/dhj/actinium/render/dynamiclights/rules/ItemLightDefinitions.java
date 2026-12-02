@@ -11,6 +11,8 @@ package com.dhj.actinium.render.dynamiclights.rules;
 
 import com.dhj.actinium.api.dynamiclights.ItemLightSource;
 import com.dhj.actinium.api.dynamiclights.ItemLightSource.StaticItemLightSource;
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
+import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
@@ -20,7 +22,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
@@ -38,10 +39,13 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
-/** Loads the ten legacy item light resources and resolves block light from item states. */
+/** Loads item light resources and resolves block light from item states. */
 public final class ItemLightDefinitions {
     private static final Logger LOGGER = LogManager.getLogger(ItemLightDefinitions.class);
     private static final String NAMESPACE = "celeritasdynamiclights";
@@ -53,12 +57,22 @@ public final class ItemLightDefinitions {
     }
 
     public static Map<Item, ItemLightSource> load(IResourceManager resources) {
+        return load(ResourcePackReload.indexFor(resources));
+    }
+
+    public static Map<Item, ItemLightSource> load(ResourcePackIndex index) {
         Map<Item, ItemLightSource> definitions = new Object2ObjectOpenHashMap<>();
+        var paths = new HashSet<>(index.find(id -> id.getPath().startsWith("dynamiclights/item/")
+            && id.getPath().endsWith(".json")));
         for (String name : BUILTIN_DEFINITIONS) {
-            ResourceLocation id = new ResourceLocation(NAMESPACE, "dynamiclights/item/" + name);
-            ResourceLocation path = new ResourceLocation(NAMESPACE, id.getPath() + ".json");
-            try (IResource resource = resources.getResource(path)) {
-                var reader = new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8);
+            paths.add(new ResourceLocation(NAMESPACE, "dynamiclights/item/" + name + ".json"));
+        }
+        var ordered = paths.stream().sorted(Comparator.<ResourceLocation>comparingInt(index::priority).reversed()
+                .thenComparing(ResourceLocation::toString)).toList();
+        for (ResourceLocation path : ordered) {
+            ResourceLocation id = new ResourceLocation(path.getNamespace(), path.getPath().substring(0, path.getPath().length() - 5));
+            try (var input = index.open(path);
+                 var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
                 ItemLightSource source = parse(id, new JsonParser().parse(reader).getAsJsonObject());
                 ItemLightSource previous = definitions.putIfAbsent(source.item(), source);
                 if (previous != null) {

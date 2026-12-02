@@ -46,6 +46,11 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
     }
 
     @Override
+    public void actinium$markRenderedModel() {
+        actinium$renderer.markRenderedModel();
+    }
+
+    @Override
     public void angelica$resetDisplayList() {
         actinium$renderer.resetDisplayList();
     }

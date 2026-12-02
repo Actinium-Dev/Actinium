@@ -54,6 +54,11 @@ class TesrMixinSignatureTest {
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntityEnderChestRenderer",
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntitySignRenderer",
         "com/dhj/actinium/mixin/features/tesr/MixinTileEntitySkullRenderer",
+        "com/dhj/actinium/mixin/resourcepack/entity/CemEnderCrystalTextureMixin",
+        "com/dhj/actinium/mixin/resourcepack/entity/CemItemModelsMixin",
+        "com/dhj/actinium/mixin/resourcepack/entity/CemEyesMixin",
+        "com/dhj/actinium/mixin/resourcepack/entity/CemDragonEyesMixin",
+        "com/dhj/actinium/mixin/resourcepack/entity/CemEndermanEyesMixin",
     };
     private static final Map<String, ClassNode> classes = new HashMap<>();
 

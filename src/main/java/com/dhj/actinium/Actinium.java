@@ -21,6 +21,18 @@ import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.resourcepack.ResourcePackOptions;
+import com.dhj.actinium.resourcepack.ResourcePackReload;
+import com.dhj.actinium.resourcepack.color.ResourcePackColors;
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
+import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
+import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
+import com.dhj.actinium.resourcepack.gui.ResourcePackGuis;
+import com.dhj.actinium.resourcepack.gui.ResourcePackLoadingScreens;
+import com.dhj.actinium.resourcepack.gui.ResourcePackPanorama;
+import com.dhj.actinium.resourcepack.item.ResourcePackItemFeatures;
+import com.dhj.actinium.resourcepack.sky.ResourcePackSky;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
@@ -88,6 +100,21 @@ public class Actinium {
 
     @EventHandler
     public void onConstruct(FMLConstructionEvent event) {
+        if (Loader.isModLoaded("continuity")) {
+            throw new IllegalStateException("Actinium includes Continuity. Remove the standalone Continuity mod from the mods directory.");
+        }
+        ResourcePackOptions.importContinuityOptions(Loader.instance().getConfigDir().toPath());
+        TerrainPackRules.register();
+        ResourcePackItemFeatures.register();
+        ResourcePackColors.register();
+        ResourcePackEntities.register();
+        ResourcePackModels.register();
+        ResourcePackSky.register();
+        ResourcePackHd.register();
+        ResourcePackLoadingScreens.register();
+        ResourcePackPanorama.register();
+        ResourcePackGuis.register();
+        ResourcePackReload.install();
         GLSMConfig.workerThreadCount = ActiniumConfig.workerThreadCount;
 
         var container = Loader.instance().getIndexedModList().get(MODID);

@@ -1,6 +1,7 @@
 package com.dhj.actinium.render;
 
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
@@ -36,6 +37,7 @@ public final class TessellatorDrawRouter {
         if (ShadowTesrDraws.isForgeBatch(buffer) && !DisplayListManager.isRecording()) {
             return upload(buffer);
         }
+        if (IndependentEmissiveDraw.drawBuffer(buffer)) return true;
         if (DeferredDrawBatcher.capture(buffer)) {
             return true;
         }

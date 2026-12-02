@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering;
 
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.particle.ParticleViewportCulling;
+import com.dhj.actinium.resourcepack.sky.FireworkDraw;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
@@ -51,9 +52,10 @@ public final class ParticleRunSplitter {
                                       float partialTicks, float rotationX, float rotationZ,
                                       float rotationYZ, float rotationXY, float rotationXZ) {
         if (!ParticleViewportCulling.isVisible(particle, viewport)) return;
-        if (particle instanceof IndependentParticleDraw) {
+        final boolean fireworkBlend = FireworkDraw.applies(particle);
+        if (particle instanceof IndependentParticleDraw || fireworkBlend) {
             renderIndependent(particle, buffer, entity, partialTicks,
-                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, fireworkBlend);
             return;
         }
         splitIfNeeded(particle, buffer);
@@ -142,12 +144,29 @@ public final class ParticleRunSplitter {
     public static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
                                          float partialTicks, float rotationX, float rotationZ,
                                          float rotationYZ, float rotationXY, float rotationXZ) {
+        renderIndependent(particle, buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ,
+            FireworkDraw.applies(particle));
+    }
+
+    private static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
+                                          float partialTicks, float rotationX, float rotationZ,
+                                          float rotationYZ, float rotationXY, float rotationXZ, boolean fireworkBlend) {
+        final int mode = buffer.getDrawMode();
+        final VertexFormat format = buffer.getVertexFormat();
         final boolean reopen = beforeNestedDraw();
         final Particle previousOwner = independentDrawOwner;
         if (reopen) independentDrawOwner = particle;
         try {
-            renderWithTranslucency(particle, buffer, entity, partialTicks,
-                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+            final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
+            try {
+                if (fireworkBlend) {
+                    FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                } else {
+                    particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                }
+            } finally {
+                GbufferPrograms.endTranslucencyDeclaration(previous);
+            }
         } finally {
             independentDrawOwner = previousOwner;
             afterNestedDraw(reopen);

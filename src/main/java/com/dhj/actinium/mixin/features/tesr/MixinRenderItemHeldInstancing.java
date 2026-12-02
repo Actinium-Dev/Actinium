@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.tesr;
 
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
+import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.renderer.BufferBuilder;
@@ -33,6 +34,10 @@ public abstract class MixinRenderItemHeldInstancing implements ItemRenderCalls {
         target = "Lnet/minecraft/client/renderer/RenderItem;renderItem(Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/IBakedModel;)V"))
     private void actinium$instanceHeldItem(RenderItem renderer, ItemStack stack, IBakedModel model,
                                            @Local(argsOnly = true) TransformType transform) {
+        if (ItemPackRendering.requiresImmediate(stack, model)) {
+            ((ItemRenderCalls) renderer).actinium$renderItem(stack, model);
+            return;
+        }
         DroppedItemInstancer.renderHeldItem((ItemRenderCalls) renderer, stack, model, transform);
     }
 }

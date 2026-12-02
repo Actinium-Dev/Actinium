@@ -1,5 +1,6 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.rendering.tesr.GlintCapture;
@@ -62,6 +63,16 @@ public final class ArmorGlintBatching {
         }
         drawCaptured(armor.base, model, entity, swing, amount, age, yaw, pitch, scale);
         return armor;
+    }
+
+    /** Applies pack equipment effects before the standard captured glint path. */
+    public static void renderGlint(ItemStack stack, ArmorGlintBatching capture, RenderLivingBase<?> renderer,
+                                    EntityLivingBase entity, ModelBase model, ResourceLocation texture,
+                                    float swing, float amount, float partialTicks, float age,
+                                    float yaw, float pitch, float scale) {
+        if (ItemPackRendering.overridesEquipmentGlint(stack)
+            && ItemPackRendering.drawEquipmentGlint(stack, () -> model.render(entity, swing, amount, age, yaw, pitch, scale))) return;
+        renderGlint(capture, renderer, entity, model, texture, swing, amount, partialTicks, age, yaw, pitch, scale);
     }
 
     public static void renderGlint(ArmorGlintBatching capture, RenderLivingBase<?> renderer,
