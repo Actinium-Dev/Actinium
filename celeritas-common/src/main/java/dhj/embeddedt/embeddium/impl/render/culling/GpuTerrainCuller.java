@@ -385,7 +385,7 @@ public final class GpuTerrainCuller {
         if (renderPass.isSorted()) {
             walkSortedPass(renderLists, renderPass);
         } else {
-            walkMergedPass(renderLists, renderPass, occlusionCamera, useBlockFaceCulling);
+            walkMergedPass(renderLists, renderPass, occlusionCamera, useBlockFaceCulling && renderPass.allowsBlockFaceCulling());
         }
     }
 

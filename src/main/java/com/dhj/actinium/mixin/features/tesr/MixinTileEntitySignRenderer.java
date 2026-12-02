@@ -22,7 +22,7 @@ public abstract class MixinTileEntitySignRenderer {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/model/ModelSign;renderSign()V")
     )
     private void actinium$renderCachedBoard(ModelSign model, Operation<Void> original, @Local(argsOnly = true) int destroyStage) {
-        if (destroyStage < 0 && VanillaModelMeshes.canRenderCached()) {
+        if (destroyStage < 0 && VanillaModelMeshes.canRenderCached(model)) {
             VanillaModelMeshes.renderSign(model, SIGN_TEXTURE);
         } else {
             original.call(model);

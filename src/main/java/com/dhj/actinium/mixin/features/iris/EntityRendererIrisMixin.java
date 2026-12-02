@@ -638,10 +638,12 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     )
     private void actinium$finalizeIrisWorld(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
         if (RenderWorldRecursionGuard.isNested()) {
+            ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
             return;
         }
         TranslucencyLayers.INSTANCE.composite();
         if (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
+            ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
             return;
         }
 
@@ -652,6 +654,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             IrisGlDebug.markStage("render-world-pass:" + pass + ":after-weather");
             IrisGlDebug.recordWorldPassStage("weather-to-finalize");
         }
+        ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
 
         MinecraftFramebufferHelper.restoreMinecraftFramebufferBuffers();
         IrisGlDebug.markStage("mixin:finalize:entry");

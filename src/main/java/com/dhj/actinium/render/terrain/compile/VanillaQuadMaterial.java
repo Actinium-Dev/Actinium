@@ -37,7 +37,7 @@ final class VanillaQuadMaterial {
 
     Material selectForFace(VanillaQuadContext context, ModelQuadFacing face, SpriteTransparencyLevel transparency,
                            ChunkVertexEncoder.Vertex[] quad) {
-        if (!this.optimize || this.material == this.configuration.defaultSolidMaterial()
+        if (!this.optimize || !this.material.pass.allowsBlockFaceCulling() || this.material == this.configuration.defaultSolidMaterial()
                 || context != null && !context.allowRenderPassOptimization()) {
             return this.material;
         }

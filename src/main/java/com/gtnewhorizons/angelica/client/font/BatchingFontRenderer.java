@@ -1,9 +1,12 @@
 package com.gtnewhorizons.angelica.client.font;
+import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.vao.IndexBuffer;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
@@ -12,6 +15,7 @@ import lombok.Setter;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -36,7 +40,13 @@ import java.util.Comparator;
 import java.util.Objects;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.stackPush;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.*;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutByte;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutShort;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -169,6 +179,7 @@ public class BatchingFontRenderer {
     }
 
     private int batchDepth = 0;
+    private boolean preserveDrawOrder;
 
     private int vertexDataPos = 0;
     private int idxWriterIndex = 0;
@@ -343,14 +354,6 @@ public class BatchingFontRenderer {
     }
 
     private void pushDrawCmd(int startIdx, int idxCount, ResourceLocation texture, boolean isUnicode) {
-        if (!batchCommands.isEmpty()) {
-            final FontDrawCmd lastCmd = batchCommands.get(batchCommands.size() - 1);
-            final int prevEndVtx = lastCmd.startVtx + lastCmd.idxCount;
-            if (prevEndVtx == startIdx && lastCmd.texture == texture) {
-                lastCmd.idxCount += idxCount;
-                return;
-            }
-        }
         if (batchCommandPool.isEmpty()) {
             for (int i = 0; i < 64; i++) {
                 batchCommandPool.add(new FontDrawCmd());
@@ -358,6 +361,18 @@ public class BatchingFontRenderer {
         }
         final FontDrawCmd cmd = batchCommandPool.pop();
         cmd.reset(startIdx, idxCount, texture, isUnicode);
+        boolean packFont = ResourcePackHd.hasFont(locationFontTexture);
+        preserveDrawOrder |= packFont;
+        cmd.blend.capture(packFont, ResourcePackHd.fontBlend(locationFontTexture), blendSrcRGB, blendDstRGB);
+        if (!batchCommands.isEmpty()) {
+            final FontDrawCmd lastCmd = batchCommands.get(batchCommands.size() - 1);
+            final int prevEndVtx = lastCmd.startVtx + lastCmd.idxCount;
+            if (prevEndVtx == startIdx && lastCmd.texture == texture && lastCmd.blend.sameAs(cmd.blend)) {
+                lastCmd.idxCount += idxCount;
+                batchCommandPool.add(cmd);
+                return;
+            }
+        }
         batchCommands.add(cmd);
     }
 
@@ -366,6 +381,7 @@ public class BatchingFontRenderer {
         public int startVtx;
         public int idxCount;
         public boolean isUnicode;
+        public final FontBlendState blend = new FontBlendState();
         public ResourceLocation texture;
 
         public void reset(int startVtx, int vtxCount, ResourceLocation texture, boolean isUnicode) {
@@ -380,7 +396,7 @@ public class BatchingFontRenderer {
             if (obj == this) return true;
             if (obj == null || obj.getClass() != this.getClass()) return false;
             var that = (FontDrawCmd) obj;
-            return this.startVtx == that.startVtx && this.idxCount == that.idxCount && Objects.equals(this.texture,
+            return this.startVtx == that.startVtx && this.idxCount == that.idxCount && this.blend.sameAs(that.blend) && Objects.equals(this.texture,
                 that.texture);
         }
 
@@ -437,6 +453,15 @@ public class BatchingFontRenderer {
             return;
         }
 
+        int blendDepth = GLSMAttribStack.pushState(StateSet.BLEND);
+        try {
+            flushBatchContents();
+        } finally {
+            GLSMAttribStack.popStateTo(blendDepth);
+        }
+    }
+
+    private void flushBatchContents() {
         final SharedGlResources resources = SHARED_GL_RESOURCES.get();
         final int requiredEboCapacity = rawCapacity / VERTEX_SIZE;
         if (resources.eboCapacity < requiredEboCapacity) {
@@ -449,7 +474,7 @@ public class BatchingFontRenderer {
 
         final int prevProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
 
-        batchCommands.sort(FontDrawCmd.DRAW_ORDER_COMPARATOR);
+        if (!preserveDrawOrder) batchCommands.sort(FontDrawCmd.DRAW_ORDER_COMPARATOR);
 
         final boolean isAlphaTestEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_ALPHA_TEST);
         final boolean isBlendEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_BLEND);
@@ -485,8 +510,6 @@ public class BatchingFontRenderer {
         ResourceLocation lastTexture = DUMMY_RESOURCE_LOCATION;
         GLStateManager.enableTexture();
         GLStateManager.enableAlphaTest();
-        GLStateManager.enableBlend();
-        GLStateManager.tryBlendFuncSeparate(blendSrcRGB, blendDstRGB, GL11.GL_ONE, GL11.GL_ZERO);
         GLSMRasterizer.glShadeModel(GL11.GL_FLAT);
 
         GLSMPrograms.glUseProgram(resources.fontShaderId);
@@ -522,11 +545,11 @@ public class BatchingFontRenderer {
             );
         }
 
-        // Use plain for loop to avoid allocations
         final FontDrawCmd[] cmdsData = batchCommands.elements();
         final int cmdsSize = batchCommands.size();
         for (int i = 0; i < cmdsSize; i++) {
             final FontDrawCmd cmd = cmdsData[i];
+            cmd.blend.apply();
             if (!Objects.equals(lastTexture, cmd.texture)) {
                 if (lastTexture == null) {
                     GLSMEnable.glEnable(GL11.GL_TEXTURE_2D);
@@ -554,19 +577,10 @@ public class BatchingFontRenderer {
         } else {
             GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
         }
-        // The alpha test is deliberately left enabled instead of being restored to isAlphaTestEnabledBefore.
-        // Vanilla's FontRenderer.drawString opens with GlStateManager.enableAlpha() and the class contains no
-        // disableAlpha at all (net.minecraft.client.gui.FontRenderer:235 - the only alpha/blend call in it), so
-        // drawing any string leaves the alpha test enabled. Third-party map GUIs depend on that side effect:
-        // Xaero's RadarRenderer#postRender disables the alpha test without restoring it and relies on a later
-        // string draw turning it back on, so restoring the previous value here left its GuiTexturedButton icons
-        // drawing under alphaTest=false + blend=false and wrote their transparent texels as an opaque plate.
+        // Xaero's GUI relies on vanilla font drawing leaving the alpha test enabled.
         GLStateManager.enableAlphaTest();
-        if (!isBlendEnabledBefore) {
-            GLStateManager.disableBlend();
-        }
         if (textureChanged) {
-            net.minecraft.client.renderer.GlStateManager.bindTexture(boundTextureBefore);
+            GlStateManager.bindTexture(boundTextureBefore);
         }
         GLSMCurrentAttribs.glColor4f(colorBefore.getRed(), colorBefore.getGreen(), colorBefore.getBlue(), colorBefore.getAlpha());
         if (logFlush) {
@@ -594,6 +608,7 @@ public class BatchingFontRenderer {
         batchCommands.clear();
         vertexDataPos = 0;
         idxWriterIndex = 0;
+        preserveDrawOrder = false;
     }
 
     private static void setupFontVertexArray(SharedGlResources resources) {
@@ -641,7 +656,9 @@ public class BatchingFontRenderer {
     }
 
     public float getWhitespaceScale() {
-        return forceDefaults() ? 1 : FontConfig.whitespaceScale;
+        float scale = forceDefaults() ? 1 : FontConfig.whitespaceScale;
+        return underlying.getUnicodeFlag() || bookMode ? scale
+                : scale * ResourcePackHd.fontWidth(locationFontTexture, 32, 4) / 4;
     }
 
     public float getShadowOffset() {
@@ -652,7 +669,6 @@ public class BatchingFontRenderer {
 
     public float drawString(final float anchorX, final float anchorY, final int color, final boolean enableShadow,
         final boolean unicodeFlag, final CharSequence string, int stringOffset, int stringLength) {
-        // noinspection SizeReplaceableByIsEmpty
         if (string == null || string.length() == 0) {
             return anchorX + (enableShadow ? 1.0f : 0.0f);
         }
@@ -762,6 +778,13 @@ public class BatchingFontRenderer {
                 }
 
                 FontProvider fontProvider = FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, unicodeFlag);
+                final float boldAdvance = boldAdvance(fontProvider);
+                if (chr == ' ' || chr == '\u00A0' || chr == '\u202F') {
+                    curX += 4 * this.getWhitespaceScale() + (curBold ? boldAdvance : 0);
+                    underlineEndX = curX;
+                    strikethroughEndX = curX;
+                    continue;
+                }
                 if (!fontProvider.isGlyphAvailable(chr)) {
                     continue;
                 }
@@ -769,20 +792,15 @@ public class BatchingFontRenderer {
                 heightNorth = anchorY + (underlying.FONT_HEIGHT - 1.0f) * (0.5f - glyphScaleY * fontProvider.getYScaleMultiplier() / 2);
                 float heightSouth = (underlying.FONT_HEIGHT - 1.0f) * glyphScaleY * fontProvider.getYScaleMultiplier();
 
-                // Check ASCII space, NBSP, NNBSP
-                if (chr == ' ' || chr == '\u00A0' || chr == '\u202F') {
-                    curX += 4 * this.getWhitespaceScale() + (curBold ? 1 : 0);
-                    continue;
-                }
-
                 final float uStart = fontProvider.getUStart(chr);
                 final float vStart = fontProvider.getVStart(chr);
                 final float xAdvance = fontProvider.getXAdvance(chr) * glyphScaleX;
                 final float glyphW = fontProvider.getGlyphW(chr) * glyphScaleX;
                 final float uSz = fontProvider.getUSize(chr);
                 final float vSz = fontProvider.getVSize(chr);
-                final float itOff = curItalic ? 1.0F : 0.0F; // italic offset
+                final float itOff = curItalic ? 1.0F : 0.0F;
                 final float shadowOffset = fontProvider.getShadowOffset();
+                final float boldOffset = ResourcePackHd.hasFont(locationFontTexture) ? boldAdvance : shadowOffset;
                 final int shadowCopies = FontConfig.shadowCopies;
                 final int boldCopies = FontConfig.boldCopies;
                 final ResourceLocation texture = fontProvider.getTexture(chr);
@@ -794,7 +812,7 @@ public class BatchingFontRenderer {
                         pushTexRect(curX + shadowOffsetPart, heightNorth + shadowOffsetPart, glyphW - 1.0f, heightSouth, itOff, curShadowColor, uStart, vStart, uSz, vSz);
 
                         if (curBold) {
-                            pushTexRect(curX + 2.0f * shadowOffsetPart, heightNorth + shadowOffsetPart, glyphW - 1.0f, heightSouth, itOff, curShadowColor, uStart, vStart, uSz, vSz);
+                            pushTexRect(curX + shadowOffsetPart + boldOffset * n / shadowCopies, heightNorth + shadowOffsetPart, glyphW - 1.0f, heightSouth, itOff, curShadowColor, uStart, vStart, uSz, vSz);
                         }
                     }
                 }
@@ -803,26 +821,19 @@ public class BatchingFontRenderer {
 
                 if (curBold) {
                     for (int n = 1; n <= boldCopies; n++) {
-                        final float shadowOffsetPart = shadowOffset * ((float) n / boldCopies);
-                        pushTexRect(curX + shadowOffsetPart, heightNorth, glyphW - 1.0f, heightSouth, itOff, curColor, uStart, vStart, uSz, vSz);
+                        final float boldOffsetPart = boldOffset * ((float) n / boldCopies);
+                        pushTexRect(curX + boldOffsetPart, heightNorth, glyphW - 1.0f, heightSouth, itOff, curColor, uStart, vStart, uSz, vSz);
                     }
                 }
 
-                /*
-                Vertex-per-char counts for different configurations
-                    default:        4
-                    shadow only:    4(1 + shadowCopies)
-                    bold only:      4(1 + boldCopies)
-                    both:           4(1 + 2 * shadowCopies + boldCopies)
-                 */
                 int charCount = 1;
                 if (enableShadow) { charCount += shadowCopies * (curBold ? 2 : 1); }
                 if (curBold) { charCount += boldCopies; }
                 final int vtxCount = 4 * charCount;
                 pushDrawCmd(idxId, vtxCount / 2 * 3, texture, chr > 255);
 
-                curX += (xAdvance + (curBold ? 1.0f : 0.0f)) + getGlyphSpacing();
-                if (bookMode) { curX = (int) curX; }
+                curX += xAdvance + (curBold ? boldAdvance : 0) + getGlyphSpacing();
+                if (bookMode && !ResourcePackHd.hasFont(locationFontTexture)) { curX = (int) curX; }
                 underlineEndX = curX;
                 strikethroughEndX = curX;
             }
@@ -856,9 +867,35 @@ public class BatchingFontRenderer {
             return 4 * this.getWhitespaceScale();
         }
 
-        FontProvider fp = FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, underlying.getUnicodeFlag());
+        FontProvider fp = providerForMetrics(chr);
 
-        return fp.getXAdvance(chr) * this.getGlyphScaleX();
+        return fp.isGlyphAvailable(chr) ? fp.getXAdvance(chr) * this.getGlyphScaleX() : 0;
+    }
+
+    /** Includes configured spacing even when an available glyph has zero width. */
+    public float getCharAdvanceFine(char chr) {
+        if (chr == FORMATTING_CHAR) return -1;
+        if (chr == ' ' || chr == '\u00a0' || chr == '\u202f') return 4 * getWhitespaceScale();
+        FontProvider provider = providerForMetrics(chr);
+        return provider.isGlyphAvailable(chr) ? provider.getXAdvance(chr) * getGlyphScaleX() + getGlyphSpacing() : 0;
+    }
+
+    /** Adds the same bold spacing used by the selected glyph's draw path. */
+    public float getBoldAdvance(char chr) {
+        FontProvider provider = providerForMetrics(chr);
+        return chr == ' ' || chr == '\u00a0' || chr == '\u202f' || provider.isGlyphAvailable(chr)
+                ? boldAdvance(provider) : 0;
+    }
+
+    private float boldAdvance(FontProvider provider) {
+        if (!ResourcePackHd.hasFont(locationFontTexture)) return 1;
+        return provider instanceof FontProviderMC ? ResourcePackHd.fontBoldOffset(locationFontTexture, 1) : 0.5F;
+    }
+
+    private FontProvider providerForMetrics(char chr) {
+        FontProviderMC.get(isSGA).charWidth = charWidth;
+        FontProviderMC.get(isSGA).locationFontTexture = locationFontTexture;
+        return FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, underlying.getUnicodeFlag());
     }
 
     public void overrideBlendFunc(int srcRgb, int dstRgb) {
@@ -872,6 +909,7 @@ public class BatchingFontRenderer {
     }
 
     private int bindFontTexture(ResourceLocation texture) {
+        texture = ResourcePackHd.fontTexture(texture);
         if (textureManager == null) {
             ((FontRendererAccessor) underlying).angelica$bindTexture(texture);
             return GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);

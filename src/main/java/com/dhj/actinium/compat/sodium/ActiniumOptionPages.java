@@ -3,6 +3,7 @@ package com.dhj.actinium.compat.sodium;
 import com.dhj.actinium.gui.ActiniumGameOptionPages;
 import com.dhj.actinium.gui.DynamicLightsOptionPage;
 import com.dhj.actinium.gui.GraphicsOptionPage;
+import com.dhj.actinium.gui.ResourcePackOptionPage;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.irisshaders.iris.compat.sodium.IrisConfigEntryPoint;
@@ -35,6 +36,7 @@ public final class ActiniumOptionPages {
                 CommonOptionPages.performance(options),
                 ActiniumGameOptionPages.advanced()));
         appendGraphicsAndDebug(pages, options);
+        pages.add(ResourcePackOptionPage.create(options));
         if (DynamicLights.isBuiltIn()) {
             pages.add(DynamicLightsOptionPage.create());
         }

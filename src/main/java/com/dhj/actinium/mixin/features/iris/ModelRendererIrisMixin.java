@@ -1,5 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
+import com.dhj.actinium.resourcepack.cem.CemDraw;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
 import com.dhj.actinium.mixinterface.features.iris.ModelRenderState;
@@ -59,8 +61,17 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
         return this.actinium$hasRenderedModel;
     }
 
+    @Override
+    public void actinium$markRenderedModel() {
+        this.actinium$hasRenderedModel = true;
+    }
+
     @Inject(method = "render(F)V", at = @At("HEAD"), cancellable = true)
     private void actinium$renderWithoutDisplayList(float scale, CallbackInfo ci) {
+        if (CemDraw.render((ModelRenderer) (Object) this, scale, false)) {
+            ci.cancel();
+            return;
+        }
         if (!ModelPartBatcher.isBatchingActive()
             && (IrisApi.getInstance().isShaderPackInUse() || !ActiniumRuntimeOptions.useModelRendererBatching())) {
             return;
@@ -95,6 +106,10 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
 
     @Inject(method = "renderWithRotation(F)V", at = @At("HEAD"), cancellable = true)
     private void actinium$renderWithRotationWithoutDisplayList(float scale, CallbackInfo ci) {
+        if (CemDraw.render((ModelRenderer) (Object) this, scale, true)) {
+            ci.cancel();
+            return;
+        }
         if (!ModelPartBatcher.isBatchingActive()
             && (IrisApi.getInstance().isShaderPackInUse() || !ActiniumRuntimeOptions.useModelRendererBatching())) {
             return;
@@ -210,7 +225,7 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
 
         // The batch places the part with the current modelview, exactly where the display list would
         // have drawn it; when it declines, the display list or the immediate path below draws it.
-        if (ModelPartBatcher.isBatchingActive()
+        if (!IndependentEmissiveDraw.active() && ModelPartBatcher.isBatchingActive()
             && ModelPartBatcher.partDraw((ModelRenderer) (Object) this, scale, null)) {
             return;
         }
@@ -241,7 +256,7 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
                     this.actinium$compileDisplayList(scale, scaleBits);
                 }
 
-                GLSMDraws.glCallList(this.actinium$displayList);
+                IndependentEmissiveDraw.callList(this.actinium$displayList);
                 return;
             } else if (allowDisplayLists) {
                 this.actinium$resetDisplayList();

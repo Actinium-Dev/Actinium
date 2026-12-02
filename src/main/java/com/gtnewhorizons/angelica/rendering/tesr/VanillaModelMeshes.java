@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
@@ -12,6 +13,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.client.model.ModelChest;
+import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelHumanoidHead;
 import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.client.model.ModelSign;
@@ -47,6 +49,10 @@ public final class VanillaModelMeshes {
 
     public static boolean canRenderCached() {
         return RuntimeOptionsBridge.allowDirectMemoryAccess() && !GLStateManager.isRecordingDisplayList();
+    }
+
+    public static boolean canRenderCached(ModelBase model) {
+        return canRenderCached() && model.boxList.stream().noneMatch(part -> ResourcePackModels.part(part) != null);
     }
 
     public static void renderChest(ModelChest model, ResourceLocation texture, boolean isDouble) {

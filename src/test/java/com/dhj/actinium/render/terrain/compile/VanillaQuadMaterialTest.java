@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class VanillaQuadMaterialTest {
     private final Material solid = material("solid");
@@ -84,6 +86,32 @@ class VanillaQuadMaterialTest {
         var context = contextAt(0).keepRenderPass().withBlockStateId(42).withResolvedBlockState(42, (byte) 0);
         var selector = new VanillaQuadMaterial(cutout, configuration, true);
         assertSame(cutout, selector.selectForFace(context, ModelQuadFacing.POS_Z, SpriteTransparencyLevel.OPAQUE, opaqueQuad()));
+    }
+
+    @Test
+    void packMaterialSurvivesDeferredCaptureAndShaderIdOverrides() {
+        var overlay = material("pack_overlay");
+        var context = contextAt(0).withRenderMaterial(overlay).withBlockStateId(42)
+                .withResolvedBlockState(7, (byte) 3).keepRenderPass();
+        assertSame(overlay, context.renderMaterial());
+        assertEquals(42, context.blockStateId());
+        assertFalse(context.allowRenderPassOptimization());
+        assertSame(cutout, new VanillaQuadMaterial(cutout, configuration, true)
+                .selectForFace(context, ModelQuadFacing.POS_Z, SpriteTransparencyLevel.OPAQUE, opaqueQuad()));
+    }
+
+    @Test
+    void doubleSidedMaterialKeepsOpaqueFacesInItsOwnPass() {
+        var pass = TerrainRenderPass.builder().name("backface").primitiveType(QuadPrimitiveType.TRIANGULATED)
+                .vertexType(ChunkMeshFormats.COMPACT).pipelineState(new TerrainRenderPass.PipelineState() {
+                    @Override public void setup() { }
+                    @Override public void clear() { }
+                    @Override public boolean allowsBlockFaceCulling() { return false; }
+                }).build();
+        var material = new Material(pass, AlphaCutoffParameter.ZERO, false);
+        var selector = new VanillaQuadMaterial(material, configuration, true);
+        assertSame(material, selector.selectForFace(contextAt(0), ModelQuadFacing.POS_Z,
+                SpriteTransparencyLevel.OPAQUE, opaqueQuad()));
     }
 
     @Test

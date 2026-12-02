@@ -3,6 +3,9 @@
 | 项目 | 对应目录 | 许可证 |
 | --- | --- | --- |
 | Angelica / GLSM | `glsm/`、`sdl-gpu/`、`src/main/java/com/gtnewhorizons/angelica/`、`src/main/resources/assets/angelica/`，以及 `src/main/java/com/dhj/actinium/` 中的部分渲染代码 | [LGPL-3.0](src/main/resources/META-INF/licenses/Angelica-LGPL-3.0.txt)（个别文件见文件头） |
+| Continuity for Actinium | `src/main/java/com/dhj/actinium/resourcepack/ctm/`、`src/main/resources/actinium-builtin-packs/Actinium-Glass-Pane-Culling-Fix.zip`，来自 `42815380cb16c28ffb2762ae4caa8975a1e6b8f3`（Continuity 作者 PepperCode1，NeoContinuity 作者 Argon4W） | [LGPL-3.0](src/main/resources/META-INF/actinium-continuity-LGPL-3.0.txt) |
+| Angelica MCPatcherForge | `src/main/java/com/dhj/actinium/resourcepack/` 的资源包行为参考，来自 `996fb54cb05e256ea6039f4e2c8457a221a179b7` | 原始 MCPatcher 为 MIT，Mist475 修改为 LGPL-3.0，见[声明](src/main/resources/META-INF/actinium-mcpatcher-notice.txt) |
+| Angelica 默认连接纹理 | `src/main/resources/actinium-builtin-packs/Actinium-Connected-Textures.zip`，来自 `996fb54cb05e256ea6039f4e2c8457a221a179b7`，规则已适配 1.12.2 | CC BY-SA 4.0，见 ZIP 内的 `NOTICE.txt` |
 | GTNHLib | `GTNHLib/` | LGPL-3.0（个别文件见文件头） |
 | Iris | `shader/`、`src/main/java/net/coderbot/batchedentityrendering/`、`src/main/java/com/dhj/actinium/mixin/features/iris/`、`src/main/resources/assets/iris/` | LGPL-3.0 |
 | Celeritas / Embeddium / Sodium | `celeritas-common/` | LGPL-3.0（个别文件见文件头） |
@@ -23,3 +26,5 @@
 | ANTLR 4 Runtime | `gradle/scripts/dependencies.gradle`（打包依赖） | BSD-3-Clause |
 | JvmDowngrader Java API | `gradle/scripts/dependencies.gradle`（打包依赖） | LGPL-2.1 或商业许可 |
 | MoltenVK | `moltenvk/` | [Apache-2.0](moltenvk/src/main/resources/LICENSE-MoltenVK) |
+
+OptiFine 1.12.2 HD U G5 用于核对资源包语法与行为。

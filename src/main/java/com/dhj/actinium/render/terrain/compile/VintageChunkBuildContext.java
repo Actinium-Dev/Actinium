@@ -56,7 +56,7 @@ import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 public class VintageChunkBuildContext extends ChunkBuildContext {
     public static final BlockRenderLayer[] LAYERS = BlockRenderLayer.values();
     private final TextureMapExtension textureAtlas;
-    private final net.minecraft.client.renderer.BufferBuilder[] worldRenderers = new net.minecraft.client.renderer.BufferBuilder[LAYERS.length];
+    private final BufferBuilder[] worldRenderers = new BufferBuilder[LAYERS.length];
     private final boolean[] usedWorldRenderers = new boolean[LAYERS.length];
     @Getter
     private int offX, offY, offZ;
@@ -147,7 +147,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         this.offZ = z;
     }
 
-    public net.minecraft.client.renderer.BufferBuilder getBufferForLayer(BlockRenderLayer layer) {
+    public BufferBuilder getBufferForLayer(BlockRenderLayer layer) {
         var builder = this.worldRenderers[layer.ordinal()];
         if (builder == null) {
             builder = new ChunkBufferBuilder(131072, this, layer);
@@ -184,6 +184,11 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         return count;
     }
 
+    /** Returns the count for a vanilla buffer without creating one for an unused layer. */
+    public int getExistingVertexCount(BlockRenderLayer layer) {
+        return this.usedWorldRenderers[layer.ordinal()] ? this.worldRenderers[layer.ordinal()].getVertexCount() : 0;
+    }
+
     public void convertVanillaDataToCeleritasData(ChunkBuildBuffers buffers) {
         var renderers = this.worldRenderers;
         var used = this.usedWorldRenderers;
@@ -207,6 +212,12 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
 
     public void beginVanillaBlockRender(BufferBuilder buffer, BlockPos pos, IBlockState state,
                                         BlockRenderLayer layer) {
+        this.beginVanillaBlockRender(buffer, pos, state, layer, null);
+    }
+
+    /** Preserves an explicit terrain material beside each quad written by Forge's lighter. */
+    public void beginVanillaBlockRender(BufferBuilder buffer, BlockPos pos, IBlockState state,
+                                        BlockRenderLayer layer, @Nullable Material material) {
         // Set before the extension check: the dispatcher hook reads this flag from the buffer even
         // when the buffer carries no quad-context extension.
         if (buffer instanceof ChunkBufferBuilder chunkBuffer) {
@@ -223,6 +234,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         if (buffer instanceof ChunkBufferBuilder chunkBuffer && !chunkBuffer.isAllowRenderPassOptimization()) {
             context = context.keepRenderPass();
         }
+        if (material != null) context = context.withRenderMaterial(material);
         extension.actinium$setActiveQuadContext(context);
     }
 
@@ -406,7 +418,8 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
             boolean isFluidQuad = quadContext != null && quadContext.renderType() == ExtendedDataHelper.FLUID_RENDER_TYPE;
             Material translucentMaterial = VintageTranslucentMaterials.select(configuration, layer, material,
                     sourceState == null ? null : sourceState.getBlock(), isFluidQuad, this.writeStainedGlassDepth);
-            Material correctMaterial = isFluidQuad || translucentMaterial != material
+            Material correctMaterial = quadContext != null && quadContext.renderMaterial() != null
+                    ? quadContext.renderMaterial() : isFluidQuad || translucentMaterial != material
                     ? translucentMaterial
                     : materialSelector.choose(quadContext, facing, sprite, quad);
 
@@ -481,4 +494,3 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         return BlockRenderingSettings.INSTANCE.resolveBlockNbtId(state.getBlock(), metadata, tileEntity);
     }
 }
-

@@ -37,7 +37,7 @@ public abstract class MixinTileEntitySkullRenderer {
                                            @Local(argsOnly = true, ordinal = 0) int skullType,
                                            @Local(argsOnly = true, ordinal = 1) int destroyStage,
                                            @Share("texture") LocalRef<ResourceLocation> boundTexture) {
-        if (destroyStage < 0 && model instanceof ModelSkeletonHead head && VanillaModelMeshes.canRenderCached()) {
+        if (destroyStage < 0 && model instanceof ModelSkeletonHead head && VanillaModelMeshes.canRenderCached(model)) {
             VanillaModelMeshes.renderSkull(head, boundTexture.get(), yaw, pitch, scale, skullType == 3);
         } else {
             original.call(model, entity, limbSwing, limbSwingAmount, age, yaw, pitch, scale);

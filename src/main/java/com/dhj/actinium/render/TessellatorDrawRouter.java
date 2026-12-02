@@ -1,5 +1,6 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
@@ -37,6 +38,9 @@ public final class TessellatorDrawRouter {
         if (VanillaBufferBuilderRenderer.shouldUseVanillaPositionDraw(buffer)) {
             if (buffer.getVertexCount() > 0) BatchStateGuard.beforeDraw();
             return false;
+        }
+        if (IndependentEmissiveDraw.drawBuffer(buffer)) {
+            return true;
         }
         if (DeferredDrawBatcher.capture(buffer)) {
             return true;
