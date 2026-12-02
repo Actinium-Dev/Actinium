@@ -32,7 +32,7 @@ public final class HdFontLayout {
 
     /** Selects matching metrics when a resource pack supplies the renderer's font. */
     public static HdFontLayout forRenderer(FontRenderer renderer, ResourceLocation texture, byte[] unicodeWidths) {
-        if (!ResourcePackHd.hasFont(texture)) return null;
+        if (FontBatcherCompat.hasNativeTextSemantics(renderer.getClass()) || !ResourcePackHd.hasFont(texture)) return null;
         if (!FontBatcherCompat.isBatcherDisabledFor(renderer.getClass()) && GLStateManager.getListMode() == 0) {
             return new HdFontLayout(new BatchMetrics(((FontRendererAccessor) renderer).angelica$getBatcher()));
         }
@@ -41,7 +41,9 @@ public final class HdFontLayout {
 
     /** Keeps the integer character API consistent with the renderer's fractional advance. */
     public static int charWidth(FontRenderer renderer, ResourceLocation texture, char character, int original) {
-        if (!ResourcePackHd.hasFont(texture) || original < 0) return original;
+        if (FontBatcherCompat.hasNativeTextSemantics(renderer.getClass()) || !ResourcePackHd.hasFont(texture) || original < 0) {
+            return original;
+        }
         if (!FontBatcherCompat.isBatcherDisabledFor(renderer.getClass()) && GLStateManager.getListMode() == 0) {
             return Math.round(((FontRendererAccessor) renderer).angelica$getBatcher().getCharWidthFine(character));
         }
