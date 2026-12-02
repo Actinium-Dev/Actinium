@@ -3,6 +3,7 @@ package com.dhj.actinium.test.font;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.client.font.FontProviderMC;
 import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import com.mojang.authlib.properties.PropertyMap;
@@ -33,6 +34,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercises transformed FontRenderer entry points and captures geometry before device submission. */
@@ -42,6 +44,7 @@ public final class HdFontProbe {
     private static final List<Float> textureCoordinates = new ArrayList<>();
     private static final List<ResourceLocation> bindings = new ArrayList<>();
     private static final SimpleReloadableResourceManager resources = new SimpleReloadableResourceManager(new MetadataSerializer());
+    private static final SimpleReloadableResourceManager splashResources = new SimpleReloadableResourceManager(new MetadataSerializer());
     private static float u;
     private static boolean batchDrawing;
 
@@ -81,14 +84,8 @@ public final class HdFontProbe {
         ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB), "png", hd.resolve("unicode_page_04.png").toFile());
         Files.writeString(hd.resolve("ascii.properties"), "width.65=2.75\nwidth.66=12.75\nwidth.90=0\noffsetBold=0.25\nblend=off\n");
         List<IResourcePack> packs = List.of(new FolderResourcePack(Path.of("base").toFile()), new FolderResourcePack(Path.of("hd").toFile()));
-        var splashResources = new SimpleReloadableResourceManager(new MetadataSerializer());
         splashResources.reloadResources(List.of(packs.getFirst()));
-        new FontRenderer(client.gameSettings, FONT, client.renderEngine, false) {
-            @Override
-            protected IResource getResource(ResourceLocation location) throws IOException {
-                return splashResources.getResource(location);
-            }
-        };
+        var splash = new SplashProbeFont(client);
         assertEquals(5.5F, FontProviderUnicode.get().getXAdvance('Ж'));
         resources.reloadResources(packs);
         var font = new ProbeFont(client);
@@ -103,6 +100,17 @@ public final class HdFontProbe {
         assertEquals(List.of("AA", "AA"), font.listFormattedStringToWidth("AAAA", 6));
         assertEquals(List.of("AAAA"), font.listFormattedStringToWidth("AAAA", 11));
         assertEquals(List.of("§lAAAA", "§lA"), font.listFormattedStringToWidth("§lAAAAA", 12));
+
+        splash.onResourceManagerReload(splashResources);
+        assertEquals(6, splash.getCharWidth('A'));
+        assertEquals(12, splash.getStringWidth("AA"));
+        draw(splash, "AA");
+        assertEquals(12, splash.position());
+        assertEquals(3, font.getCharWidth('A'));
+        draw(splash, "A A");
+        assertEquals(16, splash.position());
+        draw(splash, "§lAA");
+        assertEquals(14, splash.position());
 
         draw(font, "AAAA");
         assertEquals(!Boolean.getBoolean("actinium.disableFontBatcher"), batchDrawing);
@@ -175,10 +183,17 @@ public final class HdFontProbe {
         positions.clear();
         textureCoordinates.clear();
         batchDrawing = false;
+        bindings.clear();
         font.drawString(text, 0, 0, -1, false);
+        if (font instanceof SplashProbeFont) {
+            assertFalse(bindings.isEmpty());
+            bindings.forEach(texture -> assertSame(SplashProbeFont.TEXTURE, texture));
+        }
     }
 
     public static void texture(float nextU, float nextV) { u = nextU; }
+
+    public static void batchTexture(ResourceLocation texture) { bindings.add(texture); }
 
     public static void vertex(float x, float y) {
         positions.add(x);
@@ -189,6 +204,34 @@ public final class HdFontProbe {
         batchDrawing = true;
         positions.addAll(List.of(x, x, x + width, x + width));
         textureCoordinates.addAll(List.of(startU, startU, startU + uSize, startU + uSize));
+    }
+
+    private static final class SplashProbeFont extends FontRenderer {
+        private static final ResourceLocation TEXTURE = new ResourceLocation("textures/font/ascii.png");
+
+        SplashProbeFont(Minecraft client) {
+            super(client.gameSettings, TEXTURE, null, false);
+            charWidth[FontProviderMC.lookupMcFontPosition('A')] = 6;
+        }
+
+        float position() { return posX; }
+
+        @Override
+        public void onResourceManagerReload(IResourceManager manager) {
+            super.onResourceManagerReload(manager);
+            charWidth[FontProviderMC.lookupMcFontPosition('A')] = 6;
+        }
+
+        @Override
+        protected IResource getResource(ResourceLocation location) throws IOException {
+            return splashResources.getResource(location);
+        }
+
+        @Override
+        protected void bindTexture(ResourceLocation location) {
+            assertSame(TEXTURE, location);
+            bindings.add(location);
+        }
     }
 
     private static final class ProbeFont extends FontRenderer {

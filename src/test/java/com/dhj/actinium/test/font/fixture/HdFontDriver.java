@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
 import com.gtnewhorizons.angelica.lwjgl3.Lwjgl3GLRenderBackend;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.texture.TextureUtil;
+import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL20;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -80,6 +81,11 @@ abstract class HdFontBatchCapture {
     private void glyph(float x, float y, float width, float height, float italic, int color,
             float u, float v, float uSize, float vSize, CallbackInfo ci) {
         HdFontProbe.batchGlyph(x, y, width, u, uSize);
+    }
+
+    @Inject(method = "pushDrawCmd", at = @At("HEAD"))
+    private void texture(int startIdx, int idxCount, ResourceLocation texture, boolean unicode, CallbackInfo ci) {
+        HdFontProbe.batchTexture(texture);
     }
 
     @Inject(method = "flushBatch", at = @At("HEAD"), cancellable = true)

@@ -48,7 +48,7 @@ public final class HdFontLayout {
             return Math.round(((FontRendererAccessor) renderer).angelica$getBatcher().getCharWidthFine(character));
         }
         if (renderer.getUnicodeFlag()) return original;
-        int glyph = character == '\u00a0' ? 32 : FontProviderMC.get(false).lookupMcFontPosition(character);
+        int glyph = character == '\u00a0' ? 32 : FontProviderMC.lookupMcFontPosition(character);
         return Math.round(ResourcePackHd.fontWidth(texture, glyph, original));
     }
 
@@ -197,7 +197,7 @@ public final class HdFontLayout {
             if (character == ' ' || character == '\u00a0') {
                 return renderer.getUnicodeFlag() ? 4 : ResourcePackHd.fontWidth(texture, 32, 4);
             }
-            int index = FontProviderMC.get(false).lookupMcFontPosition(character);
+            int index = FontProviderMC.lookupMcFontPosition(character);
             if (index >= 0 && !renderer.getUnicodeFlag()) {
                 return ResourcePackHd.fontWidth(texture, index, renderer.getCharWidth(character));
             }
@@ -207,7 +207,7 @@ public final class HdFontLayout {
 
         @Override
         public float bold(char character) {
-            return !renderer.getUnicodeFlag() && FontProviderMC.get(false).lookupMcFontPosition(character) >= 0
+            return !renderer.getUnicodeFlag() && FontProviderMC.lookupMcFontPosition(character) >= 0
                     ? ResourcePackHd.fontBoldOffset(texture, 1) : 0.5F;
         }
     }

@@ -6,14 +6,14 @@ public final class FontStrategist {
     private FontStrategist() {}
 
     public static FontProvider getFontProvider(BatchingFontRenderer renderer, char chr, boolean customFontEnabled, boolean forceUnicode) {
-        if (renderer.isSGA && FontProviderMC.get(true).isGlyphAvailable(chr)) {
-            return FontProviderMC.get(true);
+        if (renderer.isSGA && renderer.fontProvider.isGlyphAvailable(chr)) {
+            return renderer.fontProvider;
         }
         if (renderer.bookMode) {
             return FontProviderUnicode.get();
         }
-        if (!forceUnicode && FontProviderMC.get(false).isGlyphAvailable(chr)) {
-            return FontProviderMC.get(false);
+        if (!forceUnicode && renderer.fontProvider.isGlyphAvailable(chr)) {
+            return renderer.fontProvider;
         }
         return FontProviderUnicode.get();
     }
