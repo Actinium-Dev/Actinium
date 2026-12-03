@@ -1,7 +1,7 @@
-# DragonCore 字体与 GUI 预览兼容性说明
+# DragonCore 字体、GUI 预览与盔甲光效兼容性说明
 
-兼容状态：已验证。用户于 2026-12-02 确认当前客户端正常启动且兼容龙核。
-最后更新：2026-12-02。
+兼容状态：已验证。用户于 2026-12-02 确认字体与 GUI 预览兼容龙核，2026-12-03 确认盔甲附魔光效共存修复后整合包正常启动。
+最后更新：2026-12-03。
 
 ## 源码与验证范围
 
@@ -68,6 +68,24 @@ FontConfig 配置的自定义字体渲染异常。2026-12-02 的验证记录为�
 盔甲附魔光效批处理也跳过该路径，使实体预览保持所在 GUI pass 的状态。
 这里的 `EntitySurfaceState.restore()` 负责结束作用域标记，预览内部的 GL 状态设置与恢复继续
 由龙核原始绘制方法执行。
+
+## 世界盔甲附魔光效
+
+龙核 `mixins.dragoncore.json:MixinLayerArmorBase` 用 `@Redirect` 改写 `LayerArmorBase.renderArmorLayer`
+中对 `renderEnchantedGlint` 的调用点（handler `mixin_renderArmorLayer_renderEnchantedGlint`，优先级 1000）。
+Actinium 的 `MixinLayerArmorBaseGlint` 必须在同一调用点使用 MixinExtras `@WrapOperation`，通过 `Operation`
+回调执行原始调用，才能与龙核的 `@Redirect` 共存；禁止改用原生 `@Redirect`，否则两者优先级相同会触发注入
+冲突，Actinium 注入被跳过后 `defaultRequire=1` 判定失败，抛出 `InjectionError`，连锁导致 `LayerArmorBase`、
+`LayerBipedArmor`、`RenderSkeleton$1` 加载失败，游戏在 `RenderManager` 初始化阶段崩溃。
+
+`ArmorGlintBatching` 的 `captureBase`、`renderGlint`、`drawGlintLayer` 接收 `Runnable` 回调执行原始
+`model.render` 与 `renderEnchantedGlint` 调用；禁止直接调用 `LayerArmorBase.renderEnchantedGlint(...)`，
+否则会绕过龙核对该调用点的改写。pack 装备光效（`ItemPackRendering.drawEquipmentGlint`）与世界光效开关
+（`shouldRenderGlint`）保留。该注入绑定 vanilla `LayerArmorBase`，与上述龙核专用 Mixin 的混淆类名绑定
+相互独立。
+
+2026-12-03 用户确认元素之诗整合包（DragonCore 2.0.1、Armourer's Workshop 0.49.1）正常启动，盔甲附魔
+光效渲染正常；`./gradlew check` 通过。
 
 ## 版本绑定与维护
 

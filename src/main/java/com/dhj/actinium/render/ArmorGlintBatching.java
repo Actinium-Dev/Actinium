@@ -9,10 +9,7 @@ import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelBiped;
 import net.minecraft.client.model.ModelSkeleton;
 import net.minecraft.client.model.ModelZombie;
-import net.minecraft.client.renderer.entity.RenderLivingBase;
-import net.minecraft.client.renderer.entity.layers.LayerArmorBase;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 
@@ -49,39 +46,32 @@ public final class ArmorGlintBatching {
     }
 
     public static ArmorGlintBatching captureBase(ModelBase model, Entity entity, ItemStack stack,
-                                                  boolean skipRenderGlint, float swing, float amount,
-                                                  float age, float yaw, float pitch, float scale) {
+                                                  boolean skipRenderGlint, Runnable draw) {
         if (skipRenderGlint || !stack.isItemEnchanted() || !isWorldGlintEnabled()
             || !BATCHER.isActive() || !isVanillaArmorModel(model)) {
-            model.render(entity, swing, amount, age, yaw, pitch, scale);
+            draw.run();
             return null;
         }
         ArmorGlintBatching armor = new ArmorGlintBatching(model, entity);
         if (!BATCHER.beginArmorCapture(armor.base)) {
-            model.render(entity, swing, amount, age, yaw, pitch, scale);
+            draw.run();
             return null;
         }
-        drawCaptured(armor.base, model, entity, swing, amount, age, yaw, pitch, scale);
+        drawCaptured(armor.base, draw);
         return armor;
     }
 
-    /** Applies pack equipment effects before the standard captured glint path. */
-    public static void renderGlint(ItemStack stack, ArmorGlintBatching capture, RenderLivingBase<?> renderer,
-                                    EntityLivingBase entity, ModelBase model, ResourceLocation texture,
-                                    float swing, float amount, float partialTicks, float age,
-                                    float yaw, float pitch, float scale) {
+    /**
+     * Applies pack equipment effects before the standard captured glint path. {@code glintDraw} runs the
+     * original {@code renderEnchantedGlint} call so an external mod's redirect on that site still applies;
+     * {@code geometryDraw} renders the armor model for the pack glint layers.
+     */
+    public static void renderGlint(ItemStack stack, ArmorGlintBatching capture, ModelBase model, Entity entity,
+                                    ResourceLocation texture, Runnable glintDraw, Runnable geometryDraw) {
         if (ItemPackRendering.overridesEquipmentGlint(stack)
-            && ItemPackRendering.drawEquipmentGlint(stack, () -> model.render(entity, swing, amount, age, yaw, pitch, scale))) return;
-        renderGlint(capture, renderer, entity, model, texture, swing, amount, partialTicks, age, yaw, pitch, scale);
-    }
-
-    public static void renderGlint(ArmorGlintBatching capture, RenderLivingBase<?> renderer,
-                                    EntityLivingBase entity, ModelBase model, ResourceLocation texture,
-                                    float swing, float amount, float partialTicks, float age,
-                                    float yaw, float pitch, float scale) {
+            && ItemPackRendering.drawEquipmentGlint(stack, geometryDraw)) return;
         if (capture == null) {
-            LayerArmorBase.renderEnchantedGlint(renderer, entity, model, swing, amount,
-                partialTicks, age, yaw, pitch, scale);
+            glintDraw.run();
             return;
         }
         ArmorGlintBatching previous = queued;
@@ -90,8 +80,7 @@ public final class ArmorGlintBatching {
                 && BATCHER.queueSkippedArmorGlint(capture.base, texture)) {
                 queued = capture;
             }
-            LayerArmorBase.renderEnchantedGlint(renderer, entity, model, swing, amount,
-                partialTicks, age, yaw, pitch, scale);
+            glintDraw.run();
         } finally {
             queued = previous;
             capture.base.reset();
@@ -102,24 +91,23 @@ public final class ArmorGlintBatching {
         return queued != null && queued.model == model && queued.entity == entity;
     }
 
-    public static GlintCapture drawGlintLayer(ModelBase model, Entity entity, float swing, float amount,
-                                              float age, float yaw, float pitch, float scale,
+    public static GlintCapture drawGlintLayer(ModelBase model, Entity entity, Runnable draw,
                                               int layer, GlintCapture firstLayer) {
         if (isQueued(model, entity)) return firstLayer;
         if (layer != 0) {
             if (!replaySecondLayer(firstLayer)) {
-                model.render(entity, swing, amount, age, yaw, pitch, scale);
+                draw.run();
             }
             return firstLayer;
         }
         if (isWorldGlintEnabled() && isVanillaArmorModel(model) && BATCHER.canCaptureGlint()) {
             GlintCapture capture = new GlintCapture();
             if (BATCHER.beginGlintCapture(capture)) {
-                drawCaptured(capture, model, entity, swing, amount, age, yaw, pitch, scale);
+                drawCaptured(capture, draw);
                 return capture;
             }
         }
-        model.render(entity, swing, amount, age, yaw, pitch, scale);
+        draw.run();
         return null;
     }
 
@@ -132,11 +120,10 @@ public final class ArmorGlintBatching {
         }
     }
 
-    private static void drawCaptured(GlintCapture capture, ModelBase model, Entity entity,
-                                      float swing, float amount, float age, float yaw, float pitch, float scale) {
+    private static void drawCaptured(GlintCapture capture, Runnable draw) {
         boolean completed = false;
         try {
-            model.render(entity, swing, amount, age, yaw, pitch, scale);
+            draw.run();
             completed = true;
         } finally {
             if (completed) {
