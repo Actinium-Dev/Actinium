@@ -19,14 +19,16 @@ import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Coordinates pack state with the atlas and models that depend on it. */
 public final class ResourcePackReload {
     private static final List<Module<?, ?>> MODULES = new ArrayList<>();
     private static volatile Object[] published = new Object[0];
-    private static List<IResourcePack> activePacks = List.of();
+    private static volatile PackStack activePacks = new PackStack(null, List.of());
     private static volatile Frame current;
 
     private ResourcePackReload() {
@@ -95,7 +97,7 @@ public final class ResourcePackReload {
 
     public static void loadPackLanguages(IResourceManager manager, List<String> languages, Map<String, String> translations) {
         if (manager == Minecraft.getMinecraft().getResourceManager()) {
-            PackLanguages.load(activePacks, languages, translations);
+            PackLanguages.load(activePacks.packs, languages, translations);
         }
     }
 
@@ -105,30 +107,33 @@ public final class ResourcePackReload {
             action.run();
             return;
         }
-        List<IResourcePack> previousPacks = activePacks;
-        activePacks = List.copyOf(packs);
+        PackStack previous = activePacks;
+        activePacks = new PackStack(manager, List.copyOf(packs));
         try {
             runFrame(manager, action, false);
         } catch (RuntimeException | Error failure) {
-            activePacks = previousPacks;
+            activePacks = new PackStack(previous.manager, previous.packs);
             throw failure;
         }
     }
 
     /** Indexes resources after Forge installs the packs and before its listeners run. */
     public static void beforeListeners(IResourceManager manager) {
-        if (current != null && current.manager == manager && current.index == null) {
+        if (current != null && current.manager == manager && !current.ready) {
             current.prepare();
         }
     }
 
     /** Shares the active pack index with reload listeners registered outside the module lifecycle. */
     public static ResourcePackIndex indexFor(IResourceManager manager) {
-        Frame frame = current;
-        if (frame != null && frame.manager == manager && frame.index != null) {
-            return frame.index;
-        }
-        return new ResourcePackIndex(manager, activePacks, List.of());
+        PackStack stack = activePacks;
+        return stack.manager == manager ? stack.index() : new ResourcePackIndex(manager, List.of(), List.of());
+    }
+
+    /** Reuses the domains that Minecraft consulted when installing each pack. */
+    public static void registerDomains(IResourceManager manager, IResourcePack pack, Set<String> domains) {
+        PackStack stack = activePacks;
+        if (stack.manager == manager) stack.registerDomains(pack, domains);
     }
 
     /** Handles the initial model listener registration, which runs outside a full reload. */
@@ -136,6 +141,9 @@ public final class ResourcePackReload {
         if (current != null) {
             action.run();
         } else {
+            if (manager == Minecraft.getMinecraft().getResourceManager() && activePacks.manager != manager) {
+                activePacks = new PackStack(manager, List.of());
+            }
             runFrame(manager, action, true);
         }
     }
@@ -169,7 +177,7 @@ public final class ResourcePackReload {
                 current.prepare();
             }
             action.run();
-            if (current.index != null) {
+            if (current.ready) {
                 publish(current);
             }
         } finally {
@@ -231,11 +239,36 @@ public final class ResourcePackReload {
         }
     }
 
+    private static final class PackStack {
+        private final Map<IResourcePack, Set<String>> domains = new IdentityHashMap<>();
+        private final IResourceManager manager;
+        private final List<IResourcePack> packs;
+        private ResourcePackIndex index;
+
+        private PackStack(IResourceManager manager, List<IResourcePack> packs) {
+            this.manager = manager;
+            this.packs = packs;
+        }
+
+        private synchronized ResourcePackIndex index() {
+            if (index == null) {
+                index = ResourcePackIndex.load(manager, packs, domains);
+                domains.clear();
+            }
+            return index;
+        }
+
+        private synchronized void registerDomains(IResourcePack pack, Set<String> names) {
+            if (index == null) domains.put(pack, Set.copyOf(names));
+        }
+    }
+
     private static final class Frame {
         private final Thread owner = Thread.currentThread();
         private final IResourceManager manager;
         private final List<Prepared<?, ?>> prepared = new ArrayList<>(MODULES.size());
         private ResourcePackIndex index;
+        private boolean ready;
         private TextureMap atlas;
         private boolean atlasStitched;
 
@@ -244,10 +277,15 @@ public final class ResourcePackReload {
         }
 
         private void prepare() {
-            this.index = ResourcePackIndex.load(manager, activePacks);
             for (var module : MODULES) {
-                this.prepared.add(index.enabled(module.option()) ? prepare(module, index) : null);
+                if (ResourcePackOptions.enabled(module.option())) {
+                    if (index == null) index = indexFor(manager);
+                    prepared.add(prepare(module, index));
+                } else {
+                    prepared.add(null);
+                }
             }
+            ready = true;
         }
 
         private static <P, S> Prepared<P, S> prepare(Module<P, S> module, ResourcePackIndex index) {

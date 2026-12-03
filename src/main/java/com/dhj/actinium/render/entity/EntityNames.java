@@ -1,7 +1,6 @@
 package com.dhj.actinium.render.entity;
 
 import com.dhj.actinium.mixinterface.vintage.core.EntityNameTranslationAccess;
-import com.dhj.actinium.util.text.FormattingCodes;
 import net.minecraft.entity.Entity;
 import net.minecraftforge.fml.common.registry.EntityEntry;
 import net.minecraftforge.fml.common.registry.EntityRegistry;
@@ -39,14 +38,6 @@ public final class EntityNames {
 
     static long translationGeneration() {
         return translationGeneration;
-    }
-
-    /** Supplies only the names consumed by vanilla's upside-down comparison. */
-    @Nullable
-    public static String rotationName(@Nullable String name) {
-        if (FormattingCodes.equalsStripped(name, "Dinnerbone")) return "Dinnerbone";
-        if (FormattingCodes.equalsStripped(name, "Grumm")) return "Grumm";
-        return null;
     }
 
     static String translationKey(@Nullable String registeredName) {

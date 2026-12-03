@@ -1,6 +1,5 @@
 package com.dhj.actinium.mixin.features.iris;
 
-import com.dhj.actinium.render.entity.EntityNames;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
 import com.dhj.actinium.resourcepack.cem.CemRenderContext;
 import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
@@ -41,12 +40,6 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
 
     @Invoker("unsetBrightness")
     public abstract void actinium$unsetBrightness();
-
-    @Redirect(method = "applyRotations(Lnet/minecraft/entity/EntityLivingBase;FFF)V", at = @At(value = "INVOKE",
-        target = "Lnet/minecraft/util/text/TextFormatting;getTextWithoutFormattingCodes(Ljava/lang/String;)Ljava/lang/String;"))
-    private String actinium$compareRotationName(String name) {
-        return EntityNames.rotationName(name);
-    }
 
     @Redirect(method = "renderModel", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/entity/RenderLivingBase;bindEntityTexture(Lnet/minecraft/entity/Entity;)Z"))

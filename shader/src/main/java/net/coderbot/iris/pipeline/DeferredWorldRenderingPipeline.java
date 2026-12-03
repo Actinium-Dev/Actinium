@@ -4,6 +4,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
@@ -249,6 +251,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		this::matchPassNow);
 	private boolean refreshingPass;
 	private boolean modProgramOverrode;
+    private Pass overriddenPass;
 	private int programBeforeModOverride = -1;
 	private boolean matchingBlend;
 	private boolean drivingProgram;
@@ -1414,6 +1417,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         if (linkingVariant) return;
         if (current != null) {
             modProgramOverrode = true;
+            overriddenPass = current;
             programBeforeModOverride = current.liveProgram != null ? current.liveProgram.getProgramId() : getActivePassProgramId();
         }
         IrisGlDebug.logModProgramOverride(
@@ -1433,6 +1437,46 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
         current = null;
         programMatch.clear();
+    }
+
+    /** Draws a mod's single color output over the material and depth already supplied by the pack. */
+    public boolean drawColorOverlay(int program, boolean coplanar, Runnable geometry) {
+        if (isRenderingShadow) return true;
+        Pass pass = current != null ? current : overriddenPass;
+        if (pass == null) return false;
+        GlFramebuffer target = isBeforeTranslucent ? pass.framebufferBeforeTranslucents : pass.framebufferAfterTranslucents;
+        int previousDraw = GLSMFramebuffer.getDrawFramebuffer();
+        if (previousDraw != target.getId()) return false;
+        int previousRead = GLSMFramebuffer.getReadFramebuffer();
+        int previousProgram = GLSMPrograms.getActiveProgram();
+        GLStateManager.beginForeignDraw();
+        try {
+            pass.stopUsing();
+            GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_POLYGON_BIT);
+            try {
+                pass.colorOverlayFramebuffer(target).bindAsDrawBuffer();
+                GLSMPrograms.glUseProgram(program);
+                GLSMEnable.glEnable(GL11.GL_BLEND);
+                GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GLSMEnable.glDisable(GL11.GL_ALPHA_TEST);
+                GLSMDepthStencilAlpha.glDepthMask(false);
+                if (coplanar) {
+                    // The pack may jitter the base model by a subpixel before writing its depth.
+                    GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+                    GLSMEnable.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+                    GLSMRasterizer.glPolygonOffset(-1.0f, -1.0f);
+                }
+                geometry.run();
+            } finally {
+                GLSMAttribStack.glPopAttrib();
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+                GLSMPrograms.glUseProgram(previousProgram);
+            }
+        } finally {
+            GLStateManager.endForeignDraw();
+        }
+        return true;
     }
 
     /**
@@ -1476,6 +1520,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
         } finally {
             modProgramOverrode = false;
+            overriddenPass = null;
             programBeforeModOverride = -1;
             refreshingPass = false;
         }
@@ -1716,8 +1761,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
         });
 
-        return new Pass(program, framebufferBeforeTranslucents, framebufferAfterTranslucents, alphaTestOverride,
+        Pass pass = new Pass(program, framebufferBeforeTranslucents, framebufferAfterTranslucents, alphaTestOverride,
             programDirectives.getBlendModeOverride().orElse(id.getBlendModeOverride()), bufferOverrides, shadow);
+        int[] buffers = programDirectives.getDrawBuffers();
+        if (!shadow && buffers.length > 1) pass.overlayColorTarget = buffers[0];
+        return pass;
 	}
 
 	@Override
@@ -2618,6 +2666,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 
     private final class Pass {
+        private int overlayColorTarget = -1;
+        private GlFramebuffer overlayBeforeTranslucents;
+        private GlFramebuffer overlayAfterTranslucents;
+
+        private GlFramebuffer colorOverlayFramebuffer(GlFramebuffer original) {
+            if (overlayColorTarget < 0) return original;
+            if (isBeforeTranslucent) {
+                if (overlayBeforeTranslucents == null) {
+                    overlayBeforeTranslucents = renderTargets.createGbufferFramebuffer(flippedAfterPrepare, new int[]{overlayColorTarget});
+                }
+                return overlayBeforeTranslucents;
+            }
+            if (overlayAfterTranslucents == null) {
+                overlayAfterTranslucents = renderTargets.createGbufferFramebuffer(flippedAfterTranslucent, new int[]{overlayColorTarget});
+            }
+            return overlayAfterTranslucents;
+        }
         @Nullable
         private final Program program;
         private final GlFramebuffer framebufferBeforeTranslucents;

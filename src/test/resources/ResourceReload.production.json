@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.dhj.actinium.mixin",
+  "mixins": [
+    "vintage.core.startup.MixinResourceReloadCheckpoint",
+    "resourcepack.MixinCtmModelLoader",
+    "resourcepack.MixinCtmModelDeserializer",
+    "resourcepack.item.MixinResourcePackCitModelBakery"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

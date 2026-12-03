@@ -40,7 +40,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -67,8 +66,7 @@ public final class ItemLightDefinitions {
         for (String name : BUILTIN_DEFINITIONS) {
             paths.add(new ResourceLocation(NAMESPACE, "dynamiclights/item/" + name + ".json"));
         }
-        var ordered = paths.stream().sorted(Comparator.<ResourceLocation>comparingInt(index::priority).reversed()
-                .thenComparing(ResourceLocation::toString)).toList();
+        var ordered = index.orderByPriority(paths, Comparator.reverseOrder());
         for (ResourceLocation path : ordered) {
             ResourceLocation id = new ResourceLocation(path.getNamespace(), path.getPath().substring(0, path.getPath().length() - 5));
             try (var input = index.open(path);

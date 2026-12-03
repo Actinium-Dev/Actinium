@@ -51,11 +51,6 @@ public final class AngelicaConfig {
         return enableEntityBatching() && performance().enableModelFaceCulling;
     }
 
-    /** Allows the font module to retain stable layouts across draw calls. */
-    public static boolean enableTextLayoutCache() {
-        return performance().enableTextLayoutCache;
-    }
-
     /** Whether entity and block entity models share one stitched texture atlas. */
     public static boolean enableEntityTextureAtlas() {
         return performance().enableEntityTextureAtlas;

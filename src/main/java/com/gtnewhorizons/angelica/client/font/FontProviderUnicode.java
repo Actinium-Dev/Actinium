@@ -34,26 +34,6 @@ public final class FontProviderUnicode implements FontProvider {
     }
 
     @Override
-    public boolean readGlyphMetrics(char chr, GlyphMetrics metrics) {
-        int packedWidth = this.glyphWidth[chr];
-        if (packedWidth == 0) {
-            return false;
-        }
-        float startColumn = (packedWidth >>> 4) & 15;
-        float endColumn = (packedWidth & 15) + 1;
-        float width = endColumn - startColumn;
-        float glyphWidth = width - 0.02F;
-        metrics.set(
-            ((float) (chr % 16 * 16) + startColumn + 0.21F) / 256.0F,
-            ((float) ((chr & 255) / 16 * 16) + 0.21F) / 256.0F,
-            width / 2.0F + 1.0F,
-            glyphWidth / 2.0F + 1.0F,
-            (glyphWidth - 0.42F) / 256.0F,
-            (16.0F - 0.42F) / 256.0F);
-        return true;
-    }
-
-    @Override
     public char getRandomReplacement(char chr) {
         return chr;
     }

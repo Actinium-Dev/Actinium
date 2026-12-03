@@ -50,6 +50,7 @@ class MixinConfigurationTest {
         "mixins.actinium.betterfoliage.json",
         "mixins.actinium.rlfoliage.json",
         "mixins.actinium.ccl.json",
+        "mixins.actinium.avaritia.json",
         "mixins.actinium.galacticraft.json",
         "mixins.actinium.galacticraft.playerapi.json",
         "mixins.actinium.voxelmap.json",

@@ -2,7 +2,7 @@
 
 2026-12-01 的四组合归因显示逐实体 renderer 调用约占 4 ms/帧，后续优先级以 [混合实体场景热点优化计划](rendering-hotspot-plan.md) 为准。本页保留已完成实现、未验证增量与历史选择依据。
 
-更新于 2026-11-30。模型 GPU 提交、共享静态几何、局部 pose、阴影、物品、文字、GUI 与外部 API 的主体实现已完成；软件顶点 workload 选择正在完成生产接线与最终复验。最新增量的完整 check/build、分发包检查和混合场景游戏验证尚待完成。初始调研源码基于分支 `perf/rendering-submission`、HEAD `8c2a80f17948d5e1c673c5b0b5e59a756f26051e`；本页实施状态对应当前工作树候选。参考包为 `eedf5900f497666c06dc7f78eea6605bc0c9405b6064a5173f533d72e6570728`，候选先与该包比较，再单列 0.1.1 的累计变化。
+更新于 2026-11-30。模型 GPU 提交、共享静态几何、局部 pose、阴影、物品、GUI 与外部 API 的主体实现已完成；软件顶点 workload 选择正在完成生产接线与最终复验。最新增量的完整 check/build、分发包检查和混合场景游戏验证尚待完成。初始调研源码基于分支 `perf/rendering-submission`、HEAD `8c2a80f17948d5e1c673c5b0b5e59a756f26051e`；本页实施状态对应当前工作树候选。参考包为 `eedf5900f497666c06dc7f78eea6605bc0c9405b6064a5173f533d72e6570728`，候选先与该包比较，再单列 0.1.1 的累计变化。
 
 用户报告的混合实体场景为 1,274 个实体，Java 25 标量约 150 FPS、向量约 160 FPS。详细源码对照和离线测量见 [调研记录](F:/clone/Actinium/docs/accelerated-rendering-research.md:63)，旧包、旧场景与已完成试验继续见 [验证记录](F:/clone/Actinium/docs/rendering-optimization-validation.md)。上游分别固定截图发布提交 `36b96ec9c9df64795d773e1b76efecd94f9e404e` 和当前研究提交 `7608c0b6fd2c09bece81ed32f97366f93a64c5db`。实现依据 1.12.2 的数据与渲染规则独立编写。
 
@@ -41,7 +41,7 @@
 | 普通顶点及 mesh 的 compute 变换 | canonical 36B 输出、原程序和连续绘制子范围均接入 | provider 已实现，规模选择另行验收 |
 | 静态透明面裁减 | 标准静态 cutout 的预算变体随纹理、source 和资源事件失效 | 已实现，默认关闭 |
 | 物品 tint layer | 稳定模型首次采样后复用连续 tint run，当前 stack 颜色回调继续执行 | 已实现 |
-| 文字布局、GUI 图元 | 稳定字形数据复用，随机字形逐次选择；GUI 只合相邻内容 | 已实现；文字缓存默认关闭，GUI 为直接优化 |
+| GUI 图元 | 合并相邻且状态相容的图元 | 已实现 |
 
 截图版保持 CPU 模型树遍历，当前上游 `renderFast` 也在 CPU 合成 pose。GPU 层级姿态是本项目新增实现。本轮保留模板各自的 VAO/VBO 与相邻 draw 合并，跨独立 mesh 的 MDI 留待共用几何 arena 后另测。上游默认阈值 64、截图版阈值 128 均作为调研信息，Actinium 按各后端实际成本选择。[上游模型](https://github.com/Argon4W/AcceleratedRendering/blob/7608c0b6fd2c09bece81ed32f97366f93a64c5db/src/main/java/com/github/argon4w/acceleratedrendering/features/modelparts/mixins/ModelPartMixin.java) · [上游准备与绘制](https://github.com/Argon4W/AcceleratedRendering/blob/7608c0b6fd2c09bece81ed32f97366f93a64c5db/src/main/java/com/github/argon4w/acceleratedrendering/core/buffers/accelerated/AcceleratedBufferSource.java)
 
@@ -153,9 +153,9 @@ retained group 只有原先需要 rebake 时才触发新准备。已经稳定的
 
 物品以现有 `TesrMeshProvider/TesrMeshCache/TesrMeshSink`、掉落物 cache 和 FastLit 路径复用共同的静态模型结果。对明确稳定或显式更新的模型，按 tint 层保存几何，颜色回调按当前 stack 调用。FastLit 的命中资格放在其七方向采样和 flatten 之前。Pulsar、Celeritas Extra 的动态顶点/tint 路由继续通过已有兼容入口决定，命中无效时执行当前真实模型查询。
 
-文字布局/mesh 注册在字体模块自身实现，使用资源代、Unicode/bidi、格式与实际布局输入确定 key，返回终点坐标保留当前语义。随机字形继续逐次选择，稳定片段复用。GUI 只合并原顺序中相邻且材质、scissor 和目标相同的内容，物品、文字、tooltip 及 custom callback 在原边界消费队列。用独立文字/GUI 场景验证该部分。粒子、天气、云和地形已有各自实例化或驻留几何，本轮对其做资源/状态回归，新增迁移从其实际 CPU 采样另立项目。
+GUI 只合并原顺序中相邻且材质、scissor 和目标相同的内容，物品、文字、tooltip 及 custom callback 在原边界消费队列。用独立文字/GUI 场景验证该部分。粒子、天气、云和地形已有各自实例化或驻留几何，本轮对其做资源/状态回归，新增迁移从其实际 CPU 采样另立项目。
 
-物品、文字与 GUI 的主体代码和行为测试已接入。字体使用构造时确定的 4MiB 预算、资源代失效和 LRU，稳定布局/字形复用，最终顶点按当次位置与颜色输出；GUI 固定 256 quad 暂存只合并相邻图元。掉落物/手持物、重复 HUD 文本和 GUI 的游戏性能分别待测。上游 `ComponentMesh` 也处理当次动态字形、样式和属性，1.12.2 实现保留原调用顺序。[上游物品](https://github.com/Argon4W/AcceleratedRendering/blob/7608c0b6fd2c09bece81ed32f97366f93a64c5db/src/main/java/com/github/argon4w/acceleratedrendering/features/items/mixins/models/SimpleBakedModelMixin.java) · [上游文字](https://github.com/Argon4W/AcceleratedRendering/blob/7608c0b6fd2c09bece81ed32f97366f93a64c5db/src/main/java/com/github/argon4w/acceleratedrendering/features/text/cache/ComponentMesh.java)
+物品与 GUI 的主体代码和行为测试已接入。GUI 固定 256 quad 暂存只合并相邻图元。掉落物、手持物和 GUI 的游戏性能分别待测。[上游物品](https://github.com/Argon4W/AcceleratedRendering/blob/7608c0b6fd2c09bece81ed32f97366f93a64c5db/src/main/java/com/github/argon4w/acceleratedrendering/features/items/mixins/models/SimpleBakedModelMixin.java)
 
 ## 能力、配置与接口
 
@@ -172,7 +172,7 @@ retained group 只有原先需要 rebake 时才触发新准备。已经稳定的
 
 同内容去重、复用已分配范围、去掉多余包装/查表/复制属于直接优化。新增驻留 mesh、storage、compute 输出和 GPU 姿态输入放在现有默认关闭的 `enableGpuCubeData` 设置内，GUI 名称扩展为 GPU 模型数据。该设置的通用模型能力依赖 entity batching，cube 专用选择另依赖 cube instancing。用户设置只表达请求，有效状态在后端/pass/material 初始化时选择；能力不足时显示具体原因并使用当前支持的路径。
 
-透明面裁减与新增文本布局缓存分别有实际资源/行为影响，保留各自默认关闭的设置。所有新增资源报告 CPU 与 GPU 占用，使用明确容量和已有 TTL/回收时点。compute block 和每次预留范围遵循设备上限与当前 arena 容积，超出时顺序分片。预算及清理在资源创建/帧末执行，热路径复用已选引用与范围。
+透明面裁减占用额外内存，默认关闭。所有新增资源报告 CPU 与 GPU 占用，使用明确容量和已有 TTL/回收时点。compute block 和每次预留范围遵循设备上限与当前 arena 容积，超出时顺序分片。预算及清理在资源创建/帧末执行，热路径复用已选引用与范围。
 
 `ModelGeometryApi.provider()` 已提供注册、replace/invalidate/release、单次/批量提交、局部 pose scope 与可用性查询；旧 `ModelPartBatch.partDraw` 和 `TesrMeshCache` 继续有效。外部通过统一接口使用当前后端，glsm 接收基础类型与中立 buffer/range，root 负责模型、材质和 shaderpack 适配。
 
@@ -197,7 +197,7 @@ API 明确局部坐标、矩阵顺序、normal、UV、颜色空间、light/overl
 | 源面裁减 | 纹理和 source 生命周期 | 已实现 32MiB 预算、失效和精简模板，默认关闭 |
 | 逻辑纹理绑定 | GL FFP entity/material scope | 已实现已加载普通纹理 pending 与观察/绘制边界；SDL 原绑定 |
 | 外部 geometry/批量/local API | 注册及当前 scope | 已实现统一 provider、生命周期、批量拒绝原子性和局部姿态提交 |
-| 物品、文字与 GUI | 各自现有 owner | 主体及行为测试完成，独立游戏场景性能待测 |
+| 物品与 GUI | 各自现有 owner | 主体及行为测试完成，独立游戏场景性能待测 |
 | 模型整包验收 | 最新代码冻结 | verify07 的 check/build 任务与 JAR 探测已通过，verify09 定向复验已通过；最新 delta 的完整检查、分发探测和游戏对照待完成 |
 
 主体代码和初步原生验证已完成，当前剩余工作为 software workload 接线的最后复验、最新 delta 的完整 check/build/分发包检查，以及用户混合场景的 GL/Vulkan 对照。metadata 数值候选已完成独占环境复测，plain 回退与置信区间继续列入最终验收依据。测试过程中出现的负收益路径已按原始数据移出候选，原始资料继续保留。

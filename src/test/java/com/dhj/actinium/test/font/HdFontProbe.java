@@ -1,11 +1,13 @@
 package com.dhj.actinium.test.font;
 
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.test.font.mixinterface.FontTextureBinding;
-import com.gtnewhorizons.angelica.client.font.FontProviderMC;
+import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
 import com.gtnewhorizons.angelica.client.font.FontProvider;
+import com.gtnewhorizons.angelica.client.font.FontProviderMC;
 import com.gtnewhorizons.angelica.client.font.FontStrategist;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
@@ -15,8 +17,8 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.main.GameConfiguration;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.FolderResourcePack;
-import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.SimpleResource;
@@ -38,6 +40,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,6 +125,7 @@ public final class HdFontProbe {
         assertEquals(List.of("§lAAAA", "§lA"), font.listFormattedStringToWidth("§lAAAAA", 12));
 
         splash.onResourceManagerReload(splashResources);
+        assertNotSame(unicodeProvider(font), unicodeProvider(splash));
         assertEquals(5.5F, unicodeProvider(font).getXAdvance('Ж'));
         assertEquals(3.5F, unicodeProvider(splash).getXAdvance('Ж'));
         assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), unicodeProvider(splash).getTexture('Ж'));
@@ -135,6 +139,7 @@ public final class HdFontProbe {
         draw(splash, "§lAA");
         assertEquals(14, splash.position());
         verifySplashTextureBinding(splash, font);
+        verifySgaProviderSelection(font, client.renderEngine);
 
         draw(font, "AAAA");
         assertEquals(!Boolean.getBoolean("actinium.disableFontBatcher"), batchDrawing);
@@ -188,6 +193,10 @@ public final class HdFontProbe {
         assertEquals(0, font.getStringWidth("AA"));
         assertEquals(0, font.getCharWidth('A'));
         assertEquals(reloads, font.reloads);
+        ActiniumRuntime.options().resourcePacks.extendedTextures = false;
+        reload(packs, font);
+        assertFalse(ResourcePackHd.hasFont(FONT));
+        ActiniumRuntime.options().resourcePacks.extendedTextures = true;
         reload(List.of(packs.getFirst()), font);
         assertFalse(ResourcePackHd.hasFont(FONT));
         assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), unicodeProvider(font).getTexture('Ж'));
@@ -200,12 +209,42 @@ public final class HdFontProbe {
         return FontStrategist.getFontProvider(((FontRendererAccessor) font).angelica$getBatcher(), 'Ж', false, true);
     }
 
+    private static void verifySgaProviderSelection(FontRenderer font, TextureManager textures) {
+        var texture = new ResourceLocation("textures/font/ascii_sga.png");
+        int[] widths = new int[256];
+        widths[FontProviderMC.lookupMcFontPosition('A')] = 7;
+        byte[] unicodeWidths = new byte[65536];
+        unicodeWidths['Ж'] = 0x04;
+        var renderer = new BatchingFontRenderer(font, widths, unicodeWidths, new int[32], texture, textures);
+        FontProvider primary = FontStrategist.getFontProvider(renderer, 'A', false, false);
+        FontProvider unicode = FontStrategist.getFontProvider(renderer, 'Ж', false, false);
+        assertNotSame(primary, unicode);
+        assertNotSame(unicodeProvider(font), unicode);
+        for (boolean bookMode : new boolean[] {false, true}) {
+            renderer.setBookMode(bookMode);
+            for (boolean forceUnicode : new boolean[] {false, true}) {
+                FontProvider selected = FontStrategist.getFontProvider(renderer, 'A', false, forceUnicode);
+                assertSame(primary, selected);
+                assertSame(texture, selected.getTexture('A'));
+                assertEquals(7F, selected.getXAdvance('A'));
+                assertSame(unicode, FontStrategist.getFontProvider(renderer, 'Ж', false, forceUnicode));
+                assertEquals(3.5F, unicode.getXAdvance('Ж'));
+            }
+        }
+        assertEquals(2.75F, FontStrategist.getFontProvider(
+                ((FontRendererAccessor) font).angelica$getBatcher(), 'A', false, false).getXAdvance('A'));
+        assertEquals(5.5F, unicodeProvider(font).getXAdvance('Ж'));
+    }
+
     private static void reload(List<IResourcePack> packs, FontRenderer font) {
+        var listenerIndex = new ResourcePackIndex[1];
         ResourcePackReload.reload(resources, packs, () -> {
             resources.reloadResources(packs);
             ResourcePackReload.beforeListeners(resources);
+            listenerIndex[0] = ResourcePackReload.indexFor(resources);
             font.onResourceManagerReload(resources);
         });
+        assertSame(listenerIndex[0], ResourcePackReload.indexFor(resources));
     }
 
     private static void draw(FontRenderer font, String text) {

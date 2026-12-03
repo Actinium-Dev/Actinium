@@ -155,13 +155,17 @@ public final class TesrBrackets {
         }
     }
 
-    /** Runs the shadow pass entity list inside the shadow entity bracket. */
-    public static void shadowEntities(Runnable render) {
+    /** Captures the replay reference after the shadow camera and model-view have been installed. */
+    public static void beginShadowEntities() {
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES, true);
+    }
+
+    /** Submits shadow models before restoring their camera and matrix state, including on failure. */
+    public static void endShadowEntities(Runnable restoreState) {
         try {
-            render.run();
-        } finally {
             ModelPartBatcher.INSTANCE.flush();
+        } finally {
+            restoreState.run();
         }
     }
 
