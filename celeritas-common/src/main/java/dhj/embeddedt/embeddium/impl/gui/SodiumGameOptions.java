@@ -148,8 +148,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableGpuShadowProjection = false;
         /** Keeps texture-dependent geometry variants with fully transparent faces removed. */
         public boolean enableModelFaceCulling = false;
-        /** Reuses stable font layouts within a bounded resource-generation cache. */
-        public boolean enableTextLayoutCache = false;
         /** Stitches one texture atlas across entity and block entity models so different textures batch together. */
         public boolean enableEntityTextureAtlas = true;
         /** Replays entity draws recorded in the shader shadow pass instead of running the renderer again. */

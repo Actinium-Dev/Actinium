@@ -28,7 +28,6 @@
 | `ShadowBlockSampling`、`MixinRenderEntityShadowBatch`、`TesrLightCache` | 复用 below 坐标和已有光照 int，读取 provider 亮度表；本帧相同位置共用 shadow 方块状态与光照，沿现有帧和世界生命周期清理 |
 | `WeatherRenderer` | 原版 rain/snow 重建单遍生成，一次 CPU compact 后一次 GPU upload；保留材质分区和原 draw 顺序 |
 | 地形提交 | 每层共用一份矩阵，在需要矩阵与后续准备之前判断 pending |
-| `FontProvider`、MC/Unicode provider、字体 renderer | MC LUT 或 Unicode width byte 各读取一次生成 glyph metrics；API default 继续支持自定义 provider |
 | GUI | 同一帧共用 scale 计算结果 |
 | SDL GPU | 同次 clear 共用 transfer，同次 VBO rebind 复用 native handle，融合 unpack 与 swizzle 转换 |
 | `GLSMVertexInput` | 同值 VAO 绑定跳过重复 native 调用，保留 bypass、display list 与默认 VAO 规则，审查和 native 回归已通过 |
@@ -550,7 +549,7 @@ false 直接旧签名调整后的最终分派 JMH 已保存至 `vertex-final-dis
 | 投影阴影 | `ProjectedShadowWriter` 按实体保存一份投影原点、fraction、size 和 alpha；CPU 提交采样后的 receiver 边界、高度与亮度，GPU 计算投影 UV 和 opacity。 |
 | 稳定物品几何 | `DroppedItemInstancer.modelGeometry` 缓存稳定模型的七方向 quad 采样，`ItemModelGeometry` 保留原顺序的连续 tint run、格式与 sprite 信息；当前 stack 的 tint 颜色继续逐次解析。 |
 | 外部几何 API | `ModelGeometryApi.provider()` 提供注册、替换、失效、释放、单实例、整批和局部 pose scope；注册时复制不可变源，后续提交复用 handle，由实际后端执行资源与绘制操作。 |
-| 透明面与文字布局 | 默认关闭的 `enableModelFaceCulling` 使用有预算的静态 alpha/几何变体缓存；`enableTextLayoutCache` 在字体模块复用稳定布局与字形数据，随机字形逐次选择，位置、颜色和最终顶点输出继续按当次调用处理。 |
+| 透明面裁减 | 默认关闭的 `enableModelFaceCulling` 使用有预算的静态 alpha/几何变体缓存。 |
 | GUI 相邻图元 | 实际提取作用域复用固定 256 quad 暂存，仅合并相邻同材质、scissor 与 target 的内容，在文字、scissor、SVG 和实际 callback 边界消费，保持调用顺序。 |
 
 verify02 的 `SoftwareVertexBatchCostGLTest` 保存 64 行成本数据，覆盖 24、216、1024、8192 顶点、单 command 与多 command、静态与动态 source，分别记录 native、显式 scalar、当前生产分派和 GPU encoded 路径。该轮仅预热固定 16 次，采样 63 次，每 4 个 GPU batch 结束一个 frame；同轮正确性检查还暴露 packed normal 的单字节差异，数学精度修正已进入当前候选。`CubeSubmissionModesGLTest-verify02.txt` 为 2B 空白文件，该归档尚无模式比较结果。

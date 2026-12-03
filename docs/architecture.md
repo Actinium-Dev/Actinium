@@ -128,7 +128,7 @@ alpha test 与混合覆盖，只替换 program，因此状态归属仍在 `Pass`
 
 GL 的普通 FFP 实体模型可在原纹理虚调用期间记录已加载静态纹理，再由 atlas 绘制设置物理绑定。逻辑材质保存在收集状态，GLSM 物理绑定只随真实后端调用更新。即时绘制、纹理操作、公开查询和实际外部事件回调会消费待绑定材质；SDL 保留自身原有的延迟原生绑定方式。
 
-透明面裁减和重复文本布局各有默认关闭的设置，分别使用 32MiB 与 4MiB 有界缓存。前者仅接受已确认的静态 cutout 采样条件，纹理写入、删除和资源重载使相关变体失效。字体缓存保留资源代、Unicode、bidi 和格式规则，随机字形仍逐次选择。设置界面的 GUI 图元只合并原顺序中相邻且状态相容的内容，在文字、物品、scissor 和自定义回调前提交。
+透明面裁减默认关闭，使用 32MiB 有界缓存，仅接受已确认的静态 cutout 采样条件。纹理写入、删除和资源重载使相关变体失效。设置界面的 GUI 图元只合并原顺序中相邻且状态相容的内容，在文字、物品、scissor 和自定义回调前提交。
 
 阴影方块实体沿 Forge 的 `hasFastRenderer()` 选择普通或 fast 回调。根项目在
 `ShadowRenderer.renderTileEntity` 的 dispatcher 调用范围启用 `ShadowFastTesr`，fast 回调借用
@@ -221,7 +221,7 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 `RetainedTesrGroups` 通过既有 `LayerDrawHook` 在原 layer 顺序中提交阴影实例，按连续 model-view 分 run，复用实体 `InstanceRing` 和 fence。framebuffer、viewport、program、纹理与深度/混合状态继续归所属 layer/pass，GL 与 SDL 经各自 native 实例路径执行。基础 shader 为 GLSL 330，需后端实例化及 FFP shader 支持；Iris 按当前 pass 的 SHADOW variant 动态判断，资格不足时生成四顶点并沿既有 `queueEntityEffect` / 原 draw 路径提交。
 
-字体 provider 的 `readGlyphMetrics` 一次提供 glyph UV、宽度和 advance，MC 与 Unicode 实现分别读取 LUT 或 width byte，自定义 provider 沿接口 default 调用原方法。GUI 在同一帧共用 scale 计算结果。`TextFormatting` 经 `FormattingCodes.strip` 扫描原版格式码，无有效格式码时返回原字符串，保留未知码和末尾单独的节号。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
+GUI 在同一帧共用 scale 计算结果。`TextFormatting` 经 `FormattingCodes.strip` 扫描原版格式码，无有效格式码时返回原字符串，保留未知码和末尾单独的节号。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
 
 ## 根项目包详解（`com.dhj.actinium`）
 
@@ -790,8 +790,6 @@ Mixin 组织约定：
 ## 资源包功能
 
 CEM 模型由现有 `ModelPartRenderer` 入口分派，带 CEM 定义的子部件使用其自定义绘制和纹理。动画参数在生物模型姿态准备入口记录，装备附魔光和烟花混合分别复用已有装备与粒子提交入口。独立发光在读取基础纹理 ID 前执行待处理的纹理绑定，部件局部纹理绘制在切换前保存实际绑定。
-
-带 HD 字体定义的文本使用资源包实时布局，普通字体保留可选布局缓存。两类字体均通过同一字形度量接口保留宽度与 UV，资源重载使已有布局失效。
 
 `ResourcePackReload` 使用资源管理器收到的实际包列表，在 Minecraft 重载监听器运行前解析规则。方块图集拼接及模型烘焙完成后统一发布规则；更新图集前停止区块任务，发布后重新启动区块构建。各渲染入口只读取已发布结果；同步加载字体时可读取本次准备数据。
 
