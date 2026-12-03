@@ -85,6 +85,9 @@ public class BatchingFontRenderer {
     /** Location of the primary font atlas to bind. */
     protected final ResourceLocation locationFontTexture;
     private final TextureManager textureManager;
+    /** Owns this renderer's font data independently of other renderers. */
+    final FontProviderMC fontProvider;
+    final FontProviderUnicode unicodeProvider;
 
     final boolean isSGA;
     final boolean isSplash;
@@ -101,7 +104,7 @@ public class BatchingFontRenderer {
     @Setter
     boolean bookMode = false;
 
-    public BatchingFontRenderer(FontRenderer underlying, int[] charWidth, int[] colorCode, ResourceLocation locationFontTexture,
+    public BatchingFontRenderer(FontRenderer underlying, int[] charWidth, byte[] glyphWidth, int[] colorCode, ResourceLocation locationFontTexture,
         TextureManager textureManager) {
         this.underlying = underlying;
         this.charWidth = charWidth;
@@ -114,10 +117,9 @@ public class BatchingFontRenderer {
         }
 
         this.isSGA = Objects.equals(this.locationFontTexture.getPath(), "textures/font/ascii_sga.png");
-        this.isSplash = FontStrategist.isSplashFontRendererActive(underlying);
-
-        FontProviderMC.get(this.isSGA).charWidth = this.charWidth;
-        FontProviderMC.get(this.isSGA).locationFontTexture = this.locationFontTexture;
+        this.isSplash = textureManager == null || FontStrategist.isSplashFontRendererActive(underlying);
+        this.fontProvider = new FontProviderMC(this.charWidth, this.locationFontTexture, !this.isSplash);
+        this.unicodeProvider = new FontProviderUnicode(glyphWidth, !this.isSplash);
 
         logFontDebug(
             "font-init-cpu renderer={} texture={} isSGA={} isSplash={} charWidthLen={} unicode={}",
@@ -361,9 +363,9 @@ public class BatchingFontRenderer {
         }
         final FontDrawCmd cmd = batchCommandPool.pop();
         cmd.reset(startIdx, idxCount, texture, isUnicode);
-        boolean packFont = ResourcePackHd.hasFont(locationFontTexture);
+        boolean packFont = !isSplash && ResourcePackHd.hasFont(locationFontTexture);
         preserveDrawOrder |= packFont;
-        cmd.blend.capture(packFont, ResourcePackHd.fontBlend(locationFontTexture), blendSrcRGB, blendDstRGB);
+        cmd.blend.capture(packFont, !isSplash && ResourcePackHd.fontBlend(locationFontTexture), blendSrcRGB, blendDstRGB);
         if (!batchCommands.isEmpty()) {
             final FontDrawCmd lastCmd = batchCommands.get(batchCommands.size() - 1);
             final int prevEndVtx = lastCmd.startVtx + lastCmd.idxCount;
@@ -657,7 +659,7 @@ public class BatchingFontRenderer {
 
     public float getWhitespaceScale() {
         float scale = forceDefaults() ? 1 : FontConfig.whitespaceScale;
-        return underlying.getUnicodeFlag() || bookMode ? scale
+        return isSplash || underlying.getUnicodeFlag() || bookMode ? scale
                 : scale * ResourcePackHd.fontWidth(locationFontTexture, 32, 4) / 4;
     }
 
@@ -673,9 +675,6 @@ public class BatchingFontRenderer {
             return anchorX + (enableShadow ? 1.0f : 0.0f);
         }
         final int shadowColor = (color & 0xfcfcfc) >> 2 | color & 0xff000000;
-
-        FontProviderMC.get(this.isSGA).charWidth = this.charWidth;
-        FontProviderMC.get(this.isSGA).locationFontTexture = this.locationFontTexture;
 
         this.beginBatch();
         float curX = anchorX;
@@ -774,7 +773,7 @@ public class BatchingFontRenderer {
                 }
 
                 if (curRandom) {
-                    chr = FontProviderMC.get(this.isSGA).getRandomReplacement(chr);
+                    chr = this.fontProvider.getRandomReplacement(chr);
                 }
 
                 FontProvider fontProvider = FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, unicodeFlag);
@@ -800,7 +799,7 @@ public class BatchingFontRenderer {
                 final float vSz = fontProvider.getVSize(chr);
                 final float itOff = curItalic ? 1.0F : 0.0F;
                 final float shadowOffset = fontProvider.getShadowOffset();
-                final float boldOffset = ResourcePackHd.hasFont(locationFontTexture) ? boldAdvance : shadowOffset;
+                final float boldOffset = !isSplash && ResourcePackHd.hasFont(locationFontTexture) ? boldAdvance : shadowOffset;
                 final int shadowCopies = FontConfig.shadowCopies;
                 final int boldCopies = FontConfig.boldCopies;
                 final ResourceLocation texture = fontProvider.getTexture(chr);
@@ -833,7 +832,7 @@ public class BatchingFontRenderer {
                 pushDrawCmd(idxId, vtxCount / 2 * 3, texture, chr > 255);
 
                 curX += xAdvance + (curBold ? boldAdvance : 0) + getGlyphSpacing();
-                if (bookMode && !ResourcePackHd.hasFont(locationFontTexture)) { curX = (int) curX; }
+                if (bookMode && (isSplash || !ResourcePackHd.hasFont(locationFontTexture))) { curX = (int) curX; }
                 underlineEndX = curX;
                 strikethroughEndX = curX;
             }
@@ -888,13 +887,11 @@ public class BatchingFontRenderer {
     }
 
     private float boldAdvance(FontProvider provider) {
-        if (!ResourcePackHd.hasFont(locationFontTexture)) return 1;
+        if (isSplash || !ResourcePackHd.hasFont(locationFontTexture)) return 1;
         return provider instanceof FontProviderMC ? ResourcePackHd.fontBoldOffset(locationFontTexture, 1) : 0.5F;
     }
 
     private FontProvider providerForMetrics(char chr) {
-        FontProviderMC.get(isSGA).charWidth = charWidth;
-        FontProviderMC.get(isSGA).locationFontTexture = locationFontTexture;
         return FontStrategist.getFontProvider(this, chr, FontConfig.enableCustomFont, underlying.getUnicodeFlag());
     }
 
@@ -909,7 +906,7 @@ public class BatchingFontRenderer {
     }
 
     private int bindFontTexture(ResourceLocation texture) {
-        texture = ResourcePackHd.fontTexture(texture);
+        if (!isSplash) texture = ResourcePackHd.fontTexture(texture);
         if (textureManager == null) {
             ((FontRendererAccessor) underlying).angelica$bindTexture(texture);
             return GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);

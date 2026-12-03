@@ -29,17 +29,33 @@ import java.io.InputStream;
 
 @Mixin(FontRenderer.class)
 public abstract class MixinFontRenderer implements FontRendererAccessor, IFontParameters {
-    @Shadow private int[] colorCode;
-    @Shadow private float alpha;
-    @Shadow private float red;
-    @Shadow private float blue;
-    @Shadow private float green;
-    @Shadow protected int[] charWidth;
-    @Shadow private boolean unicodeFlag;
-    @Shadow protected float posX;
-    @Shadow protected float posY;
-    @Shadow @Final protected ResourceLocation locationFontTexture;
-    @Shadow private boolean bidiFlag;
+    @Final
+    @Shadow
+    private int[] colorCode;
+    @Shadow
+    private float alpha;
+    @Shadow
+    private float red;
+    @Shadow
+    private float blue;
+    @Shadow
+    private float green;
+    @Final
+    @Shadow
+    protected int[] charWidth;
+    @Shadow
+    private byte[] glyphWidth;
+    @Shadow
+    private boolean unicodeFlag;
+    @Shadow
+    protected float posX;
+    @Shadow
+    protected float posY;
+    @Shadow
+    @Final
+    protected ResourceLocation locationFontTexture;
+    @Shadow
+    private boolean bidiFlag;
 
     @Shadow protected abstract String bidiReorder(String text);
     @Shadow protected abstract void bindTexture(ResourceLocation location);
@@ -146,6 +162,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             actinium$batcher = new BatchingFontRenderer(
                 (FontRenderer) (Object) this,
                 this.charWidth,
+                this.glyphWidth,
                 this.colorCode,
                 this.locationFontTexture,
                 this.actinium$textureManager

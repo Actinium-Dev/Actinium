@@ -3,6 +3,6 @@
   "minVersion": "0.8.5",
   "compatibilityLevel": "JAVA_21",
   "package": "com.dhj.actinium.test.font.fixture",
-  "mixins": ["HdFontDriver", "HdFontTextureUpload", "HdFontBackend", "HdFontBatchCapture", "HdFontResourceRoots", "HdFontCompat"],
+  "mixins": ["HdFontDriver", "HdFontTextureUpload", "HdFontBackend", "HdFontBatchCapture", "HdFontBatchBinding", "HdFontResourceRoots", "HdFontCompat"],
   "injectors": {"defaultRequire": 1}
 }

@@ -114,6 +114,7 @@ class MixinLateTest {
                 "mixins.actinium.littletiles.json",
                 "mixins.actinium.architecturecraft.json",
                 "mixins.actinium.obscuretooltips.json",
+                "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
                 "mixins.actinium.embers.json",

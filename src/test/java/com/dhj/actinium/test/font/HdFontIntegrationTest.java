@@ -4,7 +4,7 @@ import com.dhj.actinium.test.launch.HdFontTweaker;
 import net.minecraft.client.gui.FontRenderer;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.spongepowered.asm.service.clean.ICleanMixinService;
 
 import java.io.File;
@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HdFontIntegrationTest {
-    @ParameterizedTest(name = "batching={0}")
-    @ValueSource(booleans = {false, true})
-    void transformsAndExercisesBothFontPaths(boolean batching, @TempDir Path directory) throws Exception {
+    @ParameterizedTest(name = "batching={0}, emojicord={1}")
+    @CsvSource({"false,false", "true,false", "true,true"})
+    void transformsAndExercisesFontPaths(boolean batching, boolean emojicord, @TempDir Path directory) throws Exception {
         Path cleanMix = Path.of(ICleanMixinService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path host = Path.of(FontRenderer.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String dependencies = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
@@ -30,6 +30,7 @@ class HdFontIntegrationTest {
         Path arguments = directory.resolve("java.args");
         Files.write(arguments, List.of("-Dfoundation.loadsall=true", "-Doutlands.install=false", "-Djava.awt.headless=true",
                 "-Dactinium.disableFontBatcher=" + !batching,
+                "-DfontTest.emojicord=" + emojicord,
                 "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
                 "-cp", "\"" + classpath.replace('\\', '/') + "\"", "top.outlands.foundation.boot.Foundation",
                 "--tweakClass", HdFontTweaker.class.getName(), "--gameDir", ".", "--mixin", "HdFont.production.json",

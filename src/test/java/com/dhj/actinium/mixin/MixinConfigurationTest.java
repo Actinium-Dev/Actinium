@@ -67,6 +67,8 @@ class MixinConfigurationTest {
         "mixins.actinium.architecturecraft.json",
         "mixins.actinium.gvclib.json",
         "mixins.actinium.obscuretooltips.json",
+        "mixins.actinium.dragoncore.json",
+        "mixins.actinium.dragoncore.early.json",
         "mixins.actinium.dsurround.json",
         "mixins.actinium.mekanism.json",
         "mixins.actinium.embers.json",
