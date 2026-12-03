@@ -45,8 +45,8 @@ public final class ResourcePackIndex {
     private final Map<String, List<Integer>> packsByDomain = new HashMap<>();
     private final Set<String> probeDomains = new HashSet<>();
     private final Map<ResourceLocation, Path> external;
-    private final Map<ResourceLocation, Integer> priorities;
-    private final List<ResourceLocation> locations;
+    private final Map<ResourceLocation, Integer> discovered;
+    private final Map<ResourceLocation, Integer> priorities = new ConcurrentHashMap<>();
 
     static ResourcePackIndex load(IResourceManager manager, List<IResourcePack> packs) {
         var external = new ArrayList<Path>(2);
@@ -64,7 +64,7 @@ public final class ResourcePackIndex {
     ResourcePackIndex(IResourceManager manager, List<IResourcePack> packs, List<Path> externalRoots) {
         this.manager = manager;
         this.packs = List.copyOf(packs);
-        var priorities = new ConcurrentHashMap<ResourceLocation, Integer>();
+        var discovered = new HashMap<ResourceLocation, Integer>();
         var external = new HashMap<ResourceLocation, Path>();
         var paths = new HashSet<Path>();
         for (int i = 0; i < packs.size(); i++) {
@@ -91,7 +91,7 @@ public final class ResourcePackIndex {
             paths.add(path);
             scanPack(source, path).forEach(id -> {
                 if (domains.contains(id.getNamespace()) && source.resourceExists(id)) {
-                    priorities.put(id, priority);
+                    discovered.put(id, priority);
                 }
             });
         }
@@ -104,17 +104,13 @@ public final class ResourcePackIndex {
                             || id.getPath().equals("ctm.json") || id.getPath().equals("optifine/dynamic_lights.properties")
                             || id.getPath().startsWith("dynamiclights/item/") && id.getPath().endsWith(".json")) {
                         external.put(id, file);
-                        priorities.putIfAbsent(id, -1);
+                        discovered.putIfAbsent(id, -1);
                     }
                 });
             }
         }
-        priorities.replaceAll(this::resolveAbove);
-        this.priorities = priorities;
+        this.discovered = discovered;
         this.external = Map.copyOf(external);
-        this.locations = this.priorities.keySet().stream()
-                .sorted(Comparator.<ResourceLocation>comparingInt(this.priorities::get).reversed().thenComparing(ResourceLocation::toString))
-                .toList();
     }
 
     /** The active Forge resource manager, including metadata serializers and bundled assets. */
@@ -124,12 +120,19 @@ public final class ResourcePackIndex {
 
     /** Finds unique paths ordered by descending active pack priority and ascending resource name. */
     public List<ResourceLocation> find(Predicate<ResourceLocation> include) {
-        return locations.stream().filter(include).toList();
+        return orderByPriority(discovered.keySet().stream().filter(include).toList(), Comparator.reverseOrder());
     }
 
     /** Finds an indexed path across namespaces, including packs that generate files on demand. */
     public Set<ResourceLocation> findPackFiles(String path) {
-        var matches = new HashSet<>(find(id -> id.getPath().equals(path)));
+        var matches = new HashSet<ResourceLocation>();
+        for (ResourceLocation id : external.keySet()) {
+            if (id.getPath().equals(path)) matches.add(id);
+        }
+        for (String domain : packsByDomain.keySet()) {
+            var id = new ResourceLocation(domain, path);
+            if (discovered.containsKey(id)) matches.add(id);
+        }
         for (String domain : manager.getResourceDomains()) {
             var id = new ResourceLocation(domain, path);
             if (!packsByDomain.containsKey(domain) || probeDomains.contains(domain) && exists(id)) {
@@ -221,7 +224,7 @@ public final class ResourcePackIndex {
 
     /** Returns the pack's Forge order, with the last loaded pack having the highest value. */
     public int priority(ResourceLocation id) {
-        return priorities.computeIfAbsent(id, key -> resolveAbove(key, -1));
+        return priorities.computeIfAbsent(id, key -> resolveAbove(key, discovered.getOrDefault(key, -1)));
     }
 
     private int resolveAbove(ResourceLocation id, int minimum) {

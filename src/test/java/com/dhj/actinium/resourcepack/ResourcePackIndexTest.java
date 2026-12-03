@@ -81,6 +81,11 @@ class ResourcePackIndexTest {
         var base = new FolderResourcePack(directory.resolve("base").toFile());
         var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
         var index = new ResourcePackIndex(manager, List.of(base, overrides), List.of());
+        var firstModel = new ResourceLocation("models/0.json");
+        assertEquals(List.of(firstModel), index.find(firstModel::equals));
+        assertEquals(1, probes.get());
+        assertEquals(0, index.priority(firstModel));
+        assertEquals(1, probes.get());
         var ids = index.find(id -> true);
         assertEquals(32, ids.size());
         assertEquals(ids.size(), probes.get());
