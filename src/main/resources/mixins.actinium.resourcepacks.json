@@ -8,6 +8,7 @@
   "client": [
     "MixinBuiltinResourcePacks",
     "MixinCtmModelLoader",
+    "MixinCtmModelDeserializer",
     "MixinCtmParticleTexture",
     "MixinPackQuadBrightness",
     "MixinStainedPaneCulling",

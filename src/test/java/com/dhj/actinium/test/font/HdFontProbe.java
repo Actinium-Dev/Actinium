@@ -1,5 +1,6 @@
 package com.dhj.actinium.test.font;
 
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.runtime.ActiniumRuntime;
@@ -33,6 +34,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercises transformed FontRenderer entry points and captures geometry before device submission. */
@@ -155,6 +157,10 @@ public final class HdFontProbe {
         assertEquals(0, font.getStringWidth("AA"));
         assertEquals(0, font.getCharWidth('A'));
         assertEquals(reloads, font.reloads);
+        ActiniumRuntime.options().resourcePacks.extendedTextures = false;
+        reload(packs, font);
+        assertFalse(ResourcePackHd.hasFont(FONT));
+        ActiniumRuntime.options().resourcePacks.extendedTextures = true;
         reload(List.of(packs.getFirst()), font);
         assertFalse(ResourcePackHd.hasFont(FONT));
         assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), FontProviderUnicode.get().getTexture('Ж'));
@@ -164,11 +170,14 @@ public final class HdFontProbe {
     }
 
     private static void reload(List<IResourcePack> packs, FontRenderer font) {
+        var listenerIndex = new ResourcePackIndex[1];
         ResourcePackReload.reload(resources, packs, () -> {
             resources.reloadResources(packs);
             ResourcePackReload.beforeListeners(resources);
+            listenerIndex[0] = ResourcePackReload.indexFor(resources);
             font.onResourceManagerReload(resources);
         });
+        assertSame(listenerIndex[0], ResourcePackReload.indexFor(resources));
     }
 
     private static void draw(FontRenderer font, String text) {
