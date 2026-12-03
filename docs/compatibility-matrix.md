@@ -9,6 +9,16 @@
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
+> 2026-12-03 追加：OpenGL + `Revelation-dev.zip` 开启实体阴影重放时，朝日出方向观察会在天空中看到
+> 缩小的世界实体，手持普通物品也可触发。`MixinShadowRendererEntities` 原先在安装阴影矩阵前调用
+> `ModelPartBatcher.begin`，使 `EntityShadowReplay.beginPass` 保存了主视图逆矩阵。实体模型随后按
+> 阴影矩阵记录，主视图重放时无法正确还原世界位置。修复将批处理开始移至
+> `setupEntityShadowState` 之后，并在 `teardownEntityShadowState` 前提交，提交抛出异常时也会恢复
+> 原矩阵和相机状态。验证包基于 Actinium `8fdbabb55`，同时包含本修复与无尽贪婪修复 `2720116a3`，
+> 产物为 `Actinium-beta-0.1.1-8fdbabb55-shadow-entities-test.jar`。用户在 Windows `crl_t` 生产实例、
+> OpenGL、`Revelation-dev.zip`、`enable_entity_shadow_replay=true` 下确认问题修复。独立修复与综合
+> 测试包均通过 `./gradlew check build --no-daemon --no-parallel --max-workers=1`。
+
 > 2026-12-03：应用使用默认 `colortex0` 雾色的光影包时，清屏分组键在哈希探测中对空颜色调用
 > `equals`，导致管线创建失败。修复后，按颜色、宽和高比较并计算哈希，绘制时仍读取当帧雾色。
 > 在 Windows、Java 25 和 fastutil 7.1.0 下，用 `fe97f37c` 的分组键复现了异常。
