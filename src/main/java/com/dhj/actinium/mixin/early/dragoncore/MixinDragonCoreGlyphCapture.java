@@ -1,4 +1,4 @@
-package com.dhj.actinium.mixin.vintage.fontrenderer;
+package com.dhj.actinium.mixin.early.dragoncore;
 
 import com.dhj.actinium.compat.dragoncore.DragonCoreFontBatching;
 import com.dhj.actinium.compat.dragoncore.DragonCoreFontSession;

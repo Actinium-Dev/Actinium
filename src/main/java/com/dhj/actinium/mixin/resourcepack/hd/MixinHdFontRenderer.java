@@ -3,7 +3,7 @@ package com.dhj.actinium.mixin.resourcepack.hd;
 import com.dhj.actinium.resourcepack.hd.HdFontDrawing;
 import com.dhj.actinium.resourcepack.hd.HdFontLayout;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
-import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
+import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -15,6 +15,7 @@ import net.minecraft.util.ResourceLocation;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -34,6 +35,12 @@ abstract class MixinHdFontRenderer {
     @Shadow private boolean unicodeFlag;
     @Shadow private boolean boldStyle;
     @Shadow protected float posX;
+    @Unique private boolean actinium$packAdvances;
+
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void actinium$selectFontAdvances(CallbackInfo ci) {
+        actinium$packAdvances = renderEngine != null && !FontBatcherCompat.hasNativeTextSemantics(getClass());
+    }
 
     @ModifyArg(method = "readFontTexture", at = @At(value = "INVOKE", remap = false,
         target = "Lnet/minecraft/client/gui/FontRenderer;getResource(Lnet/minecraft/util/ResourceLocation;)Lnet/minecraft/client/resources/IResource;"))
@@ -44,11 +51,6 @@ abstract class MixinHdFontRenderer {
     @Inject(method = "readFontTexture", at = @At("RETURN"))
     private void actinium$publishRoundedFontWidths(CallbackInfo ci) {
         if (renderEngine != null) ResourcePackHd.fontWidthsDuringReload(locationFontTexture, charWidth);
-    }
-
-    @Inject(method = "readGlyphSizes", at = @At("RETURN"))
-    private void actinium$reloadUnicodeWidths(CallbackInfo ci) {
-        FontProviderUnicode.reload(glyphWidth);
     }
 
     @WrapOperation(method = "readGlyphSizes", at = @At(value = "INVOKE", target = "Ljava/io/InputStream;read([B)I"))
@@ -93,7 +95,7 @@ abstract class MixinHdFontRenderer {
 
     @WrapMethod(method = "renderChar")
     private float actinium$renderPackSpace(char ch, boolean italic, Operation<Float> original) {
-        if (renderEngine != null && !unicodeFlag && (ch == ' ' || ch == 160)) return ResourcePackHd.fontWidth(locationFontTexture, 32, 4);
+        if (actinium$packAdvances && !unicodeFlag && (ch == ' ' || ch == 160)) return ResourcePackHd.fontWidth(locationFontTexture, 32, 4);
         return original.call(ch, italic);
     }
 
@@ -104,23 +106,23 @@ abstract class MixinHdFontRenderer {
 
     @ModifyReturnValue(method = "renderDefaultChar", at = @At("RETURN"))
     private float actinium$packGlyphAdvance(float original, int index) {
-        return renderEngine == null ? original : ResourcePackHd.fontWidth(locationFontTexture, index, original);
+        return actinium$packAdvances ? ResourcePackHd.fontWidth(locationFontTexture, index, original) : original;
     }
 
     @ModifyVariable(method = "renderStringAtPos", at = @At("STORE"), ordinal = 0)
     private float actinium$packBoldOffset(float original) {
-        return renderEngine != null && original == 1 ? ResourcePackHd.fontBoldOffset(locationFontTexture, original) : original;
+        return actinium$packAdvances && original == 1 ? ResourcePackHd.fontBoldOffset(locationFontTexture, original) : original;
     }
 
     @ModifyArg(method = "renderStringAtPos", at = @At(value = "INVOKE", remap = false,
             target = "Lnet/minecraft/client/gui/FontRenderer;doDraw(F)V"))
     private float actinium$packBoldAdvance(float advance, @Local(ordinal = 0) float boldOffset) {
-        return renderEngine != null && ResourcePackHd.hasFont(locationFontTexture) && boldStyle ? advance + boldOffset - 1 : advance;
+        return actinium$packAdvances && ResourcePackHd.hasFont(locationFontTexture) && boldStyle ? advance + boldOffset - 1 : advance;
     }
 
     @Inject(method = "doDraw", at = @At("RETURN"), remap = false)
     private void actinium$advanceFractionalPosition(float advance, CallbackInfo ci) {
-        if (renderEngine != null && ResourcePackHd.hasFont(locationFontTexture)) posX += advance - (int) advance;
+        if (actinium$packAdvances && ResourcePackHd.hasFont(locationFontTexture)) posX += advance - (int) advance;
     }
 
     @WrapMethod(method = {"drawString(Ljava/lang/String;FFIZ)I", "renderString"})

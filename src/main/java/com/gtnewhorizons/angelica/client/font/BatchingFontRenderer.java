@@ -87,6 +87,7 @@ public class BatchingFontRenderer {
     private final TextureManager textureManager;
     /** Owns this renderer's font data independently of other renderers. */
     final FontProviderMC fontProvider;
+    final FontProviderUnicode unicodeProvider;
 
     final boolean isSGA;
     final boolean isSplash;
@@ -103,7 +104,7 @@ public class BatchingFontRenderer {
     @Setter
     boolean bookMode = false;
 
-    public BatchingFontRenderer(FontRenderer underlying, int[] charWidth, int[] colorCode, ResourceLocation locationFontTexture,
+    public BatchingFontRenderer(FontRenderer underlying, int[] charWidth, byte[] glyphWidth, int[] colorCode, ResourceLocation locationFontTexture,
         TextureManager textureManager) {
         this.underlying = underlying;
         this.charWidth = charWidth;
@@ -118,6 +119,7 @@ public class BatchingFontRenderer {
         this.isSGA = Objects.equals(this.locationFontTexture.getPath(), "textures/font/ascii_sga.png");
         this.isSplash = textureManager == null || FontStrategist.isSplashFontRendererActive(underlying);
         this.fontProvider = new FontProviderMC(this.charWidth, this.locationFontTexture, !this.isSplash);
+        this.unicodeProvider = new FontProviderUnicode(glyphWidth, !this.isSplash);
 
         logFontDebug(
             "font-init-cpu renderer={} texture={} isSGA={} isSplash={} charWidthLen={} unicode={}",

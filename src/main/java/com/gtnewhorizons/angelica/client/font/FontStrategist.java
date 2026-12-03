@@ -10,12 +10,12 @@ public final class FontStrategist {
             return renderer.fontProvider;
         }
         if (renderer.bookMode) {
-            return FontProviderUnicode.get();
+            return renderer.unicodeProvider;
         }
         if (!forceUnicode && renderer.fontProvider.isGlyphAvailable(chr)) {
             return renderer.fontProvider;
         }
-        return FontProviderUnicode.get();
+        return renderer.unicodeProvider;
     }
 
     public static boolean isSplashFontRendererActive(FontRenderer fontRenderer) {

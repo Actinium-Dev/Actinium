@@ -35,6 +35,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     @Shadow private float blue;
     @Shadow private float green;
     @Shadow protected int[] charWidth;
+    @Shadow private byte[] glyphWidth;
     @Shadow private boolean unicodeFlag;
     @Shadow protected float posX;
     @Shadow protected float posY;
@@ -146,6 +147,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             actinium$batcher = new BatchingFontRenderer(
                 (FontRenderer) (Object) this,
                 this.charWidth,
+                this.glyphWidth,
                 this.colorCode,
                 this.locationFontTexture,
                 this.actinium$textureManager

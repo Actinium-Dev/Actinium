@@ -70,7 +70,6 @@
     "features.textures.MixinTextureAtlas",
     "features.textures.MixinTextureAtlasSprite",
     "fontrenderer.MixinFontRenderer",
-    "fontrenderer.MixinDragonCoreGlyphCapture",
     "fpsreducer.MixinGameSettingsFpsReducer",
     "fpsreducer.MixinGuiScreenFpsReducerInput",
     "fpsreducer.MixinMinecraftFpsReducerInput",

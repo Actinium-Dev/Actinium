@@ -4,25 +4,15 @@ import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import net.minecraft.util.ResourceLocation;
 
-import java.util.Objects;
-
 public final class FontProviderUnicode implements FontProvider {
 
     private static final ResourceLocation[] unicodePageLocations = new ResourceLocation[256];
-    private static volatile FontProviderUnicode current;
     private final byte[] glyphWidth;
+    private final boolean useResourcePack;
 
-    private FontProviderUnicode(byte[] widths) {
-        this.glyphWidth = widths.clone();
-    }
-
-    public static FontProviderUnicode get() {
-        return Objects.requireNonNull(current, "FontRenderer has not loaded Unicode glyph widths");
-    }
-
-    /** The splash renderer supplies its own widths before the client resource manager is ready. */
-    public static void reload(byte[] widths) {
-        current = new FontProviderUnicode(widths);
+    FontProviderUnicode(byte[] widths, boolean useResourcePack) {
+        this.glyphWidth = widths;
+        this.useResourcePack = useResourcePack;
     }
 
     private ResourceLocation getUnicodePageLocation(int page) {
@@ -101,7 +91,8 @@ public final class FontProviderUnicode implements FontProvider {
     @Override
     public ResourceLocation getTexture(char chr) {
         final int uniPage = chr / 256;
-        return ResourcePackHd.fontTexture(getUnicodePageLocation(uniPage));
+        ResourceLocation location = getUnicodePageLocation(uniPage);
+        return useResourcePack ? ResourcePackHd.fontTexture(location) : location;
     }
 
     @Override

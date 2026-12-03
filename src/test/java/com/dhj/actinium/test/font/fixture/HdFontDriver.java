@@ -49,9 +49,14 @@ abstract class HdFontResourceRoots {
 
 @Mixin(value = FontBatcherCompat.class, remap = false)
 abstract class HdFontCompat {
-    @Inject(method = {"resolveNeoFontRenderLoaded", "resolveEmojicordLoaded"}, at = @At("HEAD"), cancellable = true)
+    @Inject(method = "resolveNeoFontRenderLoaded", at = @At("HEAD"), cancellable = true)
     private static void omitUnloadedRendererMods(CallbackInfoReturnable<Boolean> ci) {
         ci.setReturnValue(false);
+    }
+
+    @Inject(method = "resolveEmojicordLoaded", at = @At("HEAD"), cancellable = true)
+    private static void selectEmojicord(CallbackInfoReturnable<Boolean> ci) {
+        ci.setReturnValue(Boolean.getBoolean("fontTest.emojicord"));
     }
 }
 
