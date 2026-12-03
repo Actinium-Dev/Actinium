@@ -2,12 +2,21 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import net.coderbot.iris.vertices.NormI8;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 
+import java.nio.ByteBuffer;
+import java.util.List;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.COLOR_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.DEFAULT_COLOR;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.DEFAULT_LIGHTMAP;
@@ -91,7 +100,7 @@ public final class VertexTransform {
     }
 
     public static int[] decode(long srcAddr, VertexFormat srcFormat, int vertexCount) {
-        final java.util.List<VertexFormatElement> elems = srcFormat.getElements();
+        final List<VertexFormatElement> elems = srcFormat.getElements();
         final int n = elems.size();
         final int[] offsets = new int[n];
         int off = 0;
@@ -129,8 +138,12 @@ public final class VertexTransform {
     }
 
     public static long writeInstance(long destPtr, VertexFormat destFormat, TemplateBuffer template, Matrix4fc mv, Vector3f scratch, int colorABGR, int packedLight, Matrix4fc texMatrix) {
+        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+            return writeBatchVertices(destPtr, template.data, template.vertexCount, mv, scratch,
+                colorABGR, packedLight, texMatrix, true);
+        }
         final int[] src = template.data;
-        final int[] work = template.work;
+        final int[] work = template.work();
         final int vertexCount = template.vertexCount;
         for (int v = 0; v < vertexCount; v++) {
             final int vbase = v * VERTEX_SIZE;
@@ -147,6 +160,123 @@ public final class VertexTransform {
             }
         }
         return destFormat.writeToBuffer0(destPtr, work, vertexCount * VERTEX_SIZE, mv, scratch);
+    }
+
+    /** Writes into one-shot storage without creating a runtime view. */
+    public static int writeInstance(ByteBuffer destination, int destinationOffset, VertexFormat destFormat,
+                                    TemplateBuffer template, Matrix4fc mv, Vector3f scratch, int colorABGR,
+                                    int packedLight, Matrix4fc texMatrix) {
+        final long base = memAddress0(destination);
+        return (int) (writeInstance(base + destinationOffset, destFormat, template, mv, scratch,
+            colorABGR, packedLight, texMatrix) - base);
+    }
+
+    /** Uses the destination owner's retained numeric view for the fused writer. */
+    public static int writeInstance(NumericBuffer destination, int destinationOffset, VertexFormat destFormat,
+                                    TemplateBuffer template, Matrix4fc mv, Vector3f scratch, int colorABGR,
+                                    int packedLight, Matrix4fc texMatrix) {
+        if (NumericKernels.isVectorized() && destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+            if (template.reuseCardinalNormals) {
+                NumericKernels.vertices().writeBatchVertices(destination, destinationOffset, template.data,
+                    template.vertexCount, mv, scratch, colorABGR, packedLight, texMatrix, true, true);
+            } else {
+                NumericKernels.vertices().writeBatchVertices(destination, destinationOffset, template.data,
+                    template.vertexCount, mv, scratch, colorABGR, packedLight, texMatrix, true);
+            }
+            return destinationOffset + template.vertexCount * 36;
+        }
+        return writeInstance(destination.buffer(), destinationOffset, destFormat, template, mv, scratch,
+            colorABGR, packedLight, texMatrix);
+    }
+
+    /** Writes a synchronous copy of packed vertices into the destination batch. */
+    public static long writePackedVertices(long destPtr, VertexFormat destFormat, int[] packed, int vertexCount,
+                                           Matrix4fc mv, Vector3f scratch) {
+        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+            return writeBatchVertices(destPtr, packed, vertexCount, mv, scratch, -1, 0, null, false);
+        }
+        return destFormat.writeToBuffer0(destPtr, packed, vertexCount * VERTEX_SIZE, mv, scratch);
+    }
+
+    /** Writes borrowed packed vertices directly into an existing batch buffer. */
+    public static int writePackedVertices(ByteBuffer destination, int destinationOffset, VertexFormat destFormat,
+                                          int[] packed, int vertexCount, Matrix4fc mv, Vector3f scratch) {
+        final long base = memAddress0(destination);
+        return (int) (writePackedVertices(base + destinationOffset, destFormat, packed, vertexCount, mv, scratch) - base);
+    }
+
+    /** Writes a retained packed range without copying its source array. */
+    public static int writePackedVertices(ByteBuffer destination, int destinationOffset, VertexFormat destFormat,
+                                          int[] packed, int firstVertex, int vertexCount, Matrix4fc mv, Vector3f scratch) {
+        final long base = memAddress0(destination);
+        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+            return (int) (writeBatchVertices(base + destinationOffset, packed, firstVertex, vertexCount,
+                mv, scratch, -1, 0, null, false) - base);
+        }
+        final List<VertexFormatElement> elements = destFormat.getElements();
+        long pointer = base + destinationOffset;
+        for (int vertex = firstVertex, end = firstVertex + vertexCount; vertex < end; vertex++) {
+            for (int element = 0, count = elements.size(); element < count; element++) {
+                pointer += elements.get(element).getWriter().writeAttributeTransformed(
+                    pointer, packed, vertex * VERTEX_SIZE, mv, scratch);
+            }
+        }
+        return (int) (pointer - base);
+    }
+
+    /** Writes borrowed vertices through the destination owner's cached numeric view. */
+    public static int writePackedVertices(NumericBuffer destination, int destinationOffset, VertexFormat destFormat,
+                                          int[] packed, int vertexCount, Matrix4fc mv, Vector3f scratch) {
+        if (NumericKernels.isVectorized() && destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+            NumericKernels.vertices().writeBatchVertices(destination, destinationOffset, packed, vertexCount,
+                mv, scratch, -1, 0, null, false);
+            return destinationOffset + vertexCount * 36;
+        }
+        return writePackedVertices(destination.buffer(), destinationOffset, destFormat, packed, vertexCount, mv, scratch);
+    }
+
+    private static long writeBatchVertices(long pointer, int[] src, int vertexCount, Matrix4fc mv, Vector3f scratch,
+                                           int colorABGR, int packedLight, Matrix4fc texMatrix, boolean instance) {
+        return writeBatchVertices(pointer, src, 0, vertexCount, mv, scratch, colorABGR, packedLight, texMatrix, instance);
+    }
+
+    private static long writeBatchVertices(long pointer, int[] src, int firstVertex, int vertexCount, Matrix4fc mv,
+                                           Vector3f scratch, int colorABGR, int packedLight, Matrix4fc texMatrix,
+                                           boolean instance) {
+        int previousNormal = -1;
+        int transformedNormal = 0;
+        for (int vertex = firstVertex, end = firstVertex + vertexCount; vertex < end; vertex++, pointer += 36) {
+            final int index = vertex * VERTEX_SIZE;
+            scratch.set(Float.intBitsToFloat(src[index | X_INDEX]), Float.intBitsToFloat(src[index | Y_INDEX]),
+                Float.intBitsToFloat(src[index | Z_INDEX])).mulPosition(mv);
+            memPutFloat(pointer, scratch.x);
+            memPutFloat(pointer + 4, scratch.y);
+            memPutFloat(pointer + 8, scratch.z);
+            memPutInt(pointer + 12, mulColor(src[index | COLOR_INDEX], colorABGR));
+            if (texMatrix == null) {
+                memPutInt(pointer + 16, src[index | TEX_X_INDEX]);
+                memPutInt(pointer + 20, src[index | TEX_Y_INDEX]);
+            } else {
+                final float u = Float.intBitsToFloat(src[index | TEX_X_INDEX]);
+                final float t = Float.intBitsToFloat(src[index | TEX_Y_INDEX]);
+                memPutFloat(pointer + 16, texMatrix.m00() * u + texMatrix.m10() * t + texMatrix.m30());
+                memPutFloat(pointer + 20, texMatrix.m01() * u + texMatrix.m11() * t + texMatrix.m31());
+            }
+            final int light = instance ? packedLight : src[index | LIGHT_INDEX];
+            memPutFloat(pointer + 24, light & 0xFFFF);
+            memPutFloat(pointer + 28, light >>> 16);
+            final int normal = src[index | NORMAL_INDEX] & 0xFFFFFF;
+            if (normal != previousNormal) {
+                scratch.set((byte) normal / 127f, (byte) (normal >> 8) / 127f, (byte) (normal >> 16) / 127f)
+                    .mulDirection(mv).normalize();
+                transformedNormal = ((byte) (scratch.x * 127)) & 0xFF
+                    | (((byte) (scratch.y * 127)) & 0xFF) << 8
+                    | (((byte) (scratch.z * 127)) & 0xFF) << 16;
+                previousNormal = normal;
+            }
+            memPutInt(pointer + 32, transformedNormal);
+        }
+        return pointer;
     }
 
     static int mulColor(int a, int b) {

@@ -1,6 +1,6 @@
 package com.dhj.actinium.render;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -28,7 +28,7 @@ final class EndPortalLayers {
         requireUnitInterval(vanillaAnimationTime, "vanillaAnimationTime");
 
         Random random = new Random(COLOR_SEED);
-        List<Layer> layers = new ArrayList<>(vanillaLayerCount);
+        List<Layer> layers = new ObjectArrayList<>(vanillaLayerCount);
         for (int pass = 0; pass < vanillaLayerCount; pass++) {
             layers.add(vanillaLayer(pass, vanillaAnimationTime, random));
         }

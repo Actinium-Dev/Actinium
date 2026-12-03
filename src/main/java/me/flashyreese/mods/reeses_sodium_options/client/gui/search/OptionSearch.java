@@ -1,6 +1,12 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.search;
 
+import com.dhj.actinium.gui.rso.compat.Component;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
+import dhj.embeddedt.embeddium.api.options.structure.Option;
+import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions;
@@ -12,15 +18,8 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultOr
 import me.flashyreese.mods.reeses_sodium_options.client.search.SearchIndex;
 import me.flashyreese.mods.reeses_sodium_options.client.search.SearchResult;
 import net.minecraft.util.ResourceLocation;
-import dhj.embeddedt.embeddium.api.options.structure.Option;
-import com.dhj.actinium.gui.rso.compat.Component;
-import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
-import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -29,7 +28,7 @@ final class OptionSearch {
     private final SearchIndex<SearchableOption> searchIndex;
 
     OptionSearch(List<RsoModOptions> modOptionsList) {
-        List<SearchableOption> options = new ArrayList<>();
+        List<SearchableOption> options = new ObjectArrayList<>();
 
         for (RsoModOptions modOptions : modOptionsList) {
             for (RsoModOptions.RsoPage pageView : modOptions.pages()) {
@@ -75,19 +74,25 @@ final class OptionSearch {
     }
 
     List<SearchResultEntry> query(String query) {
-        return this.searchIndex.newSession(query)
-                .results()
-                .stream()
-                .map(SearchResult::item)
-                .map(SearchableOption::toSearchResult)
-                .toList();
+        List<SearchResult<SearchableOption>> results = this.searchIndex.newSession(query).results();
+        ObjectArrayList<SearchResultEntry> entries = new ObjectArrayList<>(results.size());
+        final var resultSize = results.size();
+        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResult<SearchableOption> result = resultArray == null ? results.get(resultIndex) : (SearchResult<SearchableOption>) resultArray[resultIndex];
+            entries.add(result.item().toSearchResult());
+        }
+        return List.copyOf(entries);
     }
 
     List<NavigationTarget> navigationTargets(OptionStateStore optionStateStore, SearchResultOrder order) {
         List<SearchResultEntry> orderedResults = this.orderResults(optionStateStore.searchResults(), order);
 
-        List<NavigationTarget> targets = new ArrayList<>(orderedResults.size());
-        for (SearchResultEntry result : orderedResults) {
+        List<NavigationTarget> targets = new ObjectArrayList<>(orderedResults.size());
+        final var resultSize = orderedResults.size();
+        final Object[] resultArray = orderedResults instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? orderedResults.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
             NavigationTarget target = this.createNavigationTarget(result, optionStateStore);
             if (target != null) {
                 targets.add(target);
@@ -106,10 +111,15 @@ final class OptionSearch {
             return results;
         }
 
-        Set<Option<?>> resultOptions = Collections.newSetFromMap(new IdentityHashMap<>());
-        results.forEach(result -> resultOptions.add(result.option()));
+        Set<Option<?>> resultOptions = new ReferenceOpenHashSet<>();
+        final var resultSize = results.size();
+        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? results.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
+            resultOptions.add(result.option());
+        }
 
-        List<SearchResultEntry> ordered = new ArrayList<>(results.size());
+        List<SearchResultEntry> ordered = new ObjectArrayList<>(results.size());
         for (SearchableOption option : this.options) {
             if (resultOptions.contains(option.option())) {
                 ordered.add(option.toSearchResult());

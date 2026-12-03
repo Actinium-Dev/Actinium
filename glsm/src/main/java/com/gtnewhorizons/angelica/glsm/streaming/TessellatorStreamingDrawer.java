@@ -56,6 +56,42 @@ public class TessellatorStreamingDrawer {
     private static final int FORMAT_COUNT = VertexFlags.BITSET_SIZE; // 16
     private static final int INITIAL_REPACK_CAPACITY = 0x10000;
     private static final int RAW_VERTEX_STRIDE_INTS = 8;
+    private static final VertexFormat[] RAW_FORMATS = {
+        DefaultVertexFormat.POSITION,
+        DefaultVertexFormat.POSITION_TEXTURE,
+        DefaultVertexFormat.POSITION_COLOR,
+        DefaultVertexFormat.POSITION_TEXTURE_COLOR,
+        DefaultVertexFormat.POSITION_NORMAL,
+        DefaultVertexFormat.POSITION_TEXTURE_NORMAL,
+        DefaultVertexFormat.POSITION_NORMAL_COLOR,
+        DefaultVertexFormat.POSITION_TEXTURE_COLOR_NORMAL,
+        DefaultVertexFormat.POSITION_LIGHT,
+        DefaultVertexFormat.POSITION_TEXTURE_LIGHT,
+        DefaultVertexFormat.POSITION_COLOR_LIGHT,
+        DefaultVertexFormat.POSITION_TEXTURE_COLOR_LIGHT,
+        DefaultVertexFormat.POSITION_NORMAL_LIGHT,
+        DefaultVertexFormat.POSITION_TEXTURE_LIGHT_NORMAL,
+        DefaultVertexFormat.POSITION_COLOR_LIGHT_NORMAL,
+        DefaultVertexFormat.POSITION_COLOR_TEXTURE_LIGHT_NORMAL
+    };
+    private static final int[][] RAW_COPY_INDICES = {
+        {0, 1, 2},
+        {0, 1, 2, 3, 4},
+        {0, 1, 2, 5},
+        {0, 1, 2, 3, 4, 5},
+        {0, 1, 2, 6},
+        {0, 1, 2, 3, 4, 6},
+        {0, 1, 2, 6, 5},
+        {0, 1, 2, 3, 4, 5, 6},
+        {0, 1, 2, 7},
+        {0, 1, 2, 3, 4, 7},
+        {0, 1, 2, 5, 7},
+        {0, 1, 2, 3, 4, 5, 7},
+        {0, 1, 2, 6, 7},
+        {0, 1, 2, 3, 4, 7, 6},
+        {0, 1, 2, 5, 7, 6},
+        {0, 1, 2, 5, 3, 4, 7, 6}
+    };
     private static final boolean DEBUG_STREAMING_DRAWS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     private static PersistentStreamingBuffer persistentBuffer;
@@ -108,83 +144,81 @@ public class TessellatorStreamingDrawer {
 
         tess.setDrawing(false);
 
-        final int vertexCount = tess.getVertexCount();
-        if (vertexCount == 0) {
-            final int result = tess.getRawBufferIndex() * 4;
-            tess.angelica$reset();
-            if (perfDebugEnabled) {
-                GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_DRAW, perfStart);
-            }
-            return result;
-        }
-
-        // A quad draw without normals still needs one per face when the active program reads them; the handler
-        // derives it from the four corners instead of the constant vanilla fills in.
-        final ImmediateExtendedAttribHandler normalHandler = GLSMHooks.immediateExtendedHandler;
-        final boolean faceNormals = !tess.hasNormals() && normalHandler != null
-            && ImmediateExtendedAttribHandler.extPrimVerts(tess.getDrawMode(), vertexCount) == 4
-            && normalHandler.wantsFaceNormals();
-        final boolean hasNormals = tess.hasNormals() || faceNormals;
-
-        // Determine the optimal vertex format from the tessellator's flags
-        GLStateManager.requireExitVertexDefaults(!hasNormals, !tess.hasTexture(), !tess.hasColor(), !tess.hasBrightness());
-        final int flags = VertexFlags.convertToFlags(tess.hasTexture(), tess.hasColor(), hasNormals, tess.hasBrightness());
-        final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
-        final int vertexSize = format.getVertexSize();
-
-        final int requiredBytes = vertexCount * vertexSize;
-        ensureRepackCapacity(requiredBytes);
-
-        final int[] rawBuffer = tess.getRawBuffer();
-        final int rawBufferIndex = tess.getRawBufferIndex();
-        if (faceNormals) normalHandler.writeFaceNormals(rawBuffer, vertexCount);
-        final int packedBytes = packRawVertices(repackIntBuffer, rawBuffer, rawBufferIndex, flags);
-        final long writePtr;
-        if (packedBytes >= 0) {
-            writePtr = repackAddress + packedBytes;
-        } else {
-            writePtr = format.writeToBuffer0(repackAddress, rawBuffer, rawBufferIndex);
-        }
-        repackBuffer.position(0);
-        repackBuffer.limit((int)(writePtr - repackAddress));
-
-        final boolean singleQuadFastPath = isSingleQuadFastPath(
-            tess.getDrawMode(), vertexCount, flags, rawBuffer, rawBufferIndex);
-        final int idRuns = TessellatorEntityIds.runsFor(tess, vertexCount);
-        final GLContextState swappedCtx = idRuns >= 1 ? GLStateManager.ctx() : null;
-        final long restoreIds = swappedCtx != null ? swapEntityIds(swappedCtx, TessellatorEntityIds.firstRunIds()) : 0L;
         try {
-            if (!tryExtended(repackBuffer, flags, format, vertexSize, tess.getDrawMode(), vertexCount,
-                    singleQuadFastPath, idRuns)) {
-                uploadAndDraw(
-                    repackBuffer,
-                    flags,
-                    format,
-                    vertexSize,
-                    tess.getDrawMode(),
-                    vertexCount,
-                    singleQuadFastPath);
+            final int vertexCount = tess.getVertexCount();
+            if (vertexCount == 0) {
+                return tess.getRawBufferIndex() * Integer.BYTES;
             }
+
+            // A quad draw without normals still needs one per face when the active program reads them; the handler
+            // derives it from the four corners instead of the constant vanilla fills in.
+            final ImmediateExtendedAttribHandler normalHandler = GLSMHooks.immediateExtendedHandler;
+            final boolean faceNormals = !tess.hasNormals() && normalHandler != null
+                && ImmediateExtendedAttribHandler.extPrimVerts(tess.getDrawMode(), vertexCount) == 4
+                && normalHandler.wantsFaceNormals();
+            final boolean hasNormals = tess.hasNormals() || faceNormals;
+
+            GLStateManager.requireExitVertexDefaults(!hasNormals, !tess.hasTexture(), !tess.hasColor(), !tess.hasBrightness());
+            final int flags = VertexFlags.convertToFlags(tess.hasTexture(), tess.hasColor(), hasNormals, tess.hasBrightness());
+            final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
+            final int vertexSize = format.getVertexSize();
+
+            final int requiredBytes = vertexCount * vertexSize;
+            ensureRepackCapacity(requiredBytes);
+
+            final int[] rawBuffer = tess.getBorrowedRawBuffer();
+            final int rawBufferIndex = tess.getRawBufferIndex();
+            if (faceNormals) normalHandler.writeFaceNormals(rawBuffer, vertexCount);
+            final int packedBytes = packRawVertices(repackIntBuffer, rawBuffer, rawBufferIndex, flags);
+            final long writePtr;
+            if (packedBytes >= 0) {
+                writePtr = repackAddress + packedBytes;
+            } else {
+                writePtr = format.writeToBuffer0(repackAddress, rawBuffer, rawBufferIndex);
+            }
+            repackBuffer.position(0);
+            repackBuffer.limit((int)(writePtr - repackAddress));
+
+            final boolean singleQuadFastPath = isSingleQuadFastPath(
+                tess.getDrawMode(), vertexCount, flags, rawBuffer, rawBufferIndex);
+            final int idRuns = TessellatorEntityIds.runsFor(tess, vertexCount);
+            final GLContextState swappedCtx = idRuns >= 1 ? GLStateManager.ctx() : null;
+            final long restoreIds = swappedCtx != null ? swapEntityIds(swappedCtx, TessellatorEntityIds.firstRunIds()) : 0L;
+            try {
+                if (!tryExtended(repackBuffer, flags, format, vertexSize, tess.getDrawMode(), vertexCount,
+                        singleQuadFastPath, idRuns)) {
+                    uploadAndDraw(
+                        repackBuffer,
+                        flags,
+                        format,
+                        vertexSize,
+                        tess.getDrawMode(),
+                        vertexCount,
+                        singleQuadFastPath);
+                }
+            } finally {
+                if (swappedCtx != null) swapEntityIds(swappedCtx, restoreIds);
+            }
+            if (perfDebugEnabled) {
+                GLSMPerfDebug.count(GLSMPerfDebug.Source.STREAM_TESSELLATOR);
+            }
+
+            if (tess.getRawBufferSize() > 0x20000 && tess.getRawBufferIndex() < (tess.getRawBufferSize() << 3)) {
+                tess.setRawBufferSize(0x10000);
+                tess.setRawBuffer(new int[tess.getRawBufferSize()]);
+            }
+
+            return tess.getRawBufferIndex() * Integer.BYTES;
         } finally {
-            if (swappedCtx != null) swapEntityIds(swappedCtx, restoreIds);
+            try {
+                TessellatorEntityIds.onReset(tess);
+                tess.angelica$reset();
+            } finally {
+                if (perfDebugEnabled) {
+                    GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_DRAW, perfStart);
+                }
+            }
         }
-        if (perfDebugEnabled) {
-            GLSMPerfDebug.count(GLSMPerfDebug.Source.STREAM_TESSELLATOR);
-        }
-
-        // Shrink rawBuffer if oversized
-        if (tess.getRawBufferSize() > 0x20000 && tess.getRawBufferIndex() < (tess.getRawBufferSize() << 3)) {
-            tess.setRawBufferSize(0x10000);
-            tess.setRawBuffer(new int[tess.getRawBufferSize()]);
-        }
-
-        final int result = tess.getRawBufferIndex() * 4;
-        tess.angelica$reset();
-        TessellatorEntityIds.onReset(tess);
-        if (perfDebugEnabled) {
-            GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_DRAW, perfStart);
-        }
-        return result;
     }
 
     /**
@@ -197,8 +231,12 @@ public class TessellatorStreamingDrawer {
      * than at draw time.</p>
      */
     public static void fillMissingAttributes(ITessellatorData tess) {
+        fillMissingAttributes(tess, tess.getRawBuffer());
+    }
+
+    /** Fills the same temporary view the caller will synchronously copy into its draw storage. */
+    public static void fillMissingAttributes(ITessellatorData tess, int[] rawBuffer) {
         final int vertexCount = tess.getVertexCount();
-        final int[] rawBuffer = tess.getRawBuffer();
         if (rawBuffer == null || rawBuffer.length < vertexCount * ModelQuadUtil.VERTEX_SIZE) {
             throw new IllegalStateException("Packed vertex buffer does not hold " + vertexCount
                 + " vertices in the shared " + ModelQuadUtil.VERTEX_SIZE + "-int layout");
@@ -730,8 +768,7 @@ public class TessellatorStreamingDrawer {
     }
 
     /**
-     * Packs the common legacy raw layouts without invoking one writer for every attribute.
-     * Returns {@code -1} when the format contains an attribute that still needs the generic writer.
+     * Copies the built-in layouts in their registered element order. Custom formats keep their writers.
      */
     static int packRawVertices(IntBuffer destination, int[] rawBuffer, int rawBufferIndex, int flags) {
         if (!supportsRawPacking(flags)) {
@@ -744,21 +781,25 @@ public class TessellatorStreamingDrawer {
                 destination.put(rawBuffer, index, 3);
                 destination.put(rawBuffer[index + 5]);
             }
-        } else {
+        } else if ((flags & ~(VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT)) == 0) {
             final int copiedInts = flags == (VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT) ? 6
                 : flags == VertexFlags.TEXTURE_BIT ? 5 : 3;
             for (int index = 0; index < rawBufferIndex; index += RAW_VERTEX_STRIDE_INTS) {
                 destination.put(rawBuffer, index, copiedInts);
+            }
+        } else {
+            final int[] copyIndices = RAW_COPY_INDICES[flags];
+            for (int index = 0; index < rawBufferIndex; index += RAW_VERTEX_STRIDE_INTS) {
+                for (int copyIndex : copyIndices) {
+                    destination.put(rawBuffer[index + copyIndex]);
+                }
             }
         }
         return destination.position() * Integer.BYTES;
     }
 
     static boolean supportsRawPacking(int flags) {
-        return flags == 0
-            || flags == VertexFlags.TEXTURE_BIT
-            || flags == VertexFlags.COLOR_BIT
-            || flags == (VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT);
+        return flags >= 0 && flags < RAW_FORMATS.length && DefaultVertexFormat.ALL_FORMATS[flags] == RAW_FORMATS[flags];
     }
 
     /**

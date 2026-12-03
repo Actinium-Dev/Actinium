@@ -21,6 +21,11 @@ public enum FeatureFlags {
 	CAN_DISABLE_WEATHER(() -> true, () -> true),
 	UNKNOWN(() -> false, () -> false);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final FeatureFlags[] VALUES = values();
+
 	private final BooleanSupplier irisRequirement;
 	private final BooleanSupplier hardwareRequirement;
 

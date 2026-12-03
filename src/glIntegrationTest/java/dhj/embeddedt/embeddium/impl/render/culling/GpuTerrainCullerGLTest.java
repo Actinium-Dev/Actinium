@@ -1,10 +1,11 @@
 package dhj.embeddedt.embeddium.impl.render.culling;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
-import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -13,10 +14,10 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
+import dhj.embeddedt.embeddium.impl.gl.array.GlVertexArray;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttributeBinding;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttributeFormat;
-import dhj.embeddedt.embeddium.impl.gl.array.GlVertexArray;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
@@ -48,6 +49,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.CompactChunkVertex;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.runtime.EmbeddiumRuntimeOptions;
+import it.unimi.dsi.fastutil.ints.Int2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
@@ -66,18 +69,17 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -338,6 +340,57 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     }
 
     /**
+     * The rows of the region this pass covers, with every {@code columnStep}-th column of each row. The second sorted
+     * pass uses fewer rows and wider spacing and the unsorted pass a third row count, so no two passes can share a
+     * command range.
+     */
+    private static Int2IntMap sections(int rows, int columnStep, int quads) {
+        final Int2IntMap sections = new Int2IntLinkedOpenHashMap();
+        for (int chunkY = 0; chunkY < rows; chunkY++) {
+            for (int chunkX = 0; chunkX < REGION_CHUNK_RADIUS; chunkX += columnStep) {
+                for (int chunkZ = 0; chunkZ < REGION_CHUNK_RADIUS; chunkZ++) {
+                    sections.put(LocalSectionIndex.pack(chunkX, chunkY, chunkZ), quads);
+                }
+            }
+        }
+        return sections;
+    }
+
+    private static int facingMask(ModelQuadFacing[] facings) {
+        int mask = 0;
+        for (ModelQuadFacing facing : facings) {
+            mask |= 1 << facing.ordinal();
+        }
+        return mask;
+    }
+
+    private boolean visible(FrustumIntersection reference, int originX, int originY, int originZ, double padding) {
+        return reference.testAab(
+            (float) (originX - padding - this.camera.x),
+            (float) (originY - padding - this.camera.y),
+            (float) (originZ - padding - this.camera.z),
+            (float) (originX + 16.0 + padding - this.camera.x),
+            (float) (originY + 16.0 + padding - this.camera.y),
+            (float) (originZ + 16.0 + padding - this.camera.z));
+    }
+
+    private void assertDepthParity(String passName) {
+        final FloatBuffer cpu = this.cpuTarget.readDepth();
+        final FloatBuffer gpu = this.gpuTarget.readDepth();
+        final int covered = coveredPixels(cpu);
+        assertTrue(covered > 0, passName + ": the CPU reference drew nothing, so the fixture does not test drawing");
+        assertEquals(covered, coveredPixels(gpu),
+            passName + ": the compute-culled draw covers a different number of pixels than the CPU draw");
+        for (int i = 0; i < cpu.capacity(); i++) {
+            if (cpu.get(i) != gpu.get(i)) {
+                assertEquals(cpu.get(i), gpu.get(i),
+                    passName + ": depth differs at (" + (i % FBO_SIZE) + "," + (i / FBO_SIZE)
+                        + "); the compute culler drew different geometry");
+            }
+        }
+    }
+
+    /**
      * Compares the commands the dispatch wrote for every section against the padded frustum test the plane equations
      * implement: a section the compute path keeps must carry one instance per facing run and its whole element count,
      * and a section outside the padded frustum must carry none.
@@ -361,8 +414,9 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         final int[] slots = scene.storage.getSlotCache();
         assertNotNull(slots, "the fixture must publish its sections to the shared mirror");
 
-        for (Map.Entry<Integer, Integer> section : scene.sections.entrySet()) {
-            final int sectionIndex = section.getKey();
+        for (var iterator = FastutilIterators.fastIterator(scene.sections); iterator.hasNext(); ) {
+            var section = iterator.next();
+            final int sectionIndex = section.getIntKey();
             final int originX = this.region.getOriginX() + (LocalSectionIndex.unpackX(sectionIndex) << 4);
             final int originY = this.region.getOriginY() + (LocalSectionIndex.unpackY(sectionIndex) << 4);
             final int originZ = this.region.getOriginZ() + (LocalSectionIndex.unpackZ(sectionIndex) << 4);
@@ -372,6 +426,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(originZ, mirror.getInt(mirrored + 8), "the mirror row of section index " + sectionIndex + " holds another section's z");
 
             final boolean visible = visible(reference, originX, originY, originZ, FrustumExtractor.SECTION_PADDING - 1e-3);
+            assertTrue(scene.vertexOffsets.containsKey(sectionIndex), "missing section vertex offset");
             final int vertexOffset = scene.vertexOffsets.get(sectionIndex);
             // A run of the section names a base vertex inside the section's own vertex range, which is what identifies
             // the section's commands without depending on the order the pass appended them in.
@@ -387,6 +442,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
                 keptCommands++;
                 keptElements += commands.getInt(offset);
                 if (scene.sorted) {
+                    assertTrue(scene.indexOffsets.containsKey(sectionIndex), "missing section index offset");
                     assertEquals(scene.indexOffsets.get(sectionIndex), commands.getInt(offset + 8),
                         "section (" + originX + ", " + originY + ", " + originZ + ") of " + pass.name()
                             + " must read its own index range");
@@ -417,7 +473,8 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         final Matrix4f mvp = this.projection.mul(this.modelView, new Matrix4f());
         final FrustumIntersection reference = new FrustumIntersection().set(mvp);
         int straddling = 0;
-        for (int sectionIndex : this.passScenes.values().iterator().next().sections.keySet()) {
+        for (var sectionIndexIterator = this.passScenes.values().iterator().next().sections.keySet().iterator(); sectionIndexIterator.hasNext(); ) {
+            int sectionIndex = sectionIndexIterator.nextInt();
             final int originX = this.region.getOriginX() + (LocalSectionIndex.unpackX(sectionIndex) << 4);
             final int originY = this.region.getOriginY() + (LocalSectionIndex.unpackY(sectionIndex) << 4);
             final int originZ = this.region.getOriginZ() + (LocalSectionIndex.unpackZ(sectionIndex) << 4);
@@ -428,32 +485,6 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
             }
         }
         assertTrue(straddling > 0, "the fixture has no section straddling a side plane, so it does not cover the screen edge");
-    }
-
-    private boolean visible(FrustumIntersection reference, int originX, int originY, int originZ, double padding) {
-        return reference.testAab(
-            (float) (originX - padding - this.camera.x),
-            (float) (originY - padding - this.camera.y),
-            (float) (originZ - padding - this.camera.z),
-            (float) (originX + 16.0 + padding - this.camera.x),
-            (float) (originY + 16.0 + padding - this.camera.y),
-            (float) (originZ + 16.0 + padding - this.camera.z));
-    }
-
-    private void assertDepthParity(String passName) {
-        final FloatBuffer cpu = this.cpuTarget.readDepth();
-        final FloatBuffer gpu = this.gpuTarget.readDepth();
-        final int covered = coveredPixels(cpu);
-        assertTrue(covered > 0, passName + ": the CPU reference drew nothing, so the fixture does not test drawing");
-        assertEquals(covered, coveredPixels(gpu),
-            passName + ": the compute-culled draw covers a different number of pixels than the CPU draw");
-        for (int i = 0; i < cpu.capacity(); i++) {
-            if (cpu.get(i) != gpu.get(i)) {
-                assertEquals(cpu.get(i), gpu.get(i),
-                    passName + ": depth differs at (" + (i % FBO_SIZE) + "," + (i / FBO_SIZE)
-                        + "); the compute culler drew different geometry");
-            }
-        }
     }
 
     /**
@@ -468,14 +499,15 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
      * @param zBias   depth offset of this pass's quads, which lets one pass draw in front of another
      * @param facings the populated facings of every section, in the order their vertices are laid out
      */
-    private void addPass(TerrainRenderPass pass, Map<Integer, Integer> quadsBySection, ChunkRenderList renderList,
+    private void addPass(TerrainRenderPass pass, Int2IntMap quadsBySection, ChunkRenderList renderList,
                          GeometryBuilder geometry, float zBias, ModelQuadFacing[] facings) {
         final SectionRenderDataStorage storage = this.region.createStorage(pass, PASS_CONFIGURATION);
         final boolean sorted = pass.isSorted();
         final int indicesPerQuad = PRIMITIVE_TYPE.getIndexBufferElementsPerPrimitive();
         final int verticesPerQuad = PRIMITIVE_TYPE.getVerticesPerPrimitive();
-        final int quadsPerFacing = Collections.max(quadsBySection.values());
-        for (int quads : quadsBySection.values()) {
+        final int quadsPerFacing = quadsBySection.values().intStream().max().orElseThrow();
+        for (var quadsIterator = quadsBySection.values().iterator(); quadsIterator.hasNext(); ) {
+            int quads = quadsIterator.nextInt();
             assertEquals(quadsPerFacing, quads,
                 "every section of one pass must hold the same number of quads, or one shared index buffer cannot serve it");
         }
@@ -495,11 +527,12 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         int indexCursor = 0;
         int cpuCommandCount = 0;
         int gpuCommandCount = 0;
-        final Map<Integer, Integer> vertexOffsets = new LinkedHashMap<>();
-        final Map<Integer, Integer> indexOffsets = new LinkedHashMap<>();
+        final Int2IntMap vertexOffsets = new Int2IntLinkedOpenHashMap();
+        final Int2IntMap indexOffsets = new Int2IntLinkedOpenHashMap();
 
-        for (Map.Entry<Integer, Integer> section : quadsBySection.entrySet()) {
-            final int sectionIndex = section.getKey();
+        for (var iterator = FastutilIterators.fastIterator(quadsBySection); iterator.hasNext(); ) {
+            var section = iterator.next();
+            final int sectionIndex = section.getIntKey();
             final int vertexOffset = geometry.addSection(sectionIndex, quadsPerFacing, zBias, facings);
             vertexOffsets.put(sectionIndex, vertexOffset);
 
@@ -536,7 +569,8 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         final GlMutableBuffer indexBuffer = this.commandList.createMutableBuffer();
         this.commandList.uploadData(indexBuffer, indices, GlBufferUsage.STATIC_DRAW);
 
-        for (int sectionIndex : quadsBySection.keySet()) {
+        for (var sectionIndexIterator = quadsBySection.keySet().iterator(); sectionIndexIterator.hasNext(); ) {
+            int sectionIndex = sectionIndexIterator.nextInt();
             if (!hasGeometry(renderList, sectionIndex)) {
                 renderList.add(sectionIndex, BLOCK_GEOMETRY_FLAG);
             }
@@ -545,31 +579,6 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         this.passScenes.put(pass, new PassScene(storage, indexBuffer, renderList, sorted, cpuCommandCount,
             gpuCommandCount, BatchAssembler.runCount(BatchAssembler.packRuns(facingMask(facings))),
             elementsPerSection, verticesPerSection, quadsBySection, vertexOffsets, indexOffsets));
-    }
-
-    private static int facingMask(ModelQuadFacing[] facings) {
-        int mask = 0;
-        for (ModelQuadFacing facing : facings) {
-            mask |= 1 << facing.ordinal();
-        }
-        return mask;
-    }
-
-    /**
-     * The rows of the region this pass covers, with every {@code columnStep}-th column of each row. The second sorted
-     * pass uses fewer rows and wider spacing and the unsorted pass a third row count, so no two passes can share a
-     * command range.
-     */
-    private static Map<Integer, Integer> sections(int rows, int columnStep, int quads) {
-        final Map<Integer, Integer> sections = new LinkedHashMap<>();
-        for (int chunkY = 0; chunkY < rows; chunkY++) {
-            for (int chunkX = 0; chunkX < REGION_CHUNK_RADIUS; chunkX += columnStep) {
-                for (int chunkZ = 0; chunkZ < REGION_CHUNK_RADIUS; chunkZ++) {
-                    sections.put(LocalSectionIndex.pack(chunkX, chunkY, chunkZ), quads);
-                }
-            }
-        }
-        return sections;
     }
 
     private static boolean hasGeometry(ChunkRenderList renderList, int sectionIndex) {
@@ -655,15 +664,15 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         private final int runsPerSection;
         private final int elementsPerSection;
         private final int verticesPerSection;
-        private final Map<Integer, Integer> sections;
-        private final Map<Integer, Integer> vertexOffsets;
-        private final Map<Integer, Integer> indexOffsets;
+        private final Int2IntMap sections;
+        private final Int2IntMap vertexOffsets;
+        private final Int2IntMap indexOffsets;
         private GlVertexArrayTessellation tessellation;
 
         private PassScene(SectionRenderDataStorage storage, GlMutableBuffer indexBuffer, ChunkRenderList renderList,
                           boolean sorted, int cpuCommandCount, int gpuCommandCount, int runsPerSection,
-                          int elementsPerSection, int verticesPerSection, Map<Integer, Integer> sections,
-                          Map<Integer, Integer> vertexOffsets, Map<Integer, Integer> indexOffsets) {
+                          int elementsPerSection, int verticesPerSection, Int2IntMap sections,
+                          Int2IntMap vertexOffsets, Int2IntMap indexOffsets) {
             this.storage = storage;
             this.indexBuffer = indexBuffer;
             this.renderList = renderList;

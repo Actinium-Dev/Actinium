@@ -17,12 +17,19 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.PolygonState;
@@ -44,6 +51,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -53,7 +61,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 
 public final class TesrBatchRenderer {
 
@@ -75,6 +82,9 @@ public final class TesrBatchRenderer {
     private final RetainedTesrGroups[] retained = new RetainedTesrGroups[PASS_COUNT];
     final InstanceRing instanceRing = new InstanceRing();
     final InstancedTemplateRenderer instancedRenderer = new InstancedTemplateRenderer(instanceRing);
+    private SoftwareVertexTransforms softwareTransforms;
+    private boolean softwareTransformsChecked;
+    private final ObjectArrayList<TemplateBuffer> retiredSoftwareTemplates = new ObjectArrayList<>();
     private int activePass = -1;
     private long scopeCounter;
     private long currentScope;
@@ -146,6 +156,55 @@ public final class TesrBatchRenderer {
         return instanceRing;
     }
 
+    /** Releases compact cube ranges after the final draw of the frame. */
+    public void endFrame() {
+        instancedRenderer.endFrame();
+        if (softwareTransforms != null) softwareTransforms.endFrame();
+        releaseRetiredSoftwareTemplates();
+    }
+
+    /** Selects compute only for the exact software output layout supported by the backend. */
+    public SoftwareVertexTransforms softwareTransforms(VertexFormat format) {
+        if (format != SegmentedBufferBuilder.FORMAT || !AngelicaConfig.gpuModelDataEnabled()) return null;
+        final ImmediateExtendedAttribHandler extended = GLSMHooks.immediateExtendedHandler;
+        if (extended != null && extended.wantsExtended()) return null;
+        if (!softwareTransformsChecked) {
+            softwareTransformsChecked = true;
+            softwareTransforms = BackendManager.RENDER_BACKEND.createSoftwareVertexTransforms();
+        }
+        return softwareTransforms;
+    }
+
+    /** Adds an immutable template, or dynamic source data when the static pool is full. */
+    public static void addSoftwareTemplate(SoftwareVertexTransforms transforms, TemplateBuffer template,
+                                            Matrix4fc pose, int color, int light, Matrix4fc texture) {
+        addSoftwareTemplate(transforms, template, template.softwareSource(transforms), pose, color, light, texture);
+    }
+
+    /** Uses the source handle already resolved while selecting this workload. */
+    public static void addSoftwareTemplate(SoftwareVertexTransforms transforms, TemplateBuffer template, int source,
+                                            Matrix4fc pose, int color, int light, Matrix4fc texture) {
+        if (source != 0) transforms.addStatic(source, pose, color, light, texture, true);
+        else transforms.addDynamic(template.data, 0, template.vertexCount, pose, color, light, texture, true);
+    }
+
+    /** Delays source invalidation until commands recorded during this frame have been consumed. */
+    public void retireSoftwareTemplate(TemplateBuffer template) {
+        if (softwareTransforms != null) retiredSoftwareTemplates.add(template);
+    }
+
+    private void releaseRetiredSoftwareTemplates() {
+        for (int i = 0, count = retiredSoftwareTemplates.size(); i < count; i++) {
+            retiredSoftwareTemplates.get(i).retireSoftwareSource();
+        }
+        retiredSoftwareTemplates.clear();
+    }
+
+    /** Defers stale geometry index removal until all draws of this frame have been encoded. */
+    public void invalidateGpuCubeDescriptors() {
+        instancedRenderer.invalidateGpuCubeDescriptors();
+    }
+
     static boolean instancedCapable() {
         if (!ShaderManager.getInstance().isEnabled()) return false;
         if (!Iris.enabled) return true;
@@ -175,6 +234,7 @@ public final class TesrBatchRenderer {
         instancedRenderer.clear();
         instanceRing.delete();
         immediateMesh.delete();
+        immediateView.clear();
         immediateScratch = null;
         bufferSource.freeBuffers();
         layers.clear();
@@ -190,6 +250,10 @@ public final class TesrBatchRenderer {
         lastImmediateLit = false;
         lastImmediateLayer = null;
         AngelicaTesrMeshCache.INSTANCE.clear();
+        releaseRetiredSoftwareTemplates();
+        if (softwareTransforms != null) softwareTransforms.destroy();
+        softwareTransforms = null;
+        softwareTransformsChecked = false;
     }
 
     public boolean hasActivePass() {
@@ -210,6 +274,7 @@ public final class TesrBatchRenderer {
 
     void retire(TemplateBuffer template) {
         instancedRenderer.retire(template);
+        retireSoftwareTemplate(template);
     }
 
     public void queue(TemplateBuffer template, ResourceLocation texture, TesrMaterial material) {
@@ -667,23 +732,27 @@ public final class TesrBatchRenderer {
     }
 
     public long statBufferSourceBytes() {
-        return bufferSource.allocatedBytes();
+        return bufferSource.allocatedBytes() + (softwareTransforms == null ? 0 : softwareTransforms.allocatedBytes());
+    }
+
+    /** Counts vertices processed by the optional GPU software path. */
+    public long statGpuSoftwareVertices() {
+        return softwareTransforms == null ? 0 : softwareTransforms.transformedVertices();
+    }
+
+    /** Counts completed software-vertex GPU preparation batches. */
+    public long statGpuSoftwareBatches() {
+        return softwareTransforms == null ? 0 : softwareTransforms.preparedBatches();
     }
 
     private final MeshBuffer immediateMesh = new MeshBuffer();
     private ByteBuffer immediateScratch;
+    private final NumericBuffer immediateView = NumericKernels.buffer();
 
     private void drawImmediate(TemplateBuffer template, ResourceLocation texture, TesrMaterial material, int packedLight, int colorABGR) {
         final int vertexCount = template.vertexCount;
         if (vertexCount == 0) return;
         final VertexFormat format = SegmentedBufferBuilder.FORMAT;
-        final int bytes = format.getVertexSize() * vertexCount;
-        immediateScratch = MeshBuffer.ensureCapacity(immediateScratch, bytes, false);
-        immediateScratch.clear();
-        final long addr = memAddress0(immediateScratch);
-        final long end = VertexTransform.writeInstance(addr, format, template, identity, scratchVec, colorABGR, packedLight, null);
-        immediateScratch.position((int) (end - addr));
-        immediateScratch.flip();
         final RenderLayer layer = noPassLayerFor(texture, material);
         final int d = GLSMAttribStack.pushState(StateSet.BATCH);
         try {
@@ -694,7 +763,29 @@ public final class TesrBatchRenderer {
                 layer.startDrawing();
                 layerStarted = true;
                 BatchStateGuard.beforeDraw();
-                immediateMesh.upload(format, template.drawMode, immediateScratch, vertexCount);
+                final SoftwareVertexTransforms transforms = softwareTransforms(format);
+                final int tiles = (vertexCount + SoftwareVertexBatch.TILE_VERTICES - 1) / SoftwareVertexBatch.TILE_VERTICES;
+                int source = 0;
+                boolean gpu = false;
+                if (transforms != null && transforms.prefersCompute(vertexCount, 1, 0, tiles)) {
+                    source = template.softwareSource(transforms);
+                    gpu = transforms.prefersCompute(vertexCount, 1, source == 0 ? vertexCount : 0, tiles);
+                }
+                if (gpu) {
+                    transforms.begin(vertexCount, 1);
+                    addSoftwareTemplate(transforms, template, source, identity, colorABGR, packedLight, null);
+                    transforms.prepare();
+                    immediateMesh.borrowGpu(format, template.drawMode, transforms.bufferId(), transforms.outputOffset(), vertexCount);
+                } else {
+                    final int bytes = format.getVertexSize() * vertexCount;
+                    immediateScratch = MeshBuffer.ensureCapacity(immediateScratch, bytes, false);
+                    immediateScratch.clear();
+                    immediateView.bind(immediateScratch);
+                    immediateScratch.position(VertexTransform.writeInstance(immediateView, 0, format, template,
+                        identity, scratchVec, colorABGR, packedLight, null));
+                    immediateScratch.flip();
+                    immediateMesh.upload(format, template.drawMode, immediateScratch, vertexCount);
+                }
                 immediateMesh.render();
             } catch (Throwable t) {
                 failure = t;

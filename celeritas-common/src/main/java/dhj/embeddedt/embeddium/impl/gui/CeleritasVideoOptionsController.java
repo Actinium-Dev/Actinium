@@ -1,9 +1,5 @@
 package dhj.embeddedt.embeddium.impl.gui;
 
-import dhj.embeddedt.embeddium.impl.gui.framework.DrawContext;
-import dhj.embeddedt.embeddium.impl.gui.framework.Renderable;
-import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
-import lombok.Getter;
 import dhj.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import dhj.embeddedt.embeddium.api.options.structure.Option;
 import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
@@ -13,11 +9,21 @@ import dhj.embeddedt.embeddium.impl.gui.frame.AbstractFrame;
 import dhj.embeddedt.embeddium.impl.gui.frame.BasicFrame;
 import dhj.embeddedt.embeddium.impl.gui.frame.tab.Tab;
 import dhj.embeddedt.embeddium.impl.gui.frame.tab.TabFrame;
-import dhj.embeddedt.embeddium.impl.gui.framework.*;
+import dhj.embeddedt.embeddium.impl.gui.framework.DrawContext;
+import dhj.embeddedt.embeddium.impl.gui.framework.Renderable;
+import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.widgets.FlatButtonWidget;
 import dhj.embeddedt.embeddium.impl.util.Dim2i;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import lombok.Getter;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -29,7 +35,7 @@ public class CeleritasVideoOptionsController implements Renderable {
     private final AtomicReference<Integer> tabFrameScrollBarOffset = new AtomicReference<>(0);
     private final AtomicReference<Integer> optionPageScrollBarOffset = new AtomicReference<>(0);
 
-    private final List<OptionPage> pages = new ArrayList<>();
+    private final ObjectArrayList<OptionPage> pages = new ObjectArrayList<>();
     private final Runnable onClose;
     private final DrawContext font;
 
@@ -102,12 +108,14 @@ public class CeleritasVideoOptionsController implements Renderable {
     }
 
     private Stream<Option<?>> getAllOptions() {
-        return this.pages.stream()
-                .flatMap(s -> s.getOptions().stream());
+        final var size = this.pages.size();
+        final Object[] array = this.pages.elements();
+        return Arrays.stream(array, 0, size)
+                     .flatMap(page -> ((OptionPage) page).getOptions().stream());
     }
 
     private void applyChanges() {
-        final HashSet<OptionStorage<?>> dirtyStorages = new HashSet<>();
+        final ObjectOpenHashSet<OptionStorage<?>> dirtyStorages = new ObjectOpenHashSet<>();
         final EnumSet<OptionFlag> flags = EnumSet.noneOf(OptionFlag.class);
 
         this.getAllOptions().forEach((option -> {
@@ -156,15 +164,19 @@ public class CeleritasVideoOptionsController implements Renderable {
                 .shouldRenderOutline(false)
                 .setTabSectionScrollBarOffset(tabFrameScrollBarOffset)
                 .setTabSectionSelectedTab(tabFrameSelectedTab)
-                .addTabs(tabs -> this.pages
-                        .stream()
-                        .filter(this::canShowPage)
-                        .forEach(page -> tabs.computeIfAbsent(this.normalizeTabHostId(page.getId().getModId()), $ -> new ArrayList<>()).add(Tab.from(page, o -> true, optionPageScrollBarOffset)))
-                )
+                       .addTabs(tabs -> {
+                           final var size = this.pages.size();
+                           final Object[] array = this.pages.elements();
+                           for (int i = 0; i < size; i++) {
+                               OptionPage page = (OptionPage) array[i];
+                               if (this.canShowPage(page)) {
+                                   tabs.computeIfAbsent(this.normalizeTabHostId(page.getId().getModId()), $ -> new ObjectArrayList<>())
+                                       .add(Tab.from(page, o -> true, optionPageScrollBarOffset));
+                               }
+                           }
+                       })
                 .addTabs(this::createExtraTabs)
-                .onSetTab(() -> {
-                    optionPageScrollBarOffset.set(0);
-                })
+                       .onSetTab(() -> optionPageScrollBarOffset.set(0))
                 .build(this.font);
     }
 

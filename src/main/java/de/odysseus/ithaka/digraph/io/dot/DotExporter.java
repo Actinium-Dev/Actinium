@@ -17,11 +17,11 @@ package de.odysseus.ithaka.digraph.io.dot;
 
 import de.odysseus.ithaka.digraph.Digraph;
 import de.odysseus.ithaka.digraph.DigraphProvider;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
 import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -136,7 +136,7 @@ public class DotExporter {
 			G digraph,
 			DotProvider<V, G> provider,
 			DigraphProvider<? super V, G> subgraphs) {
-		Map<V, Cluster<V, G>> clusters = new HashMap<>();
+        Map<V, Cluster<V, G>> clusters = new Object2ObjectOpenHashMap<>();
 		if (subgraphs != null) {
 			for (V vertex : digraph.vertices()) {
 				G subgraph = subgraphs.get(vertex);

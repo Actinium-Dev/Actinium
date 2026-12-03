@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.loading.shared.transformers;
 
 import com.gtnewhorizons.angelica.glsm.redirect.GLSMRedirector;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.objectweb.asm.tree.ClassNode;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -13,7 +13,7 @@ public final class AngelicaRedirector {
     private final String[] allExclusions;
 
     public AngelicaRedirector() {
-        List<String> exclusions = new ArrayList<>(Arrays.asList(core.getCoreExclusions()));
+        List<String> exclusions = new ObjectArrayList<>(Arrays.asList(core.getCoreExclusions()));
         exclusions.add("com.gtnewhorizons.angelica.lwjgl3.");
         exclusions.add("com.gtnewhorizons.angelica.loading.");
         exclusions.add("com.gtnewhorizons.angelica.glsm.loading.");

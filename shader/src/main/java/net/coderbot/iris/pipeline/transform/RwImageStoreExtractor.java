@@ -1,34 +1,36 @@
 package net.coderbot.iris.pipeline.transform;
 
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
-import net.coderbot.iris.gl.image.ImageInformation;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
-import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class RwImageStoreExtractor {
 
@@ -118,15 +120,15 @@ public final class RwImageStoreExtractor {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
-        final List<GLSLParser.Single_declarationContext> decls = new ArrayList<>();
-        final List<GLSLParser.Postfix_expressionContext> exprs = new ArrayList<>();
+        final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
+        final ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs = new ObjectArrayList<>();
         GlslAstHelpers.collectInto(root,
             new List[] { decls, exprs },
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
         final Map<String, ImageDecl> declared = collectImageDecls(decls);
-        final Set<String> writtenImages = new LinkedHashSet<>();
-        final Set<String> nonWriteonlyImages = new LinkedHashSet<>();
+        final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
+        final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
         classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
         if (writtenImages.isEmpty()) return null;
 
@@ -165,15 +167,15 @@ public final class RwImageStoreExtractor {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
-        final List<GLSLParser.Single_declarationContext> decls = new ArrayList<>();
-        final List<GLSLParser.Postfix_expressionContext> exprs = new ArrayList<>();
+        final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
+        final ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs = new ObjectArrayList<>();
         GlslAstHelpers.collectInto(root,
             new List[] { decls, exprs },
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
         final Map<String, ImageDecl> declared = collectImageDecls(decls);
-        final Set<String> writtenImages = new LinkedHashSet<>();
-        final Set<String> nonWriteonlyImages = new LinkedHashSet<>();
+        final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
+        final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
         classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
         if (writtenImages.isEmpty()) return null;
 
@@ -182,7 +184,7 @@ public final class RwImageStoreExtractor {
         if (inputs == null) return new Result(stripped, null, writtenImages, RwExtractMode.VERTEX_REPLAY, Set.of());
 
         final List<String> readImages = readOnlyImages(exprs, declared, writtenImages);
-        final Set<String> inputNames = new LinkedHashSet<>();
+        final Set<String> inputNames = new ObjectLinkedOpenHashSet<>();
         for (VertexInput input : inputs) inputNames.add(input.name());
         final Transformer tc = new Transformer(root);
         applyComputeMutations(tc, writtenImages, declared, inputNames, RwExtractMode.VERTEX_REPLAY, nonWriteonlyImages);
@@ -213,14 +215,17 @@ public final class RwImageStoreExtractor {
     }
 
     /** Images the shader reads but never writes, sorted; the replay binds them after the written ones. */
-    private static List<String> readOnlyImages(List<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages) {
-        final Set<String> read = new LinkedHashSet<>();
-        for (var expr : exprs) {
+    private static List<String> readOnlyImages(ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages) {
+        final Set<String> read = new ObjectLinkedOpenHashSet<>();
+        final var exprsSize = exprs.size();
+        final Object[] exprsArray = exprs.elements();
+        for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
+            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             if (GlslAstHelpers.extractCallName(expr) == null) continue;
             final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
             if (declared.containsKey(firstArg) && !writtenImages.contains(firstArg)) read.add(firstArg);
         }
-        final List<String> sorted = new ArrayList<>(read);
+        final ObjectArrayList<String> sorted = new ObjectArrayList<>(read);
         Collections.sort(sorted);
         return sorted;
     }
@@ -237,7 +242,7 @@ public final class RwImageStoreExtractor {
 
     /** The inputs of a vertex-replay compute source, in the order of its {@code _vg_attr} slots. */
     public static List<VertexInput> parseVertexReplayInputs(String computeSource) {
-        final List<VertexInput> out = new ArrayList<>();
+        final List<VertexInput> out = new ObjectArrayList<>();
         for (String token : headerTokens(computeSource, REPLAY_INPUTS_HEADER)) {
             final String[] parts = token.split(":");
             if (parts.length != 3) continue;
@@ -265,9 +270,12 @@ public final class RwImageStoreExtractor {
         "float", "vec2", "vec3", "vec4", "int", "ivec2", "ivec3", "ivec4", "uint", "uvec2", "uvec3", "uvec4");
 
     /** Global {@code in}/{@code attribute} declarations, or null if one of them cannot be fetched per component. */
-    private static List<VertexInput> collectVertexInputs(List<GLSLParser.Single_declarationContext> decls) {
-        final List<VertexInput> out = new ArrayList<>();
-        for (var decl : decls) {
+    private static List<VertexInput> collectVertexInputs(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+        final List<VertexInput> out = new ObjectArrayList<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             final var fst = decl.fully_specified_type();
             if (fst == null || fst.type_qualifier() == null) continue;
             if (GlslAstHelpers.enclosingOfType(decl, GLSLParser.Function_definitionContext.class) != null) continue;
@@ -292,10 +300,13 @@ public final class RwImageStoreExtractor {
             if (!isInput) continue;
             final String type = fst.type_specifier().getText();
             if (!REPLAYABLE_INPUT_TYPES.contains(type)) return null;
-            final List<GLSLParser.Typeless_declarationContext> declarators = new ArrayList<>();
+            final ObjectArrayList<GLSLParser.Typeless_declarationContext> declarators = new ObjectArrayList<>();
             declarators.add(decl.typeless_declaration());
             if (decl.getParent() instanceof GLSLParser.Init_declarator_listContext list) declarators.addAll(list.typeless_declaration());
-            for (var typeless : declarators) {
+            final var declaratorsSize = declarators.size();
+            final Object[] declaratorsArray = declarators.elements();
+            for (int typelessIndex = 0; typelessIndex < declaratorsSize; typelessIndex++) {
+                GLSLParser.Typeless_declarationContext typeless = (GLSLParser.Typeless_declarationContext) declaratorsArray[typelessIndex];
                 if (typeless == null || typeless.IDENTIFIER() == null || typeless.array_specifier() != null) return null;
                 out.add(new VertexInput(typeless.IDENTIFIER().getText(), type, location));
             }
@@ -304,27 +315,36 @@ public final class RwImageStoreExtractor {
     }
 
     /** Global sampler uniforms, which the replay may read even after the graphics program stops reading them. */
-    private static List<String> collectSamplerNames(List<GLSLParser.Single_declarationContext> decls) {
-        final List<String> out = new ArrayList<>();
-        for (var decl : decls) {
+    private static List<String> collectSamplerNames(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+        final List<String> out = new ObjectArrayList<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             final var fst = decl.fully_specified_type();
             if (fst == null || fst.type_specifier() == null) continue;
             if (GlslAstHelpers.enclosingOfType(decl, GLSLParser.Function_definitionContext.class) != null) continue;
             final String type = fst.type_specifier().getText();
             if (!type.startsWith("sampler") && !type.startsWith("isampler") && !type.startsWith("usampler")) continue;
-            final List<GLSLParser.Typeless_declarationContext> declarators = new ArrayList<>();
+            final ObjectArrayList<GLSLParser.Typeless_declarationContext> declarators = new ObjectArrayList<>();
             declarators.add(decl.typeless_declaration());
             if (decl.getParent() instanceof GLSLParser.Init_declarator_listContext list) declarators.addAll(list.typeless_declaration());
-            for (var typeless : declarators) {
+            final var declaratorsSize = declarators.size();
+            final Object[] declaratorsArray = declarators.elements();
+            for (int typelessIndex = 0; typelessIndex < declaratorsSize; typelessIndex++) {
+                GLSLParser.Typeless_declarationContext typeless = (GLSLParser.Typeless_declarationContext) declaratorsArray[typelessIndex];
                 if (typeless != null && typeless.IDENTIFIER() != null) out.add(typeless.IDENTIFIER().getText());
             }
         }
         return out;
     }
 
-    private static Map<String, ImageDecl> collectImageDecls(List<GLSLParser.Single_declarationContext> decls) {
-        final LinkedHashMap<String, ImageDecl> out = new LinkedHashMap<>();
-        for (var decl : decls) {
+    private static Map<String, ImageDecl> collectImageDecls(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+        final Object2ObjectMap<String, ImageDecl> out = new Object2ObjectLinkedOpenHashMap<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             final var ts = decl.fully_specified_type();
             if (ts == null || ts.type_specifier() == null || ts.type_specifier().type_specifier_nonarray() == null) continue;
             final var nonArray = ts.type_specifier().type_specifier_nonarray();
@@ -369,8 +389,11 @@ public final class RwImageStoreExtractor {
             || t == GLSLLexer.UIMAGE1D || t == GLSLLexer.UIMAGE2D || t == GLSLLexer.UIMAGE3D;
     }
 
-    private static void classifyImageCalls(List<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages, Set<String> nonWriteonlyImages) {
-        for (var expr : exprs) {
+    private static void classifyImageCalls(ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages, Set<String> nonWriteonlyImages) {
+        final var exprsSize = exprs.size();
+        final Object[] exprsArray = exprs.elements();
+        for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
+            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
             if (fname == null) continue;
             final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
@@ -386,14 +409,21 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    private static Set<String> collectChunkAttrsUsed(List<GLSLParser.Single_declarationContext> decls, GLSLParser.Translation_unitContext root, String source) {
-        final LinkedHashSet<String> out = new LinkedHashSet<>();
-        for (var decl : decls) {
+    private static Set<String> collectChunkAttrsUsed(ObjectArrayList<GLSLParser.Single_declarationContext> decls, GLSLParser.Translation_unitContext root, String source) {
+        final Set<String> out = new ObjectLinkedOpenHashSet<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
             final String name = decl.typeless_declaration().IDENTIFIER().getText();
             if (CHUNK_VERTEX_ATTRS.containsKey(name)) out.add(name);
         }
-        for (var ref : GlslAstHelpers.collectAll(root, GLSLParser.Variable_identifierContext.class)) {
+        final var refNodes1 = GlslAstHelpers.collectAll(root, GLSLParser.Variable_identifierContext.class);
+        final var refNodes1Size = refNodes1.size();
+        final Object[] refNodes1Array = refNodes1.elements();
+        for (int refIndex = 0; refIndex < refNodes1Size; refIndex++) {
+            GLSLParser.Variable_identifierContext ref = (GLSLParser.Variable_identifierContext) refNodes1Array[refIndex];
             if (ref.IDENTIFIER() == null) continue;
             final String name = ref.IDENTIFIER().getText();
             if (CHUNK_VERTEX_ATTRS.containsKey(name)) out.add(name);
@@ -424,10 +454,12 @@ public final class RwImageStoreExtractor {
 
     private record SourceEdit(int start, int stop, String replacement) {}
 
-    private static String buildRasterOutputViaSourceSlicing(String source, List<GLSLParser.Single_declarationContext> decls, List<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared, RwExtractMode mode) {
-        final List<SourceEdit> edits = new ArrayList<>();
-
-        for (var decl : decls) {
+    private static String buildRasterOutputViaSourceSlicing(String source, ObjectArrayList<GLSLParser.Single_declarationContext> decls, ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared, RwExtractMode mode) {
+        final ObjectArrayList<SourceEdit> edits = new ObjectArrayList<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
             final String name = decl.typeless_declaration().IDENTIFIER().getText();
             if (!writtenImages.contains(name)) continue;
@@ -435,8 +467,10 @@ public final class RwImageStoreExtractor {
             if (ext == null) continue;
             edits.add(rangeOf(ext));
         }
-
-        for (var expr : exprs) {
+        final var exprsSize = exprs.size();
+        final Object[] exprsArray = exprs.elements();
+        for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
+            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
             if (fname == null) continue;
             final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
@@ -467,12 +501,15 @@ public final class RwImageStoreExtractor {
         return new SourceEdit(ctx.getStart().getStartIndex(), ctx.getStop().getStopIndex() + 1, text);
     }
 
-    private static String applyEdits(String source, List<SourceEdit> edits) {
+    private static String applyEdits(String source, ObjectArrayList<SourceEdit> edits) {
         if (edits.isEmpty()) return source;
         edits.sort(Comparator.comparingInt(SourceEdit::start));
         final StringBuilder out = new StringBuilder(source.length());
         int cursor = 0;
-        for (SourceEdit e : edits) {
+        final var editsSize = edits.size();
+        final Object[] editsArray = edits.elements();
+        for (int eIndex = 0; eIndex < editsSize; eIndex++) {
+            SourceEdit e = (SourceEdit) editsArray[eIndex];
             if (e.start() < cursor) continue;
             out.append(source, cursor, e.start());
             out.append(e.replacement());
@@ -494,7 +531,11 @@ public final class RwImageStoreExtractor {
                     tree.children.removeIf(child -> child instanceof GLSLParser.External_declarationContext declaration
                         && declaration.function_definition() != null
                         && "_vert_init".equals(declaration.function_definition().function_prototype().IDENTIFIER().getText()));
-                    for (var call : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+                    final var callNodes2 = GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class);
+                    final var callNodes2Size = callNodes2.size();
+                    final Object[] callNodes2Array = callNodes2.elements();
+                    for (int callIndex = 0; callIndex < callNodes2Size; callIndex++) {
+                        GLSLParser.Postfix_expressionContext call = (GLSLParser.Postfix_expressionContext) callNodes2Array[callIndex];
                         if ("_vert_init".equals(GlslAstHelpers.extractCallName(call))) GlslAstHelpers.deleteStatementContaining(call);
                     }
                 });
@@ -526,7 +567,11 @@ public final class RwImageStoreExtractor {
 
     private static void rewriteImageAtomicsToNonAtomic(Transformer tc, Map<String, ImageDecl> declared, Set<String> writtenImages, Set<String> nonWriteonlyImages) {
         tc.mutateTree(tree -> {
-            for (var expr : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+            final var exprNodes3 = GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class);
+            final var exprNodes3Size = exprNodes3.size();
+            final Object[] exprNodes3Array = exprNodes3.elements();
+            for (int exprIndex = 0; exprIndex < exprNodes3Size; exprIndex++) {
+                GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprNodes3Array[exprIndex];
                 final String fname = GlslAstHelpers.extractCallName(expr);
                 if (fname == null || !ATOMIC_CALLS.contains(fname)) continue;
                 final String imgName = GlslAstHelpers.firstArgIdentifier(expr);
@@ -546,8 +591,12 @@ public final class RwImageStoreExtractor {
     }
 
     private static Set<String> atomicImages(GLSLParser.Translation_unitContext computeRoot, Set<String> writtenImages) {
-        final Set<String> out = new LinkedHashSet<>();
-        for (var expr : GlslAstHelpers.collectAll(computeRoot, GLSLParser.Postfix_expressionContext.class)) {
+        final Set<String> out = new ObjectLinkedOpenHashSet<>();
+        final var exprNodes4 = GlslAstHelpers.collectAll(computeRoot, GLSLParser.Postfix_expressionContext.class);
+        final var exprNodes4Size = exprNodes4.size();
+        final Object[] exprNodes4Array = exprNodes4.elements();
+        for (int exprIndex = 0; exprIndex < exprNodes4Size; exprIndex++) {
+            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprNodes4Array[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
             if (fname == null || !ATOMIC_CALLS.contains(fname)) continue;
             final String image = GlslAstHelpers.firstArgIdentifier(expr);
@@ -652,7 +701,11 @@ public final class RwImageStoreExtractor {
 
     private static void stripStorageQualifiers(Transformer t, Set<String> kill) {
         t.mutateTree(tree -> {
-            for (var sq : GlslAstHelpers.collectAll(tree, GLSLParser.Storage_qualifierContext.class)) {
+            final var sqNodes5 = GlslAstHelpers.collectAll(tree, GLSLParser.Storage_qualifierContext.class);
+            final var sqNodes5Size = sqNodes5.size();
+            final Object[] sqNodes5Array = sqNodes5.elements();
+            for (int sqIndex = 0; sqIndex < sqNodes5Size; sqIndex++) {
+                GLSLParser.Storage_qualifierContext sq = (GLSLParser.Storage_qualifierContext) sqNodes5Array[sqIndex];
                 if (!kill.contains(sq.getText())) continue;
                 if (GlslAstHelpers.enclosingOfType(sq, GLSLParser.Parameter_declarationContext.class) != null) continue;
                 blankLeadingToken(sq);
@@ -662,10 +715,18 @@ public final class RwImageStoreExtractor {
 
     private static void stripInterfaceOnlyQualifiers(Transformer t) {
         t.mutateTree(tree -> {
-            for (var iq : GlslAstHelpers.collectAll(tree, GLSLParser.Interpolation_qualifierContext.class)) {
+            final var iqNodes6 = GlslAstHelpers.collectAll(tree, GLSLParser.Interpolation_qualifierContext.class);
+            final var iqNodes6Size = iqNodes6.size();
+            final Object[] iqNodes6Array = iqNodes6.elements();
+            for (int iqIndex = 0; iqIndex < iqNodes6Size; iqIndex++) {
+                GLSLParser.Interpolation_qualifierContext iq = (GLSLParser.Interpolation_qualifierContext) iqNodes6Array[iqIndex];
                 blankLeadingToken(iq);
             }
-            for (var sq : GlslAstHelpers.collectAll(tree, GLSLParser.Storage_qualifierContext.class)) {
+            final var sqNodes7 = GlslAstHelpers.collectAll(tree, GLSLParser.Storage_qualifierContext.class);
+            final var sqNodes7Size = sqNodes7.size();
+            final Object[] sqNodes7Array = sqNodes7.elements();
+            for (int sqIndex = 0; sqIndex < sqNodes7Size; sqIndex++) {
+                GLSLParser.Storage_qualifierContext sq = (GLSLParser.Storage_qualifierContext) sqNodes7Array[sqIndex];
                 if (!AUXILIARY_STORAGE_QUALIFIERS.contains(sq.getText())) continue;
                 blankLeadingToken(sq);
             }
@@ -743,7 +804,11 @@ public final class RwImageStoreExtractor {
 
     private static void stripInterfaceLayoutQualifiers(Transformer t) {
         t.mutateTree(tree -> {
-            for (var tq : GlslAstHelpers.collectAll(tree, GLSLParser.Type_qualifierContext.class)) {
+            final var tqNodes8 = GlslAstHelpers.collectAll(tree, GLSLParser.Type_qualifierContext.class);
+            final var tqNodes8Size = tqNodes8.size();
+            final Object[] tqNodes8Array = tqNodes8.elements();
+            for (int tqIndex = 0; tqIndex < tqNodes8Size; tqIndex++) {
+                GLSLParser.Type_qualifierContext tq = (GLSLParser.Type_qualifierContext) tqNodes8Array[tqIndex];
                 boolean isInterface = false;
                 for (var sq : tq.single_type_qualifier()) {
                     if (sq.storage_qualifier() != null && INTERFACE_STORAGE_QUALIFIERS.contains(sq.storage_qualifier().getText())) {
@@ -776,7 +841,11 @@ public final class RwImageStoreExtractor {
                 final var fst = singles.get(0).fully_specified_type();
                 if (fst == null || (fst.type_qualifier() != null && hasStorageQualifier(fst.type_qualifier()))) continue;
                 if (hasUnsizedArraySpecifierOutsideInitializer(decl)) continue;
-                for (var td : GlslAstHelpers.collectAll(decl, GLSLParser.Typeless_declarationContext.class)) {
+                final var tdNodes9 = GlslAstHelpers.collectAll(decl, GLSLParser.Typeless_declarationContext.class);
+                final var tdNodes9Size = tdNodes9.size();
+                final Object[] tdNodes9Array = tdNodes9.elements();
+                for (int tdIndex = 0; tdIndex < tdNodes9Size; tdIndex++) {
+                    GLSLParser.Typeless_declarationContext td = (GLSLParser.Typeless_declarationContext) tdNodes9Array[tdIndex];
                     if (td.IDENTIFIER() == null || td.EQUAL() == null || td.initializer() == null) continue;
                     assigns.append(td.IDENTIFIER().getText()).append(" = ").append(joinTerminals(td.initializer())).append(";\n");
                     if (td.EQUAL().getSymbol() instanceof CommonToken ct) ct.setText("");
@@ -788,7 +857,11 @@ public final class RwImageStoreExtractor {
     }
 
     private static boolean hasUnsizedArraySpecifierOutsideInitializer(ParserRuleContext decl) {
-        for (var as : GlslAstHelpers.collectAll(decl, GLSLParser.Array_specifierContext.class)) {
+        final var asNodes10 = GlslAstHelpers.collectAll(decl, GLSLParser.Array_specifierContext.class);
+        final var asNodes10Size = asNodes10.size();
+        final Object[] asNodes10Array = asNodes10.elements();
+        for (int asIndex = 0; asIndex < asNodes10Size; asIndex++) {
+            GLSLParser.Array_specifierContext as = (GLSLParser.Array_specifierContext) asNodes10Array[asIndex];
             if (GlslAstHelpers.enclosingOfType(as, GLSLParser.InitializerContext.class) != null) continue;
             if (as.getText().replace(" ", "").contains("[]")) return true;
         }
@@ -827,7 +900,11 @@ public final class RwImageStoreExtractor {
 
     private static void renameMainToVgBody(Transformer t) {
         t.mutateTree(tree -> {
-            for (var fdef : GlslAstHelpers.collectAll(tree, GLSLParser.Function_definitionContext.class)) {
+            final var fdefNodes11 = GlslAstHelpers.collectAll(tree, GLSLParser.Function_definitionContext.class);
+            final var fdefNodes11Size = fdefNodes11.size();
+            final Object[] fdefNodes11Array = fdefNodes11.elements();
+            for (int fdefIndex = 0; fdefIndex < fdefNodes11Size; fdefIndex++) {
+                GLSLParser.Function_definitionContext fdef = (GLSLParser.Function_definitionContext) fdefNodes11Array[fdefIndex];
                 final var id = fdef.function_prototype().IDENTIFIER();
                 if (id == null) continue;
                 if (!"main".equals(id.getText())) continue;
@@ -840,9 +917,13 @@ public final class RwImageStoreExtractor {
     }
 
     private static void stripFragOutputs(Transformer t) {
-        final LinkedHashSet<String> outVars = new LinkedHashSet<>();
+        final Set<String> outVars = new ObjectLinkedOpenHashSet<>();
         t.mutateTree(tree -> {
-            for (var decl : GlslAstHelpers.collectAll(tree, GLSLParser.Single_declarationContext.class)) {
+            final var declNodes12 = GlslAstHelpers.collectAll(tree, GLSLParser.Single_declarationContext.class);
+            final var declNodes12Size = declNodes12.size();
+            final Object[] declNodes12Array = declNodes12.elements();
+            for (int declIndex = 0; declIndex < declNodes12Size; declIndex++) {
+                GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declNodes12Array[declIndex];
                 final var fst = decl.fully_specified_type();
                 if (fst == null || fst.type_qualifier() == null) continue;
                 if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
@@ -858,7 +939,11 @@ public final class RwImageStoreExtractor {
         });
         for (String name : outVars) t.removeVariable(name);
         t.mutateTree(tree -> {
-            for (var assign : GlslAstHelpers.collectAll(tree, GLSLParser.Assignment_expressionContext.class)) {
+            final var assignNodes13 = GlslAstHelpers.collectAll(tree, GLSLParser.Assignment_expressionContext.class);
+            final var assignNodes13Size = assignNodes13.size();
+            final Object[] assignNodes13Array = assignNodes13.elements();
+            for (int assignIndex = 0; assignIndex < assignNodes13Size; assignIndex++) {
+                GLSLParser.Assignment_expressionContext assign = (GLSLParser.Assignment_expressionContext) assignNodes13Array[assignIndex];
                 if (assign.unary_expression() == null) continue;
                 final String lhs = assign.unary_expression().getText();
                 if (lhs.startsWith("gl_FragData") || lhs.equals("gl_FragColor")) {
@@ -870,9 +955,12 @@ public final class RwImageStoreExtractor {
 
     private static final Set<String> QUAD_INPUTS = Set.of("iris_Vertex", "iris_MultiTexCoord0");
 
-    private static Set<String> declaredQuadInputs(List<GLSLParser.Single_declarationContext> decls) {
-        final Set<String> out = new LinkedHashSet<>();
-        for (var decl : decls) {
+    private static Set<String> declaredQuadInputs(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+        final Set<String> out = new ObjectLinkedOpenHashSet<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
             if (GlslAstHelpers.enclosingOfType(decl, GLSLParser.Function_definitionContext.class) != null) continue;
             final String name = decl.typeless_declaration().IDENTIFIER().getText();
@@ -882,7 +970,11 @@ public final class RwImageStoreExtractor {
     }
 
     private static boolean definesFunction(GLSLParser.Translation_unitContext root, String name) {
-        for (var fdef : GlslAstHelpers.collectAll(root, GLSLParser.Function_definitionContext.class)) {
+        final var fdefNodes14 = GlslAstHelpers.collectAll(root, GLSLParser.Function_definitionContext.class);
+        final var fdefNodes14Size = fdefNodes14.size();
+        final Object[] fdefNodes14Array = fdefNodes14.elements();
+        for (int fdefIndex = 0; fdefIndex < fdefNodes14Size; fdefIndex++) {
+            GLSLParser.Function_definitionContext fdef = (GLSLParser.Function_definitionContext) fdefNodes14Array[fdefIndex];
             final var id = fdef.function_prototype().IDENTIFIER();
             if (id != null && name.equals(id.getText())) return true;
         }
@@ -916,17 +1008,19 @@ public final class RwImageStoreExtractor {
         };
     }
 
-    private static List<String> sortedImages(Set<String> writtenImages) {
-        final List<String> sorted = new ArrayList<>(writtenImages);
+    private static ObjectArrayList<String> sortedImages(Set<String> writtenImages) {
+        final ObjectArrayList<String> sorted = new ObjectArrayList<>(writtenImages);
         Collections.sort(sorted);
         return sorted;
     }
 
     private static void emitImageDecls(StringBuilder out, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared) {
-        final List<String> sorted = sortedImages(writtenImages);
+        final ObjectArrayList<String> sorted = sortedImages(writtenImages);
         final Map<String, ImageInformation> infos = activeCustomImages;
-        for (int i = 0; i < sorted.size(); i++) {
-            final String name = sorted.get(i);
+        final var sortedSize = sorted.size();
+        final Object[] sortedArray = sorted.elements();
+        for (int i = 0; i < sortedSize; i++) {
+            final String name = ((String) sortedArray[i]);
             final ImageDecl d = declared.get(name);
             if (d == null) continue;
             final InternalTextureFormat fmt = (infos != null && infos.get(name) != null) ? infos.get(name).internalTextureFormat() : null;
@@ -1042,7 +1136,7 @@ public final class RwImageStoreExtractor {
     }
 
     private static void emitVertexDecode(StringBuilder out, List<AttributeSlot> attrs) {
-        final Set<String> present = new HashSet<>();
+        final Set<String> present = new ObjectOpenHashSet<>();
         for (AttributeSlot slot : attrs) present.add(slot.name());
 
         if (present.contains("a_PosId")) out.append("    _vert_position = a_PosId;\n");
@@ -1120,7 +1214,7 @@ public final class RwImageStoreExtractor {
     }
 
     private static List<AttributeSlot> collectVertexAttributes(Set<String> chunkAttrsUsed, Map<String, String> chunkAttrAstTypes) {
-        final List<AttributeSlot> out = new ArrayList<>();
+        final List<AttributeSlot> out = new ObjectArrayList<>();
         for (String name : chunkAttrsUsed) {
             final Map<String, AttributeSlot> variants = CHUNK_VERTEX_ATTRS.get(name);
             if (variants == null) continue;
@@ -1137,9 +1231,12 @@ public final class RwImageStoreExtractor {
         return out;
     }
 
-    private static Map<String, String> collectChunkAttrAstTypes(List<GLSLParser.Single_declarationContext> decls) {
-        final LinkedHashMap<String, String> out = new LinkedHashMap<>();
-        for (var decl : decls) {
+    private static Map<String, String> collectChunkAttrAstTypes(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+        final Object2ObjectMap<String, String> out = new Object2ObjectLinkedOpenHashMap<>();
+        final var declsSize = decls.size();
+        final Object[] declsArray = decls.elements();
+        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
+            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
             if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
             final String name = decl.typeless_declaration().IDENTIFIER().getText();
             if (!CHUNK_VERTEX_ATTRS.containsKey(name)) continue;
@@ -1151,8 +1248,10 @@ public final class RwImageStoreExtractor {
     }
 
     private static void emitAttributeGlobals(StringBuilder out, List<AttributeSlot> attrs) {
-        final LinkedHashMap<String, List<AttributeSlot>> byName = groupByName(attrs);
-        for (var e : byName.entrySet()) {
+        final Object2ObjectMap<String, List<AttributeSlot>> byName = groupByName(attrs);
+        var entries = FastutilIterators.fastIterator(byName);
+        while (entries.hasNext()) {
+            var e = entries.next();
             final List<AttributeSlot> variants = e.getValue();
             if (variants.size() == 1) {
                 final AttributeSlot v = variants.get(0);
@@ -1170,8 +1269,10 @@ public final class RwImageStoreExtractor {
     }
 
     private static void emitAttributeAssignments(StringBuilder out, List<AttributeSlot> attrs) {
-        final LinkedHashMap<String, List<AttributeSlot>> byName = groupByName(attrs);
-        for (var e : byName.entrySet()) {
+        final Object2ObjectMap<String, List<AttributeSlot>> byName = groupByName(attrs);
+        var entries = FastutilIterators.fastIterator(byName);
+        while (entries.hasNext()) {
+            var e = entries.next();
             final List<AttributeSlot> variants = e.getValue();
             if (variants.size() == 1) {
                 final AttributeSlot v = variants.get(0);
@@ -1188,9 +1289,9 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    private static LinkedHashMap<String, List<AttributeSlot>> groupByName(List<AttributeSlot> attrs) {
-        final LinkedHashMap<String, List<AttributeSlot>> out = new LinkedHashMap<>();
-        for (AttributeSlot a : attrs) out.computeIfAbsent(a.name(), k -> new ArrayList<>()).add(a);
+    private static Object2ObjectMap<String, List<AttributeSlot>> groupByName(List<AttributeSlot> attrs) {
+        final Object2ObjectMap<String, List<AttributeSlot>> out = new Object2ObjectLinkedOpenHashMap<>();
+        for (AttributeSlot a : attrs) out.computeIfAbsent(a.name(), k -> new ObjectArrayList<>()).add(a);
         return out;
     }
 
@@ -1207,7 +1308,7 @@ public final class RwImageStoreExtractor {
     static final Map<String, Map<String, AttributeSlot>> CHUNK_VERTEX_ATTRS = buildAttrTable();
 
     private static Map<String, Map<String, AttributeSlot>> buildAttrTable() {
-        final LinkedHashMap<String, LinkedHashMap<String, AttributeSlot>> m = new LinkedHashMap<>();
+        final Object2ObjectMap<String, Object2ObjectMap<String, AttributeSlot>> m = new Object2ObjectLinkedOpenHashMap<>();
 
         addAttr(m, new AttributeSlot("iris_Vertex", "vec4", 0,
             "vec4(uintBitsToFloat(_vg_vbuf.data[base + 0u]), uintBitsToFloat(_vg_vbuf.data[base + 1u]), uintBitsToFloat(_vg_vbuf.data[base + 2u]), 1.0)"));
@@ -1246,12 +1347,18 @@ public final class RwImageStoreExtractor {
         addAttr(m, new AttributeSlot("a_LightCoord", "uint", 24,
             "_vg_vbuf.data[base + 6u]"));
 
-        final LinkedHashMap<String, Map<String, AttributeSlot>> immutable = new LinkedHashMap<>();
-        for (var e : m.entrySet()) immutable.put(e.getKey(), Map.copyOf(e.getValue()));
+        final Object2ObjectMap<String, Map<String, AttributeSlot>> immutable = new Object2ObjectLinkedOpenHashMap<>();
+        var entries = FastutilIterators.fastIterator(m);
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            String name = entry.getKey();
+            Map<String, AttributeSlot> variants = entry.getValue();
+            immutable.put(name, Map.copyOf(variants));
+        }
         return Map.copyOf(immutable);
     }
 
-    private static void addAttr(LinkedHashMap<String, LinkedHashMap<String, AttributeSlot>> m, AttributeSlot slot) {
+    private static void addAttr(Object2ObjectMap<String, Object2ObjectMap<String, AttributeSlot>> m, AttributeSlot slot) {
         final String attribute = switch (slot.name()) {
             case "iris_Vertex" -> "a_PosId";
             case "iris_Color" -> "a_Color";
@@ -1266,6 +1373,6 @@ public final class RwImageStoreExtractor {
         final String expression = access.replaceAll(match -> "base + "
             + (Integer.parseInt(match.group(1)) - oldWord + newWord) + "u");
         final AttributeSlot actual = new AttributeSlot(slot.name(), slot.glslType(), pointer, expression, slot.liveBranch());
-        m.computeIfAbsent(actual.name(), ignored -> new LinkedHashMap<>()).put(actual.glslType(), actual);
+        m.computeIfAbsent(actual.name(), ignored -> new Object2ObjectLinkedOpenHashMap<>()).put(actual.glslType(), actual);
     }
 }

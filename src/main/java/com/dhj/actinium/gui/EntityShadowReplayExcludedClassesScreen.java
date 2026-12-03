@@ -3,6 +3,7 @@ package com.dhj.actinium.gui;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -12,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -87,7 +87,7 @@ public final class EntityShadowReplayExcludedClassesScreen extends GuiScreen {
             classNames.add(token);
         }
 
-        return new ArrayList<>(classNames);
+        return new ObjectArrayList<>(classNames);
     }
 
     private static void validateClassName(String className) {
@@ -202,7 +202,7 @@ public final class EntityShadowReplayExcludedClassesScreen extends GuiScreen {
         SodiumGameOptions options = ActiniumRuntime.options();
 
         if (!classNames.equals(options.performance.entityShadowReplayExcludedClasses)) {
-            options.performance.entityShadowReplayExcludedClasses = new ArrayList<>(classNames);
+            options.performance.entityShadowReplayExcludedClasses = new ObjectArrayList<>(classNames);
             options.save();
 
             // The renderer keeps the exclusion decision per class, so the edited list only applies once they are dropped.

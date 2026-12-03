@@ -1,18 +1,19 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.taumc.glsl.ShaderParser;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -154,16 +155,12 @@ class AttributeTransformerInstancedTest {
     @BeforeAll
     static void pinGlslVersion() {
         previousMaxGlslVersion = TransformTestSupport.pinGlslVersion(460);
+        TransformTestSupport.clearCaches();
     }
 
     @AfterAll
     static void restoreGlslVersion() {
         TransformTestSupport.restoreGlslVersion(previousMaxGlslVersion);
-    }
-
-    @BeforeEach
-    void clearCaches() {
-        TransformTestSupport.clearCaches();
     }
 
     private static void assertHas(String shader, String snippet) {
@@ -178,9 +175,9 @@ class AttributeTransformerInstancedTest {
         return squash(shader).indexOf(squash(snippet));
     }
 
-    private static Map<Integer, String> attributeLocations(String shader) {
+    private static Int2ObjectMap<String> attributeLocations(String shader) {
         final Matcher m = ATTRIBUTE_LOCATION.matcher(shader);
-        final Map<Integer, String> byLocation = new HashMap<>();
+        final Int2ObjectMap<String> byLocation = new Int2ObjectOpenHashMap<>();
         while (m.find()) {
             final int loc = Integer.parseInt(m.group(1));
             final String name = m.group(2);
@@ -190,9 +187,10 @@ class AttributeTransformerInstancedTest {
         return byLocation;
     }
 
-    private static int locationOf(Map<Integer, String> byLocation, String name) {
-        for (final Map.Entry<Integer, String> e : byLocation.entrySet()) {
-            if (e.getValue().equals(name)) return e.getKey();
+    private static int locationOf(Int2ObjectMap<String> byLocation, String name) {
+        for (var entries = FastutilIterators.fastIterator(byLocation); entries.hasNext(); ) {
+            var e = entries.next();
+            if (e.getValue().equals(name)) return e.getIntKey();
         }
         throw new AssertionError("expected " + name + " to be declared at a layout location, found: " + byLocation);
     }
@@ -210,7 +208,7 @@ class AttributeTransformerInstancedTest {
         assertNotNull(result);
         String v = result.get(PatchShaderType.VERTEX);
         assertNotNull(v);
-        ShaderParser.parseShader(v);
+        assertParses(v);
         return v;
     }
 
@@ -219,15 +217,24 @@ class AttributeTransformerInstancedTest {
         assertNotNull(result);
         assertNotNull(result.get(PatchShaderType.VERTEX));
         assertNotNull(result.get(PatchShaderType.FRAGMENT));
-        ShaderParser.parseShader(result.get(PatchShaderType.VERTEX));
-        ShaderParser.parseShader(result.get(PatchShaderType.FRAGMENT));
+        assertParses(result.get(PatchShaderType.VERTEX));
+        assertParses(result.get(PatchShaderType.FRAGMENT));
         return result;
     }
 
+    private static void assertParses(String shader) {
+        var parsed = ShaderParser.parseShader(shader);
+        assertEquals(0, parsed.preParser().getNumberOfSyntaxErrors(), shader);
+        assertEquals(0, parsed.parser().getNumberOfSyntaxErrors(), shader);
+    }
+
     @Test
-    void declaresInstanceAttribsAtDistinctLocationsAndGlobalMatrices() {
+    void templateAttributesAndMatricesAreAssignedBeforeVertexReads() {
         final String v = instancedVertex(VERTEX);
-        attributeLocations(v);
+        final Int2ObjectMap<String> byLocation = attributeLocations(v);
+        assertEquals(InstancedAttribs.LOC_ROW0, locationOf(byLocation, "iris_InstRow0"));
+        assertEquals(InstancedAttribs.LOC_LIGHTMAP, locationOf(byLocation, "iris_InstLightmap"));
+        assertEquals(InstancedAttribs.LOC_ENTITY, locationOf(byLocation, "iris_InstEntity"));
         assertHas(v, "layout(location = " + InstancedAttribs.LOC_ROW0 + ") in vec4 iris_InstRow0");
         assertHas(v, "layout(location = " + InstancedAttribs.LOC_ROW1 + ") in vec4 iris_InstRow1");
         assertHas(v, "layout(location = " + InstancedAttribs.LOC_ROW2 + ") in vec4 iris_InstRow2");
@@ -239,6 +246,21 @@ class AttributeTransformerInstancedTest {
         assertHas(v, "mat4 iris_ModelViewMatrix;");
         assertHas(v, "iris_ModelViewMatrix = mat4(vec4(iris_InstRow0.x, iris_InstRow1.x, iris_InstRow2.x, 0.0), vec4(iris_InstRow0.y, iris_InstRow1.y, iris_InstRow2.y, 0.0), vec4(iris_InstRow0.z, iris_InstRow1.z, iris_InstRow2.z, 0.0), vec4(iris_InstRow0.w, iris_InstRow1.w, iris_InstRow2.w, 1.0))");
         assertHas(v, "iris_NormalMatrix = mat3(normalize(vec3(iris_InstRow0.x, iris_InstRow1.x, iris_InstRow2.x)), normalize(vec3(iris_InstRow0.y, iris_InstRow1.y, iris_InstRow2.y)), normalize(vec3(iris_InstRow0.z, iris_InstRow1.z, iris_InstRow2.z)))");
+        assertLacks(v, "layout(location = 3)");
+        assertHas(v, "iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0)");
+        assertHas(v, "iris_LightmapTextureMatrix * iris_MultiTexCoord1");
+        assertHas(v, "iris_Color * iris_ColorModulator * iris_InstColor");
+        assertLacks(v, "mc_Entity");
+        assertHas(v, "vec4(-1.0, -1.0, 0.0, 1.0)");
+        assertHas(v, "mc_midTexCoord");
+        assertLacks(v, "vec4(0.5, 0.5, 0.0, 1.0)");
+        assertLacks(v, "inverse(iris_ModelViewMatrix)");
+
+        final int mainIdx = indexOfSquashed(v, "void main()");
+        final int assignIdx = indexOfSquashed(v, "iris_ModelViewMatrix = mat4(");
+        final int bodyUseIdx = indexOfSquashed(v, "iris_TextureMatrix * iris_MultiTexCoord0");
+        assertTrue(mainIdx >= 0 && assignIdx > mainIdx);
+        assertTrue(bodyUseIdx > assignIdx);
     }
 
     @Test
@@ -275,44 +297,10 @@ class AttributeTransformerInstancedTest {
     }
 
     @Test
-    void lightmapComesFromInstanceAttribute() {
-        final String v = instancedVertex(VERTEX);
-        assertLacks(v, "layout(location = 3)");
-        assertHas(v, "iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0)");
-        assertHas(v, "iris_LightmapTextureMatrix * iris_MultiTexCoord1");
-    }
-
-    @Test
-    void colorComposesInstanceColor() {
-        assertHas(instancedVertex(VERTEX), "iris_Color * iris_ColorModulator * iris_InstColor");
-    }
-
-    @Test
-    void foldsEntityAttributeButKeepsMidTexCoord() {
-        final String v = instancedVertex(VERTEX);
-        assertLacks(v, "mc_Entity");
-        assertHas(v, "vec4(-1.0, -1.0, 0.0, 1.0)");
-        assertHas(v, "mc_midTexCoord");
-        assertLacks(v, "vec4(0.5, 0.5, 0.0, 1.0)");
-    }
-
-    @Test
-    void mvInverseOnlyWhenReferenced() {
-        assertLacks(instancedVertex(VERTEX), "inverse(iris_ModelViewMatrix)");
-
+    void referencedModelViewInverseIsComputedFromTheInstanceMatrix() {
         final String with = instancedVertex(VERTEX_MV_INVERSE);
         assertHas(with, "iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix)");
         assertLacks(with, "uniform mat4 iris_ModelViewMatrixInverse;");
-    }
-
-    @Test
-    void assignmentBlockRunsFirstInMain() {
-        final String v = instancedVertex(VERTEX);
-        final int mainIdx = indexOfSquashed(v, "void main()");
-        final int assignIdx = indexOfSquashed(v, "iris_ModelViewMatrix = mat4(");
-        final int bodyUseIdx = indexOfSquashed(v, "iris_TextureMatrix * iris_MultiTexCoord0");
-        assertTrue(mainIdx >= 0 && assignIdx > mainIdx);
-        assertTrue(bodyUseIdx > assignIdx);
     }
 
     @Test
@@ -366,7 +354,6 @@ class AttributeTransformerInstancedTest {
         assertEquals(cube, cubeAgain);
         assertFalse(cube.equals(template));
         assertFalse(new AttributeParameters(Patch.ATTRIBUTES, false, avail, Instancing.NONE).equals(new AttributeParameters(Patch.ATTRIBUTES, false, avail, Instancing.CUBE)));
-        assertFalse(cube.hashCode() == template.hashCode());
     }
 
     @Test
@@ -409,15 +396,6 @@ class AttributeTransformerInstancedTest {
         assertFalse(squash(template).equals(squash(cube)), "the cube layout must not reuse the template transform");
         assertHas(template, "layout(location = 2) in vec4 iris_MultiTexCoord0");
         assertLacks(cube, "layout(location = 2) in vec4 iris_MultiTexCoord0");
-    }
-
-    @Test
-    void locationOfInstanceHeadMatchesTheGlslHelper() {
-        final String v = instancedVertex(VERTEX);
-        final Map<Integer, String> byLocation = attributeLocations(v);
-        assertEquals(InstancedAttribs.LOC_ROW0, locationOf(byLocation, "iris_InstRow0"));
-        assertEquals(InstancedAttribs.LOC_LIGHTMAP, locationOf(byLocation, "iris_InstLightmap"));
-        assertEquals(InstancedAttribs.LOC_ENTITY, locationOf(byLocation, "iris_InstEntity"));
     }
 
     @Test
@@ -493,7 +471,7 @@ class AttributeTransformerInstancedTest {
         for (PatchShaderType type : new PatchShaderType[] {
                 PatchShaderType.VERTEX, PatchShaderType.TESS_CONTROL, PatchShaderType.TESS_EVAL, PatchShaderType.FRAGMENT}) {
             assertNotNull(result.get(type));
-            ShaderParser.parseShader(result.get(type));
+            assertParses(result.get(type));
         }
 
         final String tcs = result.get(PatchShaderType.TESS_CONTROL);

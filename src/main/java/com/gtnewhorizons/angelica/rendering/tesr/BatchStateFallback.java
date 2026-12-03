@@ -6,19 +6,19 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Set;
 
 /** Uncaptured state changes draw the queued batch before the mutation takes effect. */
 final class BatchStateFallback {
     private static final Logger LOGGER = LogManager.getLogger("BatchStateFallback");
-    private static final Set<String> LOGGED_STATE_SITES = new HashSet<>();
+    private static final Set<String> LOGGED_STATE_SITES = new ObjectOpenHashSet<>();
     private static final Runnable FLUSH = BatchStateFallback::flush;
 
     static void install() {
@@ -28,7 +28,7 @@ final class BatchStateFallback {
         BatchStateGuard.batchingAllowed = BatchEligibility::batchingAllowed;
     }
 
-    private static void flush() {
+    static void flush() {
         final ModelPartBatcher models = ModelPartBatcher.INSTANCE;
         final TesrBatchRenderer tesrs = TesrBatchRenderer.INSTANCE;
         if (!models.isActive() && !tesrs.hasPendingGeometry()) return;

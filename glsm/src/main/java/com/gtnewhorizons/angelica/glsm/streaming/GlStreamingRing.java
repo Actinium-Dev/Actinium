@@ -5,18 +5,18 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL44;
 
 import java.nio.ByteBuffer;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
-/**
- * Persistent-mapped fence-reclaimed ring over any buffer target. Callers reserve a range and
- * memCopy into address() + offset themselves.
- */
+/** Reclaims mapped input or GPU-written buffer ranges after their consuming commands complete. */
 final class GlStreamingRing {
 
     private final int target;
@@ -44,7 +44,7 @@ final class GlStreamingRing {
         this.capacity = capacity;
         this.bufferId = bufferId;
         this.mappedBuffer = mappedBuffer;
-        this.mappedAddress = memAddress0(mappedBuffer);
+        this.mappedAddress = mappedBuffer == null ? 0L : memAddress0(mappedBuffer);
         this.remaining = capacity;
     }
 
@@ -66,10 +66,36 @@ final class GlStreamingRing {
         return new GlStreamingRing(target, capacity, id, mapped, fenceSource);
     }
 
-    /** Byte offset of a reserved range, or -1 when it can never be served. */
+    /** Allocates GPU-only mutable storage without mapping it or changing the requested target's binding. */
+    static GlStreamingRing createGpuOnly(int target, int capacity, FenceSource fenceSource) {
+        final int previous = GLStateManager.shouldBypassCache() ? RENDER_BACKEND.getInteger(GL31.GL_COPY_WRITE_BUFFER)
+            : GLSMBuffers.getBoundCopyWriteBuffer();
+        final int id = GLSMBuffers.glGenBuffers();
+        try {
+            GLSMBuffers.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, id);
+            GLSMBuffers.glBufferData(GL31.GL_COPY_WRITE_BUFFER, (long) capacity, GL15.GL_DYNAMIC_COPY);
+        } catch (RuntimeException | Error failure) {
+            GLSMBuffers.glDeleteBuffers(id);
+            throw failure;
+        } finally {
+            GLSMBuffers.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, previous);
+        }
+        return new GlStreamingRing(target, capacity, id, null, fenceSource);
+    }
+
+    /** Returns the byte offset of a reserved range, or -1 when no range is available. */
     long reserve(int bytes, int alignment) {
+        return reserve(bytes, alignment, true);
+    }
+
+    /** Keeps each reserved range protected until a later frame fence. */
+    long reserveUnfenced(int bytes, int alignment) {
+        return reserve(bytes, alignment, false);
+    }
+
+    private long reserve(int bytes, int alignment, boolean fencePending) {
         if (bytes > capacity) return -1;
-        if (pendingBytes >= capacity / 4) {
+        if (fencePending && pendingBytes >= capacity / 4) {
             fence();
         }
         if (remaining < capacity / 2) {
@@ -82,17 +108,21 @@ final class GlStreamingRing {
             offset = 0;
             wraps++;
         }
-        if (!ensureRemaining(waste + bytes)) return -1;
+        if (!ensureRemaining(waste + bytes, fencePending)) return -1;
         writePos = offset + bytes;
         remaining -= waste + bytes;
         pendingBytes += waste + bytes;
         return offset;
     }
 
-    private boolean ensureRemaining(int needed) {
+    private boolean ensureRemaining(int needed, boolean fencePending) {
+        if (!fencePending && mappedBuffer == null && remaining < needed) {
+            reclaim();
+            return remaining >= needed;
+        }
         while (remaining < needed) {
             if (fences.isEmpty()) {
-                if (pendingBytes == 0) return false;
+                if (!fencePending || pendingBytes == 0) return false;
                 fence();
             }
             syncOldest();
@@ -180,6 +210,10 @@ final class GlStreamingRing {
     int bufferId() { return bufferId; }
     int capacity() { return capacity; }
     int remaining() { return remaining; }
+    int linearRemaining(int alignment) {
+        final int start = (writePos + alignment - 1) / alignment * alignment;
+        return Math.max(0, capacity - start);
+    }
     int wraps() { return wraps; }
     int fencesIssued() { return fencesIssued; }
     static long totalFencesIssued() { return totalFencesIssued; }
@@ -191,9 +225,11 @@ final class GlStreamingRing {
             fences.dequeue();
         }
         if (bufferId != 0) {
-            GLSMBuffers.glBindBuffer(target, bufferId);
-            GLSMBuffers.glUnmapBuffer(target);
-            GLSMBuffers.glBindBuffer(target, 0);
+            if (mappedBuffer != null) {
+                GLSMBuffers.glBindBuffer(target, bufferId);
+                GLSMBuffers.glUnmapBuffer(target);
+                GLSMBuffers.glBindBuffer(target, 0);
+            }
             GLSMBuffers.glDeleteBuffers(bufferId);
             bufferId = 0;
         }

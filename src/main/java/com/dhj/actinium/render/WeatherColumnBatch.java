@@ -4,16 +4,15 @@ import com.gtnewhorizons.angelica.api.weather.WeatherColumnProvider;
 import com.gtnewhorizons.angelica.api.weather.WeatherColumnSink;
 import com.gtnewhorizons.angelica.glsm.ffp.WeatherInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.WeatherParams;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.ResourceLocation;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 
 final class WeatherColumnBatch implements WeatherColumnSink {
-    private final List<Layer> layers = new ArrayList<>();
+    private final ObjectArrayList<Layer> layers = new ObjectArrayList<>();
     private ByteBuffer data = ByteBuffer.allocateDirect(64 * WeatherInstancedAttribs.STRIDE).order(ByteOrder.nativeOrder());
     private int count;
     private int originX;
@@ -51,7 +50,7 @@ final class WeatherColumnBatch implements WeatherColumnSink {
         return data.duplicate().order(data.order()).limit(count * WeatherInstancedAttribs.STRIDE);
     }
 
-    List<Layer> layers() {
+    ObjectArrayList<Layer> layers() {
         return layers;
     }
 

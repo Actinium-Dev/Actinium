@@ -1,20 +1,22 @@
 package net.coderbot.iris.shaderpack.include;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.coderbot.iris.shaderpack.transform.line.LineTransform;
+import net.coderbot.iris.util.ReadOnlyIntMaps;
 
 import java.util.Objects;
 
 public class FileNode {
 	private final AbsolutePackPath path;
 	private final ImmutableList<String> lines;
-	private final ImmutableMap<Integer, AbsolutePackPath> includes;
+    private final Int2ObjectMap<AbsolutePackPath> includes;
 
 	// NB: The caller is responsible for ensuring that the includes map
 	//     is in sync with the lines list.
 	private FileNode(AbsolutePackPath path, ImmutableList<String> lines,
-					 ImmutableMap<Integer, AbsolutePackPath> includes) {
+                     Int2ObjectMap<AbsolutePackPath> includes) {
 		this.path = path;
 		this.lines = lines;
 		this.includes = includes;
@@ -38,33 +40,9 @@ public class FileNode {
 		return lines;
 	}
 
-	public ImmutableMap<Integer, AbsolutePackPath> getIncludes() {
-		return includes;
-	}
-
-	public FileNode map(LineTransform transform) {
-		ImmutableList.Builder<String> newLines = ImmutableList.builder();
-		int index = 0;
-
-		for (String line : lines) {
-			String transformedLine = transform.transform(index, line);
-
-			if (includes.containsKey(index)) {
-				if (!Objects.equals(line, transformedLine)) {
-					throw new IllegalStateException("Attempted to modify an #include line in LineTransform.");
-				}
-			}
-
-			newLines.add(transformedLine);
-			index += 1;
-		}
-
-		return new FileNode(path, newLines.build(), includes);
-	}
-
-	private static ImmutableMap<Integer, AbsolutePackPath> findIncludes(AbsolutePackPath currentDirectory,
+    private static Int2ObjectMap<AbsolutePackPath> findIncludes(AbsolutePackPath currentDirectory,
 																		ImmutableList<String> lines) {
-		ImmutableMap.Builder<Integer, AbsolutePackPath> foundIncludes = ImmutableMap.builder();
+        Int2ObjectMap<AbsolutePackPath> foundIncludes = new Int2ObjectLinkedOpenHashMap<>();
 
 		for (int i = 0; i < lines.size(); i++) {
 			String line = lines.get(i).trim();
@@ -93,6 +71,30 @@ public class FileNode {
 			foundIncludes.put(i, currentDirectory.resolve(target));
 		}
 
-		return foundIncludes.build();
+        return ReadOnlyIntMaps.objectSnapshot(foundIncludes);
+    }
+
+    public FileNode map(LineTransform transform) {
+        ImmutableList.Builder<String> newLines = ImmutableList.builder();
+        int index = 0;
+
+        for (String line : lines) {
+            String transformedLine = transform.transform(index, line);
+
+            if (includes.containsKey(index)) {
+                if (!Objects.equals(line, transformedLine)) {
+                    throw new IllegalStateException("Attempted to modify an #include line in LineTransform.");
+                }
+            }
+
+            newLines.add(transformedLine);
+            index += 1;
+        }
+
+        return new FileNode(path, newLines.build(), includes);
+    }
+
+    public Int2ObjectMap<AbsolutePackPath> getIncludes() {
+        return includes;
 	}
 }

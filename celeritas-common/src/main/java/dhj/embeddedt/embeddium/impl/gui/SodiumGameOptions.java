@@ -5,17 +5,17 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import com.google.gson.annotations.SerializedName;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.annotations.SerializedName;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.options.TextProvider;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -93,6 +93,28 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         LOGGER.info("Flushed changes to Actinium configuration");
     }
 
+    private static SodiumGameOptions read(Reader reader) {
+        JsonObject json = GSON.fromJson(reader, JsonObject.class);
+        if (json == null) {
+            throw new JsonSyntaxException("Expected a configuration object");
+        }
+
+        SodiumGameOptions config = GSON.fromJson(json, SodiumGameOptions.class);
+        if (json.get("performance") instanceof JsonObject performance && !performance.has("translucency_mode")) {
+            // Prefer the versioned key written by Actinium when both legacy keys are present.
+            var legacy = performance.has("use_translucent_face_sorting_v2")
+                ? performance.get("use_translucent_face_sorting_v2")
+                : performance.get("use_translucent_face_sorting");
+            if (legacy instanceof JsonPrimitive value && value.isBoolean()) {
+                config.performance.translucencyMode = value.getAsBoolean() ? TranslucencyMode.FAST : TranslucencyMode.OFF;
+            }
+        }
+        if (config.performance.translucencyMode == null) {
+            config.performance.translucencyMode = TranslucencyMode.FAST;
+        }
+        return config;
+    }
+
     public static class PerformanceSettings {
         public int chunkBuilderThreads = 0;
         public boolean trimChunkBuildScratch = true;
@@ -120,6 +142,14 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableEntityBatching = true;
         /** Draws cuboid model parts from a shared unit cube instead of per-part geometry. */
         public boolean enableCubeInstancing = true;
+        /** Stores shared cube descriptions and computes instance geometry on the active GPU backend. */
+        public boolean enableGpuCubeData = false;
+
+        public boolean enableGpuShadowProjection = false;
+        /** Keeps texture-dependent geometry variants with fully transparent faces removed. */
+        public boolean enableModelFaceCulling = false;
+        /** Reuses stable font layouts within a bounded resource-generation cache. */
+        public boolean enableTextLayoutCache = false;
         /** Stitches one texture atlas across entity and block entity models so different textures batch together. */
         public boolean enableEntityTextureAtlas = true;
         /** Replays entity draws recorded in the shader shadow pass instead of running the renderer again. */
@@ -257,6 +287,12 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableProductionDiagnostics = true;
         public boolean enableEntityRenderDiagnostics = false;
         public boolean enableRenderInventory = false;
+        /** Enters the most recently played local world once after the title screen opens. */
+        public boolean autoEnterRecentWorld = false;
+        /** Seconds to render after the world and player are ready before a benchmark begins. */
+        public int benchmarkWarmupSeconds = 30;
+        /** Benchmark duration in seconds; zero keeps the entered world open. */
+        public int benchmarkDurationSeconds = 0;
         public boolean ignoreFramebufferErrors = false;
         public boolean enableActiniumGlDebug = false;
         public boolean enableLwjglDebug = false;
@@ -323,32 +359,24 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         }
     }
 
-    /** Driver identifiers understood by SDL, exposed without depending on a native backend. */
-    public enum SdlGpuDriver implements TextProvider {
-        AUTO("", "options.actinium.sdl_driver.auto"),
-        VULKAN("vulkan", "options.actinium.sdl_driver.vulkan"),
-        DIRECT3D12("direct3d12", "options.actinium.sdl_driver.direct3d12"),
-        METAL("metal", "options.actinium.sdl_driver.metal");
-
-        private final String id;
-        private final String translationKey;
-
-        SdlGpuDriver(String id, String translationKey) {
-            this.id = id;
-            this.translationKey = translationKey;
+    public static void writeToDisk(SodiumGameOptions config) throws IOException {
+        if (config.isReadOnly()) {
+            throw new IllegalStateException("Config file is read-only");
         }
 
-        public String id() { return id; }
+        Path dir = config.configPath.getParent();
 
-        public static SdlGpuDriver fromId(String id) {
-            for (SdlGpuDriver driver : values()) {
-                if (driver.id.equals(id)) return driver;
-            }
-            throw new IllegalArgumentException("Unknown SDL GPU driver: " + id);
+        if (!Files.exists(dir)) {
+            Files.createDirectories(dir);
+        } else if (!Files.isDirectory(dir)) {
+            throw new IOException("Not a directory: " + dir);
         }
 
-        @Override
-        public TextComponent getLocalizedName() { return TextComponent.translatable(translationKey); }
+        Path tempPath = config.configPath.resolveSibling(config.configPath.getFileName() + ".tmp");
+
+        Files.writeString(tempPath, GSON.toJson(config));
+
+        Files.move(tempPath, config.configPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     public enum GraphicsQuality implements TextProvider {
@@ -407,26 +435,43 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             .excludeFieldsWithModifiers(Modifier.PRIVATE)
             .create();
 
-    private static SodiumGameOptions read(Reader reader) {
-        JsonObject json = GSON.fromJson(reader, JsonObject.class);
-        if (json == null) {
-            throw new JsonSyntaxException("Expected a configuration object");
+    /**
+     * Driver identifiers understood by SDL, exposed without depending on a native backend.
+     */
+    public enum SdlGpuDriver implements TextProvider {
+        AUTO("", "options.actinium.sdl_driver.auto"),
+        VULKAN("vulkan", "options.actinium.sdl_driver.vulkan"),
+        DIRECT3D12("direct3d12", "options.actinium.sdl_driver.direct3d12"),
+        METAL("metal", "options.actinium.sdl_driver.metal");
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final SdlGpuDriver[] VALUES = values();
+
+        private final String id;
+        private final String translationKey;
+
+        SdlGpuDriver(String id, String translationKey) {
+            this.id = id;
+            this.translationKey = translationKey;
         }
 
-        SodiumGameOptions config = GSON.fromJson(json, SodiumGameOptions.class);
-        if (json.get("performance") instanceof JsonObject performance && !performance.has("translucency_mode")) {
-            // Prefer the versioned key written by Actinium when both legacy keys are present.
-            var legacy = performance.has("use_translucent_face_sorting_v2")
-                    ? performance.get("use_translucent_face_sorting_v2")
-                    : performance.get("use_translucent_face_sorting");
-            if (legacy instanceof JsonPrimitive value && value.isBoolean()) {
-                config.performance.translucencyMode = value.getAsBoolean() ? TranslucencyMode.FAST : TranslucencyMode.OFF;
+        public static SdlGpuDriver fromId(String id) {
+            for (SdlGpuDriver driver : VALUES) {
+                if (driver.id.equals(id)) return driver;
             }
+            throw new IllegalArgumentException("Unknown SDL GPU driver: " + id);
         }
-        if (config.performance.translucencyMode == null) {
-            config.performance.translucencyMode = TranslucencyMode.FAST;
+
+        public String id() {
+            return id;
         }
-        return config;
+
+        @Override
+        public TextComponent getLocalizedName() {
+            return TextComponent.translatable(translationKey);
+        }
     }
 
     public static SodiumGameOptions load() {
@@ -513,26 +558,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     @Deprecated
     public void writeChanges() throws IOException {
         writeToDisk(this);
-    }
-
-    public static void writeToDisk(SodiumGameOptions config) throws IOException {
-        if (config.isReadOnly()) {
-            throw new IllegalStateException("Config file is read-only");
-        }
-
-        Path dir = config.configPath.getParent();
-
-        if (!Files.exists(dir)) {
-            Files.createDirectories(dir);
-        } else if (!Files.isDirectory(dir)) {
-            throw new IOException("Not a directory: " + dir);
-        }
-
-        Path tempPath = config.configPath.resolveSibling(config.configPath.getFileName() + ".tmp");
-
-        Files.writeString(tempPath, GSON.toJson(config));
-
-        Files.move(tempPath, config.configPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     public boolean isReadOnly() {

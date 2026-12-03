@@ -15,6 +15,8 @@
  */
 package de.odysseus.ithaka.digraph;
 
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -64,7 +66,7 @@ public class Digraphs {
 	 */
 	public static <V> List<V> toposort(Digraph<V> digraph, boolean descending) {
 		List<V> finished = new ArrayList<>();
-		Set<V> discovered = new HashSet<>(digraph.getVertexCount());
+        Set<V> discovered = new ObjectOpenHashSet<>(digraph.getVertexCount());
 		for (V vertex : digraph.vertices()) {
 			if (!discovered.contains(vertex)) {
 				dfs(digraph, vertex, discovered, finished);
@@ -84,7 +86,7 @@ public class Digraphs {
 	 * @return the set of vertices reachable from <code>source</code>
 	 */
 	public static <V> Set<V> closure(Digraph<V> digraph, V source) {
-		Set<V> closure = new HashSet<>();
+        Set<V> closure = new ObjectOpenHashSet<>();
 		dfs(digraph, source, closure, closure);
 		return closure;
 	}
@@ -243,18 +245,17 @@ public class Digraphs {
 		List<Set<V>> components = new ArrayList<>();
 		Digraph<V> reverse = digraph.reverse();
 
-		// dfs on this graph
 		Stack<V> stack = new Stack<>();
-		Set<V> discovered = new HashSet<>();
+        Set<V> discovered = new ObjectOpenHashSet<>();
 		for (V vertex : digraph.vertices()) {
 			dfs(digraph, vertex, discovered, stack);
 		}
 
-		// dfs on reverse graph
-		discovered = new HashSet<>();
+        discovered = new ObjectOpenHashSet<>();
 		while (!stack.isEmpty()) {
 			V vertex = stack.pop();
 			if (!discovered.contains(vertex)) {
+                // Component order seeds subgraph vertex order and feedback-arc tie breaking.
 				Set<V> component = new HashSet<>();
 				dfs(reverse, vertex, discovered, component);
 				components.add(component);
@@ -273,11 +274,10 @@ public class Digraphs {
 		List<Set<V>> components = new ArrayList<>();
 		Digraph<V> reverse = digraph.reverse();
 
-		// dfs on both graphs
-		Set<V> discovered = new HashSet<>();
+        Set<V> discovered = new ObjectOpenHashSet<>();
 		for (V vertex : digraph.vertices()) {
 			if (!discovered.contains(vertex)) {
-				Set<V> component = new HashSet<>();
+                Set<V> component = new ObjectOpenHashSet<>();
 				dfs2(digraph, reverse, vertex, discovered, component);
 				components.add(component);
 			}

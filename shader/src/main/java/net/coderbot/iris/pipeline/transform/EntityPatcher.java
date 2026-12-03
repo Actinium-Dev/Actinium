@@ -60,7 +60,9 @@ class EntityPatcher {
                 final int location = instanced ? InstancedAttribs.LOC_ENTITY : ImmediateExtendedAttribHandler.LOC_ENTITY_IDS;
                 removeIfDeclared(transformer, "iris_Entity");
                 removeIfDeclared(transformer, "iris_InstEntity");
-                transformer.injectVariable("layout(location = " + location + ") in vec4 " + input + ";");
+                if (!parameters.instancing.usesVertexStorage()) {
+                    transformer.injectVariable("layout(location = " + location + ") in vec4 " + input + ";");
+                }
                 transformer.injectVariable("flat out ivec3 iris_entityInfo;");
                 transformer.prependMain("{ ivec3 iris_ids = ivec3(round(" + input + ".xyz * 65535.0)); "
                     + "iris_entityInfo = ivec3(iris_ids.x == 65535 ? -1 : iris_ids.x, "
@@ -170,7 +172,7 @@ class EntityPatcher {
     }
 
     private static boolean hasInstanceAttributes(AttributeParameters parameters) {
-        return parameters.instancing.hasInstanceHead();
+        return parameters.instancing.hasInstanceMaterial();
     }
 
     private static void injectUniformIfUndeclared(Transformer transformer, String name, String declaration) {

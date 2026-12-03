@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.sorting;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -111,7 +112,7 @@ public final class CutPlaneIndex<T> {
         long hiBucket = (long) Math.floor(hi);
 
         if (hiBucket - loBucket > MAX_BUCKET_SPAN) {
-            var iterator = this.registrations.reference2ObjectEntrySet().fastIterator();
+            var iterator = FastutilIterators.fastIterator(this.registrations);
             while (iterator.hasNext()) {
                 var entry = iterator.next();
                 considerCandidate(entry.getKey(), entry.getValue(), axis, lo, hi, out);

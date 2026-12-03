@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
-import java.util.ArrayList;
 
 public final class EBOSplitScanner {
     private EBOSplitScanner() {}
@@ -15,7 +15,7 @@ public final class EBOSplitScanner {
 
     public static EboSplit[] scanIndices(ByteBuffer shadow, int indexCount, int indexType, int sentinel) {
         if (indexCount <= 0) return new EboSplit[0];
-        final ArrayList<EboSplit> runs = new ArrayList<>(4);
+        final ObjectArrayList<EboSplit> runs = new ObjectArrayList<>(4);
         int runStart = 0;
         switch (indexType) {
             case GL11.GL_UNSIGNED_SHORT -> {

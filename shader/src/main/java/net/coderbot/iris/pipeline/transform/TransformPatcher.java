@@ -1,40 +1,36 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
-import net.coderbot.iris.gl.image.ImageInformation;
-import java.util.Set;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
+import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.CeleritasTerrainParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.DHParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import net.coderbot.iris.pipeline.transform.parameter.TextureStageParameters;
-import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public class TransformPatcher {
 
     private static final int MAX_CACHE_ENTRIES = 400;
-    private static final Map<TransformPatcher.CacheKey, Map<PatchShaderType, String>> cache = new LinkedHashMap<>(MAX_CACHE_ENTRIES + 1, .75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<CacheKey, Map<PatchShaderType, String>> eldest) {
-            return size() > MAX_CACHE_ENTRIES;
-        }
-    };
+    private static final Object2ObjectLinkedOpenHashMap<CacheKey, Map<PatchShaderType, String>> cache =
+        new Object2ObjectLinkedOpenHashMap<>(MAX_CACHE_ENTRIES + 1, .75F);
 
     private static final boolean useCache = true;
 
@@ -183,7 +179,7 @@ public class TransformPatcher {
     private static Map<PatchShaderType, String> getCached(CacheKey key, CacheDomain domain, boolean logCacheEvents) {
         final Map<PatchShaderType, String> cached;
         synchronized (cache) {
-            cached = cache.get(key);
+            cached = cache.getAndMoveToLast(key);
         }
         if (cached != null && logCacheEvents) {
             Iris.logger.info("[ShaderTransformCache] {} hit cacheSize={}", domain.logLabel, cacheSize());
@@ -199,12 +195,13 @@ public class TransformPatcher {
         final int size;
         synchronized (cache) {
             // Another transform may have completed while this caller was parsing GLSL.
-            final Map<PatchShaderType, String> existing = cache.get(key);
+            final Map<PatchShaderType, String> existing = cache.getAndMoveToLast(key);
             if (existing != null) {
                 result = existing;
                 reused = true;
             } else {
-                cache.put(key, immutable);
+                cache.putAndMoveToLast(key, immutable);
+                if (cache.size() > MAX_CACHE_ENTRIES) cache.removeFirst();
                 result = immutable;
                 reused = false;
             }

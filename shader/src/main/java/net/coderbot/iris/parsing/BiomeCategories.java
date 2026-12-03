@@ -21,5 +21,10 @@ public enum BiomeCategories {
 
 	// TODO: This is in Optifine, but undocumented...
 	MOUNTAIN,
-	UNDERGROUND
+    UNDERGROUND;
+
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final BiomeCategories[] VALUES = values();
 }

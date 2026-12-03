@@ -47,6 +47,11 @@ public enum GpuCommandType {
     /** Allocates immutable three-dimensional texture storage. */
     TEX_STORAGE_3D(21);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GpuCommandType[] VALUES = values();
+
     private final int code;
 
     GpuCommandType(int code) {
@@ -70,7 +75,7 @@ public enum GpuCommandType {
      * @throws IllegalArgumentException when the code is unknown
      */
     public static GpuCommandType fromCode(long code) {
-        for (GpuCommandType type : values()) {
+        for (GpuCommandType type : VALUES) {
             if (type.code == code) {
                 return type;
             }

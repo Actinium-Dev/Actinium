@@ -1,12 +1,13 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
-import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
@@ -21,11 +22,24 @@ import org.lwjgl.sdl.SDL_GPUViewport;
 import org.lwjgl.sdl.SDL_Rect;
 import org.lwjgl.system.MemoryStack;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Supplier;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_CULLMODE_NONE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_FILL;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_NEAREST;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLECOUNT_1;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUSampler;
+import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUShader;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUScissor;
+import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUViewport;
 
 /** Shared fullscreen shaders and sampler, owned and released by the backend. */
 public final class FullscreenPass {
@@ -36,7 +50,7 @@ public final class FullscreenPass {
 
     private final ShaderManager shaderManager;
     private final Device device;
-    private final List<Fragment> fragments = new ArrayList<>();
+    private final ObjectArrayList<Fragment> fragments = new ObjectArrayList<>();
     private int vertexShaderId;
     private long sdlVertexShader;
     private long nearestSampler;
@@ -209,13 +223,19 @@ public final class FullscreenPass {
     public void shutdown() {
         final long dev = device.getDevice();
         if (dev != 0L) {
-            for (Fragment fragment : fragments) {
+            final var fragments1Size = fragments.size();
+            final Object[] fragments1Array = fragments.elements();
+            for (int fragments1Index = 0; fragments1Index < fragments1Size; fragments1Index++) {
+                Fragment fragment = (Fragment) fragments1Array[fragments1Index];
                 if (fragment.shader != 0L) SDL_ReleaseGPUShader(dev, fragment.shader);
             }
             if (sdlVertexShader != 0L) SDL_ReleaseGPUShader(dev, sdlVertexShader);
             if (nearestSampler != 0L) SDL_ReleaseGPUSampler(dev, nearestSampler);
         }
-        for (Fragment fragment : fragments) {
+        final var fragments2Size = fragments.size();
+        final Object[] fragments2Array = fragments.elements();
+        for (int fragments2Index = 0; fragments2Index < fragments2Size; fragments2Index++) {
+            Fragment fragment = (Fragment) fragments2Array[fragments2Index];
             fragment.shader = 0;
             fragment.attempted = false;
         }

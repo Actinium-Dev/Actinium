@@ -1,28 +1,23 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.postprocessing;
 
-import java.util.ArrayList;
-import java.util.List;
-
+import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.shaders.PostProcessingRenderer;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
-
-import org.lwjgl.opengl.GL11;
-
-import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.shaders.PostProcessingRenderer;
-
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+import org.lwjgl.opengl.GL11;
+
 
 public class PostProcessingManager {
 
     private static PostProcessingManager instance;
 
     // This list stores all reuseable GeometryRenderer objects. The actual length of the list is renderersIndex.
-    private final List<GeometryRenderer> delayedRenderers = new ArrayList<>();
+    private final ObjectArrayList<GeometryRenderer> delayedRenderers = new ObjectArrayList<>();
     private int renderersIndex;
-    private final List<PostProcessingRenderer> postProcessingRenderers = new ArrayList<>();
+    private final ObjectArrayList<PostProcessingRenderer> postProcessingRenderers = new ObjectArrayList<>();
 
     // Ensures that the delayed geometry is rendered before the post-processing shaders.
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -37,8 +32,9 @@ public class PostProcessingManager {
         }
 
         if (renderersIndex != 0) {
+            final Object[] delayedRenderersArray = delayedRenderers.elements();
             for (int i = 0; i < renderersIndex; i++) {
-                final GeometryRenderer renderer = delayedRenderers.get(i);
+                final GeometryRenderer renderer = ((GeometryRenderer) delayedRenderersArray[i]);
 
                 GL11.glTranslated(renderer.viewX, renderer.viewY, renderer.viewZ);
                 renderer.renderer.render(renderer.data);
@@ -50,9 +46,9 @@ public class PostProcessingManager {
         }
 
         final int length = postProcessingRenderers.size();
-        // noinspection ForLoopReplaceableByForEach
+        final Object[] postProcessingRenderersArray = postProcessingRenderers.elements();
         for (int i = 0; i < length; i++) {
-            final PostProcessingRenderer renderer = postProcessingRenderers.get(i);
+            final PostProcessingRenderer renderer = ((PostProcessingRenderer) postProcessingRenderersArray[i]);
             if (renderer.needsRendering) {
                 renderer.needsRendering = false;
                 renderer.render(event.getPartialTicks());

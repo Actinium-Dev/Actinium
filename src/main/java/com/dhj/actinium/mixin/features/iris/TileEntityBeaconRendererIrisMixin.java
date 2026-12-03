@@ -1,19 +1,23 @@
 package com.dhj.actinium.mixin.features.iris;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
-import net.coderbot.iris.layer.GbufferPrograms;
+import com.dhj.actinium.mixinterface.features.iris.BeaconRendererAccess;
+import com.gtnewhorizons.angelica.rendering.tesr.TileEntityRenderCalls;
 import net.minecraft.client.renderer.tileentity.TileEntityBeaconRenderer;
 import net.minecraft.tileentity.TileEntityBeacon;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.List;
 
 @Mixin(TileEntityBeaconRenderer.class)
-public class TileEntityBeaconRendererIrisMixin {
-    @WrapOperation(
+public abstract class TileEntityBeaconRendererIrisMixin implements BeaconRendererAccess {
+    @Invoker("renderBeacon")
+    public abstract void actinium$renderBeacon(double x, double y, double z, double partialTicks, double textureScale,
+                                               List<TileEntityBeacon.BeamSegment> segments, double worldTime);
+
+    @Redirect(
         method = "render(Lnet/minecraft/tileentity/TileEntityBeacon;DDDFIF)V",
         at = @At(
             value = "INVOKE",
@@ -27,16 +31,10 @@ public class TileEntityBeaconRendererIrisMixin {
         double z,
         double partialTicks,
         double textureScale,
-        List<TileEntityBeacon.BeamSegment> segments,
-        double worldTime,
-        Operation<Void> original
+        List<TileEntityBeacon.BeamSegment> beamSegments,
+        double totalWorldTime
     ) {
-        // Cached beams can cancel the TESR and set their condition when their render layer draws.
-        GbufferPrograms.setupSpecialRenderCondition(SpecialCondition.BEACON_BEAM);
-        try {
-            original.call(renderer, x, y, z, partialTicks, textureScale, segments, worldTime);
-        } finally {
-            GbufferPrograms.teardownSpecialRenderCondition();
-        }
+        TileEntityRenderCalls.renderBeacon((BeaconRendererAccess) renderer, x, y, z, partialTicks,
+            textureScale, beamSegments, totalWorldTime);
     }
 }

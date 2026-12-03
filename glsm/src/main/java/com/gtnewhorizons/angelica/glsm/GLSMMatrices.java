@@ -1,43 +1,40 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.GLContextState;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.stacks.MatrixModeStack;
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
 import lombok.SneakyThrows;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Matrix4fc;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.glu.GLU;
-import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
-import org.joml.Matrix4f;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.util.vector.Quaternion;
 
+import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 
+import static com.gtnewhorizons.angelica.glsm.GLSMTextures.glGenerateMipmap;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAT4_STACK_CURR_DEPTH;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.bumpMatrixGeneration;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.conversionMatrix4d;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.conversionMatrix4f;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.getMatrixStack;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.glTexImage2D;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluBuffer;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix2;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluVec4;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.multMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rotation;
-import static com.gtnewhorizons.angelica.glsm.GLSMTextures.glGenerateMipmap;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAT4_STACK_CURR_DEPTH;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.glTexImage2D;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluBuffer;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix2;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluMatrix;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.gluVec4;
 
 public final class GLSMMatrices {
 
@@ -58,13 +55,26 @@ public final class GLSMMatrices {
         return mode == GL11.GL_PROJECTION || (mode == GL11.GL_TEXTURE && c.activeTextureUnit.getValue() != 0);
     }
 
+    /** Preserves only material matrices while an armed model scope needs their previous value. */
+    private static boolean saveModelInputsMatrix(GLContextState glCtx) {
+        if (glCtx.modelDrawInputsInvalidator == null || glCtx.matrixMode.getMode() == GL11.GL_MODELVIEW) return false;
+        glCtx.modelDrawInputsMatrixScratch.set(GLStateManager.getMatrixStack(glCtx));
+        return true;
+    }
+
+    private static void invalidateChangedModelInputsMatrix(GLContextState glCtx, boolean saved) {
+        if (saved && !glCtx.modelDrawInputsMatrixScratch.equals(GLStateManager.getMatrixStack(glCtx), 0.0f)) {
+            glCtx.invalidateModelDrawInputs();
+        }
+    }
+
     public static void glMatrixMode(int mode) {
         final GLContextState glCtx = ctx();
         glCtx.exitCapture.write(ExitStateCapture.MATRIX_MODE);
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
             DisplayListManager.recordMatrixMode(mode);
-            DisplayListManager.resetRelativeTransform();  // Mode switch is a barrier - reset delta tracking
+            DisplayListManager.resetRelativeTransform();
             if (recordMode == RecordMode.COMPILE) {
                 return;
             }
@@ -86,8 +96,10 @@ public final class GLSMMatrices {
             }
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).set(m);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -107,9 +119,11 @@ public final class GLSMMatrices {
             }
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             conversionMatrix4d.set(m);
             GLStateManager.getMatrixStack(glCtx).set(conversionMatrix4d);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -125,12 +139,15 @@ public final class GLSMMatrices {
             }
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).identity();
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
     public static void glTranslatef(float x, float y, float z) {
+        if (x == 0.0f && y == 0.0f && z == 0.0f) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -139,12 +156,15 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).translate(x, y, z);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
     public static void glTranslated(double x, double y, double z) {
+        if (x == 0.0 && y == 0.0 && z == 0.0) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -153,12 +173,15 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).translate((float) x, (float) y, (float) z);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
     public static void glScalef(float x, float y, float z) {
+        if (x == 1.0f && y == 1.0f && z == 1.0f) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -167,12 +190,15 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).scale(x, y, z);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
     public static void glScaled(double x, double y, double z) {
+        if (x == 1.0 && y == 1.0 && z == 1.0) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -181,8 +207,10 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).scale((float) x, (float) y, (float) z);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -196,8 +224,10 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).mul(multMatrix);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -212,8 +242,10 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).mul(conversionMatrix4f);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -229,9 +261,11 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             rotation.set(x, y, z).normalize();
             GLStateManager.getMatrixStack(glCtx).rotate((float) Math.toRadians(angle), rotation);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -247,9 +281,11 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             rotation.set((float) x, (float) y, (float) z).normalize();
             GLStateManager.getMatrixStack(glCtx).rotate((float) Math.toRadians(angle), rotation);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -262,8 +298,10 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).ortho((float) left, (float) right, (float) bottom, (float) top, (float) zNear, (float) zFar);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -276,8 +314,10 @@ public final class GLSMMatrices {
             if (mode == RecordMode.COMPILE) return;
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             GLStateManager.getMatrixStack(glCtx).frustum((float) left, (float) right, (float) bottom, (float) top, (float) zNear, (float) zFar);
             bumpMatrixGeneration(glCtx);
+            invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
         }
     }
 
@@ -313,9 +353,11 @@ public final class GLSMMatrices {
             }
         }
         if (isCachingEnabled()) {
+            final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
             try {
                 GLStateManager.getMatrixStack(glCtx).popMatrix();
                 bumpMatrixGeneration(glCtx);
+                invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
             } catch (IllegalStateException ignored) {
                 glCtx.exitCapture.reject();
                 if (initConfig != null && initConfig.isLwjglDebug()) LOGGER.warn("Matrix stack underflow ", new Throwable());
@@ -390,8 +432,11 @@ public final class GLSMMatrices {
             glCtx.exitCapture.matrixChange(GL11.GL_TEXTURE, unit, true);
             if (unit != 0) beforeUncapturedStateChange();
             if (isCachingEnabled()) {
-                glCtx.textures.getTextureUnitMatrix(unit).set(m);
+                final Matrix4fStack matrix = glCtx.textures.getTextureUnitMatrix(unit);
+                final boolean changed = glCtx.modelDrawInputsInvalidator != null && !matrix.equals(m, 0.0f);
+                matrix.set(m);
                 glCtx.texMatrixGeneration++;
+                if (changed) glCtx.invalidateModelDrawInputs();
             }
         }
 
@@ -400,8 +445,10 @@ public final class GLSMMatrices {
             final GLContextState glCtx = ctx();
             glCtx.exitCapture.matrixChange(GL11.GL_PROJECTION, 0, true);
             if (isCachingEnabled()) {
+                final boolean changed = glCtx.modelDrawInputsInvalidator != null && !glCtx.projectionMatrix.equals(m, 0.0f);
                 glCtx.projectionMatrix.set(m);
                 glCtx.projGeneration++;
+                if (changed) glCtx.invalidateModelDrawInputs();
             }
         }
 
@@ -409,8 +456,10 @@ public final class GLSMMatrices {
             final GLContextState glCtx = ctx();
             beforeMatrixChange(glCtx, false);
             if (isCachingEnabled()) {
+                final boolean modelInputsMatrix = saveModelInputsMatrix(glCtx);
                 GLStateManager.getMatrixStack(glCtx).mul(multMatrix);
                 bumpMatrixGeneration(glCtx);
+                invalidateChangedModelInputsMatrix(glCtx, modelInputsMatrix);
             }
         }
 

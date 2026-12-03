@@ -1,50 +1,67 @@
 package com.dhj.actinium.mixin.vintage.core.terrain;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
-import com.llamalad7.mixinextras.sugar.Local;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
 import com.dhj.actinium.debug.GlStateDiffProbe;
+import com.dhj.actinium.debug.WorldRenderInventory;
+import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.WeatherRenderer;
-import net.coderbot.iris.compat.rfp2.Rfp2Compat;
-import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
+import com.dhj.actinium.render.entity.EntityGatherer;
+import com.dhj.actinium.render.entity.EntityRendererList;
+import com.dhj.actinium.render.entity.EntityRendererSelection;
+import com.dhj.actinium.render.entity.EntityVisibility;
+import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
+import com.dhj.actinium.render.terrain.LeafRenderQuality;
+import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
+import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.sugar.Local;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
+import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.layer.GbufferPrograms;
-import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.client.renderer.DestroyBlockProgress;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.RenderGlobal;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.world.World;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
 import net.minecraft.client.renderer.culling.ICamera;
+import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.settings.GameSettings;
-import net.minecraftforge.client.MinecraftForgeClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
-import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
-import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
+import net.minecraftforge.client.MinecraftForgeClient;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -53,14 +70,11 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import com.dhj.actinium.render.entity.EntityGatherer;
-import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
-import com.dhj.actinium.render.terrain.LeafRenderQuality;
-import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
-import com.dhj.actinium.runtime.ActiniumRuntime;
 
-import java.util.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 @Mixin(RenderGlobal.class)
 public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<ActiniumWorldRenderer> {
@@ -310,15 +324,42 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
 
     @Inject(method = "renderEntities", at = @At("HEAD"))
     private void actinium$clearDeferredOverlays(Entity entityIn, ICamera camera, float partialTicks, CallbackInfo ci) {
-        // renderEntities runs once per Forge render pass; every pass has to start empty so pass 1 does
-        // not replay the entries pass 0 already drew.
+        actinium$outlineRenderers.clear();
+        actinium$multipassRenderers.clear();
         if (MinecraftForgeClient.getRenderPass() == 0) {
             DeferredEntityOverlay.clear();
         }
     }
 
+    @Redirect(method = "renderEntities", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/entity/RenderManager;renderEntityStatic(Lnet/minecraft/entity/Entity;FZ)V"))
+    private void actinium$sampleRemainingEntityLight(RenderManager manager, Entity entity,
+                                                     float partialTicks, boolean fancy) {
+        if (((RenderManagerRendererAccess) manager).actinium$isRenderingOutlines()) {
+            final Render<Entity> selected = actinium$outlineRenderers.next(entity);
+            if (selected != null) {
+                EntityRenderCalls.renderStatic(manager, selected, entity, partialTicks, fancy);
+                return;
+            }
+        }
+        EntityRenderCalls.renderStatic(manager, entity, partialTicks, fancy);
+    }
+
+    @Redirect(method = "renderEntities", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/entity/RenderManager;renderMultipass(Lnet/minecraft/entity/Entity;F)V"))
+    private void actinium$sampleMultipassEntityLight(RenderManager manager, Entity entity, float partialTicks) {
+        final Render<Entity> selected = actinium$multipassRenderers.next(entity);
+        if (selected != null) {
+            EntityRenderCalls.renderManagerMultipass(manager, selected, entity, partialTicks);
+        } else {
+            EntityRenderCalls.renderManagerMultipass(manager, entity, partialTicks);
+        }
+    }
+
     @Inject(method = "renderEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderHelper;enableStandardItemLighting()V", shift = At.Shift.AFTER, ordinal = 1), cancellable = true)
     public void sodium$renderTileEntities(Entity entity, ICamera camera, float partialTicks, CallbackInfo ci) {
+        actinium$outlineRenderers.clear();
+        actinium$multipassRenderers.clear();
         int pass = MinecraftForgeClient.getRenderPass();
         boolean shadow = ShadowRenderingState.areShadowsCurrentlyBeingRendered();
         boolean renderBlockEntities = !shadow || InternalShadowRenderingState.shouldRenderShadowBlockEntities();
@@ -398,6 +439,9 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
 
     private List<Entity>[] celeritas$collectedEntities;
 
+    private final EntityRendererList actinium$outlineRenderers = EntityRendererList.create();
+    private final EntityRendererList actinium$multipassRenderers = EntityRendererList.create();
+
     /**
      * @author embeddedt
      * @reason reimplement entity render loop because vanilla's relies on the renderInfos list
@@ -406,75 +450,91 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
     private void renderEntities(Entity renderViewEntity, ICamera camera, float partialTicks, CallbackInfo ci,
                                 @Local(ordinal = 1) List<Entity> outlineEntityList,
                                 @Local(ordinal = 2) List<Entity> multipassEntityList) {
+        actinium$outlineRenderers.begin(outlineEntityList);
+        actinium$multipassRenderers.begin(multipassEntityList);
         int pass = MinecraftForgeClient.getRenderPass();
         double renderViewX = renderViewEntity.prevPosX + (renderViewEntity.posX - renderViewEntity.prevPosX) * partialTicks;
         double renderViewY = renderViewEntity.prevPosY + (renderViewEntity.posY - renderViewEntity.prevPosY) * partialTicks;
         double renderViewZ = renderViewEntity.prevPosZ + (renderViewEntity.posZ - renderViewEntity.prevPosZ) * partialTicks;
+        long entityGatherStart = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
         if (pass == 0 || celeritas$collectedEntities == null) {
             celeritas$entityGatherer.clear();
             celeritas$collectedEntities = celeritas$entityGatherer.getLoadedEntityList(world);
         }
+        RenderDebugHooksHolder.recordRenderGlobalStageTiming("entities-gather", pass, entityGatherStart);
         EntityPlayerSP player = this.mc.player;
         BlockPos.MutableBlockPos entityBlockPos = new BlockPos.MutableBlockPos();
         ActiniumWorldRenderer worldRenderer = ActiniumWorldRenderer.instance();
         Entity.setRenderDistanceWeight(MathHelper.clamp((double)this.mc.gameSettings.renderDistanceChunks / 8.0D, 1.0D, 2.5D) * 1);
-        boolean irisEntities = Iris.enabled && IrisApiV0Impl.INSTANCE.isShaderPackInUse();
+        final boolean shadowPass = ShadowRenderingState.areShadowsCurrentlyBeingRendered();
+        final boolean isSleeping = renderViewEntity instanceof EntityLivingBase living && living.isPlayerSleeping();
         GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
         GlStateManager.enableTexture2D();
-        // The batch has to know it is inside the entity loop so it flushes per entity instead of
-        // wrapping the whole loop in one entity program.
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES);
         GbufferPrograms.beginEntityLoop();
         long entitiesStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
         long renderCallNanos = 0L;
         int checkedEntities = 0;
+        int frustumCheckedEntities = 0;
+        int frustumAcceptedEntities = 0;
         int visibleEntities = 0;
         int renderedEntities = 0;
         int outlinedEntities = 0;
         int multipassEntities = 0;
+        final EntityRendererSelection rendererSelection =
+            ((RenderManagerRendererAccess) this.renderManager).actinium$rendererSelection();
         try {
             for(Entity entity : celeritas$collectedEntities[pass]) {
                 checkedEntities++;
-                if (!this.actinium$shouldRenderShadowEntity(entity, renderViewEntity)) {
+                if (!EntityVisibility.isShadowVisible(entity, renderViewEntity, player, shadowPass)) {
                     continue;
                 }
 
-                if(!this.renderManager.shouldRender(entity, camera, renderViewX, renderViewY, renderViewZ) && !entity.isRidingOrBeingRiddenBy(player)) {
-                    continue;
-                }
-
-                if(!worldRenderer.isEntityVisible(entity)) {
-                    continue;
-                }
-                visibleEntities++;
-
-                boolean isSleeping = renderViewEntity instanceof EntityLivingBase && ((EntityLivingBase) renderViewEntity).isPlayerSleeping();
-
-                if ((entity != renderViewEntity || this.mc.gameSettings.thirdPersonView != 0 || isSleeping)
-                        && (entity.posY < 0.0D || entity.posY >= 256.0D || this.world.isBlockLoaded(entityBlockPos.setPos(entity))))
-                {
-                    ++this.countEntitiesRendered;
-                    long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                    if (EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
-                        WorldRenderInventory.recordReplayedEntity(entity, this.renderManager);
-                    } else {
-                        this.renderManager.renderEntityStatic(entity, partialTicks, false);
+                frustumCheckedEntities++;
+                final Render<Entity> entityRenderer = this.renderManager.getEntityRenderObject(entity);
+                final int rendererScope = rendererSelection.begin(entity, entityRenderer);
+                try {
+                    if(!this.renderManager.shouldRender(entity, camera, renderViewX, renderViewY, renderViewZ)
+                        && !entity.isRidingOrBeingRiddenBy(player)) {
+                        continue;
                     }
-                    if (renderCallStartNanos != 0L) {
-                        renderCallNanos += System.nanoTime() - renderCallStartNanos;
-                    }
-                    renderedEntities++;
 
-                    if (this.isOutlineActive(entity, renderViewEntity, camera))
+                    frustumAcceptedEntities++;
+                    if(!worldRenderer.isEntityVisible(entity)) {
+                        continue;
+                    }
+                    visibleEntities++;
+
+                    if ((entity != renderViewEntity || this.mc.gameSettings.thirdPersonView != 0 || isSleeping)
+                            && (entity.posY < 0.0D || entity.posY >= 256.0D || this.world.isBlockLoaded(entityBlockPos.setPos(entity))))
                     {
-                        outlineEntityList.add(entity);
-                        outlinedEntities++;
-                    }
+                        ++this.countEntitiesRendered;
+                        long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
+                        if (EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
+                            WorldRenderInventory.recordReplayedEntity(entity, this.renderManager);
+                        } else {
+                            EntityRenderCalls.renderStatic(this.renderManager, entity, partialTicks, false);
+                        }
+                        if (renderCallStartNanos != 0L) {
+                            renderCallNanos += System.nanoTime() - renderCallStartNanos;
+                        }
+                        renderedEntities++;
 
-                    if (this.renderManager.isRenderMultipass(entity)) {
-                        multipassEntityList.add(entity);
-                        multipassEntities++;
+                        if (pass == 0 && this.isOutlineActive(entity, renderViewEntity, camera))
+                        {
+                            outlineEntityList.add(entity);
+                            actinium$outlineRenderers.add(entityRenderer);
+                            outlinedEntities++;
+                        }
+
+                        if (this.renderManager.isRenderMultipass(entity)) {
+                            multipassEntityList.add(entity);
+                            actinium$multipassRenderers.add(entityRenderer);
+                            multipassEntities++;
+                        }
                     }
+                } finally {
+                    rendererSelection.end(rendererScope);
                 }
             }
         } finally {
@@ -492,6 +552,10 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     multipassEntities
             );
             RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
+                "entities-frustum", pass, 0L, frustumCheckedEntities, frustumAcceptedEntities, 0, 0, 0);
+            RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
+                "entities-terrain-culling", pass, 0L, frustumAcceptedEntities, visibleEntities, 0, 0, 0);
+            RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
                     "entities-render-call",
                     pass,
                     renderCallNanos,
@@ -504,23 +568,4 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         }
     }
 
-    private boolean actinium$shouldRenderShadowEntity(Entity entity, Entity renderViewEntity) {
-        if (!ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
-            return true;
-        }
-        if (Rfp2Compat.isPlayerDummy(entity)) {
-            return false;
-        }
-
-        boolean renderEntities = InternalShadowRenderingState.shouldRenderShadowEntities();
-        boolean renderPlayer = InternalShadowRenderingState.shouldRenderShadowPlayer();
-        boolean playerEntity = entity == renderViewEntity
-                || (this.mc.player != null && entity.isRidingOrBeingRiddenBy(this.mc.player));
-
-        if (!renderEntities) {
-            return renderPlayer && playerEntity;
-        }
-
-        return renderPlayer || !playerEntity;
-    }
 }

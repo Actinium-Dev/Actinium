@@ -1,6 +1,15 @@
 package dhj.embeddedt.embeddium.impl.gl.shader;
 
-import java.util.*;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 
 public class ShaderConstants {
     public static final ShaderConstants EMPTY = ShaderConstants.builder().build();
@@ -22,7 +31,7 @@ public class ShaderConstants {
     public static class Builder {
         private static final String EMPTY_VALUE = "";
 
-        private final HashMap<String, String> constants = new HashMap<>();
+        private final Object2ObjectOpenHashMap<String, String> constants = new Object2ObjectOpenHashMap<>();
 
         private Builder() {
 
@@ -44,9 +53,10 @@ public class ShaderConstants {
         }
 
         public ShaderConstants build() {
-            List<String> defines = new ArrayList<>(this.constants.size());
+            List<String> defines = new ObjectArrayList<>(this.constants.size());
 
-            for (Map.Entry<String, String> entry : this.constants.entrySet()) {
+            for (var iterator = FastutilIterators.fastIterator(this.constants); iterator.hasNext(); ) {
+                var entry = iterator.next();
                 String key = entry.getKey();
                 String value = entry.getValue();
 
@@ -61,7 +71,11 @@ public class ShaderConstants {
         }
 
         public ShaderConstants.Builder addAll(Collection<String> defines) {
-            for (String value : defines) {
+            final var size = defines.size();
+            final Object[] array = defines instanceof ObjectArrayList<?> list ? list.elements() : null;
+            Iterator<String> iterator = array == null ? defines.iterator() : null;
+            for (int i = 0; i < size; i++) {
+                String value = array == null ? iterator.next() : (String) array[i];
                 this.add(value);
             }
             return this;

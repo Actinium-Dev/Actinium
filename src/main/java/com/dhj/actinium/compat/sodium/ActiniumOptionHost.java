@@ -1,21 +1,23 @@
 package com.dhj.actinium.compat.sodium;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import dhj.embeddedt.embeddium.api.options.structure.Option;
+import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfigEntryPoint;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.FmlRsoModMetadataResolver;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModMetadataResolver;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions;
 import net.minecraft.client.Minecraft;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.api.options.structure.Option;
-import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
-import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
-import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 
-import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -61,33 +63,46 @@ public final class ActiniumOptionHost {
     }
 
     private List<RsoModOptions> collect() {
-        List<OptionPage> pages = new ArrayList<>();
+        ObjectArrayList<OptionPage> pages = new ObjectArrayList<>();
         pages.addAll(ActiniumOptionPages.builtInPages());
-        pages.add(me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfigEntryPoint.createOptionsPage());
+        pages.add(ReeseSodiumOptionsConfigEntryPoint.createOptionsPage());
         OptionGUIConstructionBridge.collectExtensions(pages);
-        Map<String, List<OptionPage>> byMod = new LinkedHashMap<>();
-        for (OptionPage page : pages) {
+        Object2ObjectLinkedOpenHashMap<String, List<OptionPage>> byMod = new Object2ObjectLinkedOpenHashMap<>();
+        final var pageTraversalSize = pages.size();
+        final Object[] pageTraversalArray = pages.elements();
+        for (int pageTraversalIndex = 0; pageTraversalIndex < pageTraversalSize; pageTraversalIndex++) {
+            OptionPage page = (OptionPage) pageTraversalArray[pageTraversalIndex];
             String modId = page.getId().getModId();
             if (modId == null || modId.isBlank()) {
                 throw new IllegalArgumentException("Option page has a blank namespace: " + page.getId());
             }
-            byMod.computeIfAbsent(modId, ignored -> new ArrayList<>()).add(page);
+            byMod.computeIfAbsent(modId, ignored -> new ObjectArrayList<>()).add(page);
         }
-        List<RsoModOptions> result = new ArrayList<>();
-        for (Map.Entry<String, List<OptionPage>> entry : byMod.entrySet()) {
+        ObjectArrayList<RsoModOptions> result = new ObjectArrayList<>();
+        for (var iterator = FastutilIterators.fastIterator(byMod); iterator.hasNext(); ) {
+            var entry = iterator.next();
             result.add(RsoModOptions.create(entry.getKey(),
                     this.metadataResolver.resolve(entry.getKey()), entry.getValue()));
         }
-        LOGGER.info("Collected {} option page groups: {}", result.size(),
-                result.stream().map(RsoModOptions::configId).toList());
+        final var resultSize = result.size();
+        final Object[] resultArray = result.elements();
+        List<String> configIds = new ObjectArrayList<>(resultSize);
+        for (int i = 0; i < resultSize; i++) {
+            configIds.add(((RsoModOptions) resultArray[i]).configId());
+        }
+        LOGGER.info("Collected {} option page groups: {}", resultSize, configIds);
         return List.copyOf(result);
     }
 
     /** Applies all pending changes and triggers de-duplicated flag side effects. */
     public void applyChanges() {
         Set<OptionFlag> flags = EnumSet.noneOf(OptionFlag.class);
-        Set<OptionStorage<?>> dirtyStorages = new java.util.HashSet<>();
-        for (OptionPage page : this.allPages()) {
+        Set<OptionStorage<?>> dirtyStorages = new ObjectOpenHashSet<>();
+        final var pages = this.allPages();
+        final var pageCount = pages.size();
+        final Object[] pageArray = pages.elements();
+        for (int i = 0; i < pageCount; i++) {
+            OptionPage page = (OptionPage) pageArray[i];
             for (Option<?> option : page.getOptions()) {
                 if (option.hasChanged()) {
                     option.applyChanges();
@@ -104,7 +119,11 @@ public final class ActiniumOptionHost {
 
     /** Discards all pending changes (back to the applied baseline). */
     public void undoChanges() {
-        for (OptionPage page : this.allPages()) {
+        final var pages = this.allPages();
+        final var pageCount = pages.size();
+        final Object[] pageArray = pages.elements();
+        for (int i = 0; i < pageCount; i++) {
+            OptionPage page = (OptionPage) pageArray[i];
             for (Option<?> option : page.getOptions()) {
                 if (option.hasChanged()) {
                     option.reset();
@@ -115,7 +134,11 @@ public final class ActiniumOptionHost {
 
     /** Returns whether any pending changes exist. */
     public boolean hasPendingChanges() {
-        for (OptionPage page : this.allPages()) {
+        final var pages = this.allPages();
+        final var pageCount = pages.size();
+        final Object[] pageArray = pages.elements();
+        for (int i = 0; i < pageCount; i++) {
+            OptionPage page = (OptionPage) pageArray[i];
             for (Option<?> option : page.getOptions()) {
                 if (option.hasChanged()) {
                     return true;
@@ -127,15 +150,19 @@ public final class ActiniumOptionHost {
 
     /** Restores every option to its declared default (pending state). */
     public void resetToDefaults() {
-        for (OptionPage page : this.allPages()) {
+        final var pages = this.allPages();
+        final var pageCount = pages.size();
+        final Object[] pageArray = pages.elements();
+        for (int i = 0; i < pageCount; i++) {
+            OptionPage page = (OptionPage) pageArray[i];
             for (Option<?> option : page.getOptions()) {
                 option.resetToDefault();
             }
         }
     }
 
-    private List<OptionPage> allPages() {
-        List<OptionPage> pages = new ArrayList<>();
+    private ObjectArrayList<OptionPage> allPages() {
+        ObjectArrayList<OptionPage> pages = new ObjectArrayList<>();
         for (RsoModOptions options : this.modOptions()) {
             options.unwrapPages(pages);
         }

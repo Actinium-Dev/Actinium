@@ -3,11 +3,11 @@ package com.gtnewhorizons.angelica.sdlgpu.frame;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL32;
 
 public final class FenceTracker {
@@ -65,8 +65,10 @@ public final class FenceTracker {
         final long fence = frameManager.frame().lastAcquiredFence;
         frameManager.frame().lastAcquiredFence = 0;
         boolean fenceTaken = false;
-        for (int i = 0; i < pendingFenceSyncs.size(); i++) {
-            final long id = pendingFenceSyncs.getLong(i);
+        final var pendingFenceSyncsSize = pendingFenceSyncs.size();
+        final var pendingFenceSyncsArray = pendingFenceSyncs.elements();
+        for (int i = 0; i < pendingFenceSyncsSize; i++) {
+            final long id = pendingFenceSyncsArray[i];
             if (!fenceMap.containsKey(id)) continue;
             if (fence != 0) {
                 fenceMap.put(id, fence);

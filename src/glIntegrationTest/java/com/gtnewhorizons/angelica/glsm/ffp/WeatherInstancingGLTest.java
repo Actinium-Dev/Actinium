@@ -1,21 +1,21 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
-import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
-import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
@@ -29,8 +29,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
@@ -300,7 +300,7 @@ class WeatherInstancingGLTest extends GLStateManagerIntegrationFixture {
             }
             """, InputAvailability.of(true, true), Instancing.WEATHER);
         final ProgramBuilder builder = ProgramBuilder.begin("weatherTest", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), ImmutableSet.of());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
         builder.uniformMatrix(ONCE, "iris_ModelViewMatrix", Matrix4f::new);
         builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", Matrix4f::new);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1.0F));

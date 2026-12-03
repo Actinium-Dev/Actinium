@@ -1,14 +1,14 @@
 package com.gtnewhorizons.angelica.loading.fml.transformers;
 
-import com.gtnewhorizons.angelica.glsm.redirect.RedirectorDebugOptions;
 import com.gtnewhorizons.angelica.glsm.redirect.GLSMRedirector;
+import com.gtnewhorizons.angelica.glsm.redirect.RedirectorDebugOptions;
 import com.gtnewhorizons.angelica.loading.shared.AngelicaClassDump;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.launchwrapper.IClassTransformer;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -23,7 +23,7 @@ public class EarlyRedirectorTransformer implements IClassTransformer {
     private final String[] exclusions;
 
     public EarlyRedirectorTransformer() {
-        List<String> excl = new ArrayList<>(Arrays.asList(core.getCoreExclusions()));
+        List<String> excl = new ObjectArrayList<>(Arrays.asList(core.getCoreExclusions()));
         excl.add("com.gtnewhorizons.angelica.lwjgl3.");
         excl.add("com.gtnewhorizons.angelica.loading.");
         excl.add("com.gtnewhorizons.angelica.glsm.loading.");

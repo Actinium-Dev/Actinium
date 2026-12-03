@@ -97,10 +97,12 @@ public final class DynamicLights {
                 lights.collect(tick, camera.x, camera.y, camera.z, 0, 0);
             }
         }
-        boolean cull = settings.mode != Mode.OFF && settings.frustumCulling;
-        lights.tracker.drain(tick, settings.maxWaitTicks,
-                cull ? (x, y, z) -> viewport.isBoxVisible((x << 4) + 8, (y << 4) + 8, (z << 4) + 8, 8.0f) : ALL_SECTIONS,
-                rebuild);
+        if (lights.tracker.hasPendingRebuilds()) {
+            boolean cull = settings.mode != Mode.OFF && settings.frustumCulling;
+            lights.tracker.drain(tick, settings.maxWaitTicks,
+                    cull ? (x, y, z) -> viewport.isBoxVisible((x << 4) + 8, (y << 4) + 8, (z << 4) + 8, 8.0f) : ALL_SECTIONS,
+                    rebuild);
+        }
         if (settings.mode == Mode.OFF && !lights.tracker.hasPendingRebuilds()) active = null;
     }
 

@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.List;
 
 final class TextureDeclarations {
@@ -13,7 +13,7 @@ final class TextureDeclarations {
                        GLSLParser.Type_specifier_nonarrayContext type, boolean sampler, boolean array, int start, int stop) {}
 
     static List<Declaration> collect(ShaderIndex index) {
-        final List<Declaration> declarations = new ArrayList<>();
+        final List<Declaration> declarations = new ObjectArrayList<>();
         for (GLSLParser.DeclarationContext ctx : index.globalDeclarations()) {
             final GLSLParser.Init_declarator_listContext list = ctx.init_declarator_list();
             if (list == null || list.single_declaration() == null) continue;
@@ -26,7 +26,7 @@ final class TextureDeclarations {
             if (!sampler && !text.startsWith("image") && !text.startsWith("iimage") && !text.startsWith("uimage")
                 && !text.startsWith("texture") && !text.startsWith("itexture") && !text.startsWith("utexture")) continue;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
-            final List<String> names = new ArrayList<>(declarators.size());
+            final List<String> names = new ObjectArrayList<>(declarators.size());
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() != null) names.add(td.IDENTIFIER().getText());
             }

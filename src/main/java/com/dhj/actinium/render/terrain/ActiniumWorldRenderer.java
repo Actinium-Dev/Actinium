@@ -1,9 +1,19 @@
 package com.dhj.actinium.render.terrain;
 
+import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
+import com.dhj.actinium.render.entity.BoxVisibility;
+import com.dhj.actinium.render.entity.EntityVisibility;
+import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
+import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
@@ -13,15 +23,19 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
-import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.ImmediateDrawOrder;
+import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.PendingTesrDraws;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
-import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrGlowReplay;
+import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.WorldRendererCompat;
@@ -40,9 +54,6 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraftforge.client.MinecraftForgeClient;
-import com.gtnewhorizons.angelica.rendering.RenderingState;
-import com.gtnewhorizons.angelica.compat.mojang.Camera;
-import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
@@ -52,33 +63,33 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.pipeline.ShadowRenderer;
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
-import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.dhj.actinium.render.translucency.TranslucencyLayers;
-import com.dhj.actinium.render.translucency.TranslucentLayer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
-import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 
 /**
  * Provides an extension to vanilla's {@link net.minecraft.client.renderer.RenderGlobal}.
  */
 public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, VintageRenderSectionManager, BlockRenderLayer, TileEntity, ActiniumWorldRenderer.TileEntityRenderContext>
-    implements WorldRendererCompat {
-    private static final double MAX_ENTITY_CHECK_VOLUME = 16 * 16 * 16 * 15;
+    implements WorldRendererCompat, BoxVisibility {
     private boolean portalCamera;
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
+    // World-height bounds are stable until the renderer is rebuilt.
+    private int minimumBuildHeight;
+    private int maximumBuildHeight;
     private @Nullable WorldRenderInventory worldRenderInventory;
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
@@ -100,6 +111,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     protected void initRenderer(CommandList commandList) {
         this.closeRenderInventory();
+        this.minimumBuildHeight = DepthsUpdateCompat.getMinBuildHeight(this.world);
+        this.maximumBuildHeight = this.world.getHeight();
         super.initRenderer(commandList);
     }
 
@@ -153,7 +166,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
     }
 
-    private final TileEntityRenderContext shadowCollectContext = new TileEntityRenderContext(Map.of(), 0.0f, true);
+    private final TileEntityRenderContext shadowCollectContext = new TileEntityRenderContext(Int2ObjectMaps.emptyMap(), 0.0f, true);
 
     /**
      * @return The ActiniumWorldRenderer based on the current dimension
@@ -171,12 +184,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     public int getMinimumBuildHeight() {
-        return DepthsUpdateCompat.getMinBuildHeight(this.world);
+        return this.minimumBuildHeight;
     }
 
     @Override
     public int getMaximumBuildHeight() {
-        return this.world.getHeight();
+        return this.maximumBuildHeight;
     }
 
     public void updateLinkedColumn(BlockPos pos, IBlockState previous, IBlockState replacement, boolean important) {
@@ -225,7 +238,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             y = Camera.INSTANCE.getPos().y;
             z = Camera.INSTANCE.getPos().z;
         }
-        this.prepareTerrainPasses(createChunkRenderMatrices(), x, y, z);
+        ChunkRenderMatrices matrices = createChunkRenderMatrices();
+        this.prepareTerrainPasses(matrices, x, y, z);
 
         RenderDebugHooksHolder.check("actinium:draw-chunk-layer:" + renderLayer + ":before-super");
         boolean layered = renderLayer == BlockRenderLayer.TRANSLUCENT && TranslucencyLayers.INSTANCE.active()
@@ -235,7 +249,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             TranslucencyLayers.INSTANCE.begin(TranslucentLayer.TERRAIN);
         }
         try {
-            super.drawChunkLayer(renderLayer, x, y, z);
+            super.drawChunkLayer(renderLayer, matrices, x, y, z);
         } finally {
             if (layered) {
                 TranslucencyLayers.INSTANCE.end();
@@ -256,7 +270,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         ChunkRenderMatrices matrices = createChunkRenderMatrices();
         this.prepareTerrainPasses(matrices, x, y, z);
-        Map<TerrainRenderPass, BlockRenderLayer> passes = new LinkedHashMap<>();
+        Object2ObjectMap<TerrainRenderPass, BlockRenderLayer> passes = new Object2ObjectLinkedOpenHashMap<>();
 
         for (BlockRenderLayer renderLayer : renderLayers) {
             Collection<TerrainRenderPass> layerPasses = this.renderSectionManager.getRenderPassConfiguration().vanillaRenderStages().get(renderLayer);
@@ -270,9 +284,13 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         if (!passes.isEmpty()) {
             CameraTransform occlusionCamera = this.getLastViewport().getTransform();
             CameraTransform realCamera = new CameraTransform(x, y, z);
-            for (Map.Entry<TerrainRenderPass, BlockRenderLayer> entry : passes.entrySet()) {
-                beforePass.accept(entry.getValue());
-                this.renderSectionManager.renderLayer(matrices, entry.getKey(), occlusionCamera, realCamera);
+            var entries = FastutilIterators.fastIterator(passes);
+            while (entries.hasNext()) {
+                var entry = entries.next();
+                TerrainRenderPass pass = entry.getKey();
+                BlockRenderLayer renderLayer = entry.getValue();
+                beforePass.accept(renderLayer);
+                this.renderSectionManager.renderLayer(matrices, pass, occlusionCamera, realCamera);
             }
         }
 
@@ -375,6 +393,9 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
      * them. The section manager owns the culling backend and keeps the preparation pending across the shadow pass.
      */
     private void prepareTerrainPasses(ChunkRenderMatrices matrices, double x, double y, double z) {
+        if (!this.renderSectionManager.needsTerrainPreparation()) {
+            return;
+        }
         this.renderSectionManager.prepareTerrainPasses(matrices, this.getLastViewport().getTransform(),
             new CameraTransform(x, y, z));
     }
@@ -455,7 +476,10 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         int pass = MinecraftForgeClient.getRenderPass();
         float partialTicks = tileEntityRenderContext.partialTicks;
 
-        for (TileEntity tileEntity : list) {
+        final var size = list.size();
+        final Object[] array = list instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : null;
+        for (int i = 0; i < size; i++) {
+            TileEntity tileEntity = array == null ? list.get(i) : (TileEntity) array[i];
             if(!tileEntity.shouldRenderInPass(pass))
                 continue;
 
@@ -599,31 +623,15 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
     }
 
-    /**
-     * Returns whether or not the entity intersects with any visible chunks in the graph.
-     * @return True if the entity is visible, otherwise false
-     */
+    private final BoxVisibility entityBoxVisibility = this::isBoxVisibleWithinVolume;
+
+    /** Keeps annotated entities visible when their box misses the visible chunk graph. */
     public boolean isEntityVisible(Entity entity) {
         if (!ActiniumRuntime.options().performance.useEntityCulling || this.renderSectionManager.isInShadowPass()) {
             return true;
         }
 
-        // Ensure entities with outlines or nametags are always visible
-        if (entity.isGlowing() || entity.getAlwaysRenderNameTagForRender()) {
-            return true;
-        }
-
-        AxisAlignedBB box = entity.getRenderBoundingBox();
-        if (box == null) {
-            return true;
-        }
-
-        double volume = (box.maxX - box.minX) * (box.maxY - box.minY) * (box.maxZ - box.minZ);
-        if (volume <= 0.0D || volume > MAX_ENTITY_CHECK_VOLUME) {
-            return true;
-        }
-
-        return this.isBoxVisible(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return EntityVisibility.isVisible(entity, entityBoxVisibility);
     }
 
     private ChunkVertexType chooseVertexType() {

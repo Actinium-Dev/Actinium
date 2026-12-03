@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
@@ -81,14 +82,25 @@ public final class ShadowTesrDraws {
     }
 
     /** Restricts direct upload to this builder during the caller's Forge drawBatch(0). */
-    public static void drawForgeBatch(BufferBuilder builder, Runnable drawBatch) {
+    public static void drawForgeBatch(BufferBuilder builder, TileEntityRendererDispatcher dispatcher) {
+        final BufferBuilder parent = beginForgeBatch(builder);
+        try {
+            dispatcher.drawBatch(0);
+        } finally {
+            endForgeBatch(parent);
+        }
+    }
+
+    /** Selects the direct-upload builder and returns its parent for a nested batch. */
+    public static BufferBuilder beginForgeBatch(BufferBuilder builder) {
         final BufferBuilder parent = forgeBuilder;
         forgeBuilder = builder;
-        try {
-            drawBatch.run();
-        } finally {
-            forgeBuilder = parent;
-        }
+        return parent;
+    }
+
+    /** Restores the builder returned when the corresponding batch began. */
+    public static void endForgeBatch(BufferBuilder parent) {
+        forgeBuilder = parent;
     }
 
     public static boolean isForgeBatch(BufferBuilder builder) {

@@ -4,6 +4,7 @@ import net.minecraft.client.renderer.entity.RenderManager;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
@@ -13,25 +14,15 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Locks the injection anchor of {@link RenderManagerIrisMixin}: the entity
- * context hook must attach to the entry point of
- * {@code RenderManager.renderEntity}, never to a call site inside its body.
- *
- * <p>LagGoggles (through TickCentral's {@code RenderManagerTransformer}) rewrites
- * this method before Mixin sees the class: the original body moves into a
- * {@code laggoggles_trueRender} method and the entry method becomes a forwarder
- * to {@code RenderManagerAdapter.redirectRenderEntity}. The rewrite is simulated
- * here on the real dev {@code RenderManager} class, the same way
- * {@link SomniaEntityRendererAnchorTest} simulates Somnia's {@code renderWorld}
- * rewrite, so the failure mode of issue #166 stays reproducible without the mod.
- */
+/** Checks typed render call anchors before and after LagGoggles moves the method body. */
 class RenderManagerIrisAnchorTest {
 
     private static final String ENTRY_NAME = "renderEntity";
@@ -41,7 +32,6 @@ class RenderManagerIrisAnchorTest {
     private static final String RENDER = "net/minecraft/client/renderer/entity/Render";
     private static final String ADAPTER = "com/github/terminatornl/laggoggles/tickcentral/RenderManagerAdapter";
     private static final String CALL_SITE_REDIRECT = "Lorg/spongepowered/asm/mixin/injection/Redirect;";
-    private static final String CALL_SITE_WRAP_OPERATION = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
 
     @Test
     void entryPointAnchorSurvivesLagGogglesBodyHoist() throws Exception {
@@ -82,32 +72,72 @@ class RenderManagerIrisAnchorTest {
     }
 
     @Test
-    void renderEntityHookDoesNotAnchorOnCallSites() throws Exception {
-        ClassNode mixin = readClass(RenderManagerIrisMixin.class, "RenderManagerIrisMixin.class");
-
-        boolean anchorsEntryPoint = false;
-        for (MethodNode handler : mixin.methods) {
-            for (AnnotationNode annotation : annotationsOf(handler)) {
-                if (!selectsRenderEntity(annotation)) {
-                    continue;
-                }
-                assertFalse(
-                    CALL_SITE_REDIRECT.equals(annotation.desc) || CALL_SITE_WRAP_OPERATION.equals(annotation.desc),
-                    handler.name + " anchors on a call site inside " + ENTRY_NAME
-                        + ", which LagGoggles moves into " + MOVED_BODY_NAME
-                );
-                anchorsEntryPoint = true;
-            }
-        }
-
-        assertTrue(anchorsEntryPoint, "RenderManagerIrisMixin must keep hooking " + ENTRY_NAME + ENTRY_DESC);
+    void typedDrawAnchorsMatchTheOriginalBody() throws Exception {
+        assertTypedDrawAnchors(readClass(RenderManager.class, "RenderManager.class"));
     }
 
-    /**
-     * Mirrors {@code RenderManagerTransformer#transform}: same signature, body moved, forwarder added.
-     * The transformer additionally rewrites the adapter's own {@code renderEntity} invocation to
-     * {@code laggoggles_trueRender}, which is what connects the forwarder to the hoisted body.
-     */
+    @Test
+    void typedDrawAnchorsMatchTheHoistedBody() throws Exception {
+        final ClassNode renderManager = readClass(RenderManager.class, "RenderManager.class");
+        applyLagGogglesRewrite(renderManager);
+        assertTypedDrawAnchors(renderManager);
+    }
+
+    private static void assertTypedDrawAnchors(ClassNode renderManager) throws Exception {
+        final ClassNode mixin = readClass(RenderManagerIrisMixin.class, "RenderManagerIrisMixin.class");
+        boolean inspected = false;
+        for (MethodNode handler : mixin.methods) {
+            for (AnnotationNode annotation : annotationsOf(handler)) {
+                if (!CALL_SITE_REDIRECT.equals(annotation.desc)) continue;
+                final AnnotationNode at = (AnnotationNode) annotationValue(annotation, "at");
+                final String target = (String) annotationValue(at, "target");
+                final Object selected = annotationValue(annotation, "method");
+                final List<?> selectors = selected instanceof List<?> list ? list : List.of(selected);
+                int inspectedSelectors = 0;
+                for (Object selector : selectors) {
+                    boolean found = false;
+                    for (MethodNode method : renderManager.methods) {
+                        if (!selector.equals(method.name) && !selector.equals(method.name + method.desc)) continue;
+                        found = true;
+                        int matches = 0;
+                        for (var instruction : method.instructions) {
+                            if (!(instruction instanceof MethodInsnNode call)
+                                || !target.equals("L" + call.owner + ";" + call.name + call.desc)) continue;
+                            final List<Type> expected = new ArrayList<>();
+                            if (call.getOpcode() != Opcodes.INVOKESTATIC) expected.add(Type.getObjectType(call.owner));
+                            expected.addAll(List.of(Type.getArgumentTypes(call.desc)));
+                            assertEquals(expected, List.of(Type.getArgumentTypes(handler.desc)), handler.name);
+                            assertEquals(Type.getReturnType(call.desc), Type.getReturnType(handler.desc), handler.name);
+                            matches++;
+                        }
+                        if (matches == 0 && ENTRY_NAME.equals(method.name)
+                            && findMethod(renderManager, MOVED_BODY_NAME, ENTRY_DESC) != null
+                            && selectors.contains(MOVED_BODY_NAME)) {
+                            assertTrue(callsMethod(method, ADAPTER, "redirectRenderEntity",
+                                "(L" + RENDER_MANAGER + ";" + ENTRY_DESC.substring(1)),
+                                handler.name + " must follow the LagGoggles forwarder");
+                            continue;
+                        }
+                        assertEquals(1, matches, handler.name + " must resolve one call in " + selector);
+                        inspectedSelectors++;
+                    }
+                    assertTrue(found || MOVED_BODY_NAME.equals(selector),
+                        handler.name + " selects a missing method: " + selector);
+                }
+                assertTrue(inspectedSelectors > 0, handler.name + " must inspect an actual target method");
+                inspected = true;
+            }
+        }
+        assertTrue(inspected);
+    }
+
+    private static Object annotationValue(AnnotationNode annotation, String key) {
+        for (int index = 0; index + 1 < annotation.values.size(); index += 2) {
+            if (key.equals(annotation.values.get(index))) return annotation.values.get(index + 1);
+        }
+        throw new AssertionError("Missing annotation member " + key);
+    }
+
     private static void applyLagGogglesRewrite(ClassNode renderManager) {
         MethodNode body = null;
         for (MethodNode method : renderManager.methods) {
@@ -178,30 +208,6 @@ class RenderManagerIrisAnchorTest {
             return List.of();
         }
         return method.visibleAnnotations;
-    }
-
-    /** Reads the {@code method} selector of an injection annotation, tolerating a single value or an array. */
-    private static boolean selectsRenderEntity(AnnotationNode annotation) {
-        if (annotation.values == null) {
-            return false;
-        }
-        for (int index = 0; index + 1 < annotation.values.size(); index += 2) {
-            if (!"method".equals(annotation.values.get(index))) {
-                continue;
-            }
-            Object value = annotation.values.get(index + 1);
-            if (value instanceof String selector) {
-                return selector.contains(ENTRY_NAME + ENTRY_DESC);
-            }
-            if (value instanceof List<?> selectors) {
-                for (Object selector : selectors) {
-                    if (selector instanceof String text && text.contains(ENTRY_NAME + ENTRY_DESC)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
     }
 
     private static ClassNode readClass(Class<?> owner, String resourceName) throws Exception {

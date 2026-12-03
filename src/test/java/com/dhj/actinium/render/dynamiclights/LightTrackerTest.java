@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.dynamiclights;
 
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
@@ -171,7 +172,7 @@ class LightTrackerTest {
                 assertEquals(15, tracker.luminance(emitters.get(2)));
             }
         }
-        assertEquals(List.of(20, 4, 4, 2, 1, 1), emitters.stream().map(emitter -> emitter.samples).toList());
+        assertEquals(IntList.of(20, 4, 4, 2, 1, 1), IntList.of(emitters.stream().mapToInt(emitter -> emitter.samples).toArray()));
 
         Emitter behind = emitters.getLast();
         tracker.beginTick(22, 0, 0, 0, -1, 0, 1, true, 32, 64, 128, false);

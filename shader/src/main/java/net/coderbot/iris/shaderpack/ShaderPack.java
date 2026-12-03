@@ -5,19 +5,23 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.stream.JsonReader;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
-import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.TextureDefinition;
+import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
+import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.include.IncludeProcessor;
@@ -28,7 +32,6 @@ import net.coderbot.iris.shaderpack.option.menu.OptionMenuContainer;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
-import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
@@ -45,18 +48,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -86,7 +86,7 @@ public class ShaderPack {
 	private final Set<FeatureFlags> activeFeatures;
 
 	private final Map<String, String> dimensionMap;
-	private final Map<String, ProgramSet> dimensionProgramSets;
+    private final Object2ObjectLinkedOpenHashMap<String, ProgramSet> dimensionProgramSets;
 	private final Set<String> foldersWithShaderFiles;
 	private final boolean mappedByDimensionProperties;
 	private final String legacyDefaultFolder;
@@ -131,31 +131,34 @@ public class ShaderPack {
 		ShaderPackSourceNames.findPresentSources(starts, root, AbsolutePackPath.fromAbsolutePath("/"), potentialFileNames);
 
 		// Parse dimension.properties to get dimension name -> folder mappings
-		this.dimensionMap = new HashMap<>();
-		this.foldersWithShaderFiles = new HashSet<>();
+        this.dimensionMap = new Object2ObjectOpenHashMap<>();
+        this.foldersWithShaderFiles = new ObjectOpenHashSet<>();
 
 		Iris.logger.info("Dimension shader cache size: {} (3 vanilla pinned + {} modded), configurable via -Diris.dimensionCacheSize",
 			MAX_DIMENSION_CACHE, Math.max(0, MAX_DIMENSION_CACHE - PINNED_DIMENSIONS.size()));
 
 		// LRU cache to prevent memory leaks in modpacks with many dimensions (Mystcraft, Galacticraft, etc.)
 		// Vanilla dimensions (Overworld, Nether, End) are pinned and never evicted
-		this.dimensionProgramSets = new LinkedHashMap<>(Math.max(12, MAX_DIMENSION_CACHE), 0.75f, true);
+        this.dimensionProgramSets = new Object2ObjectLinkedOpenHashMap<>(Math.max(12, MAX_DIMENSION_CACHE), 0.75f);
 
-		Optional<Properties> dimensionProperties = loadPropertiesFile(root, "dimension.properties");
-		boolean hasDimensionProperties = dimensionProperties.isPresent();
+        @Nullable Properties dimensionProperties = loadPropertiesFile(root, "dimension.properties");
+        boolean hasDimensionProperties = dimensionProperties != null;
 
-		List<String> dimensionFolders = new ArrayList<>();
+        ObjectArrayList<String> dimensionFolders = new ObjectArrayList<>();
 		String legacyDefault = null;
 
 		if (hasDimensionProperties) {
 			// Extract folder names from dimension.properties (e.g., "world0", "world-1", "custom_dim")
-			dimensionFolders.addAll(parseDimensionMap(dimensionProperties.get(), "dimension."));
+            dimensionFolders.addAll(parseDimensionMap(dimensionProperties, "dimension."));
 		}
 
 		this.mappedByDimensionProperties = !dimensionFolders.isEmpty();
 
 		if (mappedByDimensionProperties) {
-			for (String folderName : dimensionFolders) {
+            final var dimensionFoldersSize = dimensionFolders.size();
+            final Object[] dimensionFoldersArray = dimensionFolders.elements();
+            for (int folderNameIndex = 0; folderNameIndex < dimensionFoldersSize; folderNameIndex++) {
+                String folderName = (String) dimensionFoldersArray[folderNameIndex];
 				boolean folderExists = checkAndAddDimensionFolder(starts, root, potentialFileNames, folderName);
 				if (folderExists) {
 					foldersWithShaderFiles.add(folderName);
@@ -175,7 +178,7 @@ public class ShaderPack {
 			}
 
 			// Scan for all world{ID} folders to support old OptiFine packs with dimension IDs
-			Set<String> foundFolders = new HashSet<>();
+            Set<String> foundFolders = new ObjectOpenHashSet<>();
 			try {
 				Files.list(root)
 					.filter(Files::isDirectory)
@@ -232,9 +235,9 @@ public class ShaderPack {
 		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs);
 		graph = this.shaderPackOptions.getIncludes();
 
-		List<StringPair> finalEnvironmentDefines = new ArrayList<>();
+        ObjectArrayList<StringPair> finalEnvironmentDefines = new ObjectArrayList<>();
 		environmentDefines.forEach(finalEnvironmentDefines::add);
-		for (FeatureFlags flag : FeatureFlags.values()) {
+        for (FeatureFlags flag : FeatureFlags.VALUES) {
 			boolean usable = flag.isUsable();
 			Iris.logger.info("FeatureFlag {} usable: {}", flag.name(), usable);
 			if (usable) {
@@ -244,15 +247,20 @@ public class ShaderPack {
 				}
 			}
 		}
-		Iris.logger.info("Environment defines: {}", finalEnvironmentDefines.stream()
-			.map(p -> p.getKey() + "=" + p.getValue())
-			.collect(Collectors.joining(", ")));
+        final var finalEnvironmentDefinesSize = finalEnvironmentDefines.size();
+        final Object[] finalEnvironmentDefinesArray = finalEnvironmentDefines.elements();
+        final StringJoiner environmentDescription = new StringJoiner(", ");
+        for (int i = 0; i < finalEnvironmentDefinesSize; i++) {
+            StringPair define = (StringPair) finalEnvironmentDefinesArray[i];
+            environmentDescription.add(define.getKey() + "=" + define.getValue());
+        }
+        Iris.logger.info("Environment defines: {}", environmentDescription);
 
-		this.shaderProperties = Optional.ofNullable(readProperties(root, "shaders.properties"))
-				.map(source -> new ShaderProperties(source, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending))
-				.orElseGet(ShaderProperties::empty);
+        @Nullable String shaderPropertiesSource = readProperties(root, "shaders.properties");
+        this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
+            : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
 
-		this.activeFeatures = new HashSet<>();
+        this.activeFeatures = new ObjectOpenHashSet<>();
 		for (String flag : shaderProperties.getRequiredFeatureFlags()) {
 			activeFeatures.add(FeatureFlags.getValue(flag));
 		}
@@ -271,7 +279,7 @@ public class ShaderPack {
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());
 		this.profile = profiles.scan(this.shaderPackOptions.getOptionSet(), this.shaderPackOptions.getOptionValues());
 
-		List<String> disabledPrograms = new ArrayList<>();
+        List<String> disabledPrograms = new ObjectArrayList<>();
 		this.profile.current.ifPresent(profile -> disabledPrograms.addAll(profile.disabledPrograms));
 		shaderProperties.getConditionallyEnabledPrograms().forEach((program, shaderOption) -> {
 			if ("true".equals(shaderOption)) return;
@@ -284,7 +292,7 @@ public class ShaderPack {
 		{
 			String profileName = getCurrentProfileName();
 			OptionValues profileOptions = new MutableOptionValues(
-					this.shaderPackOptions.getOptionSet(), this.profile.current.map(p -> p.optionValues).orElse(new HashMap<>()));
+                this.shaderPackOptions.getOptionSet(), this.profile.current.map(p -> p.optionValues).orElse(new Object2ObjectOpenHashMap<>()));
 
 			int userOptionsChanged = this.shaderPackOptions.getOptionValues().getOptionsChanged() - profileOptions.getOptionsChanged();
 
@@ -419,11 +427,11 @@ public class ShaderPack {
 		return profileInfo;
 	}
 
-    // TODO: Copy-paste from IdMap, find a way to deduplicate this
-	private static Optional<Properties> loadPropertiesFile(Path shaderPath, String name) {
+    @Nullable
+    private static Properties loadPropertiesFile(Path shaderPath, String name) {
 		String fileContents = readProperties(shaderPath, name);
 		if (fileContents == null) {
-			return Optional.empty();
+            return null;
 		}
 
 		StringReader propertiesReader = new StringReader(fileContents);
@@ -433,57 +441,31 @@ public class ShaderPack {
 			properties.load(propertiesReader);
 		} catch (IOException e) {
 			Iris.logger.error("Error loading " + name + " at " + shaderPath, e);
-			return Optional.empty();
+            return null;
 		}
 
-		return Optional.of(properties);
+        return properties;
 	}
 
-  /**
-   * Parses dimension mappings from dimension.properties and populates the dimensionMap field.
-   *
-   * Format: dimension.<folder> = <dimension names...>
-   * Example: dimension.world0 = Overworld "Twilight Forest" minecraft:overworld
-   *
-   * For each entry, creates mappings from each dimension name to its folder name in dimensionMap.
-   *
-   * @param keyPrefix The prefix to filter keys by (typically "dimension.")
-   * @return List of folder names found in the properties (e.g., ["world0", "world-1", "custom_dim"])
-   */
-	private List<String> parseDimensionMap(Properties properties, String keyPrefix) {
-		List<String> folderNames = new ArrayList<>();
+    /**
+     * Resolves every vanilla dimension through the production folder-selection rules for cache pinning.
+     */
+    static Set<String> resolvePinnedDimensionFolders(Map<String, String> mappings, Set<String> availableFolders) {
+        Set<String> pinnedFolders = new ObjectOpenHashSet<>();
 
-		properties.forEach((keyObject, valueObject) -> {
-			String key = (String) keyObject;
-			String value = (String) valueObject;
+        for (DimensionId dimension : DimensionId.VALUES) {
+            String folderName = resolveDimensionFolder(
+                mappings,
+                availableFolders,
+                dimension.getCanonicalId(),
+                dimension.getNumericId()
+            );
+            if (folderName != null) {
+                pinnedFolders.add(folderName);
+            }
+        }
 
-			if (!key.startsWith(keyPrefix)) {
-				return;
-			}
-
-			// Extract folder name (e.g., "world0" from "dimension.world0")
-			String folderName = key.substring(keyPrefix.length());
-
-			if (folderName.isEmpty()) {
-				Iris.logger.warn("Ignoring dimension.properties entry with empty folder name: {}", key);
-				return;
-			}
-
-			List<String> dimensionNames = IdMap.parseIdentifierList(value, "dimension.properties", key);
-
-			if (dimensionNames.isEmpty()) {
-				Iris.logger.warn("Ignoring dimension.properties entry '{}' with no dimension names", key);
-				return;
-			}
-
-			folderNames.add(folderName);
-
-			for (String dimensionName : dimensionNames) {
-				dimensionMap.put(DimensionId.canonicalize(dimensionName), folderName);
-			}
-		});
-
-		return folderNames;
+        return pinnedFolders;
 	}
 
 	/**
@@ -635,50 +617,23 @@ public class ShaderPack {
 		}
 	}
 
-	/**
-	 * Evicts the least recently used non-pinned dimension from the cache if it exceeds the size limit.
-	 * Pinned dimensions (Overworld, Nether, The End) are never evicted.
-	 * The LinkedHashMap maintains access order, so oldest entries are at the front.
-	 */
-	private void evictOldDimensions() {
-		Set<String> pinnedFolders = resolvePinnedDimensionFolders(dimensionMap, foldersWithShaderFiles);
+    @Nullable
+    static String resolveDimensionFolder(Map<String, String> mappings, Set<String> availableFolders,
+                                         String legacyDefaultFolder, String dimensionName, int dimensionId) {
+        String canonicalDimension = DimensionId.canonicalize(dimensionName, dimensionId);
+        String folderName = mappings.get(canonicalDimension);
 
-		// If cache is disabled, evict everything except pinned folders
-		if (MAX_DIMENSION_CACHE == 0) {
-			dimensionProgramSets.entrySet().removeIf(e -> !pinnedFolders.contains(e.getKey()));
-			return;
+        if (folderName == null) {
+            folderName = mappings.get("*");
 		}
 
-		long nonPinnedCount = dimensionProgramSets.entrySet().stream()
-			.filter(e -> !pinnedFolders.contains(e.getKey()))
-			.count();
+        if (folderName == null) {
+            String legacyFolder = "world" + dimensionId;
+            folderName = availableFolders.contains(legacyFolder) ? legacyFolder : legacyDefaultFolder;
+        }
 
-		int maxNonPinned = Math.max(0, MAX_DIMENSION_CACHE - PINNED_DIMENSIONS.size());
-
-		while (nonPinnedCount > maxNonPinned) {
-			if (!hasLoggedCacheLimitReached) {
-				Iris.logger.info("Dimension shader cache limit reached (max {} total: {} vanilla + {} modded). Now evicting least recently used dimensions.",
-					MAX_DIMENSION_CACHE, PINNED_DIMENSIONS.size(), maxNonPinned);
-				hasLoggedCacheLimitReached = true;
-			}
-
-			String toEvict = null;
-			for (Map.Entry<String, ProgramSet> entry : dimensionProgramSets.entrySet()) {
-				if (!pinnedFolders.contains(entry.getKey())) {
-					toEvict = entry.getKey();
-					break;
-				}
-			}
-
-			if (toEvict != null) {
-				dimensionProgramSets.remove(toEvict);
-				nonPinnedCount--;
-			} else {
-				// Shouldn't happen, but break to avoid infinite loop
-				break;
-			}
-		}
-	}
+        return folderName != null && availableFolders.contains(folderName) ? folderName : null;
+    }
 
     /**
      * Gets or creates the appropriate ProgramSet for the given dimension.
@@ -748,19 +703,100 @@ public class ShaderPack {
 		return folderName != null && foldersWithShaderFiles.contains(folderName) ? folderName : null;
 	}
 
+    /**
+     * Resolves a dimension folder without loading shader sources or touching OpenGL state.
+     */
+    @Nullable
+    static String resolveDimensionFolder(Map<String, String> mappings, Set<String> availableFolders,
+                                         String dimensionName, int dimensionId) {
+        return resolveDimensionFolder(mappings, availableFolders, null, dimensionName, dimensionId);
+    }
+
+    /**
+     * @return whether some dimension resolves to no folder of its own and therefore renders the base shaders
+     */
+    static boolean canFallBackToBase(Map<String, String> dimensionMap, Set<String> foldersWithShaderFiles, String legacyDefaultFolder) {
+        for (String folderName : dimensionMap.values()) {
+            if (!foldersWithShaderFiles.contains(folderName)) return true;
+        }
+        // A dimension that is named nowhere and has no world<id> folder of its own
+        return resolveDimensionFolder(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder, "\0", Integer.MIN_VALUE) == null;
+    }
+
+    /**
+     * Evicts the least recently used non-pinned dimension from the cache if it exceeds the size limit.
+     * Pinned dimensions (Overworld, Nether, The End) are never evicted.
+     * The LinkedHashMap maintains access order, so oldest entries are at the front.
+     */
+    private void evictOldDimensions() {
+        Set<String> pinnedFolders = resolvePinnedDimensionFolders(dimensionMap, foldersWithShaderFiles);
+
+        // If cache is disabled, evict everything except pinned folders
+        if (MAX_DIMENSION_CACHE == 0) {
+            for (var iterator = FastutilIterators.fastIterator(dimensionProgramSets); iterator.hasNext(); ) {
+                if (!pinnedFolders.contains(iterator.next().getKey())) iterator.remove();
+            }
+            return;
+        }
+
+        long nonPinnedCount = 0;
+        for (var iterator = FastutilIterators.fastIterator(dimensionProgramSets); iterator.hasNext(); ) {
+            if (!pinnedFolders.contains(iterator.next().getKey())) nonPinnedCount++;
+        }
+
+        int maxNonPinned = Math.max(0, MAX_DIMENSION_CACHE - PINNED_DIMENSIONS.size());
+
+        while (nonPinnedCount > maxNonPinned) {
+            if (!hasLoggedCacheLimitReached) {
+                Iris.logger.info("Dimension shader cache limit reached (max {} total: {} vanilla + {} modded). Now evicting least recently used dimensions.",
+                    MAX_DIMENSION_CACHE, PINNED_DIMENSIONS.size(), maxNonPinned);
+                hasLoggedCacheLimitReached = true;
+            }
+
+            String toEvict = null;
+            for (var iterator = FastutilIterators.fastIterator(dimensionProgramSets); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                if (!pinnedFolders.contains(entry.getKey())) {
+                    toEvict = entry.getKey();
+                    break;
+                }
+            }
+
+            if (toEvict != null) {
+                dimensionProgramSets.remove(toEvict);
+                nonPinnedCount--;
+            } else {
+                // Shouldn't happen, but break to avoid infinite loop
+                break;
+            }
+        }
+    }
+
+    /**
+     * Resolves one shader folder for the precompile screen; a null folder means the pack base, which only
+     * exists when some dimension can still fall back to it.
+     */
+    @Nullable
+    public ProgramSet getProgramSetForFolder(@Nullable String folder) {
+        if (folder == null) {
+            return canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder) ? base : null;
+        }
+        return getFolderProgramSet(folder);
+    }
+
 	/**
 	 * Creates or returns the cached ProgramSet for a dimension folder.
 	 */
 	@Nullable
 	private ProgramSet getFolderProgramSet(String folderName) {
-		ProgramSet programSet = dimensionProgramSets.get(folderName);
+        ProgramSet programSet = dimensionProgramSets.getAndMoveToLast(folderName);
 
 		if (programSet == null) {
 			// Create ProgramSet on-demand for dimension folder
 			try {
 				final AbsolutePackPath directory = AbsolutePackPath.fromAbsolutePath("/" + folderName);
 				programSet = new ProgramSet(directory, preprocessInParallel(directory), shaderProperties, this);
-				dimensionProgramSets.put(folderName, programSet);
+                dimensionProgramSets.putAndMoveToLast(folderName, programSet);
 
 				evictOldDimensions();
 			} catch (Exception e) {
@@ -770,72 +806,69 @@ public class ShaderPack {
 		}
 
 		return programSet;
-	}
+    }
 
-	/**
-	 * Resolves one shader folder for the precompile screen; a null folder means the pack base, which only
-	 * exists when some dimension can still fall back to it.
-	 */
-	@Nullable
-	public ProgramSet getProgramSetForFolder(@Nullable String folder) {
-		if (folder == null) {
-			return canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder) ? base : null;
-		}
-		return getFolderProgramSet(folder);
-	}
+    /**
+     * Every ProgramSet a full compile has to cover, keyed by folder name in sorted order; the base shaders are
+     * under the null key and are only included when some dimension can still fall back to them.
+     */
+    public Map<String, ProgramSet> getEveryProgramSet() {
+        final Map<String, ProgramSet> sets = new Object2ObjectLinkedOpenHashMap<>();
+        for (String folderName : new TreeSet<>(foldersWithShaderFiles)) {
+            final ProgramSet programSet = getFolderProgramSet(folderName);
+            if (programSet != null) sets.put(folderName, programSet);
+        }
+        if (canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder)) {
+            sets.put(null, base);
+        }
+        return sets;
+    }
 
-	/**
-	 * Every ProgramSet a full compile has to cover, keyed by folder name in sorted order; the base shaders are
-	 * under the null key and are only included when some dimension can still fall back to them.
-	 */
-	public Map<String, ProgramSet> getEveryProgramSet() {
-		final Map<String, ProgramSet> sets = new LinkedHashMap<>();
-		for (String folderName : new TreeSet<>(foldersWithShaderFiles)) {
-			final ProgramSet programSet = getFolderProgramSet(folderName);
-			if (programSet != null) sets.put(folderName, programSet);
-		}
-		if (canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder)) {
-			sets.put(null, base);
-		}
-		return sets;
-	}
+    /**
+     * Parses dimension mappings from dimension.properties and populates the dimensionMap field.
+     * <p>
+     * Format: dimension.<folder> = <dimension names...>
+     * Example: dimension.world0 = Overworld "Twilight Forest" minecraft:overworld
+     * <p>
+     * For each entry, creates mappings from each dimension name to its folder name in dimensionMap.
+     *
+     * @param keyPrefix The prefix to filter keys by (typically "dimension.")
+     * @return List of folder names found in the properties (e.g., ["world0", "world-1", "custom_dim"])
+     */
+    private List<String> parseDimensionMap(Properties properties, String keyPrefix) {
+        List<String> folderNames = new ObjectArrayList<>();
 
-	/**
-	 * @return whether some dimension resolves to no folder of its own and therefore renders the base shaders
-	 */
-	static boolean canFallBackToBase(Map<String, String> dimensionMap, Set<String> foldersWithShaderFiles, String legacyDefaultFolder) {
-		for (String folderName : dimensionMap.values()) {
-			if (!foldersWithShaderFiles.contains(folderName)) return true;
-		}
-		// A dimension that is named nowhere and has no world<id> folder of its own
-		return resolveDimensionFolder(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder, "\0", Integer.MIN_VALUE) == null;
-	}
+        properties.forEach((keyObject, valueObject) -> {
+            String key = (String) keyObject;
+            String value = (String) valueObject;
 
-	/**
-	 * Resolves a dimension folder without loading shader sources or touching OpenGL state.
-	 */
-	@Nullable
-	static String resolveDimensionFolder(Map<String, String> mappings, Set<String> availableFolders,
-									 String dimensionName, int dimensionId) {
-		return resolveDimensionFolder(mappings, availableFolders, null, dimensionName, dimensionId);
-	}
+            if (!key.startsWith(keyPrefix)) {
+                return;
+            }
 
-	@Nullable
-	static String resolveDimensionFolder(Map<String, String> mappings, Set<String> availableFolders,
-									 String legacyDefaultFolder, String dimensionName, int dimensionId) {
-		String canonicalDimension = DimensionId.canonicalize(dimensionName, dimensionId);
-		String folderName = mappings.get(canonicalDimension);
+            // Extract folder name (e.g., "world0" from "dimension.world0")
+            String folderName = key.substring(keyPrefix.length());
 
-		if (folderName == null) {
-			folderName = mappings.get("*");
-		}
+            if (folderName.isEmpty()) {
+                Iris.logger.warn("Ignoring dimension.properties entry with empty folder name: {}", key);
+                return;
+            }
 
-		if (folderName == null) {
-			String legacyFolder = "world" + dimensionId;
-			folderName = availableFolders.contains(legacyFolder) ? legacyFolder : legacyDefaultFolder;
-		}
+            List<String> dimensionNames = IdMap.parseIdentifierList(value, "dimension.properties", key);
 
-		return folderName != null && availableFolders.contains(folderName) ? folderName : null;
+            if (dimensionNames.isEmpty()) {
+                Iris.logger.warn("Ignoring dimension.properties entry '{}' with no dimension names", key);
+                return;
+            }
+
+            folderNames.add(folderName);
+
+            for (String dimensionName : dimensionNames) {
+                dimensionMap.put(DimensionId.canonicalize(dimensionName), folderName);
+            }
+        });
+
+        return folderNames;
 	}
 
 	/**
@@ -849,8 +882,8 @@ public class ShaderPack {
 	private Function<AbsolutePackPath, String> preprocessInParallel(AbsolutePackPath directory) {
 		final String directoryPath = directory.getPathString();
 		final String prefix = directoryPath.endsWith("/") ? directoryPath : directoryPath + "/";
-		final List<AbsolutePackPath> files = new ArrayList<>();
-		final List<Supplier<String>> tasks = new ArrayList<>();
+        final ObjectArrayList<AbsolutePackPath> files = new ObjectArrayList<>();
+        final List<Supplier<String>> tasks = new ObjectArrayList<>();
 
 		for (AbsolutePackPath file : sourceFiles) {
 			final String path = file.getPathString();
@@ -871,37 +904,19 @@ public class ShaderPack {
 		}
 
 		final List<String> sources = AngelicaWorkers.invokeAll(tasks);
-		final Map<AbsolutePackPath, String> preprocessed = new HashMap<>();
+        final Map<AbsolutePackPath, String> preprocessed = new Object2ObjectOpenHashMap<>();
 
-		for (int i = 0; i < files.size(); i++) {
-			final String source = sources.get(i);
-			if (source != null) {
-				preprocessed.put(files.get(i), source);
+        final var filesSize = files.size();
+        final Object[] filesArray = files.elements();
+        final Object[] sourcesArray = ((ObjectArrayList<String>) sources).elements();
+        for (int i = 0; i < filesSize; i++) {
+            final String source = (String) sourcesArray[i];
+            if (source != null) {
+                preprocessed.put(((AbsolutePackPath) filesArray[i]), source);
 			}
 		}
 
 		return path -> preprocessed.containsKey(path) ? preprocessed.get(path) : sourceProvider.apply(path);
-	}
-
-	/**
-	 * Resolves every vanilla dimension through the production folder-selection rules for cache pinning.
-	 */
-	static Set<String> resolvePinnedDimensionFolders(Map<String, String> mappings, Set<String> availableFolders) {
-		Set<String> pinnedFolders = new HashSet<>();
-
-		for (DimensionId dimension : DimensionId.values()) {
-			String folderName = resolveDimensionFolder(
-				mappings,
-				availableFolders,
-				dimension.getCanonicalId(),
-				dimension.getNumericId()
-			);
-			if (folderName != null) {
-				pinnedFolders.add(folderName);
-			}
-		}
-
-		return pinnedFolders;
 	}
 
     public Optional<CustomTextureData> getCustomNoiseTexture() {

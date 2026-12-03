@@ -1,5 +1,6 @@
 package net.coderbot.batchedentityrendering.impl.ordering;
 
+import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import de.odysseus.ithaka.digraph.Digraph;
 import de.odysseus.ithaka.digraph.Digraphs;
 import de.odysseus.ithaka.digraph.MapDigraph;
@@ -7,10 +8,9 @@ import de.odysseus.ithaka.digraph.util.fas.FeedbackArcSet;
 import de.odysseus.ithaka.digraph.util.fas.FeedbackArcSetPolicy;
 import de.odysseus.ithaka.digraph.util.fas.FeedbackArcSetProvider;
 import de.odysseus.ithaka.digraph.util.fas.SimpleFeedbackArcSetProvider;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.batchedentityrendering.impl.TransparencyType;
-import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 
@@ -26,7 +26,7 @@ public class GraphTranslucencyRenderOrderManager implements RenderOrderManager {
         types = new EnumMap<>(TransparencyType.class);
         currentTypes = new EnumMap<>(TransparencyType.class);
 
-        for (TransparencyType type : TransparencyType.values()) {
+        for (TransparencyType type : TransparencyType.VALUES) {
             types.put(type, new MapDigraph<>());
         }
     }
@@ -82,7 +82,7 @@ public class GraphTranslucencyRenderOrderManager implements RenderOrderManager {
         // TODO: Is reallocation efficient?
         types.clear();
 
-        for (TransparencyType type : TransparencyType.values()) {
+        for (TransparencyType type : TransparencyType.VALUES) {
             types.put(type, new MapDigraph<>());
         }
     }
@@ -94,7 +94,7 @@ public class GraphTranslucencyRenderOrderManager implements RenderOrderManager {
             layerCount += graph.getVertexCount();
         }
 
-        List<RenderLayer> allLayers = new ArrayList<>(layerCount);
+        List<RenderLayer> allLayers = new ObjectArrayList<>(layerCount);
 
         for (Digraph<RenderLayer> graph : types.values()) {
             // TODO: Make sure that FAS can't become a bottleneck!

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
@@ -12,6 +13,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
@@ -20,6 +22,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
+import java.util.function.Supplier;
 
 /**
  * Copies entity and block entity textures into a shared atlas, so model boxes with different textures land in one instanced draw.
@@ -75,38 +78,14 @@ public final class EntityTextureAtlas {
         }
     }
 
-    static final class Page {
-        final ResourceLocation location;
-        final int texture;
-        final ObjectArrayList<Shelf> shelves = new ObjectArrayList<>();
-        int nextShelfY;
-
-        Page(ResourceLocation location, int texture) {
-            this.location = location;
-            this.texture = texture;
+    private Slot takeFreeSlot(int width, int height) {
+        final var freeSlotsSize = freeSlots.size();
+        final Object[] freeSlotsArray = freeSlots.elements();
+        for (int i = 0; i < freeSlotsSize; i++) {
+            final Slot free = (Slot) freeSlotsArray[i];
+            if (free.width == width && free.height == height) return freeSlots.remove(i);
         }
-
-        long place(int width, int height) {
-            Shelf best = null;
-            for (Shelf shelf : shelves) {
-                if (shelf.height >= height && PAGE_SIZE - shelf.x >= width && (best == null || shelf.height < best.height)) best = shelf;
-            }
-            if (best != null && best.height > 2 * height && PAGE_SIZE - nextShelfY >= height) best = null;
-            if (best == null) {
-                if (PAGE_SIZE - nextShelfY < height || width > PAGE_SIZE) return -1L;
-                best = new Shelf(nextShelfY, height);
-                shelves.add(best);
-                nextShelfY += height;
-            }
-            final long at = ((long) best.x << 32) | best.y;
-            best.x += width;
-            return at;
-        }
-
-        void empty() {
-            shelves.clear();
-            nextShelfY = 0;
-        }
+        return null;
     }
 
     private static final class PageTexture extends AbstractTexture {
@@ -127,18 +106,7 @@ public final class EntityTextureAtlas {
         }
     }
 
-    private static final class Entry {
-        final TextureInfo info;
-        int uploadGeneration;
-        int quickRefreshes;
-        long lastRefreshMs;
-        Slot slot;
-        int noRoomWidth = -1, noRoomHeight = -1;
-
-        Entry(TextureInfo info) {
-            this.info = info;
-        }
-    }
+    private final Supplier<TextureManager> textures;
 
     private final Int2ObjectOpenHashMap<Entry> entries = new Int2ObjectOpenHashMap<>();
     private final ObjectArrayList<Page> pages = new ObjectArrayList<>();
@@ -152,7 +120,50 @@ public final class EntityTextureAtlas {
     private int lastChangeStamp, lastDeleteCount, lastPbrHolderChanges;
     private Slot lastSlot;
 
-    private EntityTextureAtlas() {}
+    private EntityTextureAtlas() {
+        this(() -> Minecraft.getMinecraft().getTextureManager());
+    }
+
+    EntityTextureAtlas(Supplier<TextureManager> textures) {
+        this.textures = textures;
+    }
+
+    Slot slotFor(int texture, boolean pbrPipeline) {
+        if (texture == lastTexture && pbrPipeline == lastPbrPipeline && lastInfo.getChangeStamp() == lastChangeStamp
+            && TextureInfoCache.INSTANCE.deleteCount() == lastDeleteCount && (!pbrPipeline || PBRTextureManager.INSTANCE.holderChanges() == lastPbrHolderChanges)) {
+            return lastSlot;
+        }
+        Entry entry = entries.get(texture);
+        final int deletes = TextureInfoCache.INSTANCE.deleteCount();
+        final int pbrChanges = pbrPipeline ? PBRTextureManager.INSTANCE.holderChanges() : 0;
+        if (entry != null && entry.validatedSlot && entry.slot != null && entry.validatedDeletes == deletes
+            && entry.validatedStamp == entry.info.getChangeStamp() && entry.validatedPbr == pbrPipeline
+            && (!pbrPipeline || entry.validatedPbrChanges == pbrChanges)) {
+            lastSlot = entry.slot;
+        } else {
+            final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(texture);
+            if (info == null) return null;
+            if (entry == null || entry.info != info) {
+                if (entry != null) release(entry);
+                entry = new Entry(info);
+                entries.put(texture, entry);
+            }
+            lastSlot = lookUp(texture, entry, pbrPipeline);
+            entry.validatedSlot = lastSlot != null;
+            entry.validatedStamp = info.getChangeStamp();
+            entry.validatedDeletes = deletes;
+            entry.validatedPbrChanges = pbrChanges;
+            entry.validatedPbr = pbrPipeline;
+        }
+        final TextureInfo info = entry.info;
+        lastTexture = texture;
+        lastPbrPipeline = pbrPipeline;
+        lastInfo = info;
+        lastChangeStamp = info.getChangeStamp();
+        lastDeleteCount = TextureInfoCache.INSTANCE.deleteCount();
+        lastPbrHolderChanges = pbrChanges;
+        return lastSlot;
+    }
 
     int debugResidentCount() {
         int residents = 0;
@@ -166,30 +177,8 @@ public final class EntityTextureAtlas {
         return pages.size();
     }
 
-    Slot slotFor(int texture, boolean pbrPipeline) {
-        if (texture == lastTexture && pbrPipeline == lastPbrPipeline && lastInfo.getChangeStamp() == lastChangeStamp
-            && TextureInfoCache.INSTANCE.deleteCount() == lastDeleteCount && PBRTextureManager.INSTANCE.holderChanges() == lastPbrHolderChanges) {
-            return lastSlot;
-        }
-        final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(texture);
-        if (info == null) return null;
-        lastSlot = lookUp(texture, info, pbrPipeline);
-        lastTexture = texture;
-        lastPbrPipeline = pbrPipeline;
-        lastInfo = info;
-        lastChangeStamp = info.getChangeStamp();
-        lastDeleteCount = TextureInfoCache.INSTANCE.deleteCount();
-        lastPbrHolderChanges = PBRTextureManager.INSTANCE.holderChanges();
-        return lastSlot;
-    }
-
-    private Slot lookUp(int texture, TextureInfo info, boolean pbrPipeline) {
-        Entry entry = entries.get(texture);
-        if (entry == null || entry.info != info) {
-            if (entry != null) release(entry);
-            entry = new Entry(info);
-            entries.put(texture, entry);
-        }
+    private Slot lookUp(int texture, Entry entry, boolean pbrPipeline) {
+        final TextureInfo info = entry.info;
         if (!eligible(texture, entry, pbrPipeline)) {
             if (info.isWrittenOutsideUploads()) release(entry);
             return null;
@@ -215,6 +204,32 @@ public final class EntityTextureAtlas {
         return entry.slot;
     }
 
+    private Page newPage() {
+        if (pages.size() == MAX_PAGES) return null;
+        DeferredTextureBinding.consumeNow();
+        final int previous = GLSMTextures.getBoundTextureForServerState();
+        final int texture;
+        BatchStateGuard.suspend();
+        try {
+            texture = GLSMTextures.glGenTextures();
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+            GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, PAGE_SIZE, PAGE_SIZE, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        } finally {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+            BatchStateGuard.resume();
+        }
+        final ResourceLocation location = new ResourceLocation("angelica", "entity_atlas_" + pages.size());
+        textures.get().loadTexture(location, new PageTexture(texture));
+        final Page page = new Page(location, texture);
+        pages.add(page);
+        return page;
+    }
+
     private static boolean recordRefresh(Entry entry) {
         final long now = System.currentTimeMillis();
         entry.quickRefreshes = now - entry.lastRefreshMs < QUICK_REFRESH_MS ? entry.quickRefreshes + 1 : 1;
@@ -235,7 +250,10 @@ public final class EntityTextureAtlas {
     }
 
     private void release(Entry entry) {
-        if (entry.slot != null) releasedThisPass.add(entry.slot);
+        if (entry.slot != null) {
+            releasedThisPass.add(entry.slot);
+            ModelPartBatcher.INSTANCE.retireGpuRegion(entry.slot);
+        }
         entry.slot = null;
     }
 
@@ -250,17 +268,11 @@ public final class EntityTextureAtlas {
         if (entry != null) release(entry);
     }
 
-    private Slot takeFreeSlot(int width, int height) {
-        for (int i = 0, n = freeSlots.size(); i < n; i++) {
-            final Slot free = freeSlots.get(i);
-            if (free.width == width && free.height == height) return freeSlots.remove(i);
-        }
-        return null;
-    }
-
     private Slot placeOnPage(int width, int height) {
-        for (int i = 0, n = pages.size(); i <= n; i++) {
-            final Page page = i < n ? pages.get(i) : newPage();
+        final var pagesSize = pages.size();
+        final Object[] pagesArray = pages.elements();
+        for (int i = 0; i <= pagesSize; i++) {
+            final Page page = i < pagesSize ? (Page) pagesArray[i] : newPage();
             if (page == null) return null;
             final long at = page.place(width + 2, height + 2);
             if (at >= 0) return new Slot(page, (int) (at >>> 32), (int) at, width, height);
@@ -268,29 +280,34 @@ public final class EntityTextureAtlas {
         return null;
     }
 
-    private Page newPage() {
-        if (pages.size() == MAX_PAGES) return null;
-        final int previous = GLSMTextures.getBoundTextureForServerState();
-        final int texture;
-        BatchStateGuard.suspend();
-        try {
-            texture = GLSMTextures.glGenTextures();
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
-            GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, PAGE_SIZE, PAGE_SIZE, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
-        } finally {
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previous);
-            BatchStateGuard.resume();
+    public void clear() {
+        final var pagesSize = pages.size();
+        final Object[] pagesArray = pages.elements();
+        for (int i = 0; i < pagesSize; i++) {
+            final Page page = (Page) pagesArray[i];
+            page.empty();
         }
-        final ResourceLocation location = new ResourceLocation("angelica", "entity_atlas_" + pages.size());
-        Minecraft.getMinecraft().getTextureManager().loadTexture(location, new PageTexture(texture));
-        final Page page = new Page(location, texture);
-        pages.add(page);
-        return page;
+        entries.clear();
+        freeSlots.clear();
+        releasedThisPass.clear();
+        lastTexture = -1;
+        lastInfo = null;
+        lastSlot = null;
+    }
+
+    private static final class Entry {
+        final TextureInfo info;
+        int uploadGeneration;
+        int validatedStamp, validatedDeletes, validatedPbrChanges;
+        boolean validatedPbr, validatedSlot;
+        int quickRefreshes;
+        long lastRefreshMs;
+        Slot slot;
+        int noRoomWidth = -1, noRoomHeight = -1;
+
+        Entry(TextureInfo info) {
+            this.info = info;
+        }
     }
 
     private void copy(int texture, Slot slot) {
@@ -331,21 +348,16 @@ public final class EntityTextureAtlas {
         GLSMFramebuffer.glBlitFramebuffer(srcX, srcY, srcX + width, srcY + height, dstX, dstY, dstX + width, dstY + height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
     }
 
-    public void clear() {
-        for (Page page : pages) page.empty();
-        entries.clear();
-        freeSlots.clear();
-        releasedThisPass.clear();
-        lastTexture = -1;
-        lastInfo = null;
-        lastSlot = null;
-    }
-
     /** Releases every page texture and the copy framebuffers; safe to call from any close or unload path. */
     public void freePages() {
         if (pages.isEmpty() && readFbo == 0) return;
         clear();
-        for (Page page : pages) GLSMTextures.glDeleteTextures(page.texture);
+        final var pagesSize = pages.size();
+        final Object[] pagesArray = pages.elements();
+        for (int i = 0; i < pagesSize; i++) {
+            final Page page = (Page) pagesArray[i];
+            GLSMTextures.glDeleteTextures(page.texture);
+        }
         pages.clear();
         if (readFbo != 0) {
             GLSMFramebuffer.glDeleteFramebuffers(readFbo);
@@ -354,5 +366,43 @@ public final class EntityTextureAtlas {
             drawFbo = 0;
         }
         drawFboPage = 0;
+    }
+
+    static final class Page {
+        final ResourceLocation location;
+        final int texture;
+        final ObjectArrayList<Shelf> shelves = new ObjectArrayList<>();
+        int nextShelfY;
+
+        Page(ResourceLocation location, int texture) {
+            this.location = location;
+            this.texture = texture;
+        }
+
+        long place(int width, int height) {
+            Shelf best = null;
+            final var shelvesSize = shelves.size();
+            final Object[] shelvesArray = shelves.elements();
+            for (int i = 0; i < shelvesSize; i++) {
+                final Shelf shelf = (Shelf) shelvesArray[i];
+                if (shelf.height >= height && PAGE_SIZE - shelf.x >= width && (best == null || shelf.height < best.height))
+                    best = shelf;
+            }
+            if (best != null && best.height > 2 * height && PAGE_SIZE - nextShelfY >= height) best = null;
+            if (best == null) {
+                if (PAGE_SIZE - nextShelfY < height || width > PAGE_SIZE) return -1L;
+                best = new Shelf(nextShelfY, height);
+                shelves.add(best);
+                nextShelfY += height;
+            }
+            final long at = ((long) best.x << 32) | best.y;
+            best.x += width;
+            return at;
+        }
+
+        void empty() {
+            shelves.clear();
+            nextShelfY = 0;
+        }
     }
 }

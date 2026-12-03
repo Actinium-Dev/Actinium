@@ -2,12 +2,12 @@ package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.shaderpack.materialmap.BlockEntry;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 
@@ -79,11 +79,11 @@ public class LegacyIdMap {
 	}
 
 	private static BlockEntry block(String name) {
-		return new BlockEntry(new NamespacedId("minecraft", name), Collections.emptySet());
+        return new BlockEntry(new NamespacedId("minecraft", name), IntSets.emptySet());
 	}
 
 	private static void addMany(Int2ObjectMap<List<BlockEntry>> blockIdMap, int id, List<String> prefixes, Function<String, BlockEntry> toId) {
-		List<BlockEntry> entries = new ArrayList<>();
+        List<BlockEntry> entries = new ObjectArrayList<>();
 
 		for (String prefix : prefixes) {
 			entries.add(toId.apply(prefix));

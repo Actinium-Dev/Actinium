@@ -3,6 +3,8 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
@@ -10,15 +12,14 @@ import net.minecraft.tileentity.TileEntity;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Excludes renderers that mix batched model parts with their own draws, which reorders their geometry. */
 public final class BatchEligibility {
 
     private static final Logger LOGGER = LogManager.getLogger("BatchEligibility");
-    private static final Set<String> loggedDiagnosticKeys = new HashSet<>();
+    private static final Set<String> loggedDiagnosticKeys = new ObjectOpenHashSet<>();
 
     public static final byte UNKNOWN = 0;
     public static final byte SAFE = 1;
@@ -33,10 +34,18 @@ public final class BatchEligibility {
     private static long bracketExpectedAtStart;
     private static int bracketDepth;
     private static int parts;
+    private static long immediateParts;
+
+    /**
+     * Counts actual model-part draws, including eligibility rejections before submission.
+     */
+    public static long immediateParts() {
+        return immediateParts;
+    }
     private static boolean uncapturedState;
     private static ModelPartBatcher.BailReason allowedBail;
 
-    private static final ArrayList<SavedScope> isolatedScopes = new ArrayList<>();
+    private static final List<SavedScope> isolatedScopes = new ObjectArrayList<>();
     private static int isolatedDepth;
 
     private static final class SavedScope {
@@ -61,6 +70,7 @@ public final class BatchEligibility {
         }
 
         void restore(long drawCount) {
+            ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             BatchEligibility.depth = depth;
             BatchEligibility.allowed = allowed;
             BatchEligibility.uncapturedState = uncapturedState;
@@ -94,6 +104,7 @@ public final class BatchEligibility {
     }
 
     public static boolean begin(byte state, long drawCount) {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         if (depth++ > 0) return allowed;
         drawsAtStart = drawCount;
         expectedDraws = 0L;
@@ -107,25 +118,24 @@ public final class BatchEligibility {
     }
 
     public static byte end(byte state, long drawCount) {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         if (--depth > 0) return state;
         allowed = false;
         GLSMHooks.resolvePendingProgram();
-        if (uncapturedState) return DENIED;
         if (parts == 0) return state;
         final long foreign = (drawCount - drawsAtStart) - expectedDraws;
         if (foreign > 0L) {
             foreignDraws = foreign;
             return DENIED;
         }
-        return state == UNKNOWN ? SAFE : state;
+        if (state == DENIED) return DENIED;
+        if (uncapturedState) return UNKNOWN;
+        return SAFE;
     }
 
-    /**
-     * Drops every bracket the current frame left open. A renderer that throws between
-     * {@link #begin} and {@link #end} would otherwise leave {@code allowed} true and let the next
-     * frame batch draws that were never proven safe.
-     */
+    /** Clears eligibility scopes after an interrupted frame. */
     public static void reset() {
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         depth = 0;
         allowed = false;
         drawsAtStart = 0L;
@@ -150,6 +160,7 @@ public final class BatchEligibility {
     static void onUncapturedState() {
         EntityShadowReplay.rejectUncapturedState();
         if (depth == 0) return;
+        if (!uncapturedState || allowed) ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         uncapturedState = true;
         allowed = false;
     }
@@ -162,6 +173,7 @@ public final class BatchEligibility {
         EntityShadowReplay.rejectBatcherBail();
         if (depth == 0 || !allowed) return;
         if (reason == ModelPartBatcher.BailReason.INACTIVE) {
+            ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             allowed = false;
             return;
         }
@@ -173,6 +185,8 @@ public final class BatchEligibility {
     }
 
     public static void onPartFallback(long drawsBefore, long drawsNow) {
+        immediateParts++;
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         EntityShadowReplay.rejectPartFallback();
         parts++;
         if (!allowed) {
@@ -193,19 +207,17 @@ public final class BatchEligibility {
     }
 
     public static void onStateChange(Object renderer, Object subject, byte state) {
-        if (state != DENIED || !ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) return;
+        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics
+            || (state != DENIED && !(state == UNKNOWN && uncapturedState))) return;
         final String name = renderer.getClass().getName();
-        final String reason = uncapturedState ? "uncaptured_state" : "mixed_renderer";
+        final String reason = state == UNKNOWN ? "scope_state_change" : "mixed_renderer";
         final String target = describeSubject(subject);
         final String key = name + '|' + reason + '|' + describeSubjectType(subject);
         if (loggedDiagnosticKeys.add(key)) {
             LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] renderer={} reason={} target={} foreignDraws={} expectedDraws={} parts={} firstAllowedBail={}",
                 name, reason, target, foreignDraws, expectedDraws, parts, allowedBail);
         }
-        if (uncapturedState) {
-            GLStateManager.warnOnce("tesr-state:" + name, "{} changes state outside the batch format - keeping its model parts immediate", name);
-            return;
-        }
+        if (state == UNKNOWN) return;
         GLStateManager.warnOnce("tesr-mixed:" + name, "{} draws its own geometry alongside model parts ({} foreign draws, first allowed bail: {}) - excluding it from model part batching", name, foreignDraws, allowedBail);
     }
 

@@ -4,10 +4,10 @@ import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.commands.DisplayListCommand;
-import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import com.gtnewhorizons.angelica.rendering.BlockMaterialAttribute;
+import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -307,13 +307,13 @@ public final class IrisDisplayListState {
         }
     }
 
-    private static final ObjectArrayList<Boolean> replayTranslucencyStack = new ObjectArrayList<>();
+    private static final ByteArrayList replayTranslucencyStack = new ByteArrayList();
 
     private record TranslucencyScopeCmd(Boolean translucent, boolean begin) implements DisplayListCommand {
         @Override
         public void execute() {
-            if (begin) replayTranslucencyStack.add(GbufferPrograms.beginTranslucencyDeclaration(translucent));
-            else GbufferPrograms.endTranslucencyDeclaration(replayTranslucencyStack.pop());
+            if (begin) replayTranslucencyStack.add(GbufferPrograms.beginTranslucencyDeclarationToken(translucent));
+            else GbufferPrograms.endTranslucencyDeclarationToken(replayTranslucencyStack.popByte());
         }
     }
 

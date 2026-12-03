@@ -1,9 +1,12 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendInformation;
@@ -12,10 +15,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 public class ProgramDirectives {
 	private static final ImmutableList<String> LEGACY_RENDER_TARGETS = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS;
@@ -28,12 +29,12 @@ public class ProgramDirectives {
 
 	private final Optional<BlendModeOverride> blendModeOverride;
 	private final List<BufferBlendInformation> bufferBlendInformations;
-	private final ImmutableSet<Integer> mipmappedBuffers;
-	private final ImmutableMap<Integer, Boolean> explicitFlips;
+    private final IntSet mipmappedBuffers;
+    private final Int2BooleanMap explicitFlips;
 
 	private ProgramDirectives(int[] drawBuffers, ViewportData viewportScale, @Nullable AlphaTestOverride alphaTestOverride,
-							  Optional<BlendModeOverride> blendModeOverride, List<BufferBlendInformation> bufferBlendInformations, ImmutableSet<Integer> mipmappedBuffers,
-							  ImmutableMap<Integer, Boolean> explicitFlips) {
+                              Optional<BlendModeOverride> blendModeOverride, List<BufferBlendInformation> bufferBlendInformations, IntSet mipmappedBuffers,
+                              Int2BooleanMap explicitFlips) {
 		this.drawBuffers = drawBuffers;
 		this.viewportScale = viewportScale;
 		this.alphaTestOverride = alphaTestOverride;
@@ -44,7 +45,7 @@ public class ProgramDirectives {
 		this.unknownDrawBuffers = false;
 	}
 
-	ProgramDirectives(ProgramSource source, ShaderProperties properties, Set<Integer> supportedRenderTargets, @Nullable BlendModeOverride defaultBlendOverride) {
+    ProgramDirectives(ProgramSource source, ShaderProperties properties, IntSet supportedRenderTargets, @Nullable BlendModeOverride defaultBlendOverride) {
 		// DRAWBUFFERS is only detected in the fragment shader source code (.fsh).
 		// If there's no explicit declaration, then by default /* DRAWBUFFERS:0 */ is inferred.
 		// For SEUS v08 and SEUS v10 to work, this will need to be set to 01234567. However, doing this causes
@@ -84,13 +85,13 @@ public class ProgramDirectives {
 			alphaTestOverride = null;
 			blendModeOverride = Optional.ofNullable(defaultBlendOverride);
 			bufferBlendInformations = Collections.emptyList();
-			explicitFlips = ImmutableMap.of();
+            explicitFlips = Int2BooleanMaps.EMPTY_MAP;
 		}
 
-		final HashSet<Integer> mipmappedBuffers = new HashSet<>();
+        final IntSet mipmappedBuffers = new IntLinkedOpenHashSet();
 		final DispatchingDirectiveHolder directiveHolder = new DispatchingDirectiveHolder();
 
-		supportedRenderTargets.forEach(index -> {
+        for (int index : supportedRenderTargets) {
 			final BooleanConsumer mipmapHandler = shouldMipmap -> {
 				if (shouldMipmap) {
 					mipmappedBuffers.add(index);
@@ -104,7 +105,7 @@ public class ProgramDirectives {
 			if (index < LEGACY_RENDER_TARGETS.size()) {
 				directiveHolder.acceptConstBooleanDirective(LEGACY_RENDER_TARGETS.get(index) + "MipmapEnabled", mipmapHandler);
 			}
-		});
+        }
 
 		source.getFragmentSource().map(ConstDirectiveParser::findDirectives).ifPresent(directives -> {
 			for (ConstDirectiveParser.ConstDirective directive : directives) {
@@ -112,7 +113,7 @@ public class ProgramDirectives {
 			}
 		});
 
-		this.mipmappedBuffers = ImmutableSet.copyOf(mipmappedBuffers);
+        this.mipmappedBuffers = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(mipmappedBuffers));
 	}
 
 	public ProgramDirectives withOverriddenDrawBuffers(int[] drawBuffersOverride) {
@@ -185,11 +186,11 @@ public class ProgramDirectives {
 		return bufferBlendInformations;
 	}
 
-	public ImmutableSet<Integer> getMipmappedBuffers() {
+    public IntSet getMipmappedBuffers() {
 		return mipmappedBuffers;
 	}
 
-	public ImmutableMap<Integer, Boolean> getExplicitFlips() {
+    public Int2BooleanMap getExplicitFlips() {
 		return explicitFlips;
 	}
 }

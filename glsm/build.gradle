@@ -14,6 +14,16 @@ sourceSets {
             srcDir '../src/lwjgl3/java'
         }
     }
+    vector25 {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.named('compileVector25Java', JavaCompile) {
+    sourceCompatibility = '25'
+    targetCompatibility = '25'
+    options.release.set(25)
+    options.compilerArgs.addAll(['--add-modules', 'jdk.incubator.vector'])
 }
 
 dependencies {

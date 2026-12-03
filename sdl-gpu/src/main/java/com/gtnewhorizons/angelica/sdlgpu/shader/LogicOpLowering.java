@@ -3,11 +3,11 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
-import org.antlr.v4.runtime.Token;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.antlr.v4.runtime.Token;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.applyEdits;
@@ -26,8 +26,8 @@ public final class LogicOpLowering {
 
     public static String lower(String preprocessedFragmentSource, long key, int program) {
         final GLSLParser.Translation_unitContext root = GlslTransformUtils.parseFullQuiet(preprocessedFragmentSource);
-        final List<Edit> edits = new ArrayList<>();
-        final List<Output> outputs = new ArrayList<>();
+        final List<Edit> edits = new ObjectArrayList<>();
+        final ObjectArrayList<Output> outputs = new ObjectArrayList<>();
         boolean renamed = false;
 
         for (GLSLParser.External_declarationContext ext : root.external_declaration()) {
@@ -121,13 +121,21 @@ public final class LogicOpLowering {
         }
     }
 
-    private static void resolveLocations(List<Output> outputs, String[] exprByLoc, int[] sizeByLoc, int program) {
+    private static void resolveLocations(ObjectArrayList<Output> outputs, String[] exprByLoc, int[] sizeByLoc, int program) {
         int unlocated = 0;
-        for (Output o : outputs) if (o.location() < 0) unlocated++;
+        final var outputs1Size = outputs.size();
+        final Object[] outputs1Array = outputs.elements();
+        for (int outputs1Index = 0; outputs1Index < outputs1Size; outputs1Index++) {
+            Output o = (Output) outputs1Array[outputs1Index];
+            if (o.location() < 0) unlocated++;
+        }
         if (unlocated > 0 && outputs.size() > 1) {
             throw new IllegalStateException("glLogicOp lowering: program " + program + " declares " + outputs.size() + " fragment outputs without explicit locations");
         }
-        for (Output o : outputs) {
+        final var outputs2Size = outputs.size();
+        final Object[] outputs2Array = outputs.elements();
+        for (int outputs2Index = 0; outputs2Index < outputs2Size; outputs2Index++) {
+            Output o = (Output) outputs2Array[outputs2Index];
             final int base = Math.max(o.location(), 0);
             final int count = Math.max(o.arrayLen(), 1);
             for (int k = 0; k < count; k++) {

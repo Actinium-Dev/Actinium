@@ -45,6 +45,7 @@ public class TextureInfo {
     @Getter protected int changeStamp;
 
     void bumpUploadGeneration() {
+        invalidateModelDrawInputs();
         uploadGeneration++;
         changeStamp++;
     }
@@ -86,13 +87,23 @@ public class TextureInfo {
     }
 
     public void setMinFilter(int minFilter) {
+        if (this.minFilter != minFilter) invalidateModelDrawInputs();
         this.minFilter = minFilter;
         changeStamp++;
     }
 
     public void setMagFilter(int magFilter) {
+        if (this.magFilter != magFilter) invalidateModelDrawInputs();
         this.magFilter = magFilter;
         changeStamp++;
+    }
+
+    /** Invalidates a model's copied atlas material when its source texture changes. */
+    void invalidateModelDrawInputs() {
+        final var context = GLStateManager.ctx();
+        if (context.modelDrawInputsInvalidator != null && context.textures.getTextureUnitBindings(0).getBinding() == id) {
+            context.invalidateModelDrawInputs();
+        }
     }
 
     public int getMinFilter() {

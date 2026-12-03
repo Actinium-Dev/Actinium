@@ -1,19 +1,20 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.util.ReadOnlyIntMaps;
 import org.joml.Vector4f;
 
-import java.util.Collections;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 public class PackRenderTargetDirectives {
 	public static final ImmutableList<String> LEGACY_RENDER_TARGETS = ImmutableList.of(
@@ -29,25 +30,26 @@ public class PackRenderTargetDirectives {
 
 	// TODO: Instead of just passing this, the shader pack loader should try to figure out what color buffers are in
 	//       use.
-	public static final Set<Integer> BASELINE_SUPPORTED_RENDER_TARGETS;
+    public static final IntSet BASELINE_SUPPORTED_RENDER_TARGETS;
 
 	static {
-		ImmutableSet.Builder<Integer> builder = ImmutableSet.builder();
+        IntSet builder = new IntLinkedOpenHashSet();
 
 		for (int i = 0; i < IrisLimits.MAX_COLOR_BUFFERS; i++) {
 			builder.add(i);
 		}
 
-		BASELINE_SUPPORTED_RENDER_TARGETS = builder.build();
+        BASELINE_SUPPORTED_RENDER_TARGETS = ReadOnlyIntSets.view(builder);
 	}
 
 	private final Int2ObjectMap<RenderTargetSettings> renderTargetSettings;
 
-	PackRenderTargetDirectives(Set<Integer> supportedRenderTargets) {
+    PackRenderTargetDirectives(IntSet supportedRenderTargets) {
 		this.renderTargetSettings = new Int2ObjectOpenHashMap<>();
 
-		supportedRenderTargets.forEach(
-				(index) -> renderTargetSettings.put(index, new RenderTargetSettings()));
+        for (int index : supportedRenderTargets) {
+            renderTargetSettings.put(index, new RenderTargetSettings());
+        }
 
 		// Colortex5 is commonly used as a TAA/previous-frame history buffer. Shader packs such as
 		// Bliss rely on it holding HDR lighting for screen-space GI, even when they omit the format
@@ -59,17 +61,20 @@ public class PackRenderTargetDirectives {
 	public IntList getBuffersToBeCleared() {
 		IntList buffersToBeCleared = new IntArrayList();
 
-		renderTargetSettings.forEach((index, settings) -> {
+        for (var iterator = FastutilIterators.fastIterator(renderTargetSettings); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            RenderTargetSettings settings = entry.getValue();
 			if (settings.shouldClear()) {
 				buffersToBeCleared.add(index);
 			}
-		});
+        }
 
 		return buffersToBeCleared;
 	}
 
-	public Map<Integer, RenderTargetSettings> getRenderTargetSettings() {
-		return Collections.unmodifiableMap(renderTargetSettings);
+    public Int2ObjectMap<RenderTargetSettings> getRenderTargetSettings() {
+        return ReadOnlyIntMaps.objectView(renderTargetSettings);
 	}
 
 	public void acceptDirectives(DirectiveHolder directives) {
@@ -100,13 +105,16 @@ public class PackRenderTargetDirectives {
 			});
 		});
 
-		renderTargetSettings.forEach((index, settings) -> {
+        for (var iterator = FastutilIterators.fastIterator(renderTargetSettings); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            int index = entry.getIntKey();
+            RenderTargetSettings settings = entry.getValue();
 			acceptBufferDirectives(directives, settings, "colortex" + index);
 
 			if (index < LEGACY_RENDER_TARGETS.size()) {
 				acceptBufferDirectives(directives, settings, LEGACY_RENDER_TARGETS.get(index));
 			}
-		});
+        }
 	}
 
 	private void acceptBufferDirectives(DirectiveHolder directives, RenderTargetSettings settings, String bufferName) {

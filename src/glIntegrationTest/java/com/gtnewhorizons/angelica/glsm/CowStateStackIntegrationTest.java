@@ -1,7 +1,9 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.TextureUnitBooleanStateStack;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -12,6 +14,48 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class CowStateStackIntegrationTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void currentColorScopeRestoresResetSentinelAndInvalidatesOnlyChangedDrawInputs() {
+        final GLContextState glCtx = GLStateManager.ctx();
+        final boolean previousBypass = GLStateManager.BYPASS_CACHE;
+        final boolean previousHudOverride = GLSMConfig.hudCacheOverride;
+        final var previousInvalidator = glCtx.modelDrawInputsInvalidator;
+        final int[] invalidations = {0};
+        GLStateManager.BYPASS_CACHE = false;
+        GLSMConfig.hudCacheOverride = false;
+        final int entryDepth = GLStateManager.pushState(StateSet.forMask(GL11.GL_CURRENT_BIT));
+        try {
+            GLStateManager.clearCurrentColor();
+            final Color4 sentinel = glCtx.color.copy();
+            final int colorDepth = GLStateManager.pushState(StateSet.forMask(GL11.GL_CURRENT_BIT));
+
+            assertTrue(GLStateManager.changeColor(-0.16F, -0.16F, -0.13F, 2.0F));
+            assertEquals(0.0F, glCtx.color.getRed());
+            assertEquals(0.0F, glCtx.color.getGreen());
+            assertEquals(0.0F, glCtx.color.getBlue());
+            assertEquals(1.0F, glCtx.color.getAlpha());
+            glCtx.modelDrawInputsInvalidator = () -> invalidations[0]++;
+            assertFalse(GLStateManager.changeColor(0.0F, 0.0F, 0.0F, 1.0F));
+            assertEquals(0, invalidations[0]);
+
+            GLStateManager.popStateTo(colorDepth);
+            assertTrue(glCtx.color.sameAs(sentinel));
+
+            invalidations[0] = 0;
+            glCtx.modelDrawInputsInvalidator = () -> invalidations[0]++;
+            assertTrue(GLStateManager.changeColor(1.0F, 1.0F, 1.0F, 1.0F));
+            GLStateManager.clearCurrentColor();
+            assertEquals(0, invalidations[0]);
+            assertTrue(GLStateManager.changeColor(0.25F, 0.5F, 0.75F, 1.0F));
+            assertEquals(1, invalidations[0]);
+        } finally {
+            GLStateManager.popStateTo(entryDepth);
+            glCtx.modelDrawInputsInvalidator = previousInvalidator;
+            GLStateManager.BYPASS_CACHE = previousBypass;
+            GLSMConfig.hudCacheOverride = previousHudOverride;
+        }
+    }
+
     @Test
     void directPushPopRestoresNestedValues() {
         IntegerStateStack stack = new IntegerStateStack(7, -1);

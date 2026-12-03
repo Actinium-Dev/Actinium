@@ -1,63 +1,89 @@
 package com.dhj.actinium.architecture;
 
 import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Enforces the module dependency direction at the bytecode level.
- *
- * <p>Subprojects (shader/glsm/GTNHLib/celeritas-common) must never reference the root
- * project's {@code com.dhj.actinium} implementation classes. Gradle already enforces this
- * at compile time via each subproject's classpath; this test backstops that constraint on
- * the compiled output, so a build-configuration regression cannot silently re-introduce
- * a reverse dependency.
+ * Checks references against the module that actually compiled each type.
  */
 class DependencyDirectionTest {
 
-    private static final String ROOT_PACKAGE_BINARY = "com/dhj/actinium";
-
-    private static final List<String> SUBPROJECTS = List.of(
-        "shader",
-        "glsm",
-        "GTNHLib",
-        "celeritas-common"
+    private static final String ROOT = "root";
+    private static final List<String> MODULES = List.of(
+        ROOT, "shader", "glsm", "GTNHLib", "celeritas-common", "sdl-gpu", "lwjgl2-backend"
     );
 
-    @Test
-    void subprojectsDoNotReferenceRootProject() throws IOException {
-        for (String subproject : SUBPROJECTS) {
-            final String projectRoot = System.getProperty("actinium.projectRoot");
-            if (projectRoot == null) {
-                fail("Missing system property actinium.projectRoot - run tests via the root Gradle project");
+    private static CompiledType read(String module, byte[] bytes) {
+        final Set<String> references = new HashSet<>();
+        final Remapper recorder = new Remapper() {
+            @Override
+            public String map(String internalName) {
+                references.add(internalName);
+                return internalName;
             }
-            final Path classesDir = Path.of(projectRoot, subproject, "build", "classes", "java", "main");
-            assertTrue(Files.isDirectory(classesDir),
-                "Missing compiled classes for " + subproject + " - run the root project test task so subprojects are built first");
-            try (Stream<Path> classes = Files.walk(classesDir)) {
-                classes.filter(path -> path.getFileName().toString().endsWith(".class"))
-                    .forEach(path -> assertClassHasNoRootReference(subproject, path));
-            }
-        }
+        };
+        final ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(new ClassRemapper(node, recorder), 0);
+        references.remove(node.name);
+        return new CompiledType(module, node.name, references);
     }
 
-    private static void assertClassHasNoRootReference(String subproject, Path classFile) {
-        try {
-            final byte[] bytes = Files.readAllBytes(classFile);
-            final String content = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
-            if (content.contains(ROOT_PACKAGE_BINARY)) {
-                fail(subproject + " class " + classFile.getFileName()
-                    + " references the root project package " + ROOT_PACKAGE_BINARY.replace('/', '.'));
+    @Test
+    void compiledModulesRespectDependencyDirection() throws IOException {
+        final String projectRoot = System.getProperty("actinium.projectRoot");
+        assertNotNull(projectRoot, "Run architecture tests through the root Gradle test task");
+        final Map<String, String> owners = new HashMap<>();
+        final List<CompiledType> types = new ArrayList<>();
+        for (String module : MODULES) {
+            final Path directory = Path.of(projectRoot, module.equals(ROOT) ? "" : module,
+                "build", "classes", "java", "main");
+            assertTrue(Files.isDirectory(directory), "Missing compiled module: " + module);
+            try (Stream<Path> paths = Files.walk(directory)) {
+                final List<Path> classFiles = paths.filter(path -> path.toString().endsWith(".class")).toList();
+                assertFalse(classFiles.isEmpty(), "Module has no compiled types: " + module);
+                for (Path path : classFiles) {
+                    final CompiledType type = read(module, Files.readAllBytes(path));
+                    assertNull(owners.putIfAbsent(type.name(), module),
+                        "Type is compiled by multiple modules: " + type.name());
+                    types.add(type);
+                }
             }
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to read " + classFile, e);
         }
+
+        final List<String> violations = new ArrayList<>();
+        for (CompiledType type : types) {
+            for (String reference : type.references()) {
+                final String owner = owners.get(reference);
+                final boolean reverseRootReference = !type.module().equals(ROOT)
+                    && (ROOT.equals(owner) || (reference.startsWith("com/dhj/actinium/") && owner == null));
+                if (reverseRootReference) {
+                    violations.add(type.module() + ": " + type.name() + " -> " + reference
+                        + " (owner=" + owner + ")");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "Invalid module dependencies:\n" + String.join("\n", violations));
+    }
+
+    private record CompiledType(String module, String name, Set<String> references) {
     }
 }

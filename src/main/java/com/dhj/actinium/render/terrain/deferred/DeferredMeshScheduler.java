@@ -10,13 +10,12 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobTyped;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -273,12 +272,14 @@ public final class DeferredMeshScheduler {
             return;
         }
 
-        List<DeferredSectionMesh> queued = new ArrayList<>(this.normal.size());
+        ObjectArrayList<DeferredSectionMesh> queued = new ObjectArrayList<>(this.normal.size());
         this.normal.drainTo(queued);
 
-        List<DeferredSectionMesh> live = new ArrayList<>(queued.size());
-
-        for (DeferredSectionMesh mesh : queued) {
+        ObjectArrayList<DeferredSectionMesh> live = new ObjectArrayList<>(queued.size());
+        final var meshTraversalSize = queued.size();
+        final Object[] meshTraversalArray = queued.elements();
+        for (int meshTraversalIndex = 0; meshTraversalIndex < meshTraversalSize; meshTraversalIndex++) {
+            DeferredSectionMesh mesh = (DeferredSectionMesh) meshTraversalArray[meshTraversalIndex];
             if (mesh.isObsolete()) {
                 releaseOrphan(mesh);
             } else {
@@ -288,8 +289,10 @@ public final class DeferredMeshScheduler {
 
         live.sort(NEAREST_FIRST);
 
-        for (int index = 0; index < live.size(); index++) {
-            DeferredSectionMesh mesh = live.get(index);
+        final var liveSize = live.size();
+        final Object[] liveArray = live.elements();
+        for (int index = 0; index < liveSize; index++) {
+            DeferredSectionMesh mesh = (DeferredSectionMesh) liveArray[index];
 
             if (index < this.minFree) {
                 this.normal.add(mesh);

@@ -21,6 +21,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
@@ -31,12 +33,8 @@ import org.lwjgl.opengl.GL43;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * Culls the sections of one frame on the GPU and draws them with indirect multidraw.
@@ -67,8 +65,8 @@ public final class GpuTerrainCuller {
     private final SectionMetaBuffer sectionMeta;
     private final SectionMetaBuffer.Sink uploadSectionMetaSink;
 
-    private final Map<TerrainRenderPass, PassState> states = new IdentityHashMap<>();
-    private final List<PassState> preparedStates = new ArrayList<>();
+    private final Reference2ObjectOpenHashMap<TerrainRenderPass, PassState> states = new Reference2ObjectOpenHashMap<>();
+    private final ObjectArrayList<PassState> preparedStates = new ObjectArrayList<>();
     private final GpuCulledMultiDrawBatch batch = new GpuCulledMultiDrawBatch(this);
 
     private ByteBuffer visibleStaging;
@@ -177,26 +175,13 @@ public final class GpuTerrainCuller {
     }
 
     /**
-     * Walks every pass of the render lists and dispatches the culls once, so the per-pass draw calls only have to
-     * select their prepared range.
+     * {@return the passes of the render lists, unsorted first so a solid pass's shared index buffer is walked before
+     * the passes that keep their own index ranges}
      */
-    public void prepareAllPasses(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, CameraTransform occlusionCamera,
-                                 CameraTransform camera, boolean useBlockFaceCulling) {
-        invalidatePreparedPasses();
-
-        final List<TerrainRenderPass> passes = orderedPasses(renderLists);
-        if (passes.isEmpty()) {
-            return;
-        }
-
-        try {
-            walkPasses(matrices, renderLists, passes, occlusionCamera, camera, useBlockFaceCulling);
-            dispatchPreparedPasses();
-            this.preparedRenderLists = renderLists;
-        } catch (RuntimeException | Error failure) {
-            invalidatePreparedPasses();
-            throw failure;
-        }
+    private static ObjectArrayList<TerrainRenderPass> orderedPasses(ChunkRenderListIterable renderLists) {
+        final ObjectArrayList<TerrainRenderPass> passes = new ObjectArrayList<>(renderLists.getPasses());
+        passes.sort(Comparator.comparing(TerrainRenderPass::isSorted).thenComparing(TerrainRenderPass::name));
+        return passes;
     }
 
     /**
@@ -283,16 +268,29 @@ public final class GpuTerrainCuller {
     }
 
     /**
-     * {@return the passes of the render lists, unsorted first so a solid pass's shared index buffer is walked before
-     * the passes that keep their own index ranges}
+     * Walks every pass of the render lists and dispatches the culls once, so the per-pass draw calls only have to
+     * select their prepared range.
      */
-    private static List<TerrainRenderPass> orderedPasses(ChunkRenderListIterable renderLists) {
-        final List<TerrainRenderPass> passes = new ArrayList<>(renderLists.getPasses());
-        passes.sort(Comparator.comparing(TerrainRenderPass::isSorted).thenComparing(TerrainRenderPass::name));
-        return passes;
+    public void prepareAllPasses(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, CameraTransform occlusionCamera,
+                                 CameraTransform camera, boolean useBlockFaceCulling) {
+        invalidatePreparedPasses();
+
+        final ObjectArrayList<TerrainRenderPass> passes = orderedPasses(renderLists);
+        if (passes.isEmpty()) {
+            return;
+        }
+
+        try {
+            walkPasses(matrices, renderLists, passes, occlusionCamera, camera, useBlockFaceCulling);
+            dispatchPreparedPasses();
+            this.preparedRenderLists = renderLists;
+        } catch (RuntimeException | Error failure) {
+            invalidatePreparedPasses();
+            throw failure;
+        }
     }
 
-    private void walkPasses(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, List<TerrainRenderPass> passes,
+    private void walkPasses(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, ObjectArrayList<TerrainRenderPass> passes,
                             CameraTransform occlusionCamera, CameraTransform camera, boolean useBlockFaceCulling) {
         this.computeActiveThisPass = computePathActive();
         this.totalAppendedEntries = 0;
@@ -308,7 +306,10 @@ public final class GpuTerrainCuller {
         prepareFrustumUbo(matrices, camera);
         syncSectionMetaIfDirty();
 
-        for (TerrainRenderPass pass : passes) {
+        final var passCount = passes.size();
+        final Object[] passArray = passes.elements();
+        for (int i = 0; i < passCount; i++) {
+            TerrainRenderPass pass = (TerrainRenderPass) passArray[i];
             final PassState state = passState(pass);
             state.reset(indexPointerMask(pass), this.totalAppendedEntries);
             this.buildPass = state;
@@ -663,7 +664,10 @@ public final class GpuTerrainCuller {
         }
 
         boolean pending = false;
-        for (PassState state : this.preparedStates) {
+        final var stateCount = this.preparedStates.size();
+        final Object[] stateArray = this.preparedStates.elements();
+        for (int i = 0; i < stateCount; i++) {
+            PassState state = (PassState) stateArray[i];
             if (needsDispatch(state)) {
                 pending = true;
                 break;
@@ -688,7 +692,8 @@ public final class GpuTerrainCuller {
         this.culler.beginDispatches(this.visibleSsboGlId, this.indirectSsboGlId);
         BackendManager.RENDER_BACKEND.beginComputeDispatchBatch();
         try {
-            for (PassState state : this.preparedStates) {
+            for (int i = 0; i < stateCount; i++) {
+                PassState state = (PassState) stateArray[i];
                 dispatchPass(state);
             }
         } finally {

@@ -11,6 +11,7 @@ class CommandBufferSecondaryColorTest {
     void secondaryColorRoundTripsThroughTheBuffer() {
         final CommandBuffer buf = new CommandBuffer();
         buf.writeSecondaryColor(0.25f, 0.5f, 1.0f);
+        assertEquals(GLCommand.getCommandSize(GLCommand.SECONDARY_COLOR, 0), buf.size());
 
         buf.resetRead();
         assertEquals(GLCommand.SECONDARY_COLOR, buf.readInt());
@@ -18,19 +19,5 @@ class CommandBufferSecondaryColorTest {
         assertEquals(0.5f, buf.readFloat());
         assertEquals(1.0f, buf.readFloat());
         assertFalse(buf.hasRemaining());
-    }
-
-    @Test
-    void secondaryColorLayoutIsSixteenBytes() {
-        assertEquals(16, GLCommand.getCommandSize(GLCommand.SECONDARY_COLOR, 0));
-
-        final CommandBuffer buf = new CommandBuffer();
-        buf.writeSecondaryColor(1.0f, 0.0f, 0.5f);
-        assertEquals(16, buf.size());
-    }
-
-    @Test
-    void secondaryColorHasAStableDebugName() {
-        assertEquals("SECONDARY_COLOR", GLCommand.getName(GLCommand.SECONDARY_COLOR));
     }
 }

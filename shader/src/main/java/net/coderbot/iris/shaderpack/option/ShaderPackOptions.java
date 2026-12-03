@@ -1,14 +1,14 @@
 package net.coderbot.iris.shaderpack.option;
 
 import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -22,12 +22,12 @@ public class ShaderPackOptions {
 	private final IncludeGraph includes;
 
 	public ShaderPackOptions(IncludeGraph graph, Map<String, String> changedConfigs) {
-		Map<AbsolutePackPath, OptionAnnotatedSource> allAnnotations = new HashMap<>();
+        Map<AbsolutePackPath, OptionAnnotatedSource> allAnnotations = new Object2ObjectOpenHashMap<>();
 		OptionSet.Builder setBuilder = OptionSet.builder();
 
 		graph.computeWeaklyConnectedComponents().forEach(subgraph -> {
 			ImmutableMap.Builder<AbsolutePackPath, OptionAnnotatedSource> annotationBuilder = ImmutableMap.builder();
-			Set<String> referencedBooleanDefines = new HashSet<>();
+            Set<String> referencedBooleanDefines = new ObjectOpenHashSet<>();
 
 			subgraph.getNodes().forEach((path, node) -> {
 				OptionAnnotatedSource annotatedSource = new OptionAnnotatedSource(node.getLines());

@@ -1,19 +1,18 @@
 package com.gtnewhorizons.angelica.glsm.recording;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 
 /**
  * Compile-time snapshot of the enabled vertex attributes of the currently bound VAO,
@@ -39,10 +38,10 @@ public final class AttribSnapshot {
     }
 
     private final AttribDesc[] perLocation;
-    private final List<ByteBuffer> allocatedBuffers;
+    private final ObjectArrayList<ByteBuffer> allocatedBuffers;
     private boolean freed;
 
-    private AttribSnapshot(AttribDesc[] perLocation, List<ByteBuffer> allocatedBuffers) {
+    private AttribSnapshot(AttribDesc[] perLocation, ObjectArrayList<ByteBuffer> allocatedBuffers) {
         this.perLocation = perLocation;
         this.allocatedBuffers = allocatedBuffers;
     }
@@ -55,15 +54,6 @@ public final class AttribSnapshot {
         return perLocation.length;
     }
 
-    public void free() {
-        if (freed) return;
-        freed = true;
-        for (ByteBuffer buf : allocatedBuffers) {
-            MemoryUtilities.memFree(buf);
-        }
-        allocatedBuffers.clear();
-    }
-
     /**
      * Snapshot attribs over a tight vertex window {@code [firstVertex, firstVertex+vertexCount)}.
      *
@@ -72,7 +62,7 @@ public final class AttribSnapshot {
      */
     public static AttribSnapshot snapshot(int firstVertex, int vertexCount) {
         final AttribDesc[] out = new AttribDesc[VAOManager.MAX_ATTRIBS];
-        final List<ByteBuffer> allocated = new ArrayList<>();
+        final ObjectArrayList<ByteBuffer> allocated = new ObjectArrayList<>();
         final int prevVBO = GLStateManager.getBoundVBO();
         boolean success = false;
 
@@ -197,8 +187,25 @@ public final class AttribSnapshot {
         } finally {
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVBO);
             if (!success) {
-                for (ByteBuffer b : allocated) MemoryUtilities.memFree(b);
+                final var allocatedSize = allocated.size();
+                final Object[] allocatedArray = allocated.elements();
+                for (int bIndex = 0; bIndex < allocatedSize; bIndex++) {
+                    ByteBuffer b = (ByteBuffer) allocatedArray[bIndex];
+                    MemoryUtilities.memFree(b);
+                }
             }
         }
+    }
+
+    public void free() {
+        if (freed) return;
+        freed = true;
+        final var allocatedBuffersSize = allocatedBuffers.size();
+        final Object[] allocatedBuffersArray = allocatedBuffers.elements();
+        for (int bufIndex = 0; bufIndex < allocatedBuffersSize; bufIndex++) {
+            ByteBuffer buf = (ByteBuffer) allocatedBuffersArray[bufIndex];
+            MemoryUtilities.memFree(buf);
+        }
+        allocatedBuffers.clear();
     }
 }

@@ -1,13 +1,13 @@
 package net.coderbot.iris.texture.format;
 
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.texture.mipmap.CustomMipmapGenerator;
 import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -18,7 +18,7 @@ public interface TextureFormat {
 	String getVersion();
 
 	default List<String> getDefines() {
-		List<String> defines = new ArrayList<>();
+        List<String> defines = new ObjectArrayList<>();
 
 		String defineName = getName().toUpperCase(Locale.ROOT).replaceAll("-", "_");
 		String define = "MC_TEXTURE_FORMAT_" + defineName;

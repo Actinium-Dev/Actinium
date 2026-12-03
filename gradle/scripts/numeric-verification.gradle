@@ -1,0 +1,91 @@
+sourceSets {
+    jmh {
+        compileClasspath += sourceSets.main.output + sourceSets.test.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.runtimeClasspath
+    }
+}
+
+dependencies {
+    jmhImplementation "org.openjdk.jmh:jmh-core:${jmh_version}"
+    jmhAnnotationProcessor "org.openjdk.jmh:jmh-generator-annprocess:${jmh_version}"
+}
+
+tasks.register('numericBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Measures complete scalar or optional vector numeric writes with JMH.'
+    dependsOn tasks.named('jmhClasses'), ':glsm:compileVector25Java'
+    classpath = files(project(':glsm').layout.buildDirectory.dir('classes/java/vector25'),
+        configurations.contain.filter { it.name.startsWith('joml-') }) + sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(providers.gradleProperty('numericJava').getOrElse('25').toInteger())
+        vendor = JvmVendorSpec.AZUL
+    }
+    if (providers.gradleProperty('numericVector').getOrElse('false').toBoolean()) {
+        jvmArgs '--add-modules=jdk.incubator.vector'
+    }
+    doFirst {
+        args = providers.gradleProperty('jmhargs').getOrElse('com.dhj.actinium.benchmark.* -f 3 -wi 5 -i 5 -w 1s -r 1s').split('\\s+').findAll { !it.isEmpty() }
+    }
+}
+
+def numericVectorTests = [25, 26].collect { version ->
+    tasks.register("numericVectorTest${version}", Test) {
+        group = 'verification'
+        description = "Checks optional numeric kernel behavior on Java ${version}."
+        dependsOn tasks.named('testClasses'), ':glsm:compileVector25Java'
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = files(project(':glsm').layout.buildDirectory.dir('classes/java/vector25'),
+            configurations.contain.filter { it.name.startsWith('joml-') }) + sourceSets.test.runtimeClasspath
+        useJUnitPlatform()
+        filter { includeTestsMatching '*NumericKernelsTest' }
+        maxParallelForks = 1
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }
+        jvmArgs '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED'
+    }
+}
+
+tasks.named('check').configure {
+    dependsOn numericVectorTests
+}
+
+def verifyDistributedNumericKernels = tasks.register('verifyDistributedNumericKernels') {
+    group = 'verification'
+    description = 'Runs numeric writes from the final distribution on Java 25 and 26 with and without Vector.'
+    dependsOn tasks.named('distributionJar')
+    def distribution = tasks.named('distributionJar', Jar).flatMap { it.archiveFile }
+    def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedNumericKernelsProbe.java')
+    inputs.file(distribution)
+    inputs.file(fixture)
+    doLast {
+        def root = layout.buildDirectory.dir('distributed-numeric-probe').get().asFile
+        def classes = new File(root, 'classes')
+        classes.mkdirs()
+        def archive = distribution.get().asFile
+        def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
+        def execute = { File binary, List<String> arguments ->
+            def process = new ProcessBuilder(([binary.absolutePath] + arguments).collect { it.toString() })
+                .directory(root).redirectErrorStream(true).start()
+            def output = process.inputStream.getText('UTF-8')
+            def code = process.waitFor()
+            logger.lifecycle(output.trim())
+            if (code != 0) throw new GradleException("Numeric distribution probe failed (${code}): ${binary}")
+        }
+        execute(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp', archive.absolutePath,
+                           '-d', classes.absolutePath, fixture.asFile.absolutePath])
+        [25, 26].each { version ->
+            def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
+            [false, true].each { vector ->
+                def command = []
+                if (vector) command.add('--add-modules=jdk.incubator.vector')
+                command.addAll(['-cp', classes.absolutePath + File.pathSeparator + archive.absolutePath,
+                                'DistributedNumericKernelsProbe', Boolean.toString(vector)])
+                execute(launcher, command)
+            }
+        }
+    }
+}
+
+tasks.named('verifyDistributedJar').configure {
+    dependsOn verifyDistributedNumericKernels
+}

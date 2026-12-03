@@ -2,12 +2,13 @@ package com.dhj.actinium.compat.chunkanimator;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
-import lumien.chunkanimator.ChunkAnimator;
-import lumien.chunkanimator.handler.AnimationHandler;
-import net.minecraft.util.math.BlockPos;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import lumien.chunkanimator.ChunkAnimator;
+import lumien.chunkanimator.handler.AnimationHandler;
+import net.minecraft.util.math.BlockPos;
+import org.jspecify.annotations.NonNull;
 import org.lwjgl.util.vector.Vector3f;
 
 import java.util.Objects;
@@ -50,7 +51,7 @@ public final class ChunkAnimatorCompat implements ChunkAnimationProvider {
     }
 
     @Override
-    public void onSectionAdded(RenderSection section) {
+    public void onSectionAdded(@NonNull RenderSection section) {
         // Mirrors RenderChunk#setOrigin: record the animation start for a section that has just
         // entered the render distance.
         this.animationHandler.setOrigin(section,
@@ -58,7 +59,7 @@ public final class ChunkAnimatorCompat implements ChunkAnimationProvider {
     }
 
     @Override
-    public boolean getSectionOffset(RenderSection section, float[] out) {
+    public boolean getSectionOffset(@NonNull RenderSection section, float[] out) {
         // Mirrors ChunkRenderContainer#preRenderChunk: query the current animation offset and let
         // the renderer draw this section translated by it.
         Vector3f offset = this.animationHandler.getOffset(section,

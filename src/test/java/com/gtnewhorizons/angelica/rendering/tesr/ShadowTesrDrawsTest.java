@@ -18,11 +18,11 @@ class ShadowTesrDrawsTest {
 
         assertFalse(ShadowTesrDraws.isForgeBatch(null));
         assertFalse(ShadowTesrDraws.isForgeBatch(parent));
-        ShadowTesrDraws.drawForgeBatch(parent, () -> {
+        withinForgeBatch(parent, () -> {
             assertTrue(ShadowTesrDraws.isForgeBatch(parent));
             assertFalse(ShadowTesrDraws.isForgeBatch(model));
             assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> ShadowTesrDraws.drawForgeBatch(child, () -> {
+                () -> withinForgeBatch(child, () -> {
                     assertTrue(ShadowTesrDraws.isForgeBatch(child));
                     assertFalse(ShadowTesrDraws.isForgeBatch(parent));
                     assertFalse(ShadowTesrDraws.isForgeBatch(model));
@@ -35,13 +35,31 @@ class ShadowTesrDrawsTest {
         assertFalse(ShadowTesrDraws.isForgeBatch(child));
     }
 
+    private static void withinShadowDispatch(Runnable draw) {
+        ShadowFastTesr.beginDispatch();
+        try {
+            draw.run();
+        } finally {
+            ShadowFastTesr.endDispatch();
+        }
+    }
+
+    private static void withinForgeBatch(BufferBuilder builder, Runnable draw) {
+        final BufferBuilder parent = ShadowTesrDraws.beginForgeBatch(builder);
+        try {
+            draw.run();
+        } finally {
+            ShadowTesrDraws.endForgeBatch(parent);
+        }
+    }
+
     @Test
     void shadowDispatchDisablesDeferralAndRestoresItAfterFailure() {
         final IllegalStateException failure = new IllegalStateException("tile failed");
         PendingTesrDraws.beginPass();
         try {
             assertTrue(PendingTesrDraws.canDefer());
-            assertSame(failure, assertThrows(IllegalStateException.class, () -> ShadowFastTesr.dispatch(() -> {
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> withinShadowDispatch(() -> {
                 assertFalse(PendingTesrDraws.canDefer());
                 throw failure;
             })));

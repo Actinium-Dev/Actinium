@@ -4,6 +4,7 @@ import com.dhj.actinium.hud.layout.IndicatorLayout;
 import com.dhj.actinium.hud.layout.IndicatorRowType;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -13,7 +14,6 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 import static dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.PerformanceIndicatorSettings.refreshMaxMillis;
@@ -258,7 +258,7 @@ public final class IndicatorScreen extends GuiScreen {
 
     private void save() {
         SodiumGameOptions options = ActiniumRuntime.options();
-        options.performanceIndicator.rows = new ArrayList<>(this.draft.toConfig());
+        options.performanceIndicator.rows = new ObjectArrayList<>(this.draft.toConfig());
         options.performanceIndicator.refreshIntervalMillis = this.draftRefreshMillis;
         options.save();
         this.mc.displayGuiScreen(this.parent);

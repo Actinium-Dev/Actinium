@@ -45,9 +45,13 @@ public final class GlintCapture {
     private int replayStart = -1, replayEnd = -1;
 
     public void reset() {
-        if (owner != null && owner.glintCapture == this) owner.glintCapture = null;
+        if (owner != null && owner.glintCapture == this) {
+            ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+            owner.glintCapture = null;
+        }
+        final Object[] rangesArray = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray[i];
             range.group = null;
             range.columns = null;
             range.source = null;
@@ -83,12 +87,14 @@ public final class GlintCapture {
         parent.set(GLSMMatrices.getModelViewMatrix());
         light = GLSMConfig.packedLastBrightness();
         this.overlay = overlay;
-        base = true;
+        allowBase();
         return true;
     }
 
     void beginShadowReplay() {
+        final boolean keptUpload = keepsBaseUpload();
         replayStart = EntityShadowReplay.splitCommands();
+        if (keptUpload != keepsBaseUpload()) ModelPartBatcher.INSTANCE.invalidateModelSubmission();
     }
 
     /** For records queued without running model or mod code; the caller replays before any GL state changes. */
@@ -103,6 +109,7 @@ public final class GlintCapture {
         reset();
         owner = groups;
         pass = groups.captureVersion();
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         groups.glintCapture = this;
         draws = GLSMDraws.drawCalls;
         valid = true;
@@ -110,8 +117,16 @@ public final class GlintCapture {
         return true;
     }
 
-    void invalidate() { valid = false; }
-    void allowBase() { base = true; }
+    void invalidate() {
+        if (keepsBaseUpload()) ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+        valid = false;
+    }
+
+    void allowBase() {
+        final boolean keptUpload = keepsBaseUpload();
+        base = true;
+        if (keptUpload != keepsBaseUpload()) ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+    }
     boolean capturesBase() { return base && valid; }
     boolean keepsBaseUpload() { return capturesBase() && replayStart < 0; }
 
@@ -134,8 +149,10 @@ public final class GlintCapture {
         range.end = end;
         range.instances += instances;
         if (base && uniformLight) {
+            final var columnsLightsArray = columns.lights.elements();
+            final var columnsOverlaysArray = columns.overlays.elements();
             for (int i = start; i < end; i++) {
-                if (columns.lights.getInt(i) != light || columns.overlays.getInt(i) != overlay) {
+                if (columnsLightsArray[i] != light || columnsOverlaysArray[i] != overlay) {
                     uniformLight = false;
                     break;
                 }
@@ -153,6 +170,7 @@ public final class GlintCapture {
 
     private void close(boolean poseRestored) {
         if (owner == null || owner.glintCapture != this) return;
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         owner.glintCapture = null;
         valid &= GLSMDraws.drawCalls == draws && used > 0;
         this.poseRestored = poseRestored;
@@ -173,26 +191,29 @@ public final class GlintCapture {
         if (!trusted && (blendEnabled != GLSMBlend.isEffectiveBlendEnabled() || depthMask != GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled() || depthFunc != GLSMDepthStencilAlpha.getDepthState().getFunc()
             || !blend.sameAs(GLSMBlend.getEffectiveBlendState(scratchBlend)) || !sameParentPose() || texture != GLSMTextures.getBoundTextureForServerState() || color != currentColor() || light != GLSMConfig.packedLastBrightness()
             || fragmentLength != FragmentKey.packFromState(scratch) || !Arrays.equals(fragment, 0, fragmentLength, scratch, 0, fragmentLength))) return false;
+        final Object[] rangesArray = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray[i];
             if (!groups.captureStillValid(range.group)) return false;
         }
+        final Object[] rangesArray2 = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray2[i];
             groups.replayRange(range.group, range.columns, range.source, range.start, range.end, range.instances, textureMatrix);
         }
-        valid = false;
+        invalidate();
         return true;
     }
 
     boolean copyBase(ModelPartBatcher batcher, RetainedTesrGroups groups) {
         if (!baseStillValid(groups) || EntityMaterials.fromCurrentState(false) != EntityMaterials.GLINT || !batcher.prepareArmorGlint()) return false;
         final boolean inPlace = sameLightAndOverlay(batcher.currentOverlay());
+        final Object[] rangesArray = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray[i];
             batcher.copyArmorGlint(range.columns, range.start, range.end, inPlace);
         }
-        valid = false;
+        invalidate();
         return true;
     }
 
@@ -205,22 +226,24 @@ public final class GlintCapture {
     boolean recordBothLayers(ModelPartBatcher batcher, RetainedTesrGroups groups, ResourceLocation glintTexture) {
         if (!baseStillValid(groups) || !sameLightAndOverlay(batcher.currentOverlay())
             || !batcher.recordArmorGlint(replayStart, replayEnd, glintTexture)) return false;
-        valid = false;
+        invalidate();
         return true;
     }
 
     void queueLayers(ModelPartBatcher batcher) {
+        final Object[] rangesArray = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray[i];
             batcher.queueArmorGlintLayers(range.columns, range.source, range.start, range.end);
         }
-        valid = false;
+        invalidate();
     }
 
     private boolean baseStillValid(RetainedTesrGroups groups) {
         if (!valid || !base || owner != groups || pass != groups.captureVersion() || !groups.canCopyInstances(EntityMaterials.GLINT) || !sameParentPose()) return false;
+        final Object[] rangesArray = ranges.elements();
         for (int i = 0; i < used; i++) {
-            final Range range = ranges.get(i);
+            final Range range = (Range) rangesArray[i];
             if (!groups.captureStillValid(range.group) || range.end > range.columns.size) return false;
         }
         return true;

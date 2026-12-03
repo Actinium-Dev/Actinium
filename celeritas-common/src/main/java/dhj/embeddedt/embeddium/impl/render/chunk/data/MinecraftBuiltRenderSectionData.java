@@ -1,19 +1,25 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.data;
 
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
 import dhj.embeddedt.embeddium.impl.util.iterator.ConcatenatedIterator;
+import dhj.embeddedt.embeddium.impl.util.iterator.ReversibleObjectArrayIterator;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltRenderSectionData {
     public Collection<SPRITE> animatedSprites = new ObjectOpenHashSet<>();
-    public List<BLOCKENTITY> culledBlockEntities = new ArrayList<>();
-    public List<BLOCKENTITY> globalBlockEntities = new ArrayList<>();
+    public List<BLOCKENTITY> culledBlockEntities = new ObjectArrayList<>();
+    public List<BLOCKENTITY> globalBlockEntities = new ObjectArrayList<>();
 
     @Override
     public void bake() {
@@ -50,7 +56,7 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
 
     @SuppressWarnings("unchecked")
     public static <BLOCKENTITY> Iterator<BLOCKENTITY> generateBlockEntityIterator(SortedRenderLists renderLists, Collection<RenderSection> globalSections) {
-        List<Iterator<BLOCKENTITY>> iterators = new ArrayList<>();
+        ObjectArrayList<Iterator<BLOCKENTITY>> iterators = new ObjectArrayList<>();
 
         Iterator<ChunkRenderList> renderListIterator = renderLists.iterator();
 
@@ -91,7 +97,7 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         if(iterators.isEmpty()) {
             return Collections.emptyIterator();
         } else {
-            return new ConcatenatedIterator<>(iterators.iterator());
+            return new ConcatenatedIterator<>(new ReversibleObjectArrayIterator<>(iterators, false));
         }
     }
 

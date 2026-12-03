@@ -1,11 +1,16 @@
 package dhj.embeddedt.embeddium.impl.gui.options;
 
+import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
-import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
-import dhj.embeddedt.embeddium.api.options.structure.*;
+import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
+import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
+import dhj.embeddedt.embeddium.api.options.structure.OptionImpact;
+import dhj.embeddedt.embeddium.api.options.structure.OptionImpl;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
 import dhj.embeddedt.embeddium.impl.common.util.ScratchRetentionWindow;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
@@ -13,9 +18,8 @@ import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.render.ShaderModBridge;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
-import dhj.embeddedt.embeddium.api.options.structure.*;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class CommonOptionPages {
@@ -48,7 +52,7 @@ public class CommonOptionPages {
     }
 
     public static OptionPage performance(SodiumGameOptions sodiumOpts) {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.CHUNK_UPDATES)

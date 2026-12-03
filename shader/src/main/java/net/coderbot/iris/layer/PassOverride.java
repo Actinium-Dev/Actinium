@@ -1,10 +1,10 @@
 package net.coderbot.iris.layer;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
-
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.Locale;
 import java.util.Objects;
@@ -14,7 +14,7 @@ public final class PassOverride {
     public static final PassOverride NONE = new PassOverride(null, null, null);
 
     private static final ObjectArrayList<PassOverride> INTERNED = new ObjectArrayList<>();
-    private static final ObjectArrayList<Boolean> translucencyStack = new ObjectArrayList<>();
+    private static final ByteArrayList translucencyStack = new ByteArrayList();
 
     private final SpecialCondition special;
     private final Boolean translucent;
@@ -30,8 +30,10 @@ public final class PassOverride {
         if (special == null && translucent == null && phase == null) {
             return NONE;
         }
-        for (int i = 0, n = INTERNED.size(); i < n; i++) {
-            final PassOverride candidate = INTERNED.get(i);
+        final var size = INTERNED.size();
+        final Object[] array = INTERNED.elements();
+        for (int i = 0; i < size; i++) {
+            final PassOverride candidate = ((PassOverride) array[i]);
             if (candidate.special == special && candidate.phase == phase && Objects.equals(candidate.translucent, translucent)) {
                 return candidate;
             }
@@ -47,13 +49,13 @@ public final class PassOverride {
 
     public void apply() {
         GbufferPrograms.setupSpecialRenderCondition(special);
-        translucencyStack.add(GbufferPrograms.beginTranslucencyDeclaration(translucent));
+        translucencyStack.add(GbufferPrograms.beginTranslucencyDeclarationToken(translucent));
         GbufferPrograms.pushOverridePhase(phase);
     }
 
     public void clear() {
         GbufferPrograms.popOverridePhase();
-        GbufferPrograms.endTranslucencyDeclaration(translucencyStack.pop());
+        GbufferPrograms.endTranslucencyDeclarationToken(translucencyStack.popByte());
         GbufferPrograms.teardownSpecialRenderCondition();
     }
 

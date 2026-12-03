@@ -1,6 +1,6 @@
 package com.dhj.actinium.hud.layout;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -29,7 +29,7 @@ public final class IndicatorLayout {
      */
     public static IndicatorLayout fromConfig(List<String> rows) {
         Objects.requireNonNull(rows, "rows");
-        List<IndicatorRowType> enabled = new ArrayList<>(rows.size());
+        List<IndicatorRowType> enabled = new ObjectArrayList<>(rows.size());
         for (String id : rows) {
             IndicatorRowType type = IndicatorRowType.fromId(id).orElse(null);
             if (type != null && !enabled.contains(type)) {
@@ -46,8 +46,8 @@ public final class IndicatorLayout {
 
     /** {@return the rows that are not enabled, in declaration order} */
     public List<IndicatorRowType> availableRows() {
-        List<IndicatorRowType> available = new ArrayList<>(IndicatorRowType.values().length - this.enabled.size());
-        for (IndicatorRowType type : IndicatorRowType.values()) {
+        List<IndicatorRowType> available = new ObjectArrayList<>(IndicatorRowType.VALUES.length - this.enabled.size());
+        for (IndicatorRowType type : IndicatorRowType.VALUES) {
             if (!this.enabled.contains(type)) {
                 available.add(type);
             }
@@ -68,7 +68,7 @@ public final class IndicatorLayout {
      */
     public IndicatorLayout insertEnabled(IndicatorRowType type, int index) {
         Objects.requireNonNull(type, "type");
-        List<IndicatorRowType> updated = new ArrayList<>(this.enabled);
+        List<IndicatorRowType> updated = new ObjectArrayList<>(this.enabled);
         updated.remove(type);
         if (index < 0 || index > updated.size()) {
             throw new IndexOutOfBoundsException("index " + index + " outside [0, " + updated.size() + "]");
@@ -88,14 +88,14 @@ public final class IndicatorLayout {
         if (!this.enabled.contains(type)) {
             return this;
         }
-        List<IndicatorRowType> updated = new ArrayList<>(this.enabled);
+        List<IndicatorRowType> updated = new ObjectArrayList<>(this.enabled);
         updated.remove(type);
         return new IndicatorLayout(updated);
     }
 
     /** {@return the enabled row ids in display order, as persisted in the config} */
     public List<String> toConfig() {
-        List<String> ids = new ArrayList<>(this.enabled.size());
+        List<String> ids = new ObjectArrayList<>(this.enabled.size());
         for (IndicatorRowType type : this.enabled) {
             ids.add(type.id());
         }

@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -8,7 +10,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
@@ -18,6 +19,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
@@ -26,14 +28,14 @@ import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformT
 import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.client.renderer.block.model.SimpleBakedModel;
 import net.minecraft.client.renderer.color.ItemColors;
-import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
-import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Enchantments;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.launchwrapper.Launch;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.pipeline.LightUtil;
@@ -45,11 +47,11 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.COLOR_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.LIGHT_INDEX;
@@ -100,6 +102,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void bootstrapRegistries() {
+        if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
+        Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
+        Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
+        if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         Bootstrap.register();
     }
 
@@ -205,16 +211,48 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void changingTintReusesTheStableLayerGeometryInTheProductionQueue() {
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, 0, -1), genericQuad(-1, -1));
+        final long capturedBefore = DroppedItemInstancer.statCaptured();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model));
+        final long capturedAfterFirst = DroppedItemInstancer.statCaptured();
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(false), model));
+        assertEquals(capturedBefore + 2, capturedAfterFirst);
+        assertEquals(capturedAfterFirst, DroppedItemInstancer.statCaptured());
+        assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
+    }
+
+    @Test
+    void aPreviouslyCapturedGlintSourceAlsoServesOneDynamicTintRun() {
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, 0, -1), genericQuad(0, -1));
+        GLSMCurrentAttribs.glColor4f(0.5F, 1, 1, 1);
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model));
+        final long capturedBefore = DroppedItemInstancer.statCaptured();
+        GLSMCurrentAttribs.glColor4f(1, 1, 1, 1);
+        assertEquals(DroppedItemInstancer.SKIP,
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(true), model));
+        assertEquals(capturedBefore, DroppedItemInstancer.statCaptured());
+    }
+
+    @Test
     void theGlintQueuesBothLayersAndLeavesTheStateTheSkippedBlockWould() {
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         final long glintPasses = ModelPartBatcher.INSTANCE.statGlintPassReuses();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        final long glintBefore = DroppedItemInstancer.statGlintInstanced();
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
 
         assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model),
             "an enchanted item is queued together with its glint");
         assertEquals(glintPasses + 1, ModelPartBatcher.INSTANCE.statGlintPassReuses());
-        assertEquals(1L, DroppedItemInstancer.statInstanced(), "one instance for the base geometry");
-        assertEquals(2L, DroppedItemInstancer.statGlintInstanced(), "one layer per glint pass");
+        assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced(), "one instance for the base geometry");
+        assertEquals(glintBefore + 2, DroppedItemInstancer.statGlintInstanced(), "one layer per glint pass");
 
         assertTrue(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled(), "the skipped block restores the depth mask");
         assertEquals(GL11.GL_LEQUAL, GLSMDepthStencilAlpha.getDepthState().getFunc());
@@ -242,21 +280,21 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         DroppedItemInstancer.exitScope();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
-        final AtomicInteger immediateDraws = new AtomicInteger();
+        final HeldItemProbe renderer = new HeldItemProbe();
         final long baseBefore = DroppedItemInstancer.statInstanced();
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         try {
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_LEFT_HAND, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
-            assertEquals(0, immediateDraws.get());
+            assertEquals(0, renderer.immediateDraws);
 
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.FIRST_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.GUI, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.FIRST_PERSON_RIGHT_HAND);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.GUI);
             GLSMDepthStencilAlpha.glDepthMask(false);
-            DroppedItemInstancer.renderHeldItem(QUADS, COLORS, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, immediateDraws::incrementAndGet);
+            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
-            assertEquals(3, immediateDraws.get());
+            assertEquals(3, renderer.immediateDraws);
         } finally {
             GLSMDepthStencilAlpha.glDepthMask(true);
             BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
@@ -347,6 +385,25 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
                 LightUtil.renderQuadColor(buffer, quads.get(i), resolved[i]);
             }
         };
+    }
+
+    private static final class HeldItemProbe implements ItemRenderCalls {
+        private int immediateDraws;
+
+        @Override
+        public void actinium$renderItem(ItemStack stack, IBakedModel model) {
+            immediateDraws++;
+        }
+
+        @Override
+        public void actinium$renderQuads(BufferBuilder buffer, List<BakedQuad> quads, int color, ItemStack stack) {
+            QUADS.renderQuads(buffer, quads, color, stack);
+        }
+
+        @Override
+        public ItemColors actinium$itemColors() {
+            return COLORS;
+        }
     }
 
     /** The draw the vanilla renderer would have made for one item. */

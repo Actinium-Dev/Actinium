@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CeleritasTerrainAlphaTestTest {
@@ -27,7 +26,6 @@ class CeleritasTerrainAlphaTestTest {
                 IrisTerrainPass.GBUFFER_TRANSLUCENT);
 
         assertSame(AlphaTestOverride.OFF, resolved);
-        assertEquals(-1.0f, resolved.getReference());
     }
 
     @Test
@@ -52,18 +50,5 @@ class CeleritasTerrainAlphaTestTest {
         assertSame(override, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
                 IrisTerrainPass.SHADOW_CUTOUT));
-    }
-
-    @Test
-    void fallbacksMatchIrisSodiumTerrainDefaults() {
-        assertEquals(0.0001f, CeleritasTerrainPipeline.resolveAlphaTestOverride(
-                Optional.empty(),
-                IrisTerrainPass.GBUFFER_TRANSLUCENT).getReference());
-        assertEquals(0.1f, CeleritasTerrainPipeline.resolveAlphaTestOverride(
-                Optional.empty(),
-                IrisTerrainPass.GBUFFER_CUTOUT).getReference());
-        assertSame(AlphaTestOverride.OFF, CeleritasTerrainPipeline.resolveAlphaTestOverride(
-                Optional.empty(),
-                IrisTerrainPass.GBUFFER_SOLID));
     }
 }

@@ -1,23 +1,32 @@
 package net.coderbot.iris.pipeline;
 
-import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
-import net.coderbot.iris.debug.IrisDebugOptions;
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
-import net.coderbot.iris.gl.MatrixStack;
-import net.coderbot.iris.compat.rfp2.Rfp2Compat;
-import net.coderbot.iris.celeritas.WorldRendererCompat;
-import net.coderbot.iris.celeritas.WorldRendererCompatBridge;
-import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
 import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
+import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
+import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.WorldRendererCompat;
+import net.coderbot.iris.celeritas.WorldRendererCompatBridge;
 import net.coderbot.iris.compat.dh.DHCompat;
+import net.coderbot.iris.compat.rfp2.Rfp2Compat;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.gl.MatrixStack;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
@@ -52,13 +61,10 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.world.IBlockAccess;
-import net.minecraft.world.World;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
-import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
-import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
-import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
+import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3d;
@@ -73,22 +79,16 @@ import org.lwjgl.opengl.GL30;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-import com.gtnewhorizons.angelica.glsm.GLSMEnable;
-import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class ShadowRenderer {
 	public static final Matrix4f MODELVIEW = new Matrix4f();
     public static final FloatBuffer MODELVIEW_BUFFER = BufferUtils.createFloatBuffer(16);
 	public static final Matrix4f PROJECTION = new Matrix4f();
-	public static final List<TileEntity> visibleTileEntities = new ArrayList<>();
-	public static final List<TileEntity> globalTileEntities = new ArrayList<>();
+    public static final List<TileEntity> visibleTileEntities = new ObjectArrayList<>();
+    public static final List<TileEntity> globalTileEntities = new ObjectArrayList<>();
 	public static boolean ACTIVE = false;
 	/** Shadow angle the current pass draws at; the shadow matrix uniforms have to match the lists it draws. */
 	private static float activeShadowAngle = Float.NaN;
@@ -123,7 +123,7 @@ public class ShadowRenderer {
 	private final boolean shouldRenderBlockEntities;
 	private final boolean shouldRenderLightBlockEntities;
 	private final float sunPathRotation;
-	private final List<MipmapPass> mipmapPasses = new ArrayList<>();
+    private final ObjectArrayList<MipmapPass> mipmapPasses = new ObjectArrayList<>();
 	private final String debugStringOverall;
 	private FrustumHolder terrainFrustumHolder;
 	private FrustumHolder entityFrustumHolder;
@@ -132,7 +132,7 @@ public class ShadowRenderer {
 	private int celeritasShadowFrame = 0;
 	private final ShadowSearchTracker shadowSearchTracker = new ShadowSearchTracker();
 	private Profiler profiler;
-	private final List<Entity> renderedEntitiesList = new ArrayList<>(64);
+    private final ObjectArrayList<Entity> renderedEntitiesList = new ObjectArrayList<>(64);
 	private final MatrixStack shadowModelView = new MatrixStack();
 	private final CelestialUniforms celestialUniforms;
 
@@ -310,8 +310,10 @@ public class ShadowRenderer {
 
 	private void generateMipmaps() {
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE4);
-
-		for (MipmapPass mipmapPass : mipmapPasses) {
+        final var mipmapPassesSize = mipmapPasses.size();
+        final Object[] mipmapPassesArray = mipmapPasses.elements();
+        for (int mipmapPassIndex = 0; mipmapPassIndex < mipmapPassesSize; mipmapPassIndex++) {
+            MipmapPass mipmapPass = (MipmapPass) mipmapPassesArray[mipmapPassIndex];
 			setupMipmappingForTexture(mipmapPass.getTexture(), mipmapPass.getTargetFilteringMode());
 		}
 
@@ -522,7 +524,10 @@ public class ShadowRenderer {
 
 		setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
 		try {
-			for (Entity entity : renderedEntitiesList) {
+            final var renderedEntitiesListSize = renderedEntitiesList.size();
+            final Object[] renderedEntitiesListArray = renderedEntitiesList.elements();
+            for (int entityIndex = 0; entityIndex < renderedEntitiesListSize; entityIndex++) {
+                Entity entity = (Entity) renderedEntitiesListArray[entityIndex];
 				renderManager.renderEntityStatic(entity, tickDelta, false);
 			}
 		} finally {
@@ -740,8 +745,10 @@ public class ShadowRenderer {
             GbufferPrograms.beginBlockEntities();
             beganBlockEntities = true;
             GbufferPrograms.setBlockEntityDefaults();
-
-            for (TileEntity tileEntity : visibleTileEntities) {
+            final var visibleTileEntitiesSize = visibleTileEntities.size();
+            final Object[] visibleTileEntitiesArray = ((ObjectArrayList<TileEntity>) visibleTileEntities).elements();
+            for (int tileEntityIndex = 0; tileEntityIndex < visibleTileEntitiesSize; tileEntityIndex++) {
+                TileEntity tileEntity = (TileEntity) visibleTileEntitiesArray[tileEntityIndex];
                 if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
                     continue;
                 }
@@ -749,7 +756,10 @@ public class ShadowRenderer {
 
                 shadowTileEntities++;
             }
-            for (TileEntity tileEntity : globalTileEntities) {
+            final var globalTileEntitiesSize = globalTileEntities.size();
+            final Object[] globalTileEntitiesArray = ((ObjectArrayList<TileEntity>) globalTileEntities).elements();
+            for (int tileEntityIndex = 0; tileEntityIndex < globalTileEntitiesSize; tileEntityIndex++) {
+                TileEntity tileEntity = (TileEntity) globalTileEntitiesArray[tileEntityIndex];
                 if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
                     continue;
                 }

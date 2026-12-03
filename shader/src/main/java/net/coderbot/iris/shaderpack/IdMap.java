@@ -1,5 +1,7 @@
 package net.coderbot.iris.shaderpack;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
@@ -8,6 +10,8 @@ import it.unimi.dsi.fastutil.objects.Object2IntFunction;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.materialmap.BlockEntry;
 import net.coderbot.iris.shaderpack.materialmap.BlockRenderType;
@@ -21,6 +25,7 @@ import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.oredict.OreDictionary;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -28,13 +33,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -86,20 +88,23 @@ public class IdMap {
         }
 
         blockTagMap = new Int2ObjectLinkedOpenHashMap<>();
-        loadProperties(shaderPath, "block.properties", shaderPackOptions, resolvedDefines).ifPresent(blockProperties -> {
+        @Nullable Properties blockProperties = loadProperties(shaderPath, "block.properties", shaderPackOptions, resolvedDefines);
+        if (blockProperties != null) {
             blockPropertiesMap = parseBlockMap(blockProperties, "block.", "block.properties", blockTagMap);
             blockRenderTypeMap = parseRenderTypeMap(blockProperties, "layer.", "block.properties");
-        });
+        }
 
-        ParsedIdMap parsedItems = loadProperties(shaderPath, "item.properties", shaderPackOptions, resolvedDefines)
-                .map(properties -> parseIdMap(properties, "item.", "item.properties"))
-                .orElse(new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>()));
+        @Nullable Properties itemProperties = loadProperties(shaderPath, "item.properties", shaderPackOptions, resolvedDefines);
+        ParsedIdMap parsedItems = itemProperties == null
+            ? new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>())
+            : parseIdMap(itemProperties, "item.", "item.properties");
         itemIdMap = parsedItems.simpleMap();
         itemNbtEntries = parsedItems.nbtEntries();
 
-        ParsedIdMap parsedEntities = loadProperties(shaderPath, "entity.properties", shaderPackOptions, resolvedDefines)
-                .map(properties -> parseIdMap(properties, "entity.", "entity.properties"))
-                .orElse(new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>()));
+        @Nullable Properties entityProperties = loadProperties(shaderPath, "entity.properties", shaderPackOptions, resolvedDefines);
+        ParsedIdMap parsedEntities = entityProperties == null
+            ? new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>())
+            : parseIdMap(entityProperties, "entity.", "entity.properties");
         entityIdMap = augmentEntityIdMap(parsedEntities.simpleMap(), parsedEntities.nbtEntries());
         entityNbtEntries = parsedEntities.nbtEntries();
 
@@ -121,7 +126,8 @@ public class IdMap {
         return hasLegacySection;
     }
 
-    private static Optional<Properties> loadProperties(
+    @Nullable
+    private static Properties loadProperties(
             Path shaderPath,
             String name,
             ShaderPackOptions shaderPackOptions,
@@ -129,7 +135,7 @@ public class IdMap {
     ) {
         String fileContents = readProperties(shaderPath, name);
         if (fileContents == null) {
-            return Optional.empty();
+            return null;
         }
 
         // A line continuation that runs straight into a conditional block leaves the selected branch on a
@@ -148,10 +154,10 @@ public class IdMap {
             properties.load(propertiesReader);
         } catch (IOException e) {
             Iris.logger.error("Error loading " + name + " at " + shaderPath, e);
-            return Optional.empty();
+            return null;
         }
 
-        return Optional.of(properties);
+        return properties;
     }
 
     private static String readProperties(Path shaderPath, String name) {
@@ -173,7 +179,8 @@ public class IdMap {
         Object2IntMap<NamespacedId> augmented = new Object2IntOpenHashMap<>(idMap);
         augmented.defaultReturnValue(-1);
 
-        for (Object2IntMap.Entry<NamespacedId> entry : idMap.object2IntEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(idMap); iterator.hasNext(); ) {
+            Object2IntMap.Entry<NamespacedId> entry = iterator.next();
             NamespacedId id = entry.getKey();
             if (!"minecraft".equals(id.getNamespace())) {
                 continue;
@@ -182,7 +189,7 @@ public class IdMap {
             int intId = entry.getIntValue();
             BlockEntry nbtMapping = EntityFlatteningMap.toLegacyWithNbt(id.getName());
             if (nbtMapping != null) {
-                nbtEntries.computeIfAbsent(intId, ignored -> new ArrayList<>()).add(nbtMapping);
+                nbtEntries.computeIfAbsent(intId, ignored -> new ObjectArrayList<>()).add(nbtMapping);
                 continue;
             }
 
@@ -198,7 +205,7 @@ public class IdMap {
     static List<String> parseIdentifierList(String value, String fileName, String key) {
         if (value.indexOf('"') == -1) {
             String[] parts = value.split("\\s+");
-            List<String> result = new ArrayList<>(parts.length);
+            List<String> result = new ObjectArrayList<>(parts.length);
             for (String part : parts) {
                 if (!part.isEmpty()) {
                     result.add(part);
@@ -207,7 +214,7 @@ public class IdMap {
             return result;
         }
 
-        List<String> result = new ArrayList<>();
+        List<String> result = new ObjectArrayList<>();
         StringBuilder current = new StringBuilder();
         boolean inQuotes = false;
         boolean escaped = false;
@@ -273,7 +280,7 @@ public class IdMap {
                     try {
                         BlockEntry entry = BlockEntry.parse(part);
                         if (entry.hasNbtProperties()) {
-                            nbtEntries.computeIfAbsent(intId, ignored -> new ArrayList<>()).add(entry);
+                            nbtEntries.computeIfAbsent(intId, ignored -> new ObjectArrayList<>()).add(entry);
                         } else {
                             idMap.put(entry.getId(), intId);
                         }
@@ -316,8 +323,8 @@ public class IdMap {
                 return;
             }
 
-            List<BlockEntry> entries = new ArrayList<>();
-            List<TagEntry> tags = new ArrayList<>();
+            List<BlockEntry> entries = new ObjectArrayList<>();
+            List<TagEntry> tags = new ObjectArrayList<>();
 
             if (value.toString().contains("minecraft:leaves")) {
                 List<ItemStack> leaves = OreDictionary.getOres("treeLeaves");
@@ -356,7 +363,7 @@ public class IdMap {
     }
 
     private static Map<NamespacedId, BlockRenderType> parseRenderTypeMap(Properties properties, String keyPrefix, String fileName) {
-        Map<NamespacedId, BlockRenderType> overrides = new HashMap<>();
+        Map<NamespacedId, BlockRenderType> overrides = new Object2ObjectOpenHashMap<>();
 
         properties.forEach((keyObject, valueObject) -> {
             String key = (String) keyObject;

@@ -1,7 +1,7 @@
 package net.coderbot.iris.shaderpack.include;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -65,7 +65,7 @@ public class IncludeProcessor {
 		}
 
 		final ImmutableList<String> lines = fileNode.getLines();
-		final ImmutableMap<Integer, AbsolutePackPath> includes = fileNode.getIncludes();
+        final Int2ObjectMap<AbsolutePackPath> includes = fileNode.getIncludes();
 
 		// A line cannot contain '\n' and an include is a fixed-length digest, so the encoding is unambiguous.
 		for (int i = 0; i < lines.size(); i++) {
@@ -112,7 +112,7 @@ public class IncludeProcessor {
 		ImmutableList.Builder<String> builder = ImmutableList.builder();
 
 		ImmutableList<String> lines = fileNode.getLines();
-		ImmutableMap<Integer, AbsolutePackPath> includes = fileNode.getIncludes();
+        Int2ObjectMap<AbsolutePackPath> includes = fileNode.getIncludes();
 
 		for (int i = 0; i < lines.size(); i++) {
 			AbsolutePackPath include = includes.get(i);

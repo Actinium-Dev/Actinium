@@ -5,19 +5,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.WeatherInstancedAttribs;
 import java.nio.ByteBuffer;
 
 /**
- * Turns the cached precipitation columns into the instance data the instanced weather path uploads,
- * and owns the column selection the vanilla fallback shares.
- *
- * <p>One instance is a 48 byte record in three {@code vec4} attributes: {@code columnSpan} holds the
- * column offset from the camera window centre plus its bottom and top, {@code jitter} holds the two
- * uniforms and two gaussians vanilla draws for the texture scroll and the snow drift, and
- * {@code params} holds the packed lightmap, the low bits of the rain scroll hash and the rain flag.
- * Rain and snow are written as two segments so a single buffer can be drawn with two textures.</p>
- *
- * <p>Whether a column becomes rain or snow is the vanilla rule: the temperature at the column bottom,
- * adjusted by the biome provider for the precipitation height, compared against a fixed threshold.
- * The rule is injected so the writer can run without a world and so a test can observe the value the
- * decision was made on.</p>
+ * Writes cached precipitation columns into rain and snow segments using the world's temperature rule.
  */
 public final class WeatherInstanceWriter {
 
@@ -32,8 +20,6 @@ public final class WeatherInstanceWriter {
 
     /** Byte distance between two instances, from the shared glsm layout. */
     public static final int STRIDE = WeatherInstancedAttribs.STRIDE;
-
-    /** Number of random values cached per column: two uniforms and two gaussians. */
 
     /** Vanilla threshold on the height adjusted temperature: at or above it the column rains. */
     private static final float RAIN_TEMPERATURE = 0.15F;
@@ -127,6 +113,31 @@ public final class WeatherInstanceWriter {
     }
 
     /**
+     * Writes both precipitation types in one window traversal, preserving row major order within each segment.
+     *
+     * @param target staging buffer with room for twice the window's maximum instance count
+     * @param sampler world reads for the column light
+     * @param centerX camera block x
+     * @param centerY camera block y used to clip the columns
+     * @param centerZ camera block z
+     * @param cameraBlockY interpolated camera block y used for light sampling
+     * @param radius column radius of the window
+     * @return rain count in the high 32 bits and total instance count in the low 32 bits
+     */
+    public long writeRainAndSnow(ByteBuffer target, WeatherSampler sampler, int centerX, int centerY, int centerZ,
+                                 int cameraBlockY, int radius) {
+        int diameter = radius * 2 + 1;
+        int snowStart = diameter * diameter;
+        SplitColumnWriter writer = new SplitColumnWriter(target, sampler, centerX, centerZ, snowStart);
+        forEachColumn(centerX, centerY, centerZ, cameraBlockY, radius, writer);
+        int snowCount = writer.nextSnow - snowStart;
+        if (snowCount > 0) {
+            target.put(writer.nextRain * STRIDE, target, snowStart * STRIDE, snowCount * STRIDE);
+        }
+        return ((long) writer.nextRain << 32) | (writer.nextRain + snowCount);
+    }
+
+    /**
      * Visits every cached column of the window that needs a quad, in row major window order.
      *
      * @param centerX      block x of the camera, centre of the window
@@ -183,21 +194,49 @@ public final class WeatherInstanceWriter {
         public void column(int slot, int x, int z, int bottom, int top, int lightY, boolean rain) {
             if (rain != wantRain) return;
 
-            final int combinedLight = columns.lightAtSlot(sampler, slot, x, z, lightY);
-            final int brightness = rain ? combinedLight : (combinedLight * 3 + FULL_DAYLIGHT) / 4;
-            final float jitter = columns.jitterAtSlot(slot, 0);
-            WeatherInstancedAttribs.putColumn(target, nextInstance++, x - centerX, z - centerZ, bottom, top,
-                rain ? 0.0F : jitter,
-                rain ? 0.0F : columns.jitterAtSlot(slot, 1),
-                rain ? 0.0F : columns.jitterAtSlot(slot, 2),
-                rain ? 0.0F : columns.jitterAtSlot(slot, 3),
-                brightness, rain ? columns.hashAtSlot(slot) : 0,
-                rain ? WeatherInstancedAttribs.RAIN_SCROLL_BASE + jitter : 1.0F,
-                WeatherInstancedAttribs.SOURCE_VANILLA, 1.0F, 1.0F, 1.0F, 1.0F,
-                rain ? WeatherInstancedAttribs.RAIN_PERIOD : WeatherInstancedAttribs.SNOW_PERIOD,
-                rain ? 0.0F : WeatherInstancedAttribs.SNOW_U_DRIFT,
-                rain ? 0.0F : WeatherInstancedAttribs.SNOW_V_DRIFT,
-                rain ? WeatherInstancedAttribs.RAIN_FADE : WeatherInstancedAttribs.SNOW_FADE);
+            writeColumn(target, sampler, nextInstance++, centerX, centerZ, slot, x, z, bottom, top, lightY, rain);
         }
+    }
+
+    private final class SplitColumnWriter implements ColumnVisitor {
+        private final ByteBuffer target;
+        private final WeatherSampler sampler;
+        private final int centerX;
+        private final int centerZ;
+        private int nextRain;
+        private int nextSnow;
+
+        private SplitColumnWriter(ByteBuffer target, WeatherSampler sampler, int centerX, int centerZ, int snowStart) {
+            this.target = target;
+            this.sampler = sampler;
+            this.centerX = centerX;
+            this.centerZ = centerZ;
+            this.nextSnow = snowStart;
+        }
+
+        @Override
+        public void column(int slot, int x, int z, int bottom, int top, int lightY, boolean rain) {
+            int instance = rain ? nextRain++ : nextSnow++;
+            writeColumn(target, sampler, instance, centerX, centerZ, slot, x, z, bottom, top, lightY, rain);
+        }
+    }
+
+    private void writeColumn(ByteBuffer target, WeatherSampler sampler, int instance, int centerX, int centerZ,
+                             int slot, int x, int z, int bottom, int top, int lightY, boolean rain) {
+        final int combinedLight = columns.lightAtSlot(sampler, slot, x, z, lightY);
+        final int brightness = rain ? combinedLight : (combinedLight * 3 + FULL_DAYLIGHT) / 4;
+        final float jitter = columns.jitterAtSlot(slot, 0);
+        WeatherInstancedAttribs.putColumn(target, instance, x - centerX, z - centerZ, bottom, top,
+            rain ? 0.0F : jitter,
+            rain ? 0.0F : columns.jitterAtSlot(slot, 1),
+            rain ? 0.0F : columns.jitterAtSlot(slot, 2),
+            rain ? 0.0F : columns.jitterAtSlot(slot, 3),
+            brightness, rain ? columns.hashAtSlot(slot) : 0,
+            rain ? WeatherInstancedAttribs.RAIN_SCROLL_BASE + jitter : 1.0F,
+            WeatherInstancedAttribs.SOURCE_VANILLA, 1.0F, 1.0F, 1.0F, 1.0F,
+            rain ? WeatherInstancedAttribs.RAIN_PERIOD : WeatherInstancedAttribs.SNOW_PERIOD,
+            rain ? 0.0F : WeatherInstancedAttribs.SNOW_U_DRIFT,
+            rain ? 0.0F : WeatherInstancedAttribs.SNOW_V_DRIFT,
+            rain ? WeatherInstancedAttribs.RAIN_FADE : WeatherInstancedAttribs.SNOW_FADE);
     }
 }

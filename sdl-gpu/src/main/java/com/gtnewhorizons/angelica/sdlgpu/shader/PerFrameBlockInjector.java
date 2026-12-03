@@ -5,16 +5,15 @@ import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.shader.UniformType;
-import org.taumc.glsl.grammar.GLSLParser;
-
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 
@@ -44,12 +43,12 @@ public final class PerFrameBlockInjector {
             }
         }
 
-        final List<Edit> stripEdits = new ArrayList<>();
+        final ObjectArrayList<Edit> stripEdits = new ObjectArrayList<>();
         final IntArrayList stripBlocks = new IntArrayList();
-        final Set<String> shadowed = new HashSet<>();
+        final Set<String> shadowed = new ObjectOpenHashSet<>();
         classifyDeclarations(index, memberTypes, memberBlock, stripEdits, stripBlocks, shadowed);
 
-        final Set<String> referenced = new HashSet<>();
+        final Set<String> referenced = new ObjectOpenHashSet<>();
         for (String name : memberTypes.keySet()) {
             if (!shadowed.contains(name) && !index.occurrences(name).isEmpty()) referenced.add(name);
         }
@@ -68,8 +67,11 @@ public final class PerFrameBlockInjector {
             if (injected[b]) appendBlockText(blockDecls, b, blocks[b].members(), shadowed);
         }
         out.add(new Edit(insertAt, insertAt - 1, blockDecls.toString()));
-        for (int i = 0; i < stripEdits.size(); i++) {
-            if (injected[stripBlocks.getInt(i)]) out.add(stripEdits.get(i));
+        final var stripBlocksArray = stripBlocks.elements();
+        final var stripEditsSize = stripEdits.size();
+        final Object[] stripEditsArray = stripEdits.elements();
+        for (int i = 0; i < stripEditsSize; i++) {
+            if (injected[stripBlocksArray[i]]) out.add(((Edit) stripEditsArray[i]));
         }
     }
 
@@ -150,7 +152,7 @@ public final class PerFrameBlockInjector {
     private static List<String> declaredNames(GLSLParser.DeclarationContext ctx) {
         final GLSLParser.Init_declarator_listContext idl = ctx.init_declarator_list();
         if (idl == null || idl.single_declaration() == null) return List.of();
-        final List<String> out = new ArrayList<>(2);
+        final List<String> out = new ObjectArrayList<>(2);
         for (GLSLParser.Typeless_declarationContext td : ShaderIndex.declarators(idl)) {
             if (td.IDENTIFIER() != null) out.add(td.IDENTIFIER().getText());
         }

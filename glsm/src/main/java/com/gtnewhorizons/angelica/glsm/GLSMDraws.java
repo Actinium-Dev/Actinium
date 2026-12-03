@@ -1,34 +1,36 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.DisplayListManager;
-import com.gtnewhorizons.angelica.glsm.FeedbackManager;
-import com.gtnewhorizons.angelica.glsm.QuadConverter;
-import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
-import com.gtnewhorizons.angelica.glsm.recording.CompiledDisplayList;
-import java.nio.FloatBuffer;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
-import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
+import com.gtnewhorizons.angelica.glsm.recording.CompiledDisplayList;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawCapture;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
-import java.nio.ShortBuffer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.KHRDebugCallback;
 
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
+
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.DEBUG_DRAW_LOGS;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.PIXELTRANSFER_MSG;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.displayListIdAllocator;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isVBOBound;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.preDrawFFP;
@@ -36,16 +38,12 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.prepareClientArrays
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.prepareWideLineEmulation;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.displayListIdAllocator;
-import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.PIXELTRANSFER_MSG;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.selectWarned;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.setLineStippleActive;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnedFFPFunctions;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnedFFPFunctions;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.wideLineEmulationEnabled;
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMDraws {
 
@@ -108,6 +106,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, ByteBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -147,6 +146,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, IntBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -190,6 +190,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, ShortBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -233,6 +234,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, int count, int type, ByteBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -280,6 +282,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, int indices_count, int type, long indices_buffer_offset) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -336,6 +339,7 @@ public final class GLSMDraws {
     public static void glDrawArrays(int mode, int first, int count) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -384,6 +388,7 @@ public final class GLSMDraws {
     }
 
     public static void glNewList(int list, int mode) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         DisplayListManager.glNewList(list, mode);
     }
@@ -500,6 +505,7 @@ public final class GLSMDraws {
     public static void glMultiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls += drawcount;
             preDrawFFP();
             prepareClientArrays();
@@ -510,6 +516,7 @@ public final class GLSMDraws {
     public static void glMultiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls += drawcount;
             preDrawFFP();
             prepareClientArrays();
@@ -520,6 +527,7 @@ public final class GLSMDraws {
     public static void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int basevertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
             preDrawFFP();
             prepareClientArrays();
@@ -530,6 +538,7 @@ public final class GLSMDraws {
     public static void glDrawElementsInstanced(int mode, int count, int type, long indices, int primcount) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
             warnIfInstancedWideLines(mode);
             preDrawFFP();
@@ -541,6 +550,7 @@ public final class GLSMDraws {
     public static void glDrawArraysInstanced(int mode, int first, int count, int primcount) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
             prepareWideLineEmulation(mode);
             warnIfInstancedWideLines(mode);
@@ -561,6 +571,7 @@ public final class GLSMDraws {
     public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             prepareWideLineEmulation(mode);
             if (widensLineDraw(mode, count)) {
                 drawLinesAsQuads(ctx(), lineElementsFromBuffer(mode, count, type, indices));
@@ -575,6 +586,7 @@ public final class GLSMDraws {
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             preDrawFFP();
             prepareClientArrays();
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
@@ -584,6 +596,7 @@ public final class GLSMDraws {
     public static void glMultiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             prepareWideLineEmulation(mode);
             if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
                 // Each range is its own line primitive; widening them as one draw would join the ranges
@@ -602,6 +615,7 @@ public final class GLSMDraws {
 
     public static void glMultiDrawArrays(int mode, int[] firsts, int[] counts) {
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             preDrawFFP();
             prepareClientArrays();
             recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.length);
@@ -639,6 +653,7 @@ public final class GLSMDraws {
     public static void glMultiDrawArraysIndirectCount(int mode, long indirect, long drawcount, int maxdrawcount, int stride) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             preDrawFFP();
             prepareClientArrays();
             recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, maxdrawcount);
@@ -648,6 +663,7 @@ public final class GLSMDraws {
     public static void glMultiDrawElementsIndirectCount(int mode, int type, long indirect, long drawcount, int maxdrawcount, int stride) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
             preDrawFFP();
             prepareClientArrays();
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, maxdrawcount);

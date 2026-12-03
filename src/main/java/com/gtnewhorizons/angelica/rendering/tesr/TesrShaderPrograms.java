@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.api.tesr.TesrShaderUniforms;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.mixins.interfaces.EntityRendererAccessor;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
@@ -121,9 +122,11 @@ public final class TesrShaderPrograms {
     }
 
     private static void reset(Variant variant) {
+        final boolean changed = variant.program != 0 || variant.state != UNKNOWN;
         if (variant.program != 0) GLSMPrograms.glDeleteProgram(variant.program);
         variant.program = 0;
         variant.state = UNKNOWN;
+        if (changed) ModelDrawInputs.invalidateCurrent();
     }
 
     private static boolean use(Entry entry, Variant variant) {
@@ -212,6 +215,7 @@ public final class TesrShaderPrograms {
             }
             variant.program = program;
             variant.state = READY;
+            ModelDrawInputs.invalidateCurrent();
             LOG.info("TESR shader {} ({} variant) linked: program {}", name, variant.label, program);
             program = 0;
         } catch (RuntimeException e) {
@@ -239,7 +243,10 @@ public final class TesrShaderPrograms {
     }
 
     private static void fail(Entry entry, Variant variant, String what, String detail) {
-        variant.state = FAILED;
+        if (variant.state != FAILED) {
+            variant.state = FAILED;
+            ModelDrawInputs.invalidateCurrent();
+        }
         linkFailures++;
         LOG.warn("TESR shader {} ({} variant) {}; variant disabled until the next resource reload: {}",
             entry.shader.name(), variant.label, what, detail);

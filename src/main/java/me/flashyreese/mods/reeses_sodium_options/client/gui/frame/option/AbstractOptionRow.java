@@ -14,6 +14,7 @@ import com.dhj.actinium.gui.rso.compat.NarratedElementType;
 import com.dhj.actinium.gui.rso.compat.NarrationElementOutput;
 import com.dhj.actinium.gui.rso.compat.NarrationPriority;
 import com.dhj.actinium.gui.rso.compat.Style;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.control.ControlGuide;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.control.ControlGuideProvider;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option.action.OptionActionButtonController;
@@ -32,7 +33,6 @@ import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
 import org.lwjgl.input.Mouse;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
@@ -155,10 +155,14 @@ abstract class AbstractOptionRow extends BaseWidget implements ContainerEventHan
 
     @Override
     public Collection<? extends NarratableEntry> getNarratables() {
-        List<NarratableEntry> narratables = new ArrayList<>();
+        List<NarratableEntry> narratables = new ObjectArrayList<>();
         narratables.add(this);
 
-        for (GuiEventListener child : this.actionButtons.children()) {
+        var actionChildren = this.actionButtons.children();
+        final var childSize = actionChildren.size();
+        final Object[] childArray = actionChildren instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int childIndex = 0; childIndex < childSize; childIndex++) {
+            GuiEventListener child = childArray == null ? actionChildren.get(childIndex) : (GuiEventListener) childArray[childIndex];
             if (child instanceof NarratableEntry narratable) {
                 narratables.addAll(narratable.getNarratables());
             }

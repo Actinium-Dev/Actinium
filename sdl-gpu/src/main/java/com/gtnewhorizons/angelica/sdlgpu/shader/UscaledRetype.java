@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
 import org.apache.logging.log4j.LogManager;
@@ -11,7 +12,6 @@ import org.apache.logging.log4j.Logger;
 import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.grammar.GLSLParserBaseListener;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.applyEdits;
@@ -54,7 +54,7 @@ public final class UscaledRetype {
             return null;
         }
 
-        final List<Edit> edits = new ArrayList<>();
+        final List<Edit> edits = new ObjectArrayList<>();
         final boolean[] found = new boolean[attribs.size()];
 
         ParseTreeWalker.DEFAULT.walk(new GLSLParserBaseListener() {

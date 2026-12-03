@@ -5,14 +5,15 @@ import com.creativemd.creativecore.common.utils.mc.ColorUtils;
 import com.creativemd.littletiles.client.render.cache.IRenderDataCache;
 import com.creativemd.littletiles.client.render.cache.LayeredRenderBufferCache;
 import com.creativemd.littletiles.common.tileentity.TileEntityLittleTiles;
+import com.dhj.actinium.mixin.mod.littletiles.mixinterface.AccessorAmbientOcclusionFace;
+import com.dhj.actinium.mixin.mod.littletiles.mixinterface.AccessorVertexLighterFlat;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
 import com.dhj.actinium.world.WorldSlice;
-import com.dhj.actinium.mixin.mod.littletiles.mixinterface.AccessorAmbientOcclusionFace;
-import com.dhj.actinium.mixin.mod.littletiles.mixinterface.AccessorVertexLighterFlat;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import dhj.embeddedt.embeddium.api.shader.vertex.ExtendedDataHelper;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -26,7 +27,6 @@ import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.client.model.pipeline.VertexLighterFlat;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -177,7 +177,7 @@ public final class LittleTilesCompat {
             throw new IllegalStateException("LittleTiles combined cache is missing its quad-context carrier");
         }
 
-        List<VanillaQuadContext> merged = new ArrayList<>(firstContexts.size() + secondContexts.size());
+        List<VanillaQuadContext> merged = new ObjectArrayList<>(firstContexts.size() + secondContexts.size());
         merged.addAll(firstContexts);
         merged.addAll(secondContexts);
         carrier.actinium$setQuadContexts(merged);

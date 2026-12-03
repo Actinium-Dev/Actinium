@@ -12,16 +12,18 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL30;
-
 import org.lwjgl.sdl.SDL_GPUSamplerCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
-
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUFragmentSamplers;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUVertexSamplers;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_INVALID;
 
 public final class SamplerBinder {
+
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final LongOpenHashSet loggedFallbackSubs = new LongOpenHashSet();
 

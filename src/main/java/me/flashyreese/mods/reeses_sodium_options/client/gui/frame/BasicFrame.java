@@ -1,11 +1,11 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.frame;
 
 import com.dhj.actinium.gui.rso.compat.GuiEventListener;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
 import net.minecraft.client.gui.GuiScreen;
 import org.apache.commons.lang3.Validate;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -28,7 +28,12 @@ public class BasicFrame extends AbstractFrame {
         this.children.clear();
         this.optionRows.clear();
 
-        this.functions.forEach(function -> this.children.add(function.get()));
+        final var functionSize = this.functions.size();
+        final Object[] functionArray = this.functions instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int functionIndex = 0; functionIndex < functionSize; functionIndex++) {
+            Supplier<GuiEventListener> function = functionArray == null ? this.functions.get(functionIndex) : (Supplier<GuiEventListener>) functionArray[functionIndex];
+            this.children.add(function.get());
+        }
 
         super.buildFrame();
     }
@@ -40,7 +45,7 @@ public class BasicFrame extends AbstractFrame {
     }
 
     public static class Builder {
-        private final List<Supplier<GuiEventListener>> functions = new ArrayList<>();
+        private final List<Supplier<GuiEventListener>> functions = new ObjectArrayList<>();
         private LayoutBounds dim;
         private boolean renderOutline;
         private GuiScreen screen;

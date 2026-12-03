@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -23,13 +25,10 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -187,7 +186,7 @@ public final class ShaderDiskCache {
         try {
             final ByteBuffer in = ByteBuffer.wrap(payload);
             final int count = readCount(in);
-            final Map<String, String> out = new LinkedHashMap<>();
+            final Map<String, String> out = new Object2ObjectLinkedOpenHashMap<>();
             for (int i = 0; i < count; i++) {
                 out.put(readStr(in), readStr(in));
             }
@@ -252,14 +251,17 @@ public final class ShaderDiskCache {
         if (r == null) return;
         final Path dir = r.resolve(layer);
         if (!Files.isDirectory(dir)) return;
-        final List<Path> files = new ArrayList<>();
+        final ObjectArrayList<Path> files = new ObjectArrayList<>();
         try (Stream<Path> list = Files.list(dir)) {
             list.forEach(files::add);
         } catch (IOException e) {
             LOGGER.warn("Shader disk cache could not list {}", dir, e);
             return;
         }
-        for (Path p : files) {
+        final var filesSize = files.size();
+        final Object[] filesArray = files.elements();
+        for (int pIndex = 0; pIndex < filesSize; pIndex++) {
+            Path p = (Path) filesArray[pIndex];
             final String name = p.getFileName().toString();
             // Writes in progress still carry the .tmp suffix, so they are never eligible here.
             if (!name.endsWith(".bin")) continue;
@@ -287,7 +289,7 @@ public final class ShaderDiskCache {
         if (r == null) return;
         final Path dir = r.resolve(layer);
         if (!Files.isDirectory(dir)) return;
-        final List<Path> subLayers = new ArrayList<>();
+        final ObjectArrayList<Path> subLayers = new ObjectArrayList<>();
         try (Stream<Path> list = Files.list(dir)) {
             list.filter(Files::isDirectory).forEach(subLayers::add);
         } catch (IOException e) {
@@ -295,8 +297,10 @@ public final class ShaderDiskCache {
             return;
         }
         subLayers.sort(Comparator.comparingLong(ShaderDiskCache::lastModifiedMillis).reversed());
-        for (int i = keep; i < subLayers.size(); i++) {
-            deleteRecursively(subLayers.get(i));
+        final var size = subLayers.size();
+        final Object[] array = subLayers.elements();
+        for (int i = keep; i < size; i++) {
+            deleteRecursively((Path) array[i]);
         }
     }
 
@@ -315,7 +319,7 @@ public final class ShaderDiskCache {
 
     private static void deleteRecursively(Path dir) {
         if (!Files.exists(dir)) return;
-        final List<Path> paths = new ArrayList<>();
+        final ObjectArrayList<Path> paths = new ObjectArrayList<>();
         try (Stream<Path> walk = Files.walk(dir)) {
             walk.forEach(paths::add);
         } catch (IOException e) {
@@ -323,7 +327,10 @@ public final class ShaderDiskCache {
             return;
         }
         Collections.reverse(paths);
-        for (Path p : paths) {
+        final var pathsSize = paths.size();
+        final Object[] pathsArray = paths.elements();
+        for (int pIndex = 0; pIndex < pathsSize; pIndex++) {
+            Path p = (Path) pathsArray[pIndex];
             try {
                 Files.deleteIfExists(p);
             } catch (IOException ignored) {}
@@ -344,11 +351,14 @@ public final class ShaderDiskCache {
     }
 
     private static void wipe(Path dir) throws IOException {
-        final List<Path> paths = new ArrayList<>();
+        final ObjectArrayList<Path> paths = new ObjectArrayList<>();
         try (Stream<Path> walk = Files.walk(dir)) {
             walk.forEach(paths::add);
         }
-        for (Path p : paths) {
+        final var paths2Size = paths.size();
+        final Object[] paths2Array = paths.elements();
+        for (int pIndex = 0; pIndex < paths2Size; pIndex++) {
+            Path p = (Path) paths2Array[pIndex];
             if (Files.isRegularFile(p) && !p.getFileName().toString().equals("salt")) Files.deleteIfExists(p);
         }
     }

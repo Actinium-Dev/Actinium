@@ -561,6 +561,11 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
     @EnumSource(Instancing.class)
     void emulatedClipPlanesAreLiveOnlyInTheClippedProgram(Instancing kind) {
         boolean previous = RenderSystem.hasClipCullDistance();
+        int previousVersion = RenderSystem.getMaxGlslVersion();
+        if (kind.usesVertexStorage()) {
+            assumeTrue(GL.getCapabilities().OpenGL43);
+            RenderSystem.initializeGlslCapabilityForTesting(430);
+        }
         RenderSystem.initializeClipCullDistanceSupportForTesting(false);
         try {
             for (boolean clipped : new boolean[] {false, true, false}) {
@@ -575,6 +580,7 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
             }
         } finally {
             RenderSystem.initializeClipCullDistanceSupportForTesting(previous);
+            RenderSystem.initializeGlslCapabilityForTesting(previousVersion);
         }
     }
 

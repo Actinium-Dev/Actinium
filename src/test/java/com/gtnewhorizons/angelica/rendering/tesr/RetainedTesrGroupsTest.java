@@ -21,7 +21,9 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryUtil;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
@@ -61,6 +63,23 @@ class RetainedTesrGroupsTest {
         layer = testLayer();
     }
 
+    @Test
+    void registeredGeometryRejectsPassesWithoutSharedMatrixDraws() {
+        final var renderer = new InstancedTemplateRenderer(ring);
+        groups.beginPass(new Matrix4f(), 0, 0, 0, renderer,
+            new RetainedTesrTestSupport.CountingPipeline(false, true, true));
+        assertFalse(groups.acceptsRegisteredGeometry());
+        assertTrue(groups.groupsByLayer().isEmpty());
+        groups.beginPass(new Matrix4f(), 0, 0, 0, null,
+            new RetainedTesrTestSupport.CountingPipeline(true, true));
+        assertFalse(groups.acceptsRegisteredGeometry());
+        groups.beginPass(new Matrix4f(), 0, 0, 0, renderer,
+            new RetainedTesrTestSupport.CountingPipeline(true, false));
+        assertTrue(groups.acceptsRegisteredGeometry());
+        groups.beginPass(new Matrix4f(), 0, 0, 0, renderer, null);
+        assertTrue(groups.acceptsRegisteredGeometry());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void replayRangeMatchesIndividualQueueingAcrossCapacityGrowth(boolean cubes) {
@@ -73,7 +92,7 @@ class RetainedTesrGroupsTest {
             else input.add(template, matrix, i, ~i, i * 2, i * 3L);
         }
         final var expected = new RetainedTesrGroups(new AngelicaBufferSource());
-        final var pipeline = new RetainedTesrTestSupport.CountingPipeline(true, true);
+        final var pipeline = new RetainedTesrTestSupport.CountingPipeline(!cubes, true);
         groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring), pipeline);
         expected.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring), pipeline);
         final RenderLayer layer = layerFor(STREAM);
@@ -587,7 +606,7 @@ class RetainedTesrGroupsTest {
 
     @ParameterizedTest(name = "stream material {0}")
     @ValueSource(booleans = { false, true })
-    void streamingGroupRoutesToInstanceArraysWhenInstancedCapable(boolean streamMaterial) {
+    void streamingGroupPreservesSubmittedTransformAndIdsWhenInstancedCapable(boolean streamMaterial) {
         final TesrMaterial material = streamMaterial ? TesrMaterial.builder().translucent().stream().build() : TesrMaterial.builder().additiveAlpha().build();
         final long info = InstancedAttribs.packEntityInfo(7, 5, 9);
 
@@ -599,10 +618,19 @@ class RetainedTesrGroupsTest {
         assertEquals(0, groups.streamedInstances, "no segment streaming when instanced");
         final RetainedTesrGroups.Group group = onlyGroup(groups);
         assertEquals(1, group.templateColumns.runs.size());
-        assertEquals(info, group.templateColumns.infos.getLong(0));
-        assertEquals(3f, group.templateColumns.matrices[14], "instanced columns hold the caller's modelview, not the anchor-relative one");
-        BufferSourceProbe.prepare(source);
-        assertNull(BufferSourceProbe.segmentsFor(source, layer));
+        final ByteBuffer submitted = MemoryUtil.memAlloc(InstancedAttribs.STRIDE);
+        try {
+            group.templateColumns.writeTemplate(MemoryUtil.memAddress(submitted), 0, false, 0);
+            assertEquals(info, submitted.getLong(InstancedAttribs.OFFSET_ENTITY));
+            assertEquals(1f, submitted.getFloat(12));
+            assertEquals(2f, submitted.getFloat(28));
+            assertEquals(3f, submitted.getFloat(44), "submitted instances preserve the caller's modelview instead of the retained anchor");
+            BufferSourceProbe.prepare(source);
+            assertNull(BufferSourceProbe.segmentsFor(source, layer));
+        } finally {
+            MemoryUtil.memFree(submitted);
+            groups.clear();
+        }
     }
 
     @ParameterizedTest(name = "stream material {0}")
@@ -634,6 +662,32 @@ class RetainedTesrGroupsTest {
         final RetainedTesrGroups.Group group = onlyGroup(groups);
         assertEquals(1, group.templateColumns.runs.size());
         assertEquals(new Matrix4f().translation(0.5f, 0.5f, 0f), group.templateColumns.runs.get(0).matrix, "the run holds a copy, not the caller's matrix");
+    }
+
+    @Test
+    void consecutiveRunExtensionPreservesMatrixAndRecordingBoundaries() {
+        final TesrMaterial material = TesrMaterial.builder().stream().build();
+        groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring));
+        groups.queue(SCOPE, template(), layer, material, new Matrix4f(), 0, -1, 0, 0L, 5, null);
+        final RetainedTesrGroups.Group group = onlyGroup(groups);
+        final var columns = group.templateColumns;
+        final var first = columns.runs.get(0);
+        assertSame(first, group.openOrExtendRun(columns, null));
+        final Matrix4f textureMatrix = new Matrix4f().translation(0.5f, 0, 0);
+        final var textured = group.openOrExtendRun(columns, textureMatrix);
+        assertEquals(textureMatrix, textured.matrix);
+        assertSame(textured, group.openOrExtendRun(columns, textureMatrix));
+        final var plain = group.openOrExtendRun(columns, null);
+        assertTrue(plain != textured);
+        final var glint = group.openOrExtendRun(columns, null, false, true);
+        assertTrue(glint != plain);
+        assertSame(glint, group.openOrExtendRun(columns, null, false, true));
+        group.clearInstances();
+        final var next = group.openOrExtendRun(columns, null);
+        assertEquals(0, next.start);
+        assertFalse(next.glintBase);
+        assertTrue(next.identity);
+        assertEquals(1, columns.runs.size());
     }
 
     @Test
@@ -684,6 +738,56 @@ class RetainedTesrGroupsTest {
             }
         }
         return total;
+    }
+
+    @Test
+    void atlasEligibilityFollowsTheActualTargetVariantBeforeCollectingRecords() {
+        groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring),
+            new RetainedTesrTestSupport.CountingPipeline(true, false, false));
+        assertFalse(groups.instancesAtlasCubes(STREAM));
+        assertFalse(groups.instancesAtlasTemplates(STREAM));
+        groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring),
+            new RetainedTesrTestSupport.CountingPipeline(true, false, true));
+        assertFalse(groups.instancesAtlasCubes(STREAM));
+        assertTrue(groups.instancesAtlasTemplates(STREAM));
+    }
+
+    @Test
+    void replayCanUseAnAtlasTemplateWhenTheTargetPassHasNoCubeVariant() {
+        final TemplateBuffer template = template();
+        final EntityTextureAtlas.Slot oldSlot = new EntityTextureAtlas.Slot(null, 100, 200, 64, 32);
+        final EntityTextureAtlas.Slot newSlot = new EntityTextureAtlas.Slot(null, 700, 900, 64, 32);
+        final RetainedTesrGroups.InstanceColumns original = new RetainedTesrGroups.InstanceColumns();
+        original.addCubes(template, cubes(2), .0625F, new Matrix4f(), 17, -1, 0, 19, oldSlot);
+        groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring),
+            new RetainedTesrTestSupport.CountingPipeline(true, false, true));
+        groups.replayInstances(original, 0, 1, layerFor(STREAM), STREAM, 0, new Matrix4f().translate(1, 2, 3), null, newSlot, null);
+        final RetainedTesrGroups.Group replay = onlyGroup(groups);
+        assertEquals(1, replay.templateColumns.size);
+        assertEquals(0, replay.cubeColumns.size);
+        assertSame(template, replay.templateColumns.templates.getFirst());
+        assertSame(newSlot, replay.templateColumns.atlasSlot(0));
+        assertSame(oldSlot, original.atlasSlot(0));
+        assertEquals(1, replay.templateColumns.runs.getFirst().instances);
+    }
+
+    @Test
+    void templateGlintCopiesUseOriginalUvsWhileMainReplayReplacesTheAtlasRect() {
+        final RetainedTesrGroups.InstanceColumns original = new RetainedTesrGroups.InstanceColumns();
+        final RetainedTesrGroups.InstanceColumns glint = new RetainedTesrGroups.InstanceColumns();
+        final RetainedTesrGroups.InstanceColumns replay = new RetainedTesrGroups.InstanceColumns();
+        final EntityTextureAtlas.Slot first = new EntityTextureAtlas.Slot(null, 100, 200, 64, 32);
+        final EntityTextureAtlas.Slot second = new EntityTextureAtlas.Slot(null, 700, 900, 64, 32);
+        final TemplateBuffer template = template();
+        original.addTemplate(template, new Matrix4f(), 0, -1, 0, 0, first);
+        glint.appendRange(original, 0, 1, 0, -1, 0);
+        replay.appendReplayRange(original, 0, 1, new Matrix4f(), second);
+        assertNull(glint.atlasSlot(0));
+        assertFalse(glint.anyAtlasSlot);
+        assertSame(template, glint.templates.getFirst());
+        assertSame(template, replay.templates.getFirst());
+        assertSame(second, replay.atlasSlot(0));
+        assertSame(first, original.atlasSlot(0));
     }
 
     @Test

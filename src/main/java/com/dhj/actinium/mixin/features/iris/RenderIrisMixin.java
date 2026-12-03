@@ -1,12 +1,9 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
 import it.unimi.dsi.fastutil.objects.Object2IntFunction;
-import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
-import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.gui.FontRenderer;
@@ -14,12 +11,17 @@ import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(Render.class)
-public class RenderIrisMixin {
+public abstract class RenderIrisMixin implements EntityTextureBinder {
+    @Invoker("bindEntityTexture")
+    public abstract boolean actinium$bindEntityTexture(Entity entity);
+
     @Unique
     private static final NamespacedId ACTINIUM$NAME_TAG_ID = new NamespacedId("minecraft", "name_tag");
     @Unique
@@ -30,29 +32,13 @@ public class RenderIrisMixin {
     @Unique
     private int actinium$previousFlameEntityId = Integer.MIN_VALUE;
 
-    @Inject(method = "renderShadow(Lnet/minecraft/entity/Entity;DDDFF)V", at = @At("HEAD"), cancellable = true)
-    private void actinium$cancelVanillaShadowForIris(
-        Entity entity,
-        double x,
-        double y,
-        double z,
-        float shadowAlpha,
-        float partialTicks,
-        CallbackInfo ci
-    ) {
-        WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
-        if (pipeline != null && pipeline.shouldDisableVanillaEntityShadows()) {
-            ci.cancel();
-        }
-    }
-
     @Inject(
         method = "renderLivingLabel(Lnet/minecraft/entity/Entity;Ljava/lang/String;DDDI)V",
         at = @At("HEAD")
     )
     private void actinium$setNameTagEntityId(
-        Entity entity,
-        String name,
+        Entity entityIn,
+        String str,
         double x,
         double y,
         double z,
@@ -73,8 +59,8 @@ public class RenderIrisMixin {
         at = @At("RETURN")
     )
     private void actinium$restoreNameTagEntityId(
-        Entity entity,
-        String name,
+        Entity entityIn,
+        String str,
         double x,
         double y,
         double z,
@@ -87,12 +73,11 @@ public class RenderIrisMixin {
         }
     }
 
-    @WrapOperation(method = "renderLivingLabel", at = @At(value = "INVOKE",
+    @Redirect(method = "renderLivingLabel", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/EntityRenderer;drawNameplate(Lnet/minecraft/client/gui/FontRenderer;Ljava/lang/String;FFFIFFZZ)V"))
-    private void actinium$accountNameplate(FontRenderer font, String name, float x, float y, float z, int offset,
-                                           float viewYaw, float viewPitch, boolean reversePitch, boolean sneaking,
-                                           Operation<Void> original) {
-        TesrBrackets.renderNameplate(() -> original.call(font, name, x, y, z, offset, viewYaw, viewPitch, reversePitch, sneaking));
+    private void actinium$accountNameplate(FontRenderer fontRendererIn, String str, float x, float y, float z, int verticalShift,
+                                           float viewerYaw, float viewerPitch, boolean isThirdPersonFrontal, boolean isSneaking) {
+        TesrBrackets.renderNameplate(fontRendererIn, str, x, y, z, verticalShift, viewerYaw, viewerPitch, isThirdPersonFrontal, isSneaking);
     }
 
     @Inject(method = "renderEntityOnFire(Lnet/minecraft/entity/Entity;DDDF)V", at = @At("HEAD"))

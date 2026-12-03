@@ -2,10 +2,10 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.recording.commands.DisplayListCommand;
 import com.gtnewhorizons.angelica.glsm.recording.commands.MultMatrixCmd;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import org.joml.Matrix4f;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.List;
 
 /**
@@ -20,7 +20,7 @@ import java.util.List;
 class TransformOptimizer {
     private final Matrix4f accumulated = new Matrix4f();
     private final Matrix4f lastEmitted = new Matrix4f();
-    private final Deque<Matrix4f> stack = new ArrayDeque<>();
+    private final ObjectList<Matrix4f> stack = new ObjectArrayList<>();
     private final int listId;  // For logging
     private boolean absoluteMatrixFlag = false;  // True after LoadMatrix, cleared by LoadIdentity emit
 
@@ -39,12 +39,12 @@ class TransformOptimizer {
     }
 
     void pushTransform() {
-        stack.push(new Matrix4f(accumulated));
+        stack.add(new Matrix4f(accumulated));
     }
 
     void popTransform() {
         if (!stack.isEmpty()) {
-            final Matrix4f popped = stack.pop();
+            final Matrix4f popped = stack.remove(stack.size() - 1);
             accumulated.set(popped);
             // After Pop, GL state is restored to the pushed value so lastEmitted should also reflect this
             lastEmitted.set(accumulated);

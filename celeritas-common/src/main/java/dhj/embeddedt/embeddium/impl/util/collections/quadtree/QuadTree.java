@@ -1,6 +1,6 @@
 package dhj.embeddedt.embeddium.impl.util.collections.quadtree;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -128,7 +128,7 @@ public final class QuadTree<T> extends Rect2i
         if (tryChildInsert(child3, item, size)) return;
 
         if (entries == null) {
-            entries = new ArrayList<>();
+            entries = new ObjectArrayList<>();
         }
 
         entries.add(new Entry<>(size, item));

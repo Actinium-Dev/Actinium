@@ -3,10 +3,10 @@ package com.dhj.actinium.hud.metric;
 import com.dhj.actinium.hud.frame.FrameStatistics;
 import com.dhj.actinium.hud.frame.FrameTimeline;
 import com.dhj.actinium.hud.system.SystemMetricsSnapshot;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.OptionalDouble;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,7 +53,7 @@ class IndicatorMetricsImplTest {
 
         this.metrics.onFrameEnd(6 * MS, WORLD, true, REFRESH_MILLIS, memoryUsed(0));
 
-        assertEquals(List.of(0L, 5 * MS), this.timeline.frameStarts);
+        assertEquals(LongList.of(0L, 5 * MS), this.timeline.frameStarts);
         assertEquals(6 * MS, this.timeline.lastSnapshotNanos);
     }
 
@@ -107,7 +107,7 @@ class IndicatorMetricsImplTest {
         IndicatorSnapshot published =
             this.metrics.onFrameEnd(20 * MS, otherWorld, true, REFRESH_MILLIS, memoryUsed(1024 * MIB));
 
-        assertEquals(List.of(20 * MS), this.timeline.frameStarts);
+        assertEquals(LongList.of(20 * MS), this.timeline.frameStarts);
         assertEquals(30.0, published.fps().current().getAsDouble());
         assertEquals(30.0, published.fps().min().getAsDouble());
         assertEquals(30.0, published.fps().max().getAsDouble());
@@ -122,7 +122,7 @@ class IndicatorMetricsImplTest {
 
         this.metrics.onFrameStart(10 * MS, new String("overworld"), true);
 
-        assertEquals(List.of(0L, 10 * MS), this.timeline.frameStarts);
+        assertEquals(LongList.of(0L, 10 * MS), this.timeline.frameStarts);
         assertEquals(resetsOfActivation, this.timeline.resetCount);
     }
 
@@ -141,7 +141,7 @@ class IndicatorMetricsImplTest {
         IndicatorSnapshot back =
             this.metrics.onFrameEnd(2 * MS, WORLD, true, REFRESH_MILLIS, memoryUsed(1024 * MIB));
 
-        assertEquals(List.of(2 * MS), this.timeline.frameStarts);
+        assertEquals(LongList.of(2 * MS), this.timeline.frameStarts);
         assertEquals(30.0, back.fps().min().getAsDouble());
         assertEquals(30.0, back.fps().max().getAsDouble());
         assertEquals(1024.0 * MIB, back.memory().min().getAsDouble());
@@ -234,7 +234,7 @@ class IndicatorMetricsImplTest {
     }
 
     private static final class StubFrameTimeline implements FrameTimeline {
-        private final List<Long> frameStarts = new ArrayList<>();
+        private final LongList frameStarts = new LongArrayList();
         private FrameStatistics statistics = FrameStatistics.empty();
         private int snapshotCount;
         private int resetCount;

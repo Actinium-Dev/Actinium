@@ -1,16 +1,14 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.vertex;
 
-import java.util.function.IntConsumer;
-
+import com.google.common.annotations.Beta;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.writers.IVertexAttributeWriter;
+import lombok.Getter;
 import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 
-import com.google.common.annotations.Beta;
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.writers.IVertexAttributeWriter;
-
-import lombok.Getter;
+import java.util.function.IntConsumer;
 
 @Getter
 public class VertexFormatElement {
@@ -81,6 +79,11 @@ public class VertexFormatElement {
             GL20.glEnableVertexAttribArray(index);
             GL20.glVertexAttribPointer(index, size, type, false, stride, pointer);
         }, GL20::glDisableVertexAttribArray);
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Usage[] VALUES = values();
 
         @Getter
         private final String name;

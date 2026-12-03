@@ -3,6 +3,7 @@ package com.dhj.actinium.gui;
 import com.dhj.actinium.rendering.BlockRenderSafetyRegistry;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -12,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -150,7 +150,7 @@ public final class DeferredBlocksScreen extends GuiScreen {
         SodiumGameOptions options = ActiniumRuntime.options();
 
         if (!blockIds.equals(options.performance.deferredBlockIds)) {
-            options.performance.deferredBlockIds = new ArrayList<>(blockIds);
+            options.performance.deferredBlockIds = new ObjectArrayList<>(blockIds);
             options.save();
 
             Minecraft minecraft = Minecraft.getMinecraft();

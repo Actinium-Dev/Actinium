@@ -2,6 +2,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk.multidraw.bench;
 
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
+import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.bench.voxel.BenchRenderPasses;
 import dhj.embeddedt.embeddium.impl.render.chunk.bench.voxel.VoxelSectionBuilder;
@@ -14,7 +15,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListPool;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.VisibleChunkCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
-import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.bench.BenchPlatform;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.bench.Cameras;
@@ -24,6 +24,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -39,7 +40,6 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -118,7 +118,7 @@ public class MultiDrawBench {
 
         /** {@return all sections visible in any cached frame, deduplicated} */
         private List<RenderSection> visibleSections(Viewport[] viewports) {
-            var seen = new HashSet<Long>();
+            var seen = new LongOpenHashSet();
             var sections = new ArrayList<RenderSection>();
 
             for (Viewport viewport : viewports) {

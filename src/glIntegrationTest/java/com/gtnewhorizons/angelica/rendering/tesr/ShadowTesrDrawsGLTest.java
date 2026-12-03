@@ -125,11 +125,11 @@ class ShadowTesrDrawsGLTest extends GLStateManagerIntegrationFixture {
         final TemplateBuffer quad = quad();
         final CapturedRenderingState ids = CapturedRenderingState.INSTANCE;
         ids.setCurrentBlockEntity(17);
-        ShadowFastTesr.dispatch(() -> ShadowFastTesr.withBlockEntity(null, () -> {
+        withinShadowDispatch(() -> withinTile(() -> {
             ids.setCurrentBlockEntity(31);
             tesrs.queue(quad, null, BAKED);
             final long parentQueued = submittedPrimitives();
-            ShadowFastTesr.withBlockEntity(null, () -> {
+            withinTile(() -> {
                 assertTrue(submittedPrimitives() > parentQueued);
                 assertEmpty();
                 ids.setCurrentBlockEntity(47);
@@ -149,7 +149,7 @@ class ShadowTesrDrawsGLTest extends GLStateManagerIntegrationFixture {
         final IllegalStateException failure = new IllegalStateException("tile callback failed");
         final long before = submittedPrimitives();
         assertSame(failure, assertThrows(IllegalStateException.class,
-            () -> ShadowFastTesr.dispatch(() -> ShadowFastTesr.withBlockEntity(null, () -> {
+            () -> withinShadowDispatch(() -> withinTile(() -> {
                 tesrs.queue(quad, null, BAKED);
                 assertTrue(models.queueTemplate(quad, EntityMaterials.OVERLAY));
                 throw failure;
@@ -200,6 +200,27 @@ class ShadowTesrDrawsGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(2, GLSMTextures.getActiveTextureUnit());
         assertEquals(73, CapturedRenderingState.INSTANCE.getCurrentRenderedBlockEntity());
         assertFalse(BatchStateGuard.isSuspended());
+    }
+
+    private static void withinShadowDispatch(Runnable draw) {
+        ShadowFastTesr.beginDispatch();
+        try {
+            draw.run();
+        } finally {
+            ShadowFastTesr.endDispatch();
+        }
+    }
+
+    private static void withinTile(Runnable draw) {
+        final boolean shadow = ShadowFastTesr.beginBlockEntity(null);
+        Throwable failure = null;
+        try {
+            draw.run();
+        } catch (Throwable thrown) {
+            failure = thrown;
+        } finally {
+            ShadowFastTesr.endBlockEntity(shadow, failure);
+        }
     }
 
     private void assertEmpty() {

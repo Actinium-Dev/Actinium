@@ -1,13 +1,8 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
-import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
-import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
-import dhj.embeddedt.embeddium.impl.gl.tessellation.GlVertexArrayTessellation;
-import dhj.embeddedt.embeddium.impl.gl.tessellation.TessellationBinding;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.array.GlVertexArray;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttributeBinding;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
@@ -17,27 +12,30 @@ import dhj.embeddedt.embeddium.impl.gl.device.DirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.IndirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
-import dhj.embeddedt.embeddium.impl.gl.tessellation.*;
+import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
+import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
+import dhj.embeddedt.embeddium.impl.gl.tessellation.GlVertexArrayTessellation;
+import dhj.embeddedt.embeddium.impl.gl.tessellation.TessellationBinding;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
-import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.CachedBatch;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.IndividualDrawEmitter;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
-import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
-import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
+import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.List;
 
 public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final Logger LOGGER = LogManager.getLogger("EmbeddiumChunkRenderer");
@@ -191,11 +189,11 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                 MultiDrawBatch batch;
                 GlTessellation tessellation;
                 boolean ephemeralBatch = false;
-                List<AnimatedSectionDraw> animatedSections = null;
+                ObjectArrayList<AnimatedSectionDraw> animatedSections = null;
 
                 if (animationProvider != null) {
                     // Animated sections are diverted every frame, so the region batch cannot be cached.
-                    List<AnimatedSectionDraw> diverted = new ArrayList<>();
+                    ObjectArrayList<AnimatedSectionDraw> diverted = new ObjectArrayList<>();
                     animatedSections = diverted;
                     tessellation = null;
                     if (this.multiDrawMode == MultiDrawMode.INDIRECT) {
@@ -354,7 +352,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
      * Draws sections that are currently animating, one at a time, with the per-section offset
      * added to the region model offset. The region offset is restored afterwards.
      */
-    private void drawAnimatedSections(List<AnimatedSectionDraw> animatedSections,
+    private void drawAnimatedSections(ObjectArrayList<AnimatedSectionDraw> animatedSections,
                                       ChunkShaderInterface shader,
                                       RenderRegion region,
                                       CameraTransform camera,
@@ -367,7 +365,10 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
         float baseY = getCameraTranslation(region.getOriginY(), camera.intY, camera.fracY);
         float baseZ = getCameraTranslation(region.getOriginZ(), camera.intZ, camera.fracZ);
 
-        for (AnimatedSectionDraw draw : animatedSections) {
+        final var drawCount = animatedSections.size();
+        final Object[] drawArray = animatedSections.elements();
+        for (int i = 0; i < drawCount; i++) {
+            AnimatedSectionDraw draw = (AnimatedSectionDraw) drawArray[i];
             shader.setRegionOffset(baseX + draw.offsetX(), baseY + draw.offsetY(), baseZ + draw.offsetZ());
             this.batch.clear();
             BatchAssembler.fillSection(this.batch, draw.storage(), draw.sectionIndex(), draw.slices());

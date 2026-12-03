@@ -1,27 +1,26 @@
 package net.coderbot.iris.pipeline.transform;
 
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
-
 import com.google.common.base.Stopwatch;
 import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import net.coderbot.iris.Iris;
-import net.coderbot.iris.gl.shader.ShaderType;
-import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
-import net.coderbot.iris.pipeline.transform.parameter.Parameters;
-import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
+import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
+import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -33,7 +32,7 @@ public class ShaderTransformer {
     private static final Pattern versionPattern = Pattern.compile("#version\\s+(\\d+)(?:\\s+(\\w+))?");
 
     // Track logged negotiations to avoid spam - cleared on shader pack reload
-    private static final Set<String> loggedNegotiations = new HashSet<>();
+    private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
 
     static boolean canEmitImageOps() {
         return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxGlslVersion() >= 420;
@@ -289,7 +288,8 @@ public class ShaderTransformer {
                 versionString = String.valueOf(versionInt);
             }
 
-            final int stageMin = getStageMinimumVersion(type);
+            final int stageMin = type == PatchShaderType.VERTEX && parameters instanceof AttributeParameters attributes
+                && attributes.instancing.usesVertexStorage() ? 430 : getStageMinimumVersion(type);
             if (versionInt < stageMin) {
                 versionInt = stageMin;
                 versionString = String.valueOf(versionInt);

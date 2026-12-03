@@ -17,12 +17,12 @@ final class TileEntityDepthOrder {
     private Object[] scratch = new Object[0];
 
     void sortBackToFront(ObjectArrayList<TileEntity> entities, double originX, double originY, double originZ) {
-        int size = entities.size();
+        final var size = entities.size();
         if (size < 2) {
             return;
         }
 
-        Object[] source = entities.elements();
+        final Object[] source = entities.elements();
         if (keys.length < size) {
             keys = new int[source.length];
             scratchKeys = new int[source.length];
@@ -30,7 +30,7 @@ final class TileEntityDepthOrder {
         }
 
         for (int i = 0; i < size; i++) {
-            var pos = entities.get(i).getPos();
+            var pos = ((TileEntity) source[i]).getPos();
             double x = pos.getX() + 0.5 - originX;
             double y = pos.getY() + 0.5 - originY;
             double z = pos.getZ() + 0.5 - originZ;

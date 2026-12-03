@@ -5,6 +5,19 @@ import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.componentmodelhider.ComponentModelHiderCompat;
 import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightCompat;
 import com.dhj.actinium.compat.librarianlib.LibrarianLibGlowCompat;
+import com.dhj.actinium.mixin.vintage.core.terrain.AccessorBlockColors;
+import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
+import com.dhj.actinium.render.terrain.compile.VintageTranslucentMaterials;
+import com.dhj.actinium.render.terrain.compile.light.BlockQuadLightOverride;
+import com.dhj.actinium.render.terrain.compile.light.LightDataCache;
+import com.dhj.actinium.render.terrain.compile.light.VintageDiffuseProvider;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.api.shader.vertex.BlockRenderContext;
+import dhj.embeddedt.embeddium.api.shader.vertex.ContextAwareChunkVertexEncoder;
+import dhj.embeddedt.embeddium.api.shader.vertex.ExtendedDataHelper;
 import com.dhj.actinium.resourcepack.color.ResourcePackColors;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules.OutputQuad;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
@@ -44,21 +57,9 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectio
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
 import dhj.embeddedt.embeddium.impl.util.ModelQuadUtil;
-import dhj.embeddedt.embeddium.api.shader.vertex.BlockRenderContext;
-import dhj.embeddedt.embeddium.api.shader.vertex.ContextAwareChunkVertexEncoder;
-import dhj.embeddedt.embeddium.api.shader.vertex.ExtendedDataHelper;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
-import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
-import com.dhj.actinium.render.terrain.compile.VintageTranslucentMaterials;
-import com.dhj.actinium.render.terrain.compile.light.BlockQuadLightOverride;
-import com.dhj.actinium.render.terrain.compile.light.LightDataCache;
-import com.dhj.actinium.render.terrain.compile.light.VintageDiffuseProvider;
-import com.dhj.actinium.mixin.vintage.core.terrain.AccessorBlockColors;
 import net.minecraft.init.Blocks;
 import net.minecraft.tileentity.TileEntity;
 
@@ -82,7 +83,7 @@ public class VintageBlockRenderer {
     private final QuadLightData quadLightData = new QuadLightData();
     private final int[] quadColors = new int[4];
     private final ChunkVertexEncoder.Vertex[] vertices = ChunkVertexEncoder.Vertex.uninitializedQuad();
-    private final ArrayList<ContextAwareChunkVertexEncoder> usedContextEncoders = new ArrayList<>(4);
+    private final ObjectArrayList<ContextAwareChunkVertexEncoder> usedContextEncoders = new ObjectArrayList<>(4);
     private final BlockRenderContext blockRenderContext = new BlockRenderContext();
     private final boolean useRenderPassOptimization;
     private final BlockQuadLightOverride quadLightOverride = LibrarianLibGlowCompat.create();
@@ -264,7 +265,11 @@ public class VintageBlockRenderer {
             }
         }
 
-        this.usedContextEncoders.forEach(ContextAwareChunkVertexEncoder::finishRenderingBlock);
+        final var encoderCount = this.usedContextEncoders.size();
+        final Object[] encoders = this.usedContextEncoders.elements();
+        for (int i = 0; i < encoderCount; i++) {
+            ((ContextAwareChunkVertexEncoder) encoders[i]).finishRenderingBlock();
+        }
         this.usedContextEncoders.clear();
         this.blockRenderContext.reset();
         this.currentState = null;

@@ -67,6 +67,8 @@ public final class GLSMBuffers {
             ctx().boundCopyReadBuffer = buffer;
         } else if (target == GL31.GL_COPY_WRITE_BUFFER) {
             ctx().boundCopyWriteBuffer = buffer;
+        } else if (target == GL43.GL_SHADER_STORAGE_BUFFER) {
+            ctx().boundStorageBuffer = buffer;
         }
         RENDER_BACKEND.bindBuffer(target, buffer);
     }
@@ -489,13 +491,13 @@ public final class GLSMBuffers {
 
     public static void glBindBufferBase(int target, int index, int buffer) {
         rejectExitCapture();
-        trackIndexedBufferBinding(ctx(), target, index, buffer);
+        trackIndexedBufferBinding(ctx(), target, index, buffer, 0, 0);
         RENDER_BACKEND.bindBufferBase(target, index, buffer);
     }
 
     public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
         rejectExitCapture();
-        trackIndexedBufferBinding(ctx(), target, index, buffer);
+        trackIndexedBufferBinding(ctx(), target, index, buffer, offset, size);
         RENDER_BACKEND.bindBufferRange(target, index, buffer, offset, size);
     }
 
@@ -510,9 +512,17 @@ public final class GLSMBuffers {
         return null;
     }
 
-    private static void trackIndexedBufferBinding(GLContextState glCtx, int target, int index, int buffer) {
+    private static void trackIndexedBufferBinding(GLContextState glCtx, int target, int index, int buffer,
+                                                  long offset, long size) {
         final int[] bindings = indexedBufferBindings(glCtx, target, index);
         if (bindings != null) bindings[index] = buffer;
+        if (target == GL43.GL_SHADER_STORAGE_BUFFER) {
+            glCtx.boundStorageBuffer = buffer;
+            if (bindings != null) {
+                glCtx.storageBufferOffsets[index] = offset;
+                glCtx.storageBufferSizes[index] = size;
+            }
+        }
     }
 
     public static int getIndexedBufferBinding(int target, int index) {

@@ -1,7 +1,8 @@
 package net.coderbot.iris.postprocess;
 
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 
@@ -14,7 +15,6 @@ public class BufferFlipper {
 
 	public void flip(int target) {
 		if (!flippedBuffers.remove(target)) {
-			// If the target wasn't in the set, add it to the set.
 			flippedBuffers.add(target);
 		}
 	}
@@ -34,7 +34,7 @@ public class BufferFlipper {
 		return flippedBuffers.iterator();
 	}
 
-	public ImmutableSet<Integer> snapshot() {
-		return ImmutableSet.copyOf(flippedBuffers);
+    public IntSet snapshot() {
+        return ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedBuffers));
 	}
 }

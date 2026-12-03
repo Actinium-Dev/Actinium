@@ -22,5 +22,10 @@ public enum RenderCondition {
 	WORLD_BORDER,
 	SHADOW_TRANSLUCENT,
 	// NB: Must be last due to implementation details of DeferredWorldRenderingPipeline
-	SHADOW
+    SHADOW;
+
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final RenderCondition[] VALUES = values();
 }

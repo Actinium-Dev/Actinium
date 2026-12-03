@@ -1,13 +1,14 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
 /** Registers optional backends after the host has checked their runtime dependencies. */
 public final class RenderBackendCandidates {
-    private static final List<Supplier<? extends RenderBackend>> FACTORIES = new ArrayList<>();
+    private static final List<Supplier<? extends RenderBackend>> FACTORIES = new ObjectArrayList<>();
     private static boolean selected;
 
     private RenderBackendCandidates() {}

@@ -8,6 +8,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FastVertexLayoutCalculatorTest {
@@ -112,5 +113,22 @@ class FastVertexLayoutCalculatorTest {
 
         assertEquals(0, layout.offsets().length);
         assertEquals(0, layout.nextIndices().length);
+        assertEquals(0, layout.writers().length);
+    }
+
+    @Test
+    void preselectsEveryStorageTypeIncludingPadding() {
+        for (VertexFormatElement.EnumType type : VertexFormatElement.EnumType.values()) {
+            final List<VertexFormatElement> elements = List.of(
+                element(type, VertexFormatElement.EnumUsage.POSITION, 3),
+                element(VertexFormatElement.EnumType.BYTE, VertexFormatElement.EnumUsage.PADDING, 1),
+                element(type, VertexFormatElement.EnumUsage.COLOR, 4));
+            final FastVertexLayoutCalculator.Layout layout = FastVertexLayoutCalculator.compute(elements);
+            for (int index = 0; index < elements.size(); index++) {
+                assertSame(VertexWriters.forType(elements.get(index).getType()), layout.writers()[index]);
+            }
+            assertEquals(2, layout.nextIndices()[0]);
+            assertEquals(0, layout.nextIndices()[2]);
+        }
     }
 }

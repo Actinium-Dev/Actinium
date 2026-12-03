@@ -3,11 +3,11 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.sdlgpu.shader.TextureDeclarations.Declaration;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.Token;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -19,7 +19,7 @@ public final class SamplerStripper {
 
     static Set<String> collectEdits(ShaderIndex index, List<Declaration> declarations, List<Edit> edits) {
         Set<String> directiveRefs = null;
-        final Set<String> removed = new HashSet<>();
+        final Set<String> removed = new ObjectOpenHashSet<>();
         for (Declaration s : declarations) {
             if (!s.sampler() || !allUnreferenced(s, declarations, index)) continue;
             if (directiveRefs == null) directiveRefs = index.directives().identifiers();

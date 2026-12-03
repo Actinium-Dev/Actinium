@@ -14,6 +14,7 @@ import org.lwjgl.opengl.GL11;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.clientStateToVertexFlag;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ffpClientArrayPointer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isLegalVertexAttrib;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.texCoordConventional;
@@ -209,13 +210,12 @@ public final class GLSMVertexInput {
         rejectExitCapture();
         if (DisplayListManager.isRecording()) {
             DisplayListManager.recordBindVAO(array);
-            // Since the vao needs to be bound to do stuff like state setup & data upload, it'll still execute the bind call.
-            // This is technically wrong, but I'm not sure if there's a better solution here.
         }
         final GLContextState glCtx = ctx();
         if (array == 0) {
             array = glCtx.defaultVAO;
         }
+        if (!shouldBypassCache() && glCtx.boundVAO == array) return;
         RENDER_BACKEND.bindVertexArray(array);
         if (glCtx.boundVAO != array) {
             glCtx.boundVAO = array;

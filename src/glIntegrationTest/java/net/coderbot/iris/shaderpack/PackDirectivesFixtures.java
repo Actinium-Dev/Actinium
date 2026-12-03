@@ -1,20 +1,18 @@
 package net.coderbot.iris.shaderpack;
 
-import java.util.Set;
+import it.unimi.dsi.fastutil.ints.IntSets;
 
 /**
- * Builds the shader pack directives a render target test needs. {@link PackDirectives} keeps its constructors
- * package private, so tests outside this package obtain instances through this class.
+ * Exposes package-private directive construction to render-target integration tests.
  */
 public final class PackDirectivesFixtures {
     private PackDirectivesFixtures() {
     }
 
     /**
-     * Returns directives that declare colortex0 as the only render target, with default formats and no scale
-     * overrides.
+     * Declares colortex0 with its default format and scale.
      */
     public static PackDirectives colortex0() {
-        return new PackDirectives(Set.of(0), ShaderProperties.empty());
+        return new PackDirectives(IntSets.singleton(0), ShaderProperties.empty());
     }
 }

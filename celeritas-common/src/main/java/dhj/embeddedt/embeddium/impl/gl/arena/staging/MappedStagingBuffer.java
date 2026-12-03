@@ -1,9 +1,11 @@
 package dhj.embeddedt.embeddium.impl.gl.arena.staging;
 
-import it.unimi.dsi.fastutil.PriorityQueue;
-import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import dhj.embeddedt.embeddium.impl.gl.buffer.*;
+import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferMapFlags;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferMapping;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferStorageFlags;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlImmutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.functions.BufferCopyFunctions;
@@ -11,10 +13,11 @@ import dhj.embeddedt.embeddium.impl.gl.functions.BufferMapRangeFunctions;
 import dhj.embeddedt.embeddium.impl.gl.functions.BufferStorageFunctions;
 import dhj.embeddedt.embeddium.impl.gl.sync.GlFence;
 import dhj.embeddedt.embeddium.impl.gl.util.EnumBitField;
-import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
+import it.unimi.dsi.fastutil.PriorityQueue;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.nio.ByteBuffer;
-import java.util.List;
 
 public class MappedStagingBuffer implements StagingBuffer {
     private static final EnumBitField<GlBufferStorageFlags> STORAGE_FLAGS =
@@ -26,7 +29,7 @@ public class MappedStagingBuffer implements StagingBuffer {
     private final FallbackStagingBuffer fallbackStagingBuffer;
 
     private final MappedBuffer mappedBuffer;
-    private final List<CopyCommand> pendingCopies = new ObjectArrayList<>();
+    private final ObjectArrayList<CopyCommand> pendingCopies = new ObjectArrayList<>();
     private final PriorityQueue<FencedMemoryRegion> fencedRegions = new ObjectArrayFIFOQueue<>();
     private final StagingFenceBatch fenceBatch = new StagingFenceBatchImpl();
 
@@ -133,8 +136,10 @@ public class MappedStagingBuffer implements StagingBuffer {
             commandList.flushMappedRange(this.mappedBuffer.map, 0, bytes - tailBytes);
         }
 
-        for (int i = 0; i < this.pendingCopies.size(); i++) {
-            CopyCommand command = this.pendingCopies.get(i);
+        final var commandCount = this.pendingCopies.size();
+        final Object[] commandArray = this.pendingCopies.elements();
+        for (int i = 0; i < commandCount; i++) {
+            CopyCommand command = (CopyCommand) commandArray[i];
             commandList.copyBufferSubData(this.mappedBuffer.buffer, command.buffer, command.readOffset, command.writeOffset, command.bytes);
         }
         this.pendingCopies.clear();

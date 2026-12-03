@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.StageReflection;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.UboMember;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.VsInput;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.VsOutput;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -18,7 +19,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -184,12 +184,18 @@ final class ShaderStageSerializer {
 
     private static <T> void writeList(DataOutputStream out, List<T> list, Writer<T> writer) throws IOException {
         out.writeInt(list.size());
-        for (T t : list) writer.write(out, t);
+        final var size = list.size();
+        final Object[] array = list instanceof ObjectArrayList<T> arrayList ? arrayList.elements() : null;
+        for (int i = 0; i < size; i++) {
+            @SuppressWarnings("unchecked")
+            T element = array == null ? list.get(i) : (T) array[i];
+            writer.write(out, element);
+        }
     }
 
     private static <T> List<T> readList(ByteBuffer in, Reader<T> reader) {
         final int n = readCount(in);
-        final List<T> out = new ArrayList<>(n);
+        final List<T> out = new ObjectArrayList<>(n);
         for (int i = 0; i < n; i++) out.add(reader.read(in));
         return out;
     }

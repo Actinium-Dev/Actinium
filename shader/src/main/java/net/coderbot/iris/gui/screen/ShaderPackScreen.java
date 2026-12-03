@@ -1,8 +1,10 @@
 package net.coderbot.iris.gui.screen;
 
 import com.gtnewhorizons.angelica.AngelicaMod;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.NavigationController;
@@ -32,22 +34,19 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
-import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 
 public class ShaderPackScreen extends GuiScreen implements HudHideable {
     /**
      * Queue rendering to happen on top of all elements. Useful for tooltips or dialogs.
      */
-    public static final Set<Runnable> TOP_LAYER_RENDER_QUEUE = new HashSet<>();
+    public static final Set<Runnable> TOP_LAYER_RENDER_QUEUE = new ObjectOpenHashSet<>();
 
     private static final String SELECT_TITLE = I18n.format("pack.iris.select.title");
     private static final String CONFIGURE_TITLE = I18n.format("pack.iris.configure.title");
@@ -68,8 +67,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private int notificationDialogTimer = 0;
 
     private @Nullable AbstractElementWidget<?> hoveredElement = null;
-    private Optional<String> hoveredElementCommentTitle = Optional.empty();
-    private List<String> hoveredElementCommentBody = new ArrayList<>();
+    private @Nullable String hoveredElementCommentTitle;
+    private ObjectArrayList<String> hoveredElementCommentBody = new ObjectArrayList<>();
     private int hoveredElementCommentTimer = 0;
 
     private boolean optionMenuOpen = false;
@@ -159,9 +158,11 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                 int y = mouseY + 8;
                 if (y + panelHeight >= (this.height - 4)) y = this.height - (panelHeight + 4);
                 GuiUtil.drawPanel(x, y, COMMENT_PANEL_WIDTH, panelHeight);
-                this.fontRenderer.drawStringWithShadow(this.hoveredElementCommentTitle.orElse(""), x + 4, y + 4, 0xFFFFFF);
-                for (int i = 0; i < this.hoveredElementCommentBody.size(); i++) {
-                    this.fontRenderer.drawStringWithShadow(this.hoveredElementCommentBody.get(i), x + 4, (y + 16) + (i * 10), 0xFFFFFF);
+                this.fontRenderer.drawStringWithShadow(this.hoveredElementCommentTitle == null ? "" : this.hoveredElementCommentTitle, x + 4, y + 4, 0xFFFFFF);
+                final var hoveredElementCommentBodySize = this.hoveredElementCommentBody.size();
+                final Object[] hoveredElementCommentBodyArray = this.hoveredElementCommentBody.elements();
+                for (int i = 0; i < hoveredElementCommentBodySize; i++) {
+                    this.fontRenderer.drawStringWithShadow(((String) hoveredElementCommentBodyArray[i]), x + 4, (y + 16) + (i * 10), 0xFFFFFF);
                 }
             }
         }
@@ -608,7 +609,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             this.hoveredElement = widget;
 
             if (widget instanceof CommentedElementWidget) {
-                this.hoveredElementCommentTitle = ((CommentedElementWidget<?>) widget).getCommentTitle();
+                this.hoveredElementCommentTitle = ((CommentedElementWidget<?>) widget).getCommentTitle().orElse(null);
 
                 Optional<String> commentBody = ((CommentedElementWidget<?>) widget).getCommentBody();
                 if (!commentBody.isPresent()) {
@@ -623,20 +624,20 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                     // Split comment body into lines by separator ". "
                     List<String> splitByPeriods = Arrays.stream(rawCommentBody.split("\\. [ ]*")).map(String::new).collect(Collectors.toList());
                     // Line wrap
-                    this.hoveredElementCommentBody = new ArrayList<>();
+                    this.hoveredElementCommentBody = new ObjectArrayList<>();
                     for (String text : splitByPeriods) {
                         this.hoveredElementCommentBody.addAll(this.fontRenderer.listFormattedStringToWidth(text, COMMENT_PANEL_WIDTH - 8));
                     }
                 }
             } else {
-                this.hoveredElementCommentTitle = Optional.empty();
+                this.hoveredElementCommentTitle = null;
                 this.hoveredElementCommentBody.clear();
             }
 
             this.hoveredElementCommentTimer = 0;
         } else if (!hovered && widget == this.hoveredElement) {
             this.hoveredElement = null;
-            this.hoveredElementCommentTitle = Optional.empty();
+            this.hoveredElementCommentTitle = null;
             this.hoveredElementCommentBody.clear();
             this.hoveredElementCommentTimer = 0;
         }
@@ -644,7 +645,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     public boolean isDisplayingComment() {
         return this.hoveredElementCommentTimer > 10 &&
-            this.hoveredElementCommentTitle.isPresent() &&
+            this.hoveredElementCommentTitle != null &&
             !this.hoveredElementCommentBody.isEmpty();
     }
     public void drawCenteredString(String text, int x, int y, int color) {

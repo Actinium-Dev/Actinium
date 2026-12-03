@@ -1,13 +1,13 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.tab;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.state.Holder;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 final class TabGroupModel {
@@ -15,7 +15,7 @@ final class TabGroupModel {
     private final Holder<String> selectedGroup;
     private final Set<String> manuallyCollapsedGroups;
 
-    TabGroupModel(List<Tab<?>> tabs, Holder<String> selectedGroup, Set<String> manuallyCollapsedGroups) {
+    TabGroupModel(ObjectArrayList<Tab<?>> tabs, Holder<String> selectedGroup, Set<String> manuallyCollapsedGroups) {
         this.groups = buildGroups(tabs);
         this.selectedGroup = selectedGroup;
         this.manuallyCollapsedGroups = manuallyCollapsedGroups;
@@ -25,11 +25,14 @@ final class TabGroupModel {
         return this.groups;
     }
 
-    private static List<TabGroup> buildGroups(List<Tab<?>> tabs) {
-        Map<String, TabGroup> tabGroups = new LinkedHashMap<>();
-        for (Tab<?> tab : tabs) {
+    private static List<TabGroup> buildGroups(ObjectArrayList<Tab<?>> tabs) {
+        Map<String, TabGroup> tabGroups = new Object2ObjectLinkedOpenHashMap<>();
+        final var tabCount = tabs.size();
+        final Object[] tabArray = tabs.elements();
+        for (int i = 0; i < tabCount; i++) {
+            Tab<?> tab = (Tab<?>) tabArray[i];
             String id = tab.getModOptions().configId();
-            tabGroups.computeIfAbsent(id, ignored -> new TabGroup(id, tab.getModOptions(), new ArrayList<>())).tabs().add(tab);
+            tabGroups.computeIfAbsent(id, ignored -> new TabGroup(id, tab.getModOptions(), new ObjectArrayList<>())).tabs().add(tab);
         }
 
         return List.copyOf(tabGroups.values());
@@ -77,17 +80,17 @@ final class TabGroupModel {
         return this.isGroupExpanded(group) && !this.isSinglePageGroupCollapsed(group);
     }
 
-    boolean isHeaderSelected(TabGroup group, Optional<Tab<?>> selectedTab) {
-        return !this.shouldShowTabs(group) && selectedTab.filter(group.tabs()::contains).isPresent();
+    boolean isHeaderSelected(TabGroup group, @Nullable Tab<?> selectedTab) {
+        return !this.shouldShowTabs(group) && selectedTab != null && group.tabs().contains(selectedTab);
     }
 
     void selectGroup(TabGroup group) {
         this.selectedGroup.set(group.id());
     }
 
-    void selectGroupFor(Optional<Tab<?>> selectedTab) {
-        if (this.collapseMode() == ReeseSodiumOptionsConfig.TabHeaderCollapseMode.SELECTED_GROUP) {
-            selectedTab.ifPresent(tab -> this.selectedGroup.set(tab.getModOptions().configId()));
+    void selectGroupFor(@Nullable Tab<?> selectedTab) {
+        if (selectedTab != null && this.collapseMode() == ReeseSodiumOptionsConfig.TabHeaderCollapseMode.SELECTED_GROUP) {
+            this.selectedGroup.set(selectedTab.getModOptions().configId());
         }
     }
 

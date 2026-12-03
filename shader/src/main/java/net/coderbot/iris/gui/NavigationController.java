@@ -1,10 +1,12 @@
 package net.coderbot.iris.gui;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.gui.element.ShaderPackOptionList;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.List;
+import java.util.Objects;
+
 
 public class NavigationController {
 
@@ -12,7 +14,7 @@ public class NavigationController {
 
 	@Getter
     private String currentScreen = null;
-	private final Deque<String> history = new ArrayDeque<>();
+    private final List<String> history = new ObjectArrayList<>();
 
 	public void back() {
 		if (history.size() > 0) {
@@ -32,7 +34,7 @@ public class NavigationController {
 
 	public void open(String screen) {
 		currentScreen = screen;
-		history.addLast(screen);
+        history.addLast(Objects.requireNonNull(screen));
 
 		this.rebuild();
 	}

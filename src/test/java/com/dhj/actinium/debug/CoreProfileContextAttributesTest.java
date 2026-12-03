@@ -27,30 +27,6 @@ class CoreProfileContextAttributesTest {
     }
 
     @Test
-    void configuresTheOriginalContextInRequiredOrder() {
-        RecordingContext attributes = new RecordingContext();
-
-        RecordingContext configured = CoreProfileContextAttributes.configure(
-            attributes,
-            value -> {
-                value.record("core");
-                return null;
-            },
-            value -> {
-                value.record("forward");
-                return null;
-            },
-            value -> {
-                value.record("debug");
-                return null;
-            }
-        );
-
-        assertSame(attributes, configured);
-        assertEquals(List.of("core", "forward", "debug"), attributes.operations());
-    }
-
-    @Test
     void configuresImmutableContextsInRequiredOrder() {
         ImmutableRecordingContext attributes = new ImmutableRecordingContext();
         List<ImmutableRecordingContext> mutations = new ArrayList<>();

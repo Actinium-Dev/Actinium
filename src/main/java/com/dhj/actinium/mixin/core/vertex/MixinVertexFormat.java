@@ -2,8 +2,10 @@ package com.dhj.actinium.mixin.core.vertex;
 
 import com.dhj.actinium.render.vertex.FastVertexLayout;
 import com.dhj.actinium.render.vertex.FastVertexLayoutCalculator;
+import com.dhj.actinium.render.vertex.VertexWriter;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -14,14 +16,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.List;
 
-/**
- * Maintains the pre-computed element offsets and the element-advance ring on every vertex
- * format for the immediate-mode write path. {@code addElement} (the only append path; the
- * copy constructor and format constants route through it) and {@code clear} are both
- * covered so the arrays can never diverge from the element list.
- */
+/** Refreshes the immediate vertex layout when a format's elements change. */
 @Mixin(VertexFormat.class)
 public abstract class MixinVertexFormat implements FastVertexLayout {
+    @Final
     @Shadow
     private List<VertexFormatElement> elements;
 
@@ -31,6 +29,9 @@ public abstract class MixinVertexFormat implements FastVertexLayout {
     @Unique
     private int[] actinium$nextIndices = new int[0];
 
+    @Unique
+    private VertexWriter[] actinium$writers = new VertexWriter[0];
+
     @Inject(method = "addElement", at = @At("TAIL"))
     private void actinium$rebuildLayout(VertexFormatElement element,
                                         CallbackInfoReturnable<VertexFormat> cir) {
@@ -38,12 +39,14 @@ public abstract class MixinVertexFormat implements FastVertexLayout {
             FastVertexLayoutCalculator.compute(this.elements);
         this.actinium$offsets = layout.offsets();
         this.actinium$nextIndices = layout.nextIndices();
+        this.actinium$writers = layout.writers();
     }
 
     @Inject(method = "clear", at = @At("TAIL"))
     private void actinium$clearLayout(CallbackInfo ci) {
         this.actinium$offsets = new int[0];
         this.actinium$nextIndices = new int[0];
+        this.actinium$writers = new VertexWriter[0];
     }
 
     @Override
@@ -54,5 +57,10 @@ public abstract class MixinVertexFormat implements FastVertexLayout {
     @Override
     public int[] actinium$nextIndices() {
         return this.actinium$nextIndices;
+    }
+
+    @Override
+    public VertexWriter[] actinium$writers() {
+        return this.actinium$writers;
     }
 }

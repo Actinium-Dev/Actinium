@@ -1,16 +1,16 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
-import java.util.Arrays;
-
 import com.gtnewhorizons.angelica.glsm.CoverageDiscard;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
-import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.states.TexEnvState;
+import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+
+import java.util.Arrays;
 
 /**
  * Packed-long fragment shader permutation key for FFP emulation.
@@ -137,7 +137,7 @@ public final class FragmentKey {
         }
 
         // Damage overlay
-        if (GLStateManager.ctx().ffpInstancing.hasInstanceHead()) {
+        if (GLStateManager.ctx().ffpInstancing.hasInstanceMaterial()) {
             global |= (1L << BIT_OVERLAY_INSTANCED);
         } else if (GLStateManager.getOverlayA() != 0.0f) {
             global |= (1L << BIT_OVERLAY_ENABLED);

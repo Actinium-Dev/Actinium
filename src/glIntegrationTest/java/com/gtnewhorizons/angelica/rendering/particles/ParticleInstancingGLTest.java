@@ -3,8 +3,8 @@ package com.gtnewhorizons.angelica.rendering.particles;
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
-import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -17,6 +17,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.rendering.tesr.InstanceRing;
 import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -29,8 +31,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -75,7 +75,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void uploadsTheInstanceLayoutAndDrawsTheRunOnce() {
-        final List<Integer> observedFlags = new ArrayList<>();
+        final IntList observedFlags = new IntArrayList();
         GLSMHooks.drawCallObserver = observedFlags::add;
 
         final long capturedBefore = ParticleInstancer.getCaptured();
@@ -110,7 +110,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertEquals((LIGHT >>> 16) & 0xFFFF, instance.getFloat(ParticleInstancedAttribs.OFFSET_LIGHTMAP + 4));
 
         assertEquals(1, observedFlags.size(), "the batch submits exactly one draw");
-        final int flags = observedFlags.get(0);
+        final int flags = observedFlags.getInt(0);
         assertTrue((flags & VertexFlags.TEXTURE_BIT) != 0, "the particle program samples the bound texture");
         assertTrue((flags & VertexFlags.COLOR_BIT) != 0, "the particle program takes its colour from the instance");
         assertTrue((flags & VertexFlags.BRIGHTNESS_BIT) != 0, "the particle program takes its lightmap from the instance");
@@ -142,7 +142,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void terrainMetadataAddedByTheParticleKeepsItsQuadInTheRun() {
         final ParticleTestBuffer run = beginRun();
-        final List<Integer> submissions = new ArrayList<>();
+        final IntList submissions = new IntArrayList();
         GLSMHooks.drawCallObserver = flags -> submissions.add(run.getVertexCount());
         final Particle particle = new CaptureParticle() {
             @Override
@@ -157,7 +157,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         ParticleInstancer.endLayer();
         assertTrue(submissions.isEmpty(), "the tagged quad must not produce an instance draw");
         assertTrue(TessellatorDrawRouter.draw(run, null));
-        assertEquals(List.of(4), submissions, "the run submits all four tagged vertices together");
+        assertEquals(IntList.of(4), submissions, "the run submits all four tagged vertices together");
     }
 
     @Test

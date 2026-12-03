@@ -1,13 +1,12 @@
 package com.dhj.actinium.texture;
 
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.resources.IResourceManager;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
-
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,7 +24,7 @@ class TextureDebugLabelsTest {
     @Test
     void labelsTheCurrentFramebufferAttachmentAfterAllocationAndRecreation() {
         DeferredFramebufferTexture texture = new DeferredFramebufferTexture();
-        List<Integer> labeledIds = new ArrayList<>();
+        IntList labeledIds = new IntArrayList();
 
         TextureDebugLabels.nameTextureObject(texture, labeledIds::add);
         texture.attachmentId = 42;
@@ -35,7 +34,7 @@ class TextureDebugLabelsTest {
         texture.attachmentId = 73;
         TextureDebugLabels.nameTextureObject(texture, labeledIds::add);
 
-        assertEquals(List.of(42, 73), labeledIds);
+        assertEquals(IntList.of(42, 73), labeledIds);
     }
 
     /** Matches Betweenlands GeometryBuffer's no-op load and framebuffer-owned texture ID. */

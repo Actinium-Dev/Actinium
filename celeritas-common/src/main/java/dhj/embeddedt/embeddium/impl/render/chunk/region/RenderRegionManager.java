@@ -1,13 +1,12 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
-import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
-import it.unimi.dsi.fastutil.objects.*;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.MappedStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
-import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
@@ -18,9 +17,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.Objects;
 
 public class RenderRegionManager {
     private final Long2ReferenceOpenHashMap<RenderRegion> regions = new Long2ReferenceOpenHashMap<>();
@@ -89,14 +96,25 @@ public class RenderRegionManager {
         }
     }
 
-    /* Copied from fastutil 8 as we don't have access to it when limited to fastutil 7 */
-    private static <K, V> ObjectIterable<Reference2ReferenceMap.Entry<K, V>> fastIterable(Reference2ReferenceMap<K, V> map) {
-        final ObjectSet<Reference2ReferenceMap.Entry<K, V>> entries = map.reference2ReferenceEntrySet();
-        return entries instanceof Reference2ReferenceMap.FastEntrySet ? () -> ((Reference2ReferenceMap.FastEntrySet<K, V>)entries).fastIterator() : entries;
+    private Reference2ReferenceMap.FastEntrySet<RenderRegion, ObjectArrayList<ChunkTaskOutput>> createMeshUploadQueues(Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> results) {
+        var map = new Reference2ReferenceOpenHashMap<RenderRegion, ObjectArrayList<ChunkTaskOutput>>();
+
+        final var size = results.size();
+        final Object[] array = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        Iterator<ChunkJobResult.Success<? extends ChunkTaskOutput>> iterator = array == null ? results.iterator() : null;
+        for (int i = 0; i < size; i++) {
+            ChunkJobResult.Success<? extends ChunkTaskOutput> holder = array == null
+                ? iterator.next() : (ChunkJobResult.Success<? extends ChunkTaskOutput>) array[i];
+            var result = holder.output();
+            var queue = map.computeIfAbsent(result.render.getRegion(), k -> new ObjectArrayList<>());
+            queue.add(result);
+        }
+
+        return map.reference2ReferenceEntrySet();
     }
 
     private class MeshUploader {
-        private final List<PendingSectionUpload> uploads = new ObjectArrayList<>();
+        private final ObjectArrayList<PendingSectionUpload> uploads = new ObjectArrayList<>();
         private final CommandList commandList;
         private final RenderRegion region;
         private final Runnable graphUpdateTrigger;
@@ -112,7 +130,9 @@ public class RenderRegionManager {
         private void processBuildResult(ChunkBuildOutput result) {
             region.removeMeshes(result.render.getSectionIndex());
 
-            for (var entry : fastIterable(result.meshes)) {
+            var entries = FastutilIterators.fastIterator(result.meshes);
+            while (entries.hasNext()) {
+                var entry = entries.next();
                 BuiltSectionMeshParts mesh = Objects.requireNonNull(entry.getValue());
 
                 needIndexBuffer |= mesh.indexBuffer() != null;
@@ -125,7 +145,9 @@ public class RenderRegionManager {
         private void processSortResult(ChunkSortOutput result) {
             needIndexBuffer = true;
 
-            for (var entry : fastIterable(result.meshes)) {
+            var entries = FastutilIterators.fastIterator(result.meshes);
+            while (entries.hasNext()) {
+                var entry = entries.next();
                 var pass = entry.getKey();
                 var mesh = entry.getValue();
 
@@ -140,7 +162,11 @@ public class RenderRegionManager {
         }
 
         public void processResults(Collection<? extends ChunkTaskOutput> results) {
-            for (ChunkTaskOutput output : results) {
+            final var outputCount = results.size();
+            final Object[] outputArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+            Iterator<? extends ChunkTaskOutput> outputIterator = outputArray == null ? results.iterator() : null;
+            for (int i = 0; i < outputCount; i++) {
+                ChunkTaskOutput output = outputArray == null ? outputIterator.next() : (ChunkTaskOutput) outputArray[i];
                 if (output instanceof ChunkBuildOutput result) {
                     processBuildResult(result);
                 } else if (output instanceof ChunkSortOutput result) {
@@ -156,24 +182,27 @@ public class RenderRegionManager {
 
             var resources = region.createResources(commandList);
 
-            boolean bufferChanged = resources.getGeometryArena().upload(commandList, uploads.stream()
-                    .map(PendingSectionUpload::vertexUpload).filter(Objects::nonNull));
+            final var uploadCount = uploads.size();
+            final Object[] uploadArray = uploads.elements();
+            boolean bufferChanged = resources.getGeometryArena().upload(commandList,
+                Arrays.stream(uploadArray, 0, uploadCount)
+                      .map(upload -> ((PendingSectionUpload) upload).vertexUpload()).filter(Objects::nonNull));
 
             if (needIndexBuffer) {
-                bufferChanged |= resources.getOrCreateIndexArena(commandList).upload(commandList, uploads.stream()
-                        .map(PendingSectionUpload::indexUpload).filter(Objects::nonNull));
+                bufferChanged |= resources.getOrCreateIndexArena(commandList).upload(commandList,
+                    Arrays.stream(uploadArray, 0, uploadCount)
+                          .map(upload -> ((PendingSectionUpload) upload).indexUpload()).filter(Objects::nonNull));
             }
 
 
-            // If any of the buffers changed, the tessellation will need to be updated
-            // Once invalidated the tessellation will be re-created on the next attempted use
             if (bufferChanged) {
                 region.refresh(commandList);
             }
 
             int previousPassCookie = region.getPassSetUpdateCount();
 
-            for (PendingSectionUpload upload : uploads) {
+            for (int i = 0; i < uploadCount; i++) {
+                PendingSectionUpload upload = (PendingSectionUpload) uploadArray[i];
                 var storage = region.createStorage(upload.pass(), renderPassConfiguration);
                 if (upload instanceof PendingMeshRebuildUpload meshUpload) {
                     var indexResult = upload.indexUpload() != null ? upload.indexUpload().getResult() : null;
@@ -192,18 +221,6 @@ public class RenderRegionManager {
                 graphUpdateTrigger.run();
             }
         }
-    }
-
-    private Reference2ReferenceMap.FastEntrySet<RenderRegion, List<ChunkTaskOutput>> createMeshUploadQueues(Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> results) {
-        var map = new Reference2ReferenceOpenHashMap<RenderRegion, List<ChunkTaskOutput>>();
-
-        for (var holder : results) {
-            var result = holder.output();
-            var queue = map.computeIfAbsent(result.render.getRegion(), k -> new ObjectArrayList<>());
-            queue.add(result);
-        }
-
-        return map.reference2ReferenceEntrySet();
     }
 
     public void delete(CommandList commandList) {

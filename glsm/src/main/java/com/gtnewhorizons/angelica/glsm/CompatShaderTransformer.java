@@ -1,27 +1,27 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
-import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.taumc.glsl.ShaderParser;
-import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.Transformer;
+import org.taumc.glsl.grammar.GLSLParser;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
@@ -111,15 +111,27 @@ public class CompatShaderTransformer {
 
     private static final int CACHE_SIZE = 32;
     private record CacheKey(String source, boolean isFragment) {}
-    private static final Map<CacheKey, String> cache = Collections.synchronizedMap(
-        new LinkedHashMap<>(32, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<CacheKey, String> eldest) {
-            return size() > CACHE_SIZE;
-        }
-    });
+
+    private static final Object2ObjectLinkedOpenHashMap<CacheKey, String> cache = new Object2ObjectLinkedOpenHashMap<>(32, 0.75f);
 
     public static void clearCache() {
-        cache.clear();
+        synchronized (cache) {
+            cache.clear();
+        }
+    }
+
+    private static String getCached(CacheKey key) {
+        synchronized (cache) {
+            return cache.getAndMoveToLast(key);
+        }
+    }
+
+    private static void putCached(CacheKey key, String value) {
+        synchronized (cache) {
+            final boolean inserted = !cache.containsKey(key);
+            cache.putAndMoveToLast(key, value);
+            if (inserted && cache.size() > CACHE_SIZE) cache.removeFirst();
+        }
     }
 
     /**
@@ -140,7 +152,7 @@ public class CompatShaderTransformer {
             result = fixupVersion(source);
         } else {
             final CacheKey key = new CacheKey(source, isFragment);
-            final String cached = cache.get(key);
+            final String cached = getCached(key);
             if (cached != null) {
                 dumpShader(source, cached, isFragment, needsTransform);
                 return cached;
@@ -150,11 +162,11 @@ public class CompatShaderTransformer {
             final String disk = dk != null ? ShaderDiskCache.getString(dk) : null;
             if (disk != null) {
                 result = disk;
-                cache.put(key, result);
+                putCached(key, result);
             } else {
                 try {
                     result = transformInternal(source, isFragment);
-                    cache.put(key, result);
+                    putCached(key, result);
                     if (dk != null) ShaderDiskCache.putString(dk, result);
                 } catch (Exception e) {
                     LOGGER.warn("CompatShaderTransformer: AST transformation failed, falling back to version fixup only", e);
@@ -266,9 +278,10 @@ public class CompatShaderTransformer {
         }
 
         // gl_TexCoord[N] varying array → per-index in/out declarations
-        final Set<Integer> texCoordIndices = new HashSet<>();
+        final IntSet texCoordIndices = new IntOpenHashSet();
         transformer.renameArray("gl_TexCoord", "actinium_TexCoord", texCoordIndices);
-        for (Integer i : texCoordIndices) {
+        for (var iterator = texCoordIndices.iterator(); iterator.hasNext(); ) {
+            int i = iterator.nextInt();
             final String qualifier = isFragment ? "in" : "out";
             transformer.injectVariable(qualifier + " vec4 actinium_TexCoord" + i + ";");
         }
@@ -490,8 +503,8 @@ public class CompatShaderTransformer {
         boolean inBlockComment = false;
         boolean shaderStarted = false;
         boolean macroDirectiveSeen = false;
-        final Deque<ConditionalState> conditionals = new ArrayDeque<>();
-        final Map<String, String> macros = new HashMap<>();
+        final ObjectList<ConditionalState> conditionals = new ObjectArrayList<>();
+        final Map<String, String> macros = new Object2ObjectOpenHashMap<>();
 
         for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
             final String line = lines[lineIndex];
@@ -502,7 +515,7 @@ public class CompatShaderTransformer {
                 throw unsafePreprocessorLayout(lineIndex, "unterminated directive continuation");
             }
 
-            final boolean live = conditionals.isEmpty() || conditionals.peek().active;
+            final boolean live = conditionals.isEmpty() || conditionals.get(conditionals.size() - 1).active;
 
             if (classification.directive()) {
                 final String directiveName = directiveName(line, classification.directiveOffset());
@@ -511,9 +524,9 @@ public class CompatShaderTransformer {
                         if (live) {
                             final boolean active = evaluateConditionalDirective(
                                     line, directiveName, classification.directiveOffset(), macros, targetVersion);
-                            conditionals.push(new ConditionalState(active, active));
+                            conditionals.add(new ConditionalState(active, active));
                         } else {
-                            conditionals.push(new ConditionalState(false, true));
+                            conditionals.add(new ConditionalState(false, true));
                         }
                     }
                     case "elif" -> {
@@ -531,7 +544,10 @@ public class CompatShaderTransformer {
                         state.active = !state.taken;
                         state.taken = true;
                     }
-                    case "endif" -> conditionals.pop();
+                    case "endif" -> {
+                        if (conditionals.isEmpty()) throw new NoSuchElementException();
+                        conditionals.remove(conditionals.size() - 1);
+                    }
                     case "line" -> throw unsafePreprocessorLayout(
                             lineIndex, "#line cannot be relocated without changing line semantics");
                     case "version" -> {
@@ -595,8 +611,8 @@ public class CompatShaderTransformer {
         return new SeparatedSource(shader.toString(), preprocessor.toString());
     }
 
-    private static ConditionalState requireConditionalState(Deque<ConditionalState> conditionals, int lineIndex) {
-        final ConditionalState state = conditionals.peek();
+    private static ConditionalState requireConditionalState(ObjectList<ConditionalState> conditionals, int lineIndex) {
+        final ConditionalState state = (conditionals.isEmpty() ? null : conditionals.get(conditionals.size() - 1));
         if (state == null) {
             throw unsafePreprocessorLayout(lineIndex, "conditional branch has no opening directive");
         }
@@ -1061,10 +1077,11 @@ public class CompatShaderTransformer {
             transformer.replaceExpression("gl_FragColor", "gl_FragData[0]");
         }
 
-        final Set<Integer> found = new HashSet<>();
+        final IntSet found = new IntOpenHashSet();
         transformer.renameArray("gl_FragData", "actinium_FragData", found);
 
-        for (Integer i : found) {
+        for (var iterator = found.iterator(); iterator.hasNext(); ) {
+            int i = iterator.nextInt();
             transformer.injectVariable("layout (location = " + i + ") out vec4 actinium_FragData" + i + ";");
         }
 
@@ -1195,11 +1212,12 @@ public class CompatShaderTransformer {
         }
 
         final Matcher texCoordMatcher = FRAG_IN_TEXCOORD.matcher(fragmentSource);
-        final Set<Integer> texCoordIndices = new HashSet<>();
+        final IntSet texCoordIndices = new IntOpenHashSet();
         while (texCoordMatcher.find()) {
             texCoordIndices.add(Integer.parseInt(texCoordMatcher.group(1)));
         }
-        for (int i : texCoordIndices) {
+        for (var iterator = texCoordIndices.iterator(); iterator.hasNext(); ) {
+            int i = iterator.nextInt();
             // Each texcoord index is a legacy texture unit; map it to its own attribute slot
             // (0→2, 1→3, 2→5, 3→6) so multiple UV sets never collide (issue #175).
             final int location = Usage.uvAttributeLocation(i);

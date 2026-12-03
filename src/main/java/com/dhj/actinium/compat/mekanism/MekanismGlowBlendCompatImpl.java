@@ -2,20 +2,19 @@ package com.dhj.actinium.compat.mekanism;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
 import org.lwjgl.opengl.GL11;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-
 /** Applies Mekanism's deferred alpha blend only while its glow geometry is being rendered. */
 final class MekanismGlowBlendCompatImpl implements MekanismGlowBlendCompat {
-    private static final ThreadLocal<Deque<BlendScope>> ACTIVE_SCOPES = new ThreadLocal<>();
+    private static final ThreadLocal<ObjectList<BlendScope>> ACTIVE_SCOPES = new ThreadLocal<>();
 
     @Override
     public void begin() {
-        Deque<BlendScope> activeScopes = ACTIVE_SCOPES.get();
+        ObjectList<BlendScope> activeScopes = ACTIVE_SCOPES.get();
         boolean nested = activeScopes != null && !activeScopes.isEmpty();
         BlendState requestedBlend = new BlendState();
         BlendModeStorage.FUNC_LAYER.readVanilla(requestedBlend);
@@ -31,7 +30,7 @@ final class MekanismGlowBlendCompatImpl implements MekanismGlowBlendCompat {
 
         if (!applyOverride) {
             if (nested) {
-                activeScopes.push(BlendScope.inactive());
+                activeScopes.add(BlendScope.inactive());
             }
             return;
         }
@@ -41,20 +40,20 @@ final class MekanismGlowBlendCompatImpl implements MekanismGlowBlendCompat {
         BlendModeStorage.overrideBlend(requestedBlend);
 
         if (activeScopes == null) {
-            activeScopes = new ArrayDeque<>();
+            activeScopes = new ObjectArrayList<>();
             ACTIVE_SCOPES.set(activeScopes);
         }
-        activeScopes.push(new BlendScope(shaderBlendEnabled, shaderBlend));
+        activeScopes.add(new BlendScope(shaderBlendEnabled, shaderBlend));
     }
 
     @Override
     public void end() {
-        Deque<BlendScope> activeScopes = ACTIVE_SCOPES.get();
+        ObjectList<BlendScope> activeScopes = ACTIVE_SCOPES.get();
         if (activeScopes == null || activeScopes.isEmpty()) {
             return;
         }
 
-        BlendScope scope = activeScopes.pop();
+        BlendScope scope = activeScopes.remove(activeScopes.size() - 1);
         try {
             if (scope.overrideApplied) {
                 BlendModeStorage.restoreBlend();

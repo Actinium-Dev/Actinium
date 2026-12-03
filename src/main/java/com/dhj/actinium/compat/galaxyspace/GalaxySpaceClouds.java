@@ -1,12 +1,12 @@
 package com.dhj.actinium.compat.galaxyspace;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import com.dhj.actinium.api.clouds.CloudLayer;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.IRenderHandler;
+
+import java.util.List;
 
 // Compat should live here, not porting all of this to Galaxy Space :trolley:
 public final class GalaxySpaceClouds {
@@ -56,7 +56,7 @@ public final class GalaxySpaceClouds {
 
     private static List<CloudLayer> fourLayers(String id, float baseHeight, float widthStep,
         int cloudTicks, float partialTicks) {
-        List<CloudLayer> layers = new ArrayList<>(4);
+        List<CloudLayer> layers = new ObjectArrayList<>(4);
         for (int i = 0; i < 4; i++) {
             float divisor = 1200.0f + 300.0f * i;
             layers.add(new CloudLayer(id + "/" + i, CLOUD_TEXTURE, baseHeight + 20.0f * i,

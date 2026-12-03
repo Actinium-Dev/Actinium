@@ -16,6 +16,11 @@ public enum GLVersionChoice {
     GL45(45),
     GL46(46);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GLVersionChoice[] VALUES = values();
+
     private final int version;
 
     GLVersionChoice(int version) {
@@ -30,7 +35,7 @@ public enum GLVersionChoice {
 
     public static GLVersionChoice of(int version, int ceiling) {
         GLVersionChoice best = AUTO;
-        for (final GLVersionChoice choice : values()) {
+        for (final GLVersionChoice choice : VALUES) {
             if (choice.version != 0 && choice.version <= version && choice.version <= ceiling) best = choice;
         }
         return best;

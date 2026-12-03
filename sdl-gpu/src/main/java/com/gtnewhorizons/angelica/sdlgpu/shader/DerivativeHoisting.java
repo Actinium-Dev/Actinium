@@ -1,8 +1,18 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -10,11 +20,7 @@ import org.jetbrains.annotations.Nullable;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,13 +44,14 @@ public final class DerivativeHoisting {
         "dFdxFine", "dFdyFine", "fwidthFine",
         "dFdxCoarse", "dFdyCoarse", "fwidthCoarse");
 
-    private static final Map<String, Set<Integer>> BUILTIN_OUT_PARAMS = Map.of(
-        "modf", Set.of(1),
-        "frexp", Set.of(1),
-        "uaddCarry", Set.of(2),
-        "usubBorrow", Set.of(2),
-        "umulExtended", Set.of(2, 3),
-        "imulExtended", Set.of(2, 3));
+    private static final Object2ObjectMap<String, IntSet> BUILTIN_OUT_PARAMS = Object2ObjectMaps.unmodifiable(
+        new Object2ObjectOpenHashMap<>(Map.of(
+            "modf", IntSet.of(1),
+            "frexp", IntSet.of(1),
+            "uaddCarry", IntSet.of(2),
+            "usubBorrow", IntSet.of(2),
+            "umulExtended", ReadOnlyIntSets.view(IntSet.of(2, 3)),
+            "imulExtended", ReadOnlyIntSets.view(IntSet.of(2, 3)))));
 
     private static final String UNKNOWN = "*";
 
@@ -56,14 +63,8 @@ public final class DerivativeHoisting {
 
     private record DerivativeCall(GLSLParser.Postfix_expressionContext call, String callee) {}
 
-    private record Effects(Set<String> declared, Set<String> written, Set<String> called) {
-        Effects() {
-            this(new HashSet<>(), new HashSet<>(), new HashSet<>());
-        }
-    }
-
     public static void collectEdits(ShaderIndex index, List<Edit> edits) {
-        final List<DerivativeCall> calls = new ArrayList<>();
+        final ObjectArrayList<DerivativeCall> calls = new ObjectArrayList<>();
         for (String callee : DERIVATIVES) {
             for (GLSLParser.Postfix_expressionContext call : index.callsTo(callee)) calls.add(new DerivativeCall(call, callee));
         }
@@ -74,12 +75,18 @@ public final class DerivativeHoisting {
         final GLSLParser.Translation_unitContext root = index.root();
         final Functions functions = new Functions(index);
         final int earlierEditCount = edits.size();
-        final Map<GLSLParser.Selection_statementContext, Effects> ifEffects = new HashMap<>();
-        final Map<GLSLParser.Selection_statementContext, StringBuilder> declarations = new LinkedHashMap<>();
-        final Map<String, String> hoisted = new HashMap<>();
+        final Map<GLSLParser.Selection_statementContext, Effects> ifEffects = new Object2ObjectOpenHashMap<>();
+        final Object2ObjectMap<GLSLParser.Selection_statementContext, StringBuilder> declarations = new Object2ObjectLinkedOpenHashMap<>();
+        final Map<String, String> hoisted = new Object2ObjectOpenHashMap<>();
         boolean checkedDirectives = false;
 
-        for (DerivativeCall derivative : calls) {
+        final var calls1Size = calls.size();
+
+        final Object[] calls1Array = calls.elements();
+
+        for (int calls1Index = 0; calls1Index < calls1Size; calls1Index++) {
+
+            DerivativeCall derivative = (DerivativeCall) calls1Array[calls1Index];
             final GLSLParser.Postfix_expressionContext call = derivative.call();
             final GLSLParser.Function_call_parametersContext params = call.function_call_parameters();
             if (params == null || params.assignment_expression().size() != 1) continue;
@@ -113,80 +120,69 @@ public final class DerivativeHoisting {
             edits.add(new Edit(startIdx(call), stopIdx(call), variable));
         }
 
-        for (Map.Entry<GLSLParser.Selection_statementContext, StringBuilder> e : declarations.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(declarations); iterator.hasNext(); ) {
+            var e = iterator.next();
             final int at = startIdx(e.getKey());
             edits.add(new Edit(at, at - 1, e.getValue().toString()));
         }
     }
 
-    private static final class Functions {
-        final Map<String, Set<Integer>> outParams = new HashMap<>();
-        final Set<String> names = new HashSet<>();
-        final Map<GLSLParser.Postfix_expressionContext, String> calleeNames = new HashMap<>();
-        private final List<GLSLParser.Function_definitionContext> definitions = new ArrayList<>();
-        private @Nullable Map<String, Set<String>> globalWrites;
+    private static GLSLParser.@Nullable Selection_statementContext outermostSafeIf(ParserRuleContext call, String name, boolean global, Functions functions,
+                                                                                   Map<GLSLParser.Selection_statementContext, Effects> ifEffects) {
+        final ObjectArrayList<GLSLParser.Selection_statementContext> enclosing = new ObjectArrayList<>();
+        for (ParserRuleContext p = call.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof GLSLParser.Selection_rest_statementContext rest) {
+                enclosing.add((GLSLParser.Selection_statementContext) rest.getParent());
+            } else if (p instanceof GLSLParser.Iteration_statementContext || p instanceof GLSLParser.Switch_statementContext
+                || p instanceof GLSLParser.Function_definitionContext) {
+                break;
+            }
+        }
+        final var enclosingSize = enclosing.size();
+        final Object[] enclosingArray = enclosing.elements();
+        for (int i = enclosingSize - 1; i >= 0; i--) {
+            final GLSLParser.Selection_statementContext candidate = ((GLSLParser.Selection_statementContext) enclosingArray[i]);
+            if (!inStatementList(candidate)) continue;
+            Effects effects = ifEffects.get(candidate);
+            if (effects == null) {
+                effects = new Effects();
+                collectEffects(candidate, functions, effects);
+                ifEffects.put(candidate, effects);
+            }
+            if (effects.declared().contains(name) || writes(effects, name, global, functions)) continue;
+            return candidate;
+        }
+        return null;
+    }
 
-        Functions(ShaderIndex index) {
-            for (GLSLParser.External_declarationContext external : index.root().external_declaration()) {
-                final GLSLParser.Function_prototypeContext prototype;
-                if (external.function_definition() != null) {
-                    definitions.add(external.function_definition());
-                    prototype = external.function_definition().function_prototype();
-                } else if (external.declaration() != null) {
-                    prototype = external.declaration().function_prototype();
-                } else {
-                    prototype = null;
-                }
-                if (prototype == null || prototype.IDENTIFIER() == null) continue;
-                final String name = prototype.IDENTIFIER().getText();
-                names.add(name);
-                final List<GLSLParser.Parameter_declarationContext> params = parameters(prototype);
-                for (int i = 0; i < params.size(); i++) {
-                    final GLSLParser.Type_qualifierContext q = params.get(i).type_qualifier();
-                    if (ShaderIndex.hasStorageQualifier(q, "out") || ShaderIndex.hasStorageQualifier(q, "inout")) {
-                        outParams.computeIfAbsent(name, k -> new HashSet<>()).add(i);
+    private static void collectEffects(ParseTree node, Functions functions, Effects effects) {
+        final Set<String> written = effects.written();
+        if (node instanceof GLSLParser.Typeless_declarationContext d && d.IDENTIFIER() != null) {
+            effects.declared().add(d.IDENTIFIER().getText());
+        } else if (node instanceof GLSLParser.ConditionContext c && c.IDENTIFIER() != null) {
+            effects.declared().add(c.IDENTIFIER().getText());
+        } else if (node instanceof GLSLParser.Assignment_expressionContext a && a.assignment_operator() != null) {
+            written.add(lvalueName(a.unary_expression()));
+        } else if (node instanceof GLSLParser.Unary_expressionContext u && (u.INC_OP() != null || u.DEC_OP() != null)) {
+            written.add(lvalueName(u.unary_expression()));
+        } else if (node instanceof GLSLParser.Postfix_expressionContext p) {
+            if (p.INC_OP() != null || p.DEC_OP() != null) written.add(lvalueName(p.postfix_expression()));
+            final String callee = functions.calleeNames.get(p);
+            if (callee != null) {
+                if (functions.names.contains(callee)) effects.called().add(callee);
+                IntSet positions = functions.outParams.get(callee);
+                if (positions == null) positions = BUILTIN_OUT_PARAMS.get(callee);
+                if (positions != null && p.function_call_parameters() != null) {
+                    final List<GLSLParser.Assignment_expressionContext> args = p.function_call_parameters().assignment_expression();
+                    for (var iterator = positions.iterator(); iterator.hasNext(); ) {
+                        int i = iterator.nextInt();
+                        if (i < args.size()) written.add(lvalueName(args.get(i)));
                     }
                 }
             }
-            for (String name : names) addCalls(index, name);
-            for (String name : BUILTIN_OUT_PARAMS.keySet()) addCalls(index, name);
         }
-
-        private void addCalls(ShaderIndex index, String name) {
-            for (GLSLParser.Postfix_expressionContext call : index.callsTo(name)) calleeNames.put(call, name);
-        }
-
-        Set<String> globalWrites(String function) {
-            if (globalWrites == null) globalWrites = summarize();
-            return globalWrites.getOrDefault(function, Set.of());
-        }
-
-        private Map<String, Set<String>> summarize() {
-            final Map<String, Set<String>> writes = new HashMap<>();
-            final Map<String, Set<String>> callees = new HashMap<>();
-            for (GLSLParser.Function_definitionContext definition : definitions) {
-                final String name = definition.function_prototype().IDENTIFIER().getText();
-                final Effects effects = new Effects();
-                collectEffects(definition.compound_statement_no_new_scope(), this, effects);
-                for (GLSLParser.Parameter_declarationContext param : parameters(definition.function_prototype())) {
-                    final String parameter = parameterName(param);
-                    if (parameter != null) effects.written().remove(parameter);
-                }
-                writes.computeIfAbsent(name, k -> new HashSet<>()).addAll(effects.written());
-                callees.computeIfAbsent(name, k -> new HashSet<>()).addAll(effects.called());
-            }
-            boolean changed = true;
-            while (changed) {
-                changed = false;
-                for (Map.Entry<String, Set<String>> e : callees.entrySet()) {
-                    final Set<String> into = writes.get(e.getKey());
-                    for (String callee : e.getValue()) {
-                        final Set<String> from = writes.get(callee);
-                        if (from != null) changed |= into.addAll(from);
-                    }
-                }
-            }
-            return writes;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectEffects(node.getChild(i), functions, effects);
         }
     }
 
@@ -301,30 +297,14 @@ public final class DerivativeHoisting {
         return d == null || d.IDENTIFIER() == null ? null : d.IDENTIFIER().getText();
     }
 
-    private static GLSLParser.@Nullable Selection_statementContext outermostSafeIf(ParserRuleContext call, String name, boolean global, Functions functions,
-                                                                                   Map<GLSLParser.Selection_statementContext, Effects> ifEffects) {
-        final List<GLSLParser.Selection_statementContext> enclosing = new ArrayList<>();
-        for (ParserRuleContext p = call.getParent(); p != null; p = p.getParent()) {
-            if (p instanceof GLSLParser.Selection_rest_statementContext rest) {
-                enclosing.add((GLSLParser.Selection_statementContext) rest.getParent());
-            } else if (p instanceof GLSLParser.Iteration_statementContext || p instanceof GLSLParser.Switch_statementContext
-                || p instanceof GLSLParser.Function_definitionContext) {
-                break;
+    private static String sliceWithEdits(String source, int start, int stop, List<Edit> edits) {
+        final List<Edit> inside = new ObjectArrayList<>();
+        for (Edit e : edits) {
+            if (e.startIdx() >= start && e.startIdx() <= stop && e.stopIdx() <= stop) {
+                inside.add(new Edit(e.startIdx() - start, e.stopIdx() - start, e.replacement()));
             }
         }
-        for (int i = enclosing.size() - 1; i >= 0; i--) {
-            final GLSLParser.Selection_statementContext candidate = enclosing.get(i);
-            if (!inStatementList(candidate)) continue;
-            Effects effects = ifEffects.get(candidate);
-            if (effects == null) {
-                effects = new Effects();
-                collectEffects(candidate, functions, effects);
-                ifEffects.put(candidate, effects);
-            }
-            if (effects.declared().contains(name) || writes(effects, name, global, functions)) continue;
-            return candidate;
-        }
-        return null;
+        return GlslVulkanPreprocess.applyEdits(source.substring(start, stop + 1), inside);
     }
 
     private static boolean inStatementList(GLSLParser.Selection_statementContext s) {
@@ -344,33 +324,9 @@ public final class DerivativeHoisting {
         return false;
     }
 
-    private static void collectEffects(ParseTree node, Functions functions, Effects effects) {
-        final Set<String> written = effects.written();
-        if (node instanceof GLSLParser.Typeless_declarationContext d && d.IDENTIFIER() != null) {
-            effects.declared().add(d.IDENTIFIER().getText());
-        } else if (node instanceof GLSLParser.ConditionContext c && c.IDENTIFIER() != null) {
-            effects.declared().add(c.IDENTIFIER().getText());
-        } else if (node instanceof GLSLParser.Assignment_expressionContext a && a.assignment_operator() != null) {
-            written.add(lvalueName(a.unary_expression()));
-        } else if (node instanceof GLSLParser.Unary_expressionContext u && (u.INC_OP() != null || u.DEC_OP() != null)) {
-            written.add(lvalueName(u.unary_expression()));
-        } else if (node instanceof GLSLParser.Postfix_expressionContext p) {
-            if (p.INC_OP() != null || p.DEC_OP() != null) written.add(lvalueName(p.postfix_expression()));
-            final String callee = functions.calleeNames.get(p);
-            if (callee != null) {
-                if (functions.names.contains(callee)) effects.called().add(callee);
-                Set<Integer> positions = functions.outParams.get(callee);
-                if (positions == null) positions = BUILTIN_OUT_PARAMS.get(callee);
-                if (positions != null && p.function_call_parameters() != null) {
-                    final List<GLSLParser.Assignment_expressionContext> args = p.function_call_parameters().assignment_expression();
-                    for (int i : positions) {
-                        if (i < args.size()) written.add(lvalueName(args.get(i)));
-                    }
-                }
-            }
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            collectEffects(node.getChild(i), functions, effects);
+    private record Effects(Set<String> declared, Set<String> written, Set<String> called) {
+        Effects() {
+            this(new ObjectOpenHashSet<>(), new ObjectOpenHashSet<>(), new ObjectOpenHashSet<>());
         }
     }
 
@@ -386,13 +342,78 @@ public final class DerivativeHoisting {
         return source.substring(lineStart, at);
     }
 
-    private static String sliceWithEdits(String source, int start, int stop, List<Edit> edits) {
-        final List<Edit> inside = new ArrayList<>();
-        for (Edit e : edits) {
-            if (e.startIdx() >= start && e.startIdx() <= stop && e.stopIdx() <= stop) {
-                inside.add(new Edit(e.startIdx() - start, e.stopIdx() - start, e.replacement()));
+    private static final class Functions {
+        final Object2ObjectMap<String, IntSet> outParams = new Object2ObjectOpenHashMap<>();
+        final Set<String> names = new ObjectOpenHashSet<>();
+        final Map<GLSLParser.Postfix_expressionContext, String> calleeNames = new Object2ObjectOpenHashMap<>();
+        private final ObjectArrayList<GLSLParser.Function_definitionContext> definitions = new ObjectArrayList<>();
+        private @Nullable Map<String, Set<String>> globalWrites;
+
+        Functions(ShaderIndex index) {
+            for (GLSLParser.External_declarationContext external : index.root().external_declaration()) {
+                final GLSLParser.Function_prototypeContext prototype;
+                if (external.function_definition() != null) {
+                    definitions.add(external.function_definition());
+                    prototype = external.function_definition().function_prototype();
+                } else if (external.declaration() != null) {
+                    prototype = external.declaration().function_prototype();
+                } else {
+                    prototype = null;
+                }
+                if (prototype == null || prototype.IDENTIFIER() == null) continue;
+                final String name = prototype.IDENTIFIER().getText();
+                names.add(name);
+                final List<GLSLParser.Parameter_declarationContext> params = parameters(prototype);
+                for (int i = 0; i < params.size(); i++) {
+                    final GLSLParser.Type_qualifierContext q = params.get(i).type_qualifier();
+                    if (ShaderIndex.hasStorageQualifier(q, "out") || ShaderIndex.hasStorageQualifier(q, "inout")) {
+                        outParams.computeIfAbsent(name, k -> new IntOpenHashSet()).add(i);
+                    }
+                }
             }
+            for (String name : names) addCalls(index, name);
+            for (String name : BUILTIN_OUT_PARAMS.keySet()) addCalls(index, name);
         }
-        return GlslVulkanPreprocess.applyEdits(source.substring(start, stop + 1), inside);
+
+        private void addCalls(ShaderIndex index, String name) {
+            for (GLSLParser.Postfix_expressionContext call : index.callsTo(name)) calleeNames.put(call, name);
+        }
+
+        Set<String> globalWrites(String function) {
+            if (globalWrites == null) globalWrites = summarize();
+            return globalWrites.getOrDefault(function, Set.of());
+        }
+
+        private Map<String, Set<String>> summarize() {
+            final Map<String, Set<String>> writes = new Object2ObjectOpenHashMap<>();
+            final Object2ObjectMap<String, Set<String>> callees = new Object2ObjectOpenHashMap<>();
+            final var definitions2Size = definitions.size();
+            final Object[] definitions2Array = definitions.elements();
+            for (int definitions2Index = 0; definitions2Index < definitions2Size; definitions2Index++) {
+                GLSLParser.Function_definitionContext definition = (GLSLParser.Function_definitionContext) definitions2Array[definitions2Index];
+                final String name = definition.function_prototype().IDENTIFIER().getText();
+                final Effects effects = new Effects();
+                collectEffects(definition.compound_statement_no_new_scope(), this, effects);
+                for (GLSLParser.Parameter_declarationContext param : parameters(definition.function_prototype())) {
+                    final String parameter = parameterName(param);
+                    if (parameter != null) effects.written().remove(parameter);
+                }
+                writes.computeIfAbsent(name, k -> new ObjectOpenHashSet<>()).addAll(effects.written());
+                callees.computeIfAbsent(name, k -> new ObjectOpenHashSet<>()).addAll(effects.called());
+            }
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (var iterator = FastutilIterators.fastIterator(callees); iterator.hasNext(); ) {
+                    var e = iterator.next();
+                    final Set<String> into = writes.get(e.getKey());
+                    for (String callee : e.getValue()) {
+                        final Set<String> from = writes.get(callee);
+                        if (from != null) changed |= into.addAll(from);
+                    }
+                }
+            }
+            return writes;
+        }
     }
 }

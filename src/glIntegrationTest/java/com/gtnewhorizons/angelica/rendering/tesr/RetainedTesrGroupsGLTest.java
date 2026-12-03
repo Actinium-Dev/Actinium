@@ -15,6 +15,9 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
+import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
+import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
 import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -129,6 +132,76 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         assertPixel(CENTER, CENTER, 0, 0, 255, "opaque material color");
         assertPixel(1, 1, 0, 0, 0, "outside the quad coverage");
+    }
+
+    @Test
+    void packedTemplatesKeepMeshBucketsAndDisjointRunSegments() {
+        final InstanceRing ring = new InstanceRing();
+        final InstancedTemplateRenderer renderer = new InstancedTemplateRenderer(ring);
+        final InstanceColumns columns = new InstanceColumns();
+        try {
+            final TemplateBuffer large = quadTemplate(0.2F);
+            final TemplateBuffer small = quadTemplate(0.15F);
+            columns.addPackedTemplate(large, new Matrix4f().translation(-0.5F, 0, 0), 0, 0xFF0000FF, 0, 0);
+            columns.addPackedTemplate(large, new Matrix4f(), 0, 0xFF00FF00, 0, 0);
+            columns.add(small, new Matrix4f().translation(0.5F, 0, 0), 0, 0xFFFF0000, 0, 0);
+            columns.addPackedTemplate(large, new Matrix4f().translation(0, 0.5F, 0), 0, 0xFF00FFFF, 0, 0);
+            final TexRun run = splitRun(0, 1, 2, 4, 3, 3);
+
+            assertEquals(2, renderer.drawTemplates(columns, run, 1));
+
+            assertPixel(SIZE / 4, CENTER, 255, 0, 0, "first template bucket");
+            assertPixel(SIZE * 3 / 4, CENTER, 0, 0, 255, "column instance in the second bucket");
+            assertPixel(CENTER, SIZE * 3 / 4, 255, 255, 0, "later packed instance in the first bucket");
+            assertPixel(CENTER, CENTER, 0, 0, 0, "part outside both run segments");
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            if (columns.packed != null) columns.packed.delete();
+            renderer.clear();
+            ring.delete();
+        }
+    }
+
+    @Test
+    void packedCubesKeepMultipleCubesAndColumnInstancesInDisjointRuns() {
+        final InstanceRing ring = new InstanceRing();
+        final InstancedTemplateRenderer renderer = new InstancedTemplateRenderer(ring);
+        final InstanceColumns columns = new InstanceColumns();
+        try {
+            final CubeParams cube = CubeParams.of(16, 16, false, 0, 0, 0, 0, 0, 1, 1, 1, 0);
+            final Matrix4f left = new Matrix4f().translation(-0.65F, -0.15F, 0).scale(0.3F, 0.3F, 0.1F);
+            final Matrix4f right = new Matrix4f().translation(0.35F, -0.15F, 0).scale(0.3F, 0.3F, 0.1F);
+            final Matrix4f skipped = new Matrix4f().translation(-0.15F, -0.15F, 0).scale(0.3F, 0.3F, 0.1F);
+            final Matrix4f top = new Matrix4f().translation(-0.15F, 0.35F, 0).scale(0.3F, 0.3F, 0.1F);
+            columns.addPackedCubes(new CubeParams[] {cube, cube}, 1, left, 0, 0xFF0000FF, 0, 0, null);
+            columns.addPackedCubes(new CubeParams[] {cube}, 1, right, 0, 0xFFFF0000, 0, 0, null);
+            columns.addPackedCubes(new CubeParams[] {cube}, 1, skipped, 0, 0xFF00FF00, 0, 0, null);
+            columns.addCubes(null, new CubeParams[] {cube}, 1, top, 0, 0xFF00FFFF, 0, 0, null);
+
+            renderer.drawCubes(columns, splitRun(0, 2, 3, 4, 3, 4));
+
+            assertPixel(SIZE / 4, CENTER, 255, 0, 0, "packed part containing two cubes");
+            assertPixel(SIZE * 3 / 4, CENTER, 0, 0, 255, "adjacent packed part");
+            assertPixel(CENTER, SIZE * 3 / 4, 255, 255, 0, "column part following packed records");
+            assertPixel(CENTER, CENTER, 0, 0, 0, "part outside both run segments");
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            if (columns.packed != null) columns.packed.delete();
+            renderer.clear();
+            ring.delete();
+        }
+    }
+
+    private static TexRun splitRun(int start, int end, int nextStart, int nextEnd, int parts, int instances) {
+        final TexRun first = new TexRun();
+        first.start = start;
+        first.end = end;
+        first.parts = parts;
+        first.instances = instances;
+        first.next = new TexRun();
+        first.next.start = nextStart;
+        first.next.end = nextEnd;
+        return first;
     }
 
     @Test

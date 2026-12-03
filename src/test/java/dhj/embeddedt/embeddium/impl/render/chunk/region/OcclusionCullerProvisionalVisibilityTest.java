@@ -8,13 +8,13 @@ import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.VisibilityEncoding;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.CompactChunkVertex;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
 import org.junit.jupiter.api.Test;
-
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,34 +30,45 @@ class OcclusionCullerProvisionalVisibilityTest {
     private static final int ARENA_STRIDE =
             CompactChunkVertex.VERTEX_FORMAT.getStride() * QuadPrimitiveType.TRIANGULATED.getVerticesPerPrimitive();
 
+    private static TraversalResult findVisibleSections(TestGraph graph, int frame) {
+        Int2ObjectMap<RenderSection> sectionsByIndex = new Int2ObjectOpenHashMap<>();
+        sectionsByIndex.put(graph.origin.getSectionIndex(), graph.origin);
+        sectionsByIndex.put(graph.provisional.getSectionIndex(), graph.provisional);
+        sectionsByIndex.put(graph.destination.getSectionIndex(), graph.destination);
+        IntSet visitedSections = new IntOpenHashSet();
+        IntSet visibleSections = new IntOpenHashSet();
+        Viewport viewport = new Viewport(
+            (minX, minY, minZ, maxX, maxY, maxZ) -> true,
+            new Vector3d(8.0, 8.0, 8.0)
+        );
+
+        graph.lattice.findVisible((latticeIndex, regionId, sectionIndex, chunkX, chunkY, chunkZ, compactMeta, visible) -> {
+            RenderSection section = graph.lattice.sectionAt(latticeIndex);
+            assertNotNull(section);
+            assertSame(sectionsByIndex.get(sectionIndex), section);
+            assertEquals(section.getRegion().getId(), regionId);
+            assertEquals(PackedSectionMetadata.toCompactMeta(section.getPackedMetadata()), compactMeta);
+            assertTrue(visitedSections.add(sectionIndex));
+            assertTrue(visible);
+            visibleSections.add(sectionIndex);
+        }, viewport, 64.0F, 1, true, true, frame);
+
+        return new TraversalResult(IntSet.of(visitedSections.toIntArray()), IntSet.of(visibleSections.toIntArray()));
+    }
+
     @Test
     void provisionalSectionVisibilityAllowsTraversalToAdjacentSection() {
         TestGraph graph = createLinearLattice(false);
 
         TraversalResult result = findVisibleSections(graph, 1);
 
-        Set<Integer> expectedSections = Set.of(
+        IntSet expectedSections = IntSet.of(
                 graph.origin.getSectionIndex(),
                 graph.provisional.getSectionIndex(),
                 graph.destination.getSectionIndex()
         );
         assertEquals(expectedSections, result.visitedSections());
         assertEquals(expectedSections, result.visibleSections());
-    }
-
-    @Test
-    void nullVisibilityStopsTraversalToAdjacentSection() {
-        TestGraph graph = createLinearLattice(true);
-
-        TraversalResult result = findVisibleSections(graph, 2);
-
-        Set<Integer> expectedSections = Set.of(
-                graph.origin.getSectionIndex(),
-                graph.provisional.getSectionIndex()
-        );
-        assertEquals(expectedSections, result.visitedSections());
-        assertEquals(expectedSections, result.visibleSections());
-        assertFalse(result.visitedSections().contains(graph.destination.getSectionIndex()));
     }
 
     private static TestGraph createLinearLattice(boolean nullProvisionalVisibility) {
@@ -91,31 +102,19 @@ class OcclusionCullerProvisionalVisibilityTest {
         section.setInfo(data);
     }
 
-    private static TraversalResult findVisibleSections(TestGraph graph, int frame) {
-        Map<Integer, RenderSection> sectionsByIndex = Map.of(
-                graph.origin.getSectionIndex(), graph.origin,
-                graph.provisional.getSectionIndex(), graph.provisional,
-                graph.destination.getSectionIndex(), graph.destination
-        );
-        Set<Integer> visitedSections = new HashSet<>();
-        Set<Integer> visibleSections = new HashSet<>();
-        Viewport viewport = new Viewport(
-            (minX, minY, minZ, maxX, maxY, maxZ) -> true,
-            new Vector3d(8.0, 8.0, 8.0)
-        );
+    @Test
+    void nullVisibilityStopsTraversalToAdjacentSection() {
+        TestGraph graph = createLinearLattice(true);
 
-        graph.lattice.findVisible((latticeIndex, regionId, sectionIndex, chunkX, chunkY, chunkZ, compactMeta, visible) -> {
-            RenderSection section = graph.lattice.sectionAt(latticeIndex);
-            assertNotNull(section);
-            assertSame(sectionsByIndex.get(sectionIndex), section);
-            assertEquals(section.getRegion().getId(), regionId);
-            assertEquals(PackedSectionMetadata.toCompactMeta(section.getPackedMetadata()), compactMeta);
-            assertTrue(visitedSections.add(sectionIndex));
-            assertTrue(visible);
-            visibleSections.add(sectionIndex);
-        }, viewport, 64.0F, 1, true, true, frame);
+        TraversalResult result = findVisibleSections(graph, 2);
 
-        return new TraversalResult(Set.copyOf(visitedSections), Set.copyOf(visibleSections));
+        IntSet expectedSections = IntSet.of(
+                graph.origin.getSectionIndex(),
+                graph.provisional.getSectionIndex()
+        );
+        assertEquals(expectedSections, result.visitedSections());
+        assertEquals(expectedSections, result.visibleSections());
+        assertFalse(result.visitedSections().contains(graph.destination.getSectionIndex()));
     }
 
     private record TestGraph(SectionLattice lattice,
@@ -124,6 +123,6 @@ class OcclusionCullerProvisionalVisibilityTest {
                              RenderSection destination) {
     }
 
-    private record TraversalResult(Set<Integer> visitedSections, Set<Integer> visibleSections) {
+    private record TraversalResult(IntSet visitedSections, IntSet visibleSections) {
     }
 }

@@ -6,7 +6,9 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
@@ -29,36 +31,15 @@ import java.util.Map;
 import java.util.Set;
 
 public class BlockMaterialMapping {
-	public record BlockIdMaps(it.unimi.dsi.fastutil.objects.Reference2ObjectMap<Block, Int2IntMap> blockMetaMap,
-	                          NbtConditionalIdMap<Block> blockNbtMap) {
-	}
-
-	public static final int SNOWY_META_BIT = 1 << 16;
-	public static final int DOUBLE_PLANT_TOP_BIT = 0x8;
-	public static final int WILDCARD_META_KEY = 1 << 30;
-
-	/**
-	 * Legacy helper kept for older call sites. New code should prefer {@link #createBlockIdMaps(Int2ObjectMap, boolean)}.
-	 */
-	public static Reference2ObjectMap<Block, Int2IntMap> createBlockMetaIdMap(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap) {
-		BlockIdMaps blockIdMaps = createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), false);
-		BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
-		return blockIdMaps.blockMetaMap();
-	}
-
-	/**
-	 * Creates the standard block meta ID map, the TileEntity NBT-conditional map, and registers
-	 * snowy blocks on {@link BlockRenderingSettings}.
-	 */
-	public static BlockIdMaps createBlockIdMaps(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap, boolean skipFlattening) {
-		return createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), skipFlattening);
-	}
+    public static final int SNOWY_META_BIT = 1 << 16;
+    public static final int DOUBLE_PLANT_TOP_BIT = 0x8;
+    public static final int WILDCARD_META_KEY = 1 << 30;
 
 	public static BlockIdMaps createBlockIdMaps(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap,
 	                                            Int2ObjectMap<List<TagEntry>> blockTagMap,
 	                                            boolean skipFlattening) {
-		final it.unimi.dsi.fastutil.objects.Reference2ObjectMap<Block, Int2IntMap> blockMatches =
-			new it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<>();
+        final Reference2ObjectMap<Block, Int2IntMap> blockMatches =
+            new Reference2ObjectOpenHashMap<>();
 		final NbtConditionalIdMap<Block> blockNbtMap = new NbtConditionalIdMap<>();
 		final ReferenceSet<Block> snowyBlocks = new ReferenceOpenHashSet<>();
 		final boolean retainBareCauldronWildcard = !hasWaterCauldronEntry(blockPropertiesMap);
@@ -87,6 +68,68 @@ public class BlockMaterialMapping {
 		BlockRenderingSettings.INSTANCE.setSnowyBlocks(snowyBlocks);
 		return new BlockIdMaps(blockMatches, blockNbtMap);
 	}
+
+    /**
+     * Legacy helper kept for older call sites. New code should prefer {@link #createBlockIdMaps(Int2ObjectMap, boolean)}.
+     */
+    public static Reference2ObjectMap<Block, Int2IntMap> createBlockMetaIdMap(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap) {
+        BlockIdMaps blockIdMaps = createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), false);
+        BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
+        return blockIdMaps.blockMetaMap();
+    }
+
+    /**
+     * Creates the standard block meta ID map, the TileEntity NBT-conditional map, and registers
+     * snowy blocks on {@link BlockRenderingSettings}.
+     */
+    public static BlockIdMaps createBlockIdMaps(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap, boolean skipFlattening) {
+        return createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), skipFlattening);
+    }
+
+    private static void addBlockMetas(BlockEntry entry,
+                                      Reference2ObjectMap<Block, Int2IntMap> idMap,
+                                      NbtConditionalIdMap<Block> blockNbtMap,
+                                      int intId,
+                                      boolean skipFlattening,
+                                      ReferenceSet<Block> snowyBlocks) {
+        final NamespacedId id = entry.getId();
+        final Map<String, String> stateProperties = entry.getStateProperties();
+        final String snowy = stateProperties.get("snowy");
+        final int snowyBit = "true".equals(snowy) ? SNOWY_META_BIT : 0;
+        final boolean wantsDoublePlantTop = "upper".equals(stateProperties.get("half"));
+
+        List<BlockEntry> targets = null;
+        if ("minecraft".equals(id.getNamespace())
+            && (!stateProperties.isEmpty() || (!skipFlattening && entry.getMetas().isEmpty()))) {
+            targets = FlatteningMap.toLegacy(id.getName(), stateProperties);
+        }
+
+        if (targets == null) {
+            targets = List.of(entry);
+        }
+
+        for (BlockEntry target : targets) {
+            if (target.hasNbtProperties()) {
+                addTileEntityEntry(target, blockNbtMap, intId);
+                continue;
+            }
+
+            Block block = resolveBlockOrNull(target.getId());
+            if (block == null) {
+                continue;
+            }
+
+            int extraBits = snowyBit;
+            if (wantsDoublePlantTop && block instanceof BlockDoublePlant) {
+                extraBits |= DOUBLE_PLANT_TOP_BIT;
+            }
+
+            applyMetas(block, target.getMetas(), idMap, intId, extraBits);
+            if (snowy != null) {
+                snowyBlocks.add(block);
+            }
+        }
+    }
 
 	public static Map<Block, BlockRenderLayer> createBlockTypeMap(Map<NamespacedId, BlockRenderType> blockPropertiesMap) {
 		Map<Block, BlockRenderLayer> blockTypeIds = new Reference2ReferenceOpenHashMap<>();
@@ -163,54 +206,9 @@ public class BlockMaterialMapping {
 				&& entry.getMetas().isEmpty();
 	}
 
-	private static void addBlockMetas(BlockEntry entry,
-	                                  it.unimi.dsi.fastutil.objects.Reference2ObjectMap<Block, Int2IntMap> idMap,
-	                                  NbtConditionalIdMap<Block> blockNbtMap,
-	                                  int intId,
-	                                  boolean skipFlattening,
-	                                  ReferenceSet<Block> snowyBlocks) {
-		final NamespacedId id = entry.getId();
-		final Map<String, String> stateProperties = entry.getStateProperties();
-		final String snowy = stateProperties.get("snowy");
-		final int snowyBit = "true".equals(snowy) ? SNOWY_META_BIT : 0;
-		final boolean wantsDoublePlantTop = "upper".equals(stateProperties.get("half"));
-
-		List<BlockEntry> targets = null;
-		if ("minecraft".equals(id.getNamespace())
-				&& (!stateProperties.isEmpty() || (!skipFlattening && entry.getMetas().isEmpty()))) {
-			targets = FlatteningMap.toLegacy(id.getName(), stateProperties);
-		}
-
-		if (targets == null) {
-			targets = List.of(entry);
-		}
-
-		for (BlockEntry target : targets) {
-			if (target.hasNbtProperties()) {
-				addTileEntityEntry(target, blockNbtMap, intId);
-				continue;
-			}
-
-			Block block = resolveBlockOrNull(target.getId());
-			if (block == null) {
-				continue;
-			}
-
-			int extraBits = snowyBit;
-			if (wantsDoublePlantTop && block instanceof BlockDoublePlant) {
-				extraBits |= DOUBLE_PLANT_TOP_BIT;
-			}
-
-			applyMetas(block, target.getMetas(), idMap, intId, extraBits);
-			if (snowy != null) {
-				snowyBlocks.add(block);
-			}
-		}
-	}
-
 	private static void applyMetas(Block block,
-	                               Set<Integer> metas,
-	                               it.unimi.dsi.fastutil.objects.Reference2ObjectMap<Block, Int2IntMap> idMap,
+                                   Set<Integer> metas,
+                                   Reference2ObjectMap<Block, Int2IntMap> idMap,
 	                               int intId,
 	                               int extraBits) {
 		Int2IntMap metaMap = idMap.get(block);
@@ -226,12 +224,19 @@ public class BlockMaterialMapping {
 			}
 			if (ModStatus.isMetadataExtended) {
 				metaMap.putIfAbsent(WILDCARD_META_KEY | extraBits, intId);
-			}
-		} else {
-			for (int meta : metas) {
-				metaMap.putIfAbsent(meta | extraBits, intId);
-			}
-		}
+            }
+        } else if (metas instanceof IntSet primitiveMetas) {
+            for (var iterator = primitiveMetas.iterator(); iterator.hasNext(); ) {
+                int meta = iterator.nextInt();
+                metaMap.putIfAbsent(meta | extraBits, intId);
+            }
+        } else {
+            for (int meta : metas) metaMap.putIfAbsent(meta | extraBits, intId);
+        }
+    }
+
+    public record BlockIdMaps(Reference2ObjectMap<Block, Int2IntMap> blockMetaMap,
+                              NbtConditionalIdMap<Block> blockNbtMap) {
 	}
 
 	private static Block resolveBlockOrNull(NamespacedId id) {

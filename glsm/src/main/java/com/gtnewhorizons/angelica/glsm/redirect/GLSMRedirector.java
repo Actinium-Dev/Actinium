@@ -3,6 +3,10 @@ package com.gtnewhorizons.angelica.glsm.redirect;
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.asm.ClassConstantPoolParser;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -18,8 +22,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -118,11 +120,11 @@ public class GLSMRedirector {
         "initializeTextures", "func_77474_a"
     );
 
-    private static final Map<String, Map<String, String>> METHOD_REDIRECTS = new HashMap<>(32);
-    private static final Map<String, String> GL_METHOD_REDIRECTS = new HashMap<>(256);
-    private static final Map<String, String> GL_DESC_REDIRECTS = new HashMap<>();
-    private static final Map<Integer, String> GL_CAP_REDIRECTS = new HashMap<>();
-    private static final Map<String, String> TYPE_REDIRECTS = new HashMap<>();
+    private static final Map<String, Map<String, String>> METHOD_REDIRECTS = new Object2ObjectOpenHashMap<>(32);
+    private static final Map<String, String> GL_METHOD_REDIRECTS = new Object2ObjectOpenHashMap<>(256);
+    private static final Map<String, String> GL_DESC_REDIRECTS = new Object2ObjectOpenHashMap<>();
+    private static final Int2ObjectMap<String> GL_CAP_REDIRECTS = new Int2ObjectOpenHashMap<>();
+    private static final Map<String, String> TYPE_REDIRECTS = new Object2ObjectOpenHashMap<>();
     private static final ClassConstantPoolParser CST_POOL_PARSER;
 
     private static final String[] CORE_EXCLUSIONS = {
@@ -1150,7 +1152,7 @@ public class GLSMRedirector {
         // Presentation calls are redirected at the call site so the swap is timed and reported as the frame's gate.
         // Display itself stays core-excluded from transformation, which keeps the wrapper in GLStateManager from
         // recursing back into the redirected call.
-        final Map<String, String> displayRedirects = new HashMap<>(4);
+        final Map<String, String> displayRedirects = new Object2ObjectOpenHashMap<>(4);
         displayRedirects.put("update", "updateDisplay");
         displayRedirects.put("swapBuffers", "swapBuffers");
         displayRedirects.put("setVSyncEnabled", "setVSyncEnabled");
@@ -1161,7 +1163,7 @@ public class GLSMRedirector {
         TYPE_REDIRECTS.put("org/lwjgl/util/glu/Disk", "com/gtnewhorizons/angelica/glsm/compat/lwjgl/AngelicaDisk");
         TYPE_REDIRECTS.put("org/lwjgl/util/glu/PartialDisk", "com/gtnewhorizons/angelica/glsm/compat/lwjgl/AngelicaPartialDisk");
 
-        List<String> stringsToSearch = new ArrayList<>(32);
+        List<String> stringsToSearch = new ObjectArrayList<>(32);
         stringsToSearch.add(LWJGL_GL_PACKAGE);
         stringsToSearch.addAll(TYPE_REDIRECTS.keySet());
         stringsToSearch.addAll(METHOD_REDIRECTS.keySet());
@@ -1202,7 +1204,7 @@ public class GLSMRedirector {
                         AbstractInsnNode prevNode = node.getPrevious();
                         String name = null;
                         if (prevNode instanceof LdcInsnNode ldcNode) {
-                            name = GL_CAP_REDIRECTS.get((Integer) ldcNode.cst);
+                            name = GL_CAP_REDIRECTS.get(((Integer) ldcNode.cst).intValue());
                         } else if (prevNode instanceof IntInsnNode intNode) {
                             name = GL_CAP_REDIRECTS.get(intNode.operand);
                         }
@@ -1336,7 +1338,7 @@ public class GLSMRedirector {
         }
     }
 
-    private static final class RedirectMap<K> extends HashMap<K, K> {
+    private static final class RedirectMap<K> extends Object2ObjectOpenHashMap<K, K> {
 
         static RedirectMap<String> newMap() {
             return new RedirectMap<>();

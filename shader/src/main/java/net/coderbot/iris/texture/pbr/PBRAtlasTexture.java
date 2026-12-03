@@ -2,6 +2,8 @@ package net.coderbot.iris.texture.pbr;
 
 import com.gtnewhorizons.angelica.compat.mojang.AutoClosableAbstractTexture;
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
@@ -23,8 +25,6 @@ import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,9 +33,9 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 	@Getter
     protected final PBRType type;
 	protected final ResourceLocation id;
-	protected final Map<ResourceLocation, TextureAtlasSprite> sprites = new HashMap<>();
-	protected final List<SpriteAnimationTicker> gatedSprites = new ArrayList<>();
-	protected final List<TextureAtlasSprite> alwaysAnimatedSprites = new ArrayList<>();
+    protected final Map<ResourceLocation, TextureAtlasSprite> sprites = new Object2ObjectOpenHashMap<>();
+    protected final List<SpriteAnimationTicker> gatedSprites = new ObjectArrayList<>();
+    protected final List<TextureAtlasSprite> alwaysAnimatedSprites = new ObjectArrayList<>();
 
 	public PBRAtlasTexture(TextureMap textureMap, PBRType type) {
 		this.texMap = textureMap;
@@ -163,13 +163,17 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 
 		bind();
 		int updated = alwaysAnimatedSprites.size();
-		for (int i = 0; i < gatedSprites.size(); i++) {
-			if (gatedSprites.get(i).angelica$tickAnimation(onlyVisible)) {
+        final var gatedSpritesSize = gatedSprites.size();
+        final Object[] gatedSpritesArray = ((ObjectArrayList<SpriteAnimationTicker>) gatedSprites).elements();
+        for (int i = 0; i < gatedSpritesSize; i++) {
+            if (((SpriteAnimationTicker) gatedSpritesArray[i]).angelica$tickAnimation(onlyVisible)) {
 				updated++;
 			}
 		}
-		for (int i = 0; i < alwaysAnimatedSprites.size(); i++) {
-			alwaysAnimatedSprites.get(i).updateAnimation();
+        final var alwaysAnimatedSpritesSize = alwaysAnimatedSprites.size();
+        final Object[] alwaysAnimatedSpritesArray = ((ObjectArrayList<TextureAtlasSprite>) alwaysAnimatedSprites).elements();
+        for (int i = 0; i < alwaysAnimatedSpritesSize; i++) {
+            ((TextureAtlasSprite) alwaysAnimatedSpritesArray[i]).updateAnimation();
 		}
 
 		DebugCounters.PBR_ANIM_UPDATES.add(updated);

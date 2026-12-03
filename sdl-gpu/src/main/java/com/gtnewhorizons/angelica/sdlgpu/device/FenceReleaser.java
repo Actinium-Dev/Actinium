@@ -25,8 +25,10 @@ public final class FenceReleaser {
     }
 
     public synchronized void drain() {
-        for (int i = pending.size() - 1; i >= 0; i--) {
-            final long fence = pending.getLong(i);
+        final var pendingSize = pending.size();
+        final var pendingArray = pending.elements();
+        for (int i = pendingSize - 1; i >= 0; i--) {
+            final long fence = pendingArray[i];
             if (!signaled.test(fence)) continue;
             releaser.accept(fence);
             final long last = pending.popLong();
@@ -35,8 +37,10 @@ public final class FenceReleaser {
     }
 
     public synchronized void releaseAll() {
-        for (int i = 0; i < pending.size(); i++) {
-            releaser.accept(pending.getLong(i));
+        final var pendingArray2Size = pending.size();
+        final var pendingArray2 = pending.elements();
+        for (int i = 0; i < pendingArray2Size; i++) {
+            releaser.accept(pendingArray2[i]);
         }
         pending.clear();
     }
