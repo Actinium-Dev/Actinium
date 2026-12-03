@@ -1,33 +1,33 @@
 package com.gtnewhorizons.angelica.sdlgpu.frame;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.UploadArena;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
 import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import com.gtnewhorizons.angelica.sdlgpu.resource.UploadArena;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUBlitRegion;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
+import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -35,10 +35,25 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUSwapchainTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPURenderPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPURenderPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
+import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_WaitAndAcquireGPUSwapchainTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
+import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUSwapchain;
+import static org.lwjgl.sdl.SDLGPU.nSDL_BlitGPUTexture;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_NONE;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_VERTICAL;
-import static org.lwjgl.system.MemoryStack.*;
+import static org.lwjgl.system.MemoryStack.stackPush;
 
 /**
  * Per-frame command buffer lifecycle: acquire, render pass, submit. Emulates OpenGL's per-context client state.
@@ -64,92 +79,12 @@ public final class FrameManager {
     public static final int PASS_END_READBACK = 7;
     public static final int PASS_END_CAUSE_COUNT = 8;
 
-    public static final class FrameState {
-        public final Thread owner = Thread.currentThread();
-        public long commandBuffer;
-        public long renderPass;
-        public long copyPass;
-        public boolean computePassOpen;
-        public boolean frameActive;
-        public long currentColorTarget;
-        public long currentDepthTarget;
-        public long activeLayoutHash;
-        public long frameNumber;
-        public boolean clearedThisFrame;
-        public boolean depthClearedThisFrame;
-        public boolean fbo0UsedThisFrame;
-        public boolean presentedThisFrame;
-        public boolean swapchainUnavailable;
-        public long renderPassGeneration;
-
-        public boolean wantFenceOnNextSubmit;
-        public long lastAcquiredFence;
-
-        public long lastPlottedRenderPassGen;
-        public int computePassesThisFrame;
-        public int submitsThisFrame;
-        public long uniformPushBytesThisFrame;
-        public int uniformPushesThisFrame;
-        public int uniformPushSkipsThisFrame;
-        public int externalUboPushesThisFrame;
-        public int externalUboPushSkipsThisFrame;
-        public int persistentDrainsThisFrame;
-        public final int[] uniformBlockFlushesThisFrame = new int[2];
-        public final long[] uniformBlockBytesThisFrame = new long[2];
-        public int perFrameBlockPassBreaksThisFrame;
-        public int batchBreakPipelineThisFrame;
-        public int batchBreakSamplerThisFrame;
-        public int stateAppliesThisFrame;
-        public long acquireWaitNanosThisFrame;
-        public long gpuWaitNanosThisFrame;
-        public int midFrameSubmitsThisFrame;
-        public int mipGensThisFrame;
-        public int mipGenSubmitsThisFrame;
-        public int uploadFlushSubmitsThisFrame;
-        public int blitsThisFrame;
-        public int presentSkipsThisFrame;
-        public int emptyFramesThisFrame;
-        public int droppedDrawsThisFrame;
-        public int computeBatchJoinsThisFrame;
-        public int clearPassesThisFrame;
-        public int swapchainPassesThisFrame;
-        public int fboPassesThisFrame;
-        public int arenaSubmitsThisFrame;
-        public int arenaOverflowFlushesThisFrame;
-        public int copyPassesThisFrame;
-        public int materializedClearPassesThisFrame;
-        public int inPassClearsThisFrame;
-        public final int[] passEndCauseCountsThisFrame = new int[PASS_END_CAUSE_COUNT];
-        public long lastEndFrameNanos;
-
-        public long pendingUploadCommandBuffer;
-        public long pendingUploadBytes;
-        public int pendingUploadCommands;
-
-        public long batchXfer;
-        public ByteBuffer batchMapped;
-        public int batchOffset;
-
-        public long arenaXfer;
-        public ByteBuffer arenaMapped;
-        public long arenaCommandBuffer;
-        public long arenaCopyPass;
-        public final UploadArena arena = new UploadArena();
-
-        public final LongArrayList pendingTexHandles = new LongArrayList();
-        public final IntArrayList pendingTexX = new IntArrayList();
-        public final IntArrayList pendingTexY = new IntArrayList();
-        public final IntArrayList pendingTexW = new IntArrayList();
-        public final IntArrayList pendingTexH = new IntArrayList();
-        public final IntArrayList pendingTexLevels = new IntArrayList();
-        public final IntArrayList pendingTexOffsets = new IntArrayList();
-
-        public volatile boolean flushRequested;
-        public volatile boolean syncOnNextFlush;
-        public final IntOpenHashSet pendingMipGen = new IntOpenHashSet();
-
-        public final Int2ObjectOpenHashMap<ByteBuffer> uboPushViews = new Int2ObjectOpenHashMap<>();
-        public final Int2ObjectOpenHashMap<ByteBuffer> uboPushViewSource = new Int2ObjectOpenHashMap<>();
+    private boolean submitTracked(FrameState f, long cb) {
+        if (!f.wantFenceOnNextSubmit) return Submits.submit(cb);
+        f.wantFenceOnNextSubmit = false;
+        if (f.lastAcquiredFence != 0) device.fenceReleaser().release(f.lastAcquiredFence);
+        f.lastAcquiredFence = Submits.submitAndAcquireFence(cb);
+        return f.lastAcquiredFence != 0;
     }
 
     public ByteBuffer getUboPushView(int bufferGlId, ByteBuffer shadow) {
@@ -218,6 +153,7 @@ public final class FrameManager {
     public FrameManager(Device device) {
         this.device = device;
     }
+
 
     public void setResourceManager(ResourceManager resourceManager) {
         this.resourceManager = resourceManager;
@@ -560,6 +496,7 @@ public final class FrameManager {
         this.beforeSubmit = callback;
     }
 
+
     public void setAfterPresentCallback(Runnable callback) {
         this.afterPresent = callback;
     }
@@ -658,6 +595,7 @@ public final class FrameManager {
         f.frameActive = false;
     }
 
+
     public void submitMidFrame() {
         final FrameState f = frame();
         if (f.commandBuffer == 0) {
@@ -741,12 +679,29 @@ public final class FrameManager {
         flushPendingUploadCommandBuffer(frame());
     }
 
-    private boolean submitTracked(FrameState f, long cb) {
-        if (!f.wantFenceOnNextSubmit) return Submits.submit(cb);
-        f.wantFenceOnNextSubmit = false;
-        if (f.lastAcquiredFence != 0) device.fenceReleaser().release(f.lastAcquiredFence);
-        f.lastAcquiredFence = Submits.submitAndAcquireFence(cb);
-        return f.lastAcquiredFence != 0;
+
+    public void releaseThreadState() {
+        final FrameState f = tlFrame.get();
+        if (f == null) return;
+        if (resourceManager != null) resourceManager.flushUploadArena(f);
+        flushPendingUploadCommandBuffer(f);
+        releaseFrameStateResources(f);
+        tlFrame.remove();
+        registeredFrames.remove(f);
+    }
+
+    public void reacquireCommandBuffer() {
+        final FrameState f = frame();
+        flushPendingUploadCommandBuffer(f);
+        f.copyPass = 0;
+        f.commandBuffer = SDL_AcquireGPUCommandBuffer(device.getDevice());
+        f.renderPass = 0;
+        f.currentColorTarget = 0;
+        f.currentDepthTarget = 0;
+
+        if (f.frameActive) {
+            f.clearedThisFrame = false;
+        }
     }
 
     private void flushPendingUploadCommandBuffer(FrameState f) {
@@ -859,140 +814,11 @@ public final class FrameManager {
         return frame().fbo0UsedThisFrame;
     }
 
-    public void reacquireCommandBuffer() {
-        final FrameState f = frame();
-        flushPendingUploadCommandBuffer(f);
-        f.copyPass = 0;
-        f.commandBuffer = SDL_AcquireGPUCommandBuffer(device.getDevice());
-        f.renderPass = 0;
-        f.currentColorTarget = 0;
-        f.currentDepthTarget = 0;
-
-        if (f.frameActive) {
-            f.clearedThisFrame = false;
-        }
-    }
-
-    public void releaseThreadState() {
-        final FrameState f = tlFrame.get();
-        if (f == null) return;
-        if (resourceManager != null) resourceManager.flushUploadArena(f);
-        flushPendingUploadCommandBuffer(f);
-        releaseFrameStateResources(f);
-        tlFrame.remove();
-        registeredFrames.remove(f);
-    }
-
-    private void releaseFrameStateResources(FrameState f) {
-        if (f.batchXfer != 0) {
-            if (f.batchMapped != null) {
-                SDL_UnmapGPUTransferBuffer(device.getDevice(), f.batchXfer);
-                f.batchMapped = null;
-            }
-            resourceManager.releaseTransferBufferHandle(f.batchXfer);
-            f.batchXfer = 0;
-        }
-        if (f.arenaXfer != 0) {
-            if (f.arenaMapped != null) {
-                SDL_UnmapGPUTransferBuffer(device.getDevice(), f.arenaXfer);
-                f.arenaMapped = null;
-            }
-            resourceManager.releaseTransferBufferHandle(f.arenaXfer);
-            f.arenaXfer = 0;
-        }
-        f.arena.reset();
-        f.pendingTexHandles.clear();
-        f.pendingTexX.clear();
-        f.pendingTexY.clear();
-        f.pendingTexW.clear();
-        f.pendingTexH.clear();
-        f.pendingTexLevels.clear();
-        f.pendingTexOffsets.clear();
-        f.uboPushViews.clear();
-        f.uboPushViewSource.clear();
-
-        if (f.lastAcquiredFence != 0) {
-            device.fenceReleaser().release(f.lastAcquiredFence);
-            f.lastAcquiredFence = 0;
-        }
-    }
-
     public void releaseAllRegisteredFrames() {
         for (final FrameState f : registeredFrames.snapshot()) {
             releaseFrameStateResources(f);
         }
         registeredFrames.clear();
-    }
-
-    private volatile Presenter presenter;
-
-    public void setPresenter(Presenter presenter) {
-        this.presenter = presenter;
-    }
-
-    private final FrameState windowFrame = new FrameState();
-
-    public FrameState windowFrame() {
-        return windowFrame;
-    }
-
-    public void presentFinalTarget() {
-        if (BackendManager.RENDER_BACKEND.isPresentSuppressed()) return;
-        if (!finalTarget.hasContent()) return;
-        present(finalTarget.colorTexture(), finalTarget.width(), finalTarget.height(), SDL_FLIP_NONE, false);
-    }
-
-    public void presentSplash(long srcTexture, int srcW, int srcH) {
-        present(srcTexture, srcW, srcH, SDL_FLIP_VERTICAL, true);
-    }
-
-    private void present(long srcTexture, int srcW, int srcH, int flipMode, boolean splash) {
-        final FrameState f = frame();
-        if (f.presentedThisFrame) return;
-        final Presenter p = presenter;
-        if (p != null) {
-            f.presentedThisFrame = true;
-            if (!splash && BackendManager.RENDER_BACKEND.getEffectiveVSyncMode() == VSyncMode.OFF) {
-                if (!p.tryRequestPresent(srcTexture, srcW, srcH, flipMode)) notePresentSkip(f);
-            } else {
-                p.requestPresent(srcTexture, srcW, srcH, flipMode);
-            }
-        } else {
-            presentBlit(f, srcTexture, srcW, srcH, flipMode);
-        }
-        if (splash) f.presentedThisFrame = false;
-    }
-
-    private final AtomicLong windowAcquireWaitNanos = new AtomicLong();
-    private final AtomicLong windowGpuWaitNanos = new AtomicLong();
-    private final AtomicInteger windowPresentSkips = new AtomicInteger();
-
-    private void drainWindowPresentCounters(FrameState f) {
-        if (f == windowFrame) return;
-        f.acquireWaitNanosThisFrame += windowAcquireWaitNanos.getAndSet(0L);
-        f.gpuWaitNanosThisFrame += windowGpuWaitNanos.getAndSet(0L);
-        f.presentSkipsThisFrame += windowPresentSkips.getAndSet(0);
-    }
-
-    private void noteAcquireWait(FrameState f, long waitNanos) {
-        if (f == windowFrame) windowAcquireWaitNanos.addAndGet(waitNanos);
-        else f.acquireWaitNanosThisFrame += waitNanos;
-    }
-
-    private void noteGpuWait(FrameState f, long waitNanos) {
-        if (f == windowFrame) windowGpuWaitNanos.addAndGet(waitNanos);
-        else f.gpuWaitNanosThisFrame += waitNanos;
-    }
-
-    private void notePresentSkip(FrameState f) {
-        if (f == windowFrame) windowPresentSkips.incrementAndGet();
-        else f.presentSkipsThisFrame++;
-    }
-
-    public void presentOnWindowThread(long srcTexture, int srcW, int srcH, int flipMode) {
-        presentBlit(windowFrame, srcTexture, srcW, srcH, flipMode);
-        windowFrame.presentedThisFrame = false;
-        windowFrame.swapchainUnavailable = false;
     }
 
     public boolean presentBlit(FrameState f, long srcTexture, int srcW, int srcH, int flipMode) {
@@ -1079,6 +905,192 @@ public final class FrameManager {
         if (afterPresent != null) afterPresent.run();
         return true;
     }
+
+    private void releaseFrameStateResources(FrameState f) {
+        if (f.batchXfer != 0) {
+            if (f.batchMapped != null) {
+                SDL_UnmapGPUTransferBuffer(device.getDevice(), f.batchXfer);
+                f.batchMapped = null;
+            }
+            resourceManager.releaseTransferBufferHandle(f.batchXfer);
+            f.batchXfer = 0;
+        }
+        if (f.arenaXfer != 0) {
+            if (f.arenaMapped != null) {
+                SDL_UnmapGPUTransferBuffer(device.getDevice(), f.arenaXfer);
+                f.arenaMapped = null;
+            }
+            resourceManager.releaseTransferBufferHandle(f.arenaXfer);
+            f.arenaXfer = 0;
+        }
+        f.arena.reset();
+        f.pendingTexHandles.clear();
+        f.pendingTexX.clear();
+        f.pendingTexY.clear();
+        f.pendingTexW.clear();
+        f.pendingTexH.clear();
+        f.pendingTexLevels.clear();
+        f.pendingTexOffsets.clear();
+        f.uboPushViews.clear();
+        f.uboPushViewSource.clear();
+
+        if (f.lastAcquiredFence != 0) {
+            device.fenceReleaser().release(f.lastAcquiredFence);
+            f.lastAcquiredFence = 0;
+        }
+    }
+
+    public static final class FrameState {
+        public final Thread owner = Thread.currentThread();
+        public final int[] uniformBlockFlushesThisFrame = new int[2];
+        public final long[] uniformBlockBytesThisFrame = new long[2];
+        public final int[] passEndCauseCountsThisFrame = new int[PASS_END_CAUSE_COUNT];
+        public final UploadArena arena = new UploadArena();
+        public final LongArrayList pendingTexHandles = new LongArrayList();
+        public final IntArrayList pendingTexX = new IntArrayList();
+        public final IntArrayList pendingTexY = new IntArrayList();
+        public final IntArrayList pendingTexW = new IntArrayList();
+        public final IntArrayList pendingTexH = new IntArrayList();
+        public final IntArrayList pendingTexLevels = new IntArrayList();
+        public final IntArrayList pendingTexOffsets = new IntArrayList();
+        public final IntOpenHashSet pendingMipGen = new IntOpenHashSet();
+        public final Int2ObjectOpenHashMap<ByteBuffer> uboPushViews = new Int2ObjectOpenHashMap<>();
+        public final Int2ObjectOpenHashMap<ByteBuffer> uboPushViewSource = new Int2ObjectOpenHashMap<>();
+        public long commandBuffer;
+        public long renderPass;
+        public long copyPass;
+        public boolean computePassOpen;
+        public boolean frameActive;
+        public long currentColorTarget;
+        public long currentDepthTarget;
+        public long activeLayoutHash;
+        public long frameNumber;
+        public boolean clearedThisFrame;
+        public boolean depthClearedThisFrame;
+        public boolean fbo0UsedThisFrame;
+        public boolean presentedThisFrame;
+        public boolean swapchainUnavailable;
+        public long renderPassGeneration;
+        public boolean wantFenceOnNextSubmit;
+        public long lastAcquiredFence;
+        public long lastPlottedRenderPassGen;
+        public int computePassesThisFrame;
+        public int submitsThisFrame;
+        public long uniformPushBytesThisFrame;
+        public int uniformPushesThisFrame;
+        public int uniformPushSkipsThisFrame;
+        public int externalUboPushesThisFrame;
+        public int externalUboPushSkipsThisFrame;
+        public int persistentDrainsThisFrame;
+        public int perFrameBlockPassBreaksThisFrame;
+        public int batchBreakPipelineThisFrame;
+        public int batchBreakSamplerThisFrame;
+        public int stateAppliesThisFrame;
+        public long acquireWaitNanosThisFrame;
+        public long gpuWaitNanosThisFrame;
+        public int midFrameSubmitsThisFrame;
+        public int mipGensThisFrame;
+        public int mipGenSubmitsThisFrame;
+        public int uploadFlushSubmitsThisFrame;
+        public int blitsThisFrame;
+        public int presentSkipsThisFrame;
+        public int emptyFramesThisFrame;
+        public int droppedDrawsThisFrame;
+        public int computeBatchJoinsThisFrame;
+        public int clearPassesThisFrame;
+        public int swapchainPassesThisFrame;
+        public int fboPassesThisFrame;
+        public int arenaSubmitsThisFrame;
+        public int arenaOverflowFlushesThisFrame;
+        public int copyPassesThisFrame;
+        public int materializedClearPassesThisFrame;
+        public int inPassClearsThisFrame;
+        public long lastEndFrameNanos;
+        public long pendingUploadCommandBuffer;
+        public long pendingUploadBytes;
+        public int pendingUploadCommands;
+        public long batchXfer;
+        public ByteBuffer batchMapped;
+        public int batchOffset;
+        public long arenaXfer;
+        public ByteBuffer arenaMapped;
+        public long arenaCommandBuffer;
+        public long arenaCopyPass;
+        public volatile boolean flushRequested;
+        public volatile boolean syncOnNextFlush;
+    }
+
+    private volatile Presenter presenter;
+
+    public void setPresenter(Presenter presenter) {
+        this.presenter = presenter;
+    }
+
+    private final FrameState windowFrame = new FrameState();
+
+    public FrameState windowFrame() {
+        return windowFrame;
+    }
+
+    public void presentFinalTarget() {
+        if (BackendManager.RENDER_BACKEND.isPresentSuppressed()) return;
+        if (!finalTarget.hasContent()) return;
+        present(finalTarget.colorTexture(), finalTarget.width(), finalTarget.height(), SDL_FLIP_NONE, false);
+    }
+
+    public void presentSplash(long srcTexture, int srcW, int srcH) {
+        present(srcTexture, srcW, srcH, SDL_FLIP_VERTICAL, true);
+    }
+
+    private void present(long srcTexture, int srcW, int srcH, int flipMode, boolean splash) {
+        final FrameState f = frame();
+        if (f.presentedThisFrame) return;
+        final Presenter p = presenter;
+        if (p != null) {
+            f.presentedThisFrame = true;
+            if (!splash && BackendManager.RENDER_BACKEND.getEffectiveVSyncMode() == VSyncMode.OFF) {
+                if (!p.tryRequestPresent(srcTexture, srcW, srcH, flipMode)) notePresentSkip(f);
+            } else {
+                p.requestPresent(srcTexture, srcW, srcH, flipMode);
+            }
+        } else {
+            presentBlit(f, srcTexture, srcW, srcH, flipMode);
+        }
+        if (splash) f.presentedThisFrame = false;
+    }
+
+    private final AtomicLong windowAcquireWaitNanos = new AtomicLong();
+    private final AtomicLong windowGpuWaitNanos = new AtomicLong();
+    private final AtomicInteger windowPresentSkips = new AtomicInteger();
+
+    private void drainWindowPresentCounters(FrameState f) {
+        if (f == windowFrame) return;
+        f.acquireWaitNanosThisFrame += windowAcquireWaitNanos.getAndSet(0L);
+        f.gpuWaitNanosThisFrame += windowGpuWaitNanos.getAndSet(0L);
+        f.presentSkipsThisFrame += windowPresentSkips.getAndSet(0);
+    }
+
+    private void noteAcquireWait(FrameState f, long waitNanos) {
+        if (f == windowFrame) windowAcquireWaitNanos.addAndGet(waitNanos);
+        else f.acquireWaitNanosThisFrame += waitNanos;
+    }
+
+    private void noteGpuWait(FrameState f, long waitNanos) {
+        if (f == windowFrame) windowGpuWaitNanos.addAndGet(waitNanos);
+        else f.gpuWaitNanosThisFrame += waitNanos;
+    }
+
+    private void notePresentSkip(FrameState f) {
+        if (f == windowFrame) windowPresentSkips.incrementAndGet();
+        else f.presentSkipsThisFrame++;
+    }
+
+    public void presentOnWindowThread(long srcTexture, int srcW, int srcH, int flipMode) {
+        presentBlit(windowFrame, srcTexture, srcW, srcH, flipMode);
+        windowFrame.presentedThisFrame = false;
+        windowFrame.swapchainUnavailable = false;
+    }
+
 
     private static void writeBlitRegion(long region, long texture, int w, int h) {
         MemoryAccess.putAddress(region + SDL_GPUBlitRegion.TEXTURE, texture);

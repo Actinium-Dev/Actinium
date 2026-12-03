@@ -1,19 +1,21 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import com.gtnewhorizons.angelica.compat.iris.BiomeCategoryCache;
 import com.gtnewhorizons.angelica.compat.iris.ModdedBiomeDetector;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.common.BiomeDictionary;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Locale;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_TICK;
@@ -111,31 +113,7 @@ public class BiomeUniforms {
         return biome != null ? Biome.getIdForBiome(biome) : 0;
     }
 
-    static int getBiomeCategory(Biome biome) {
-        if (biome == null) {
-            return BiomeCategories.NONE.ordinal();
-        }
-
-        if (biome instanceof BiomeCategoryCache cache) {
-            final int cached = cache.iris$getCachedCategory();
-            if (cached != -1) {
-                return cached;
-            }
-
-            final int category = determineBiomeCategory(biome);
-            cache.iris$setCachedCategory(category);
-            final BiomeCategories[] categories = BiomeCategories.values();
-            final String categoryName = (category >= 0 && category < categories.length)
-                ? categories[category].name()
-                : "INVALID(" + category + ")";
-            LOGGER.debug("Cached biome category for '{}': {}", biome.getBiomeName(), categoryName);
-
-            return category;
-        }
-
-        // Fallback if mixin didn't apply (shouldn't happen)
-        return determineBiomeCategory(biome);
-    }
+    private static final Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> VANILLA_CLASS_MAP = createVanillaClassMap();
 
     public static int getBiomeCategory() {
         return getBiomeCategory(getCachedBiome());
@@ -248,10 +226,34 @@ public class BiomeUniforms {
         };
     }
 
-    private static final Map<Class<? extends Biome>, BiomeCategories> VANILLA_CLASS_MAP = createVanillaClassMap();
+    static int getBiomeCategory(Biome biome) {
+        if (biome == null) {
+            return BiomeCategories.NONE.ordinal();
+        }
 
-    private static Map<Class<? extends Biome>, BiomeCategories> createVanillaClassMap() {
-        final Map<Class<? extends Biome>, BiomeCategories> map = new HashMap<>();
+        if (biome instanceof BiomeCategoryCache cache) {
+            final int cached = cache.iris$getCachedCategory();
+            if (cached != -1) {
+                return cached;
+            }
+
+            final int category = determineBiomeCategory(biome);
+            cache.iris$setCachedCategory(category);
+            final BiomeCategories[] categories = BiomeCategories.VALUES;
+            final String categoryName = (category >= 0 && category < categories.length)
+                ? categories[category].name()
+                : "INVALID(" + category + ")";
+            LOGGER.debug("Cached biome category for '{}': {}", biome.getBiomeName(), categoryName);
+
+            return category;
+        }
+
+        // Fallback if mixin didn't apply (shouldn't happen)
+        return determineBiomeCategory(biome);
+    }
+
+    private static Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> createVanillaClassMap() {
+        final Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> map = new Reference2ObjectOpenHashMap<>();
         // Most specific first (subclasses before superclasses)
         map.put(net.minecraft.world.biome.BiomeStoneBeach.class, BiomeCategories.BEACH);
         map.put(net.minecraft.world.biome.BiomeBeach.class, BiomeCategories.BEACH);
@@ -284,7 +286,8 @@ public class BiomeUniforms {
         }
 
         // Fallback: instanceof checks for subclasses (modded biomes extending vanilla)
-        for (Map.Entry<Class<? extends Biome>, BiomeCategories> entry : VANILLA_CLASS_MAP.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(VANILLA_CLASS_MAP); iterator.hasNext(); ) {
+            var entry = iterator.next();
             if (entry.getKey().isInstance(biome)) {
                 return entry.getValue();
             }

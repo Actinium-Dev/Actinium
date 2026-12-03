@@ -7,6 +7,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMaps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +20,6 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -198,9 +199,13 @@ class DeferredMeshSchedulerTest {
         assertSame(farthestMesh.buffers, this.scheduler.acquireBuffers());
     }
 
+    private static RecordingHandler handler(LongList captureOrder) {
+        return new RecordingHandler(captureOrder);
+    }
+
     @Test
     void normalMeshesAreCapturedNearestFirst() {
-        List<Long> captureOrder = new ArrayList<>();
+        LongList captureOrder = new LongArrayList();
         submit(handler(captureOrder), false, 30L);
         submit(handler(captureOrder), false, 10L);
         submit(handler(captureOrder), false, 20L);
@@ -213,42 +218,7 @@ class DeferredMeshSchedulerTest {
         }
 
         assertTrue(this.mainThreadQueue.isEmpty(), "all three normal captures must be drained");
-        assertEquals(List.of(10L, 20L, 30L), captureOrder);
-    }
-
-    @Test
-    void trimmingTheNormalQueueReleasesAndRetriesTheFarthestMesh() {
-        RecordingHandler nearest = handler();
-        RecordingHandler middle = handler();
-        RecordingHandler farthest = handler();
-        DeferredSectionMesh nearestMesh = submit(nearest, false, 10L);
-        DeferredSectionMesh middleMesh = submit(middle, false, 20L);
-        DeferredSectionMesh farthestMesh = submit(farthest, false, 30L);
-
-        this.scheduler.update();
-
-        assertEquals(1, farthest.retries.get(), "the farthest mesh must be asked to rebuild once");
-        assertEquals(0, nearest.retries.get());
-        assertEquals(0, middle.retries.get());
-        assertTrue(farthestMesh.token.isCancelled(), "a retried mesh cancels the build it came from");
-        assertEquals(1, ((RecordingDeferredSlice) farthestMesh.slice).releaseCount(),
-                "the trimmed mesh returns its snapshot to the cache");
-        assertEquals(2, this.scheduler.pendingCount(), "the trimmed mesh is no longer pending");
-        assertEquals(0, farthest.captures.get());
-
-        drainMainThreadQueue();
-
-        assertNotNull(nearestMesh.capture, "the nearest mesh stays capturable");
-        assertNotNull(middleMesh.capture, "the second nearest mesh stays capturable");
-        assertEquals(List.of(10L), nearest.captureOrder);
-        assertEquals(List.of(20L), middle.captureOrder);
-        assertEquals(2, this.scheduler.finishingCount());
-
-        runBuildJobs();
-
-        assertEquals(0, this.scheduler.pendingCount());
-        assertEquals(0, this.scheduler.finishingCount());
-        assertEquals(2, this.results.size());
+        assertEquals(LongList.of(10L, 20L, 30L), captureOrder);
     }
 
     @Test
@@ -343,45 +313,38 @@ class DeferredMeshSchedulerTest {
     }
 
     @Test
-    void releaseOrphansDropsQueuedAndInFlightMeshesAndCanRunTwice() {
-        List<Long> captureOrder = new ArrayList<>();
-        RecordingHandler importantHandler = handler(captureOrder);
-        RecordingHandler inFlightHandler = handler(captureOrder);
-        RecordingHandler queuedHandler = handler(captureOrder);
+    void trimmingTheNormalQueueReleasesAndRetriesTheFarthestMesh() {
+        RecordingHandler nearest = handler();
+        RecordingHandler middle = handler();
+        RecordingHandler farthest = handler();
+        DeferredSectionMesh nearestMesh = submit(nearest, false, 10L);
+        DeferredSectionMesh middleMesh = submit(middle, false, 20L);
+        DeferredSectionMesh farthestMesh = submit(farthest, false, 30L);
 
-        DeferredSectionMesh important = newMesh(importantHandler, true, 1L);
-        DeferredSectionMesh inFlight = newMesh(inFlightHandler, false, 2L);
-        DeferredSectionMesh queued = newMesh(queuedHandler, false, 3L);
+        this.scheduler.update();
 
-        this.scheduler.submit(important);
-        this.scheduler.submit(inFlight);
-        this.scheduler.submit(queued);
-        assertEquals(3, this.scheduler.pendingCount());
+        assertEquals(1, farthest.retries.get(), "the farthest mesh must be asked to rebuild once");
+        assertEquals(0, nearest.retries.get());
+        assertEquals(0, middle.retries.get());
+        assertTrue(farthestMesh.token.isCancelled(), "a retried mesh cancels the build it came from");
+        assertEquals(1, ((RecordingDeferredSlice) farthestMesh.slice).releaseCount(),
+                "the trimmed mesh returns its snapshot to the cache");
+        assertEquals(2, this.scheduler.pendingCount(), "the trimmed mesh is no longer pending");
+        assertEquals(0, farthest.captures.get());
 
-        drainOneMainThreadTask();
+        drainMainThreadQueue();
 
-        assertEquals(1, inFlightHandler.captures.get());
-        assertEquals(0, queuedHandler.captures.get());
-        assertEquals(1, this.scheduler.finishingCount());
-        DeferredSectionMesh.DeferredCapture inFlightCapture = inFlight.capture;
-        assertNotNull(inFlightCapture);
+        assertNotNull(nearestMesh.capture, "the nearest mesh stays capturable");
+        assertNotNull(middleMesh.capture, "the second nearest mesh stays capturable");
+        assertEquals(LongList.of(10L), nearest.captureOrder);
+        assertEquals(LongList.of(20L), middle.captureOrder);
+        assertEquals(2, this.scheduler.finishingCount());
 
-        stopBuilderSafely();
-        this.scheduler.releaseOrphans();
+        runBuildJobs();
 
         assertEquals(0, this.scheduler.pendingCount());
         assertEquals(0, this.scheduler.finishingCount());
-        assertTrue(this.mainThreadQueue.isEmpty(), "the shared task must be removed from the render queue");
-        assertEquals(1, ((RecordingDeferredSlice) important.slice).releaseCount());
-        assertEquals(1, ((RecordingDeferredSlice) queued.slice).releaseCount());
-        assertEquals(1, ((RecordingDeferredSlice) inFlight.slice).releaseCount());
-        assertEquals(0, inFlightCapture.capacity(), "pooled captures are freed when the scheduler is shut down");
-
-        this.scheduler.releaseOrphans();
-
-        assertEquals(0, this.scheduler.pendingCount());
-        assertEquals(1, ((RecordingDeferredSlice) important.slice).releaseCount());
-        assertEquals(1, ((RecordingDeferredSlice) inFlight.slice).releaseCount());
+        assertEquals(2, this.results.size());
     }
 
     @Test
@@ -479,8 +442,46 @@ class DeferredMeshSchedulerTest {
                 "the capture of a mesh that could not be finished must return to the pool");
     }
 
-    private RecordingHandler handler() {
-        return handler(new ArrayList<>());
+    @Test
+    void releaseOrphansDropsQueuedAndInFlightMeshesAndCanRunTwice() {
+        LongList captureOrder = new LongArrayList();
+        RecordingHandler importantHandler = handler(captureOrder);
+        RecordingHandler inFlightHandler = handler(captureOrder);
+        RecordingHandler queuedHandler = handler(captureOrder);
+
+        DeferredSectionMesh important = newMesh(importantHandler, true, 1L);
+        DeferredSectionMesh inFlight = newMesh(inFlightHandler, false, 2L);
+        DeferredSectionMesh queued = newMesh(queuedHandler, false, 3L);
+
+        this.scheduler.submit(important);
+        this.scheduler.submit(inFlight);
+        this.scheduler.submit(queued);
+        assertEquals(3, this.scheduler.pendingCount());
+
+        drainOneMainThreadTask();
+
+        assertEquals(1, inFlightHandler.captures.get());
+        assertEquals(0, queuedHandler.captures.get());
+        assertEquals(1, this.scheduler.finishingCount());
+        DeferredSectionMesh.DeferredCapture inFlightCapture = inFlight.capture;
+        assertNotNull(inFlightCapture);
+
+        stopBuilderSafely();
+        this.scheduler.releaseOrphans();
+
+        assertEquals(0, this.scheduler.pendingCount());
+        assertEquals(0, this.scheduler.finishingCount());
+        assertTrue(this.mainThreadQueue.isEmpty(), "the shared task must be removed from the render queue");
+        assertEquals(1, ((RecordingDeferredSlice) important.slice).releaseCount());
+        assertEquals(1, ((RecordingDeferredSlice) queued.slice).releaseCount());
+        assertEquals(1, ((RecordingDeferredSlice) inFlight.slice).releaseCount());
+        assertEquals(0, inFlightCapture.capacity(), "pooled captures are freed when the scheduler is shut down");
+
+        this.scheduler.releaseOrphans();
+
+        assertEquals(0, this.scheduler.pendingCount());
+        assertEquals(1, ((RecordingDeferredSlice) important.slice).releaseCount());
+        assertEquals(1, ((RecordingDeferredSlice) inFlight.slice).releaseCount());
     }
 
     @Test
@@ -622,8 +623,8 @@ class DeferredMeshSchedulerTest {
         }
     }
 
-    private static RecordingHandler handler(List<Long> captureOrder) {
-        return new RecordingHandler(captureOrder);
+    private RecordingHandler handler() {
+        return handler(new LongArrayList());
     }
 
     private DeferredSectionMesh newMesh(RecordingHandler handler, boolean important, long priority) {
@@ -704,7 +705,7 @@ class DeferredMeshSchedulerTest {
     }
 
     private static final class RecordingHandler implements DeferredSectionMesh.Handler {
-        private final List<Long> captureOrder;
+        private final LongList captureOrder;
         private final AtomicInteger captures = new AtomicInteger();
         private final AtomicInteger finishes = new AtomicInteger();
         private final AtomicInteger retries = new AtomicInteger();
@@ -724,7 +725,7 @@ class DeferredMeshSchedulerTest {
         private volatile DeferredSectionMesh capturedMesh;
         private volatile DeferredSectionMesh.DeferredCapture usedCapture;
 
-        private RecordingHandler(List<Long> captureOrder) {
+        private RecordingHandler(LongList captureOrder) {
             this.captureOrder = captureOrder;
         }
 

@@ -1,6 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -9,9 +12,6 @@ import org.jetbrains.annotations.Nullable;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,9 +27,9 @@ public final class ShaderIndex {
 
     private final GLSLParser.Translation_unitContext root;
     private final String source;
-    private final Map<String, List<Token>> identifiers = new HashMap<>();
-    private final Map<String, List<GLSLParser.Postfix_expressionContext>> calls = new HashMap<>();
-    private final List<GLSLParser.DeclarationContext> globalDeclarations = new ArrayList<>();
+    private final Map<String, ObjectArrayList<Token>> identifiers = new Object2ObjectOpenHashMap<>();
+    private final Map<String, ObjectArrayList<GLSLParser.Postfix_expressionContext>> calls = new Object2ObjectOpenHashMap<>();
+    private final ObjectArrayList<GLSLParser.DeclarationContext> globalDeclarations = new ObjectArrayList<>();
     private @Nullable Directives directives;
 
     public ShaderIndex(GLSLParser.Translation_unitContext root, String source) {
@@ -41,49 +41,11 @@ public final class ShaderIndex {
         }
     }
 
-    private void collect(ParseTree node) {
-        if (node instanceof TerminalNode terminal) {
-            final Token token = terminal.getSymbol();
-            if (token.getType() == GLSLLexer.IDENTIFIER) identifiers.computeIfAbsent(token.getText(), k -> new ArrayList<>(2)).add(token);
-            return;
-        }
-        if (node instanceof GLSLParser.Postfix_expressionContext p && p.LEFT_PAREN() != null) {
-            calls.computeIfAbsent(calleeName(p), k -> new ArrayList<>(2)).add(p);
-        }
-        for (int i = 0, n = node.getChildCount(); i < n; i++) collect(node.getChild(i));
-    }
-
-    public GLSLParser.Translation_unitContext root() {
-        return root;
-    }
-
-    public String source() {
-        return source;
-    }
-
-    public List<Token> occurrences(String name) {
-        return identifiers.getOrDefault(name, List.of());
-    }
-
-    public List<GLSLParser.Postfix_expressionContext> callsTo(String name) {
-        return calls.getOrDefault(name, List.of());
-    }
-
-    public List<GLSLParser.DeclarationContext> globalDeclarations() {
-        return globalDeclarations;
-    }
-
-    /** Lexes the source on first use. */
-    public Directives directives() {
-        if (directives == null) directives = scanDirectives(source);
-        return directives;
-    }
-
     private static Directives scanDirectives(String source) {
         if (source.indexOf('#') < 0) return Directives.NONE;
         final GLSLLexer lexer = GlslTransformUtils.quietLexer(source);
-        final Set<String> names = new HashSet<>();
-        final Set<String> macros = new HashSet<>();
+        final Set<String> names = new ObjectOpenHashSet<>();
+        final Set<String> macros = new ObjectOpenHashSet<>();
         boolean conditionalOrMacro = false;
         int versionEnd = -1;
         boolean inVersion = false;
@@ -107,6 +69,44 @@ public final class ShaderIndex {
             }
         }
         return new Directives(names, macros, conditionalOrMacro, versionEnd);
+    }
+
+    public static List<GLSLParser.Typeless_declarationContext> declarators(GLSLParser.Init_declarator_listContext list) {
+        final GLSLParser.Single_declarationContext single = list.single_declaration();
+        final List<GLSLParser.Typeless_declarationContext> rest = list.typeless_declaration();
+        if (single == null || single.typeless_declaration() == null) return rest;
+        final List<GLSLParser.Typeless_declarationContext> all = new ObjectArrayList<>(rest.size() + 1);
+        all.add(single.typeless_declaration());
+        all.addAll(rest);
+        return all;
+    }
+
+    public GLSLParser.Translation_unitContext root() {
+        return root;
+    }
+
+    public String source() {
+        return source;
+    }
+
+    public List<Token> occurrences(String name) {
+        return identifiers.containsKey(name) ? identifiers.get(name) : List.of();
+    }
+
+    public List<GLSLParser.Postfix_expressionContext> callsTo(String name) {
+        return calls.containsKey(name) ? calls.get(name) : List.of();
+    }
+
+    public List<GLSLParser.DeclarationContext> globalDeclarations() {
+        return globalDeclarations;
+    }
+
+    /**
+     * Lexes the source on first use.
+     */
+    public Directives directives() {
+        if (directives == null) directives = scanDirectives(source);
+        return directives;
     }
 
     private static String leadingIdentifier(String text) {
@@ -140,14 +140,17 @@ public final class ShaderIndex {
         return callee instanceof ParserRuleContext ? callee.getText() : "";
     }
 
-    public static List<GLSLParser.Typeless_declarationContext> declarators(GLSLParser.Init_declarator_listContext list) {
-        final GLSLParser.Single_declarationContext single = list.single_declaration();
-        final List<GLSLParser.Typeless_declarationContext> rest = list.typeless_declaration();
-        if (single == null || single.typeless_declaration() == null) return rest;
-        final List<GLSLParser.Typeless_declarationContext> all = new ArrayList<>(rest.size() + 1);
-        all.add(single.typeless_declaration());
-        all.addAll(rest);
-        return all;
+    private void collect(ParseTree node) {
+        if (node instanceof TerminalNode terminal) {
+            final Token token = terminal.getSymbol();
+            if (token.getType() == GLSLLexer.IDENTIFIER)
+                identifiers.computeIfAbsent(token.getText(), k -> new ObjectArrayList<>(2)).add(token);
+            return;
+        }
+        if (node instanceof GLSLParser.Postfix_expressionContext p && p.LEFT_PAREN() != null) {
+            calls.computeIfAbsent(calleeName(p), k -> new ObjectArrayList<>(2)).add(p);
+        }
+        for (int i = 0, n = node.getChildCount(); i < n; i++) collect(node.getChild(i));
     }
 
     public static boolean hasStorageQualifier(@Nullable GLSLParser.Type_qualifierContext qualifier, String keyword) {

@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-11-29。
+最后更新：2026-12-02。
 
 ## 概述
 
@@ -41,19 +41,24 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 ### 打包
 
-- 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进主 jar
-  （`DuplicatesStrategy.FAIL`），`remapJar` 生成可安装的 SRG 产物。
+- 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
+- 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
+- `apiElements`、`runtimeElements` 与 Maven publication 的主归档统一引用 `distributionJar` 的输出及任务依赖。已禁用的 `shadowJar` 不提供发布变体；sources 和 javadocs 按原开关保留。
+- GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
+- SDL 的外部 Minecraft 编译文件通过 `sharedMinecraftCompileClasspath(excludedFilePrefixes)` 获取，生产与测试均传入 `['lwjglx-']` 排除相应外部文件。必须在提取外部文件时应用排除规则，禁止过滤整个 `JavaCompile.classpath`；否则会丢失标准项目依赖并使 IDE 模块引用消失。
 - `moltenvk` 通过自己的 `distJar` 生成独立分发产物，不进入主 jar。
+
+CPU 测试使用 Gradle 用户目录下的 `actinium-test-runs/<checkout SHA-256>` 作为工作目录，按工作树规范路径隔离。Gradle 缓存位于 D 盘 NTFS 时，配置序列化测试也在该文件系统执行，避免 F 盘 ReFS 的原子替换操作触发 `AccessDeniedException`。
 
 开发约束：
 
-- 子项目不得引用 `com.dhj.actinium` 实现类（`DependencyDirectionTest` 在字节码层兜底）；
+- 子项目不得引用 `com.dhj.actinium` 实现类（`DependencyDirectionTest` 在字节码层检查）；
   跨边界行为通过 bridge、provider 或小接口注入（约定见 `docs/bridges.md`）。
 - 新增 render pass 必须明确 framebuffer、program、texture unit、viewport 与混合/深度状态归属。
 - 新增 Mixin 必须加入 `MixinConfigurationTest` 覆盖的配置文件。
 - 发布前运行 `build`；`check` 会验证自动化测试及 remap jar 结构。
 
-渲染选项的持久化字段、注册页面与实现落点见 `docs/options.md`。
+渲染选项的持久化字段、注册页面与实现位置见 `docs/options.md`。
 
 ## SDL-GPU 后端
 
@@ -64,6 +69,8 @@ moltenvk（独立分发，不参与主 jar 合并）
 Outlands 管理窗口和输入，并提供与 lwjgl3ify 对应的创建、销毁、能力覆盖及共享 drawable 入口。Actinium 通过回调认领无 GL 窗口，显式 transformer 负责 SDL 专用的呈现与共享 drawable 生命周期。GLSM 继续持有每个 drawable 的逻辑状态，SDL 后端将其应用到自己的 frame/context。退出前必须等待执行中的 GPU 提交并释放窗口认领，再销毁宿主窗口。
 
 GLSM 在初始化时查询设备可用的原生裁剪平面数。少于八个时，固定管线与 Iris 的顶点、片元两阶段属性程序通过插值距离和片元舍弃实现裁剪。SDL Vulkan 在创建设备时协商原生裁剪能力。[裁剪状态与程序变体](mobileglues-clip-cull-distance.md)
+
+SDL 的同次 clear 复用一份 transfer 数据，同次顶点输入 rebind 共用已解析的 VBO native handle。像素上传将 unpack 与 swizzle 合并到一次转换。资源继续由 `ResourceManager` 持有，上传、copy pass 和 fence 回收沿现有 `FrameManager` 生命周期执行。
 
 ## 初始化链路
 
@@ -111,6 +118,18 @@ TESR 实例化批次不新增 pass：`DeferredWorldRenderingPipeline` 为 `Insta
 alpha test 与混合覆盖，只替换 program，因此状态归属仍在 `Pass`。CUBE 变体由
 `InstancingSupportProvider` 的宿主开关决定可用性。
 
+模型静态源由 `TemplateMeshRegistry` 在注册或更新时按完整顶点、primitive 与扩展属性内容共享。`TemplateBuffer` 保留所有者引用与按需创建的软件工作区；最后一个所有者释放后，GPU 资源按现有帧生命周期退休。模型注册 API 通过 `ModelGeometryProvider` 提交普通矩阵、批量实例或局部树，复用同一队列。当前程序无法保留共享矩阵语义时，API 在入队前返回拒绝。
+
+`TEMPLATE_ATLAS` 使用 88B 实例记录保存原 72B 属性与 atlas 区域，静态源 UV 保持不变。`SHARED_CUBE` 使用 80B 部件与 8B cube 引用，OpenGL 4.3 的顶点 storage 与 SDL GPU 各自直接读取静态描述。普通 `TEMPLATE/CUBE` 继续使用自身能力范围。准备阶段按合法段和实际容量分片，完成需要的上传和 compute 后再沿原顺序绘制；重放引用保留原 buffer、偏移、epoch 与完成同步。
+
+默认关闭的 GPU 模型数据选项控制局部姿态和软件顶点预变换等额外资源。脚下阴影投影由独立的 GPU 阴影投影选项控制，默认关闭，运行时还须满足后端顶点 storage 与当前程序变体要求。标准模型将局部 offset、pivot、角度与父节点提交到 GPU，根矩阵、节点和求值顺序仅追加上传；自定义调用所需矩阵按需在 CPU 合成。软件 compute 输出既有 36B 顶点格式，按真实 pass 的格式与扩展属性要求选择。临时绘制借用输出范围，retained rebake 将结果复制到持久 mesh。脚下阴影保留 CPU 方块采样，由 GPU 计算接收面的投影属性。
+
+`ModelPoseSource` 可提供借用的节点深度数组，本地模型收集直接提供已维护的数据。全量求值借用 source 的 depth order 与分组；增量按已有深度只组织新增节点，通用 source 从自身 depth order 筛选新增范围。dispatch 不再保留第二份节点深度缓存。GL/SDL 的稳定 source 调用仅保存恢复其实际修改的 SSBO 槽位 3、4；source 更新时完整处理求值需要的绑定。
+
+GL 的普通 FFP 实体模型可在原纹理虚调用期间记录已加载静态纹理，再由 atlas 绘制设置物理绑定。逻辑材质保存在收集状态，GLSM 物理绑定只随真实后端调用更新。即时绘制、纹理操作、公开查询和实际外部事件回调会消费待绑定材质；SDL 保留自身原有的延迟原生绑定方式。
+
+透明面裁减和重复文本布局各有默认关闭的设置，分别使用 32MiB 与 4MiB 有界缓存。前者仅接受已确认的静态 cutout 采样条件，纹理写入、删除和资源重载使相关变体失效。字体缓存保留资源代、Unicode、bidi 和格式规则，随机字形仍逐次选择。设置界面的 GUI 图元只合并原顺序中相邻且状态相容的内容，在文字、物品、scissor 和自定义回调前提交。
+
 阴影方块实体沿 Forge 的 `hasFastRenderer()` 选择普通或 fast 回调。根项目在
 `ShadowRenderer.renderTileEntity` 的 dispatcher 调用范围启用 `ShadowFastTesr`，fast 回调借用
 按嵌套深度复用的独立 `Tessellator`，由 AT 开放的 `batchBuffer`、`drawingBatch` 字段保存并恢复
@@ -132,9 +151,10 @@ pipeline 时先调用 `compileInstancedVariants()` 再编译地形程序，使�
 `gbuffers_particles_translucent` 的顶点阶段，可用性恒为尝试状态，链接失败时自动退回。
 `ParticleManagerIrisMixin` 在 `renderParticles` 的每个 `BufferBuilder.begin` 之后开启
 批次、在对应 `Tessellator.draw` 之前收尾，所以批次边界就是原版 6 个 run。
-`ParticleManagerCullingMixin`（`priority = 900`）用 `@WrapOperation` 包住两个
-`Particle.renderParticle` 调用点并保留唯一的 `Operation` 调用口，因此外部模组在同点挂
-`@Redirect` 仍可共存；它在实例化之前先做本地视锥判断，不可见的粒子既不进批次也不写原版。
+`ParticleManagerCullingMixin` 在普通与 lit 两个 `Particle.renderParticle` 调用点通过
+`@Redirect` 将 primitive 参数直接交给 `ParticleRunSplitter`。普通入口先做本地视锥判断，
+可见粒子再按独立绘制、实例化或原 renderer 路径执行；lit 入口保留粒子自有缓冲和提交规则。
+实现 `IndependentParticleDraw` 的粒子使用独立 draw 边界，返回后恢复所属 run。
 同一入口里 `ParticleRunSplitter` 按 sprite 透明度切换 `gbuffers_particles(_translucent)` 的
 声明并在 `renderParticles` 返回时恢复，切分只取决于是否存在延迟管线，与批次开关无关：
 关闭批次时 translucent 粒子仍会切到 translucent 程序。粒子 quad 网格只有位置与角点 UV，
@@ -150,6 +170,59 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 `Already building!`。粒子捕获与实例化只在第 0–2 层运行。
 
 主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
+
+`TesrBrackets` 为启用批处理的主模型和每次实际执行的 layer 建立模型提交范围。`ModelPartBatcher` 在首个有效部件解析 `GLContextState`、材质、pass 与实例属性，按普通纹理和 atlas 分别绑定 `RetainedTesrGroups.ModelTarget`。后续部件直接使用已绑定的 group，继续提交自己的 mesh、pose 和原有 run、Peel、glint、阴影记录。地形每个 layer 共用一份矩阵，并在后续准备前检查 pending；世界 min/max height 在 `initRenderer` 缓存，随世界切换和 renderer reload 更新。上述 CPU 数据准备使用所属 pass 的 framebuffer、program、viewport、texture unit 与深度/混合设置。
+
+模板缓存命中的首部件共用一次资格检查，冷 capture 在外部 builder 回调后重新解析其实际状态。local-pose 资格与普通纹理、atlas 的模板变体能力由模型目标绑定和 refresh 保存，已有状态失效通知负责更新。多 cube 的 mesh/run 成本继续按实际提交计算。CPU 姿态合成由父矩阵直接写出首个有效平移，随后按原顺序执行剩余变换，工作矩阵沿原池复用。已清空的提交范围直接返回，常规 packed 收集复用 group 构造时已有的 shader 解析结果。
+
+MV 与 UV 矩阵缓存同时比较 `GLContextState` 对象身份和对应 generation，切换上下文时重新读取。模型提交目标由 `ModelDrawInputsInvalidator` 主动失效：GLSM 在有效输入实际改变时清除 context 订阅并通知，shader 和其它逻辑状态通过轻量 `ModelDrawInputs` 通知当前订阅者。该桥接类只持通知接口；没有活动提交目标时，通知直接返回。模型范围重新解析目标后再订阅。
+
+提交目标的失效覆盖材质与纹理、UV、实例属性、ID、pass、资格、资源变更，以及属性恢复、批次切换和递归调用。模型位姿以显式矩阵逐部件传入。范围栈与目标对象预分配并复用，嵌套进入时解除父目标，结束时清理当前引用；入队过程中收到通知时，在完成当前记录的 `finally` 中清理，以保留该次记录使用的输入。
+
+`EntityVisibility` 先判断有效 bounding box 的地形可见性，可见时直接返回，遮挡时再查询 glowing 和 always-visible-name metadata。`EntityDataEntriesTransformer` 将 `EntityDataManager` 构造时的 Map 替换为 fastutil `Int2ObjectOpenHashMap`，客户端主线程的 `getEntry` 通过 `Int2ObjectMap.get(int)` 读取同一份存储，跳过单值读锁和装箱。注册、dirty、通知、序列化与原异常报告继续使用该存储，集合自身接受任意 int 键，metadata 协议范围由上层数据管理器决定。服务端和其他线程执行原锁路径。客户端直读采用主线程更新规则，外部异步 metadata 写入与该路径不互斥。
+
+`LivingRenderEvents` 在首次取得各事件 `ListenerList` 后，按实际 bus ID 查询当前监听器。`RenderLivingEvent.Pre/Post` 与 `Specials.Pre/Post` 的空监听路径跳过事件构造；有监听时创建原事件并交给真实 `EventBus.post`，保留动态注册、取消与异常处理。
+
+`ClientRenderThread` 由显示创建与 GLSM 初始化显式注册，类本身不依赖 Minecraft 或 GL 初始化。GLSM 注册时先采用调用线程已绑定的 context，再更新主线程身份与 `mainCtx`；辅助 drawable、splash 的绑定不改变主线程身份。SDL 的渲染线程与窗口线程分别沿原有 frame 生命周期和 `MainThreadPump` 执行。
+
+`EntityRenderCalls` 在主绘制和 multipass 入口开启 `EntityLighting` scope，复用坐标、World 与已定位 Chunk。已注册客户端线程直接取得稳定实例，其他线程使用独立 ThreadLocal，嵌套调用保留父 scope。packed light 与 float brightness 分别缓存；float 按需通过 Chunk 的 `getLightSubtracted` 和当前天空衰减取亮度，或沿 World 亮度入口采样，动态实体光照在 packed 路径合并。五邻点采光中，与中心同区块的有效位置直接复用已定位 Chunk，跨区块位置继续检查加载状态。scope 结束清除实体、World 与 Chunk 引用。
+
+`EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断直接逐字符比较去格式结果，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
+
+实体循环对一次访问只解析一个 renderer，`shouldRender`、主绘制与 multipass 判断共用一次 `EntityRendererSelection`，仍执行 RenderManager 原方法主体。普通访问使用直接字段，嵌套时保存父选择，异常结束时恢复；outline 和 multipass 的原实体列表配合复用的平行 renderer 数组保持顺序。同次访问保持初选 renderer，下次访问重新解析动态注册与玩家皮肤。
+
+`WorldClient` 通过 `ClientWorldEntityQueries` 提供活体推挤候选查询，由客户端世界持有 `ClientEntityQueries` 状态。查询使用区块已有的玩家类型索引，保留原 X/Z 闭区间、section 顺序和原队伍谓词，在调用谓词前按引用排除当前实体；预分配的查询状态支持同步重入，结束清除引用，结果列表保持独立可变。活体调用点仅分派到世界接口，逻辑服务端继续调用原世界查询，碰撞和挤压处理仍由原方法执行。
+
+`ClientVisibleChunks` 按玩家所在 chunk 与渲染距离复用客户端可见区块 Set。输入变化时在原 Set 中重建范围并裁剪上一轮活动集合，范围不变时跳过坐标构造与无效 `retainAll`；后续区块更新和每次 `buildList` profiler 配对继续执行。缓存由每个客户端世界独立持有。 `MixinWorldClient` 保留显式构造器，以将字段初始化行号与 Sponge 识别的构造器正文范围分开，确保原 tracker 和新增查询状态都合并到目标构造器。
+
+`ShadowRenderingState` 直接读取 GLSM 与内置 Iris API 的阴影状态。主实体循环按当前 pass 读取一次状态，阴影可见性规则位于 `EntityVisibility`；睡眠状态在循环入口读取，outline 列表仅在消费它的 pass 0 收集。
+
+实体投影阴影通过显式材质、纹理和 pass 输入取得 `ShadowInstanceWriter`，实例记录期间保留入口纹理绑定，批次绘制负责应用阴影纹理、混合与深度写入状态。GLSM 跟踪与实际后端绑定保持一致，首次加载阴影纹理后恢复调用者绑定；即时 Tessellator 路径继续执行原有状态设置。阴影调用结束时仍恢复白色、关闭混合并开启深度写入。
+
+FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPLATE/CUBE 实例格式，按原有 group、纹理矩阵 run 和模板桶绘制。需要 retained 快照、glint、光影或阴影录制的提交继续保存对应列数据；同帧混合记录保持统一的部件索引。最终记录缓冲由 group 复用，在 TTL 清理和整体销毁时释放，容量计入缓存内存统计。
+
+`InstanceRing` 通过后端提供的 `InstanceUploadBuffer` 预留并提交实例范围。GL 使用原有能力检测、持久映射和 fence；SDL 直接写现有 transfer arena，在提交时记录 GPU 上传。SDL GPU 目标范围跨帧连续追加，仅在容量绕回时 cycle 并更新重放代次，已编码命令继续引用原资源。通用 persistent map 的稳定指针语义保持原有实现。
+
+主视图与阴影视图分别在 `prepareFrame` 消费地形异步任务；渲染距离变化时先消费旧 section manager 的队列，再执行 reload。动态光源完成本 tick 的采集后，仅在存在待重建 section 时创建可见性查询并消费队列，非空队列继续每帧处理。
+
+`ModelRendererIrisMixin` 的 `render` / `renderWithRotation` 仅委托给 mixin 包外的 `ModelPartRendererImpl`。批次开启、当前为 model-view 且未录制 display list 时，预分配 pose 栈计算部件变换，以显式 `Matrix4fc` 传给 `ModelPartBatcher`。标准 child 直接递归，自定义 child 恢复父 pose 后执行真实虚调用；某个 part 被批次拒绝时，只在该 pose 下绘制这个 part 的几何，随后继续处理 children。普通入口与单部件入口分别保持原版 offset 和旋转顺序，原 display-list / immediate 路径继续服务对应场景。
+
+`ModelAnimationReuseTransformer` 只修改 `VanillaModelAnimationTargets` 中已分析原版模型的 `render` 内 `setRotationAngles` 调用。renderer 原始计算由 `PreparedModelAnimation.prepare` 执行，主模型 scope 仅在同一 model、entity 与六个 float 输入完全匹配时消费一次结果；其它调用执行原 typed 动画方法。scope 与嵌套栈复用预分配状态，结束或异常时清除引用。
+
+实体调用由 `EntityRenderCalls` 与 `TesrBrackets` 接收 primitive 参数，直接执行主模型、layer、颜色、nameplate、RenderManager 模型/effects/bounds/multipass，并管理掉落物 scope。普通/fast TESR 与 Beacon、chest、ender chest、sign、skull 经 typed `TileEntityRenderCalls` 和访问接口执行；手持物品与 armor glint 使用 typed `ItemRenderCalls`。粒子的逐对象选择与直接调用位于 `ParticleRunSplitter`，shadow pass 的逐实体和方块实体调用同样保留 primitive 签名。阴影、火焰和 TESR 光照缓存直接调用 `World`，未改变的 `EntityPhase` 共用不变实例。
+
+逐实体、部件、layer、particle 和 TESR 热路径必须使用 typed 入口，禁止通过 `Operation.call(Object...)` 传递 primitive，禁止逐次创建捕获 callback；否则会生成 `Object[]`、装箱值和 closure。Mixin 只连接 typed 调用与访问接口，业务逻辑放在 mixin 包外。每 pass 外围的 `WrapMethod` 继续管理整体 scope，glow 重放使用既有 entry 自身的 `Runnable` 实现。
+
+`InstancedTemplateRenderer` 从 `InstanceRing.reserve` 取得现有持久 ring 的 mapped 地址，TEMPLATE/CUBE gather 直接写入该范围；`commit` 调用后端的 `onPersistentBufferWrite` 发布已完成的写入。原列数据继续服务 retained、分组与重放，slice 沿已有 fence 回收。持久映射不可用或 ring 范围不足时，按原 staging/upload/orphan 选择规则执行。
+
+`VertexTransform` 将常用 batch 格式的变换和 native 输出合为一遍，连续相同 packed normal 共用变换结果，`SegmentedBufferBuilder` 使用同一写入实现。`FastVertexLayout` 在格式构建时保存预选的 `VertexWriter[]`；`TessellatorStreamingDrawer` 对 16 种 canonical 格式直接打包，custom 与 `LIGHTF` 使用 generic writer。即时打包数据可借用 `SharedVertexLayout.PackedVertices` 的复用数组，`reset` 结束借用期限；retained、录制和模板在保留数据前取得自有副本。
+
+实体脚下阴影由薄 `MixinRenderEntityShadowBatch` 委托 `EntityShadowRendererImpl`，按 1.12.2 的实体插值、采样范围、接收面条件、亮度与 alpha 生成矩形。`TesrLightCache` 按帧与世界复用 `ShadowReceiver`，一次取得接收面条件、邻居光照与 bounds，帧开始或世界切换时使样本失效。每个有效 receiver 写一条 56B `Instancing.SHADOW` 记录，包含 origin/span、UV 范围、颜色、light、IDs 与 overlay；顶点 shader 展开四个 corner、UV 并应用所属 run 的 model-view。
+
+`RetainedTesrGroups` 通过既有 `LayerDrawHook` 在原 layer 顺序中提交阴影实例，按连续 model-view 分 run，复用实体 `InstanceRing` 和 fence。framebuffer、viewport、program、纹理与深度/混合状态继续归所属 layer/pass，GL 与 SDL 经各自 native 实例路径执行。基础 shader 为 GLSL 330，需后端实例化及 FFP shader 支持；Iris 按当前 pass 的 SHADOW variant 动态判断，资格不足时生成四顶点并沿既有 `queueEntityEffect` / 原 draw 路径提交。
+
+字体 provider 的 `readGlyphMetrics` 一次提供 glyph UV、宽度和 advance，MC 与 Unicode 实现分别读取 LUT 或 width byte，自定义 provider 沿接口 default 调用原方法。GUI 在同一帧共用 scale 计算结果。`TextFormatting` 经 `FormattingCodes.strip` 扫描原版格式码，无有效格式码时返回原字符串，保留未知码和末尾单独的节号。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
+
 ## 根项目包详解（`com.dhj.actinium`）
 
 ### 顶层与生命周期
@@ -187,6 +260,8 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 - **`config/`**：`ActiniumConfig`（静态功能开关：enableIris、enableCeleritas、
   enableThreadedChunkBuilding 等）、`ActiniumRuntimeOptions`（运行时选项，`actinium.*`
   系统属性优先，回退 `SodiumGameOptions`）、`AnimationMode` / `ManagedEnum`（动画模式枚举）。
+
+内存访问、模型批次/显示列表、快速物品渲染/显示列表、延迟粒子批次共六项功能 override 在启动时解析一次；未提供 override 时继续读取 GUI 当前值。长期 debug 开关继续按各自现有 GUI 设置处理。
 
 ### 兼容层（业务逻辑，mixin 只做注入）
 
@@ -425,7 +500,7 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
 都释放镜像、暂存区和 GL 缓冲。切回 `CPU_ONLY` 后再次选择 `COMPUTE` 时，`GpuCulling.culler()`
 重建 compute 程序与缓冲，镜像从空表重新分配槽位。
 
-### 遮挡搜索的并发契约
+### 遮挡搜索的并发调用规则
 
 地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 与单条搜索线程
 （`lists.SectionGraph` 的单线程 executor）。一次可见性搜索会读写 lattice 的平行数组
@@ -534,7 +609,15 @@ shader 覆盖层捕获的材质先映射到 vanilla 层，再交给 finish；Flu
 删除缓冲的命名绑定、索引槽与 VAO 记录；`GlUniformBlock`、`RenderSystem` 和 ASM 重定向均接入该路径。
 splash 迁移时清空旧上下文的索引绑定，普通状态重放保留缓存。
 
-- **`backend/`**：渲染后端抽象 —— `RenderBackend`、`BackendManager`、`DebugMessageHandler`。
+SSBO 缓存同时保存 generic 绑定和 indexed range 的 offset、size；base 绑定以 size 为零表示整个缓冲。OpenGL cube compute 提交使用这些状态与已持有的 program 恢复绑定，禁用缓存时读取实际驱动状态。
+
+`numeric/` 提供软件顶点与像素转换接口。调用方借用已有数组和 `ByteBuffer`，计算实现保持其 position、limit 和 byte order。软件顶点输出使用原 36B 格式，实例化顶点变换继续由 GPU 执行。数值实现初始化独立于 GL context。
+
+`streaming/GpuCubeInstances` 为可选共享 cube 数据提供后端接口。动态输入为 80B/part 与 8B/cube 引用，静态描述为 64B/cube。OpenGL compute 输出原 96B CUBE 记录并设置 vertex-input barrier；SDL 顶点阶段直接读取 part 与描述 storage。资源属于 provider，绘制沿所属材质与 pass 的 framebuffer、viewport、深度和混合状态执行。OpenGL compute 临时 program 和 storage 绑定在返回前恢复，SDL storage 绑定在绘制结束恢复。
+
+`performance.enableGpuCubeData` 默认关闭，能力不足时使用原绘制路径。Iris `SHARED_CUBE` 变体要求 GLSL 430，并检查各阶段原包的 storage 绑定；冲突时继续使用既有变体。静态描述按几何与 atlas 区域身份注册，仅真实模板退休或区域释放触发帧末失效；稳定帧保留描述与 GPU 数据。帧末在正常 streaming 维护入口推进 provider 生命周期。
+
+- **`backend/`**：渲染后端抽象，包括 `RenderBackend`、`BackendManager`、`DebugMessageHandler`。
 - **`compat/`**：`FogHelper`（雾色状态捕获）；`compat/lwjgl/`：`AngelicaCylinder/Disk/
   PartialDisk/Sphere`（替代 LWJGL2 GLU quadric 形状）。
 - **`debug/`**：`GLSMDebug`（详细 draw 日志）、`GLSMPerfDebug` + `GLSMPerfDebugHooks`
@@ -563,6 +646,8 @@ splash 迁移时清空旧上下文的索引绑定，普通状态重放保留缓�
   TextureUnitBoolean/ViewPort/Vec3f/Vec4f），接口 `IStateStack`；`CowDepths`/`CowDispatch`/
   `CowStateStack` 提供写时复制槽位与分派，`RetainedState` 记录一次 push 内命中的栈 id
   以便 pop 之后重放，`StackIdAllocator` 按 context 分配栈 id。
+
+颜色修改在入口取得一次 context，比较、COW、generation 和 dirty 更新复用同一实例。布尔状态修改使用注册的 `cow.owner` 取得 attrib depth 并登记修改。延迟 overlay 由保存的 `StateSet.BATCH` 恢复 depth/cull，结束前释放自身的 depth-mask 强制状态。
 - **`states/`**：与 stacks 一一对应的状态值对象（`ISettableState`），另有
   `TextureUnitArray`、`GenerationTrackedState`、`TexEnvState`、`TexGenState`、
   `VertexAttribState`、`ClipPlaneState`、`PixelStoreState`（pack/unpack 两族像素存储参数）、
@@ -704,6 +789,10 @@ Mixin 组织约定：
 
 ## 资源包功能
 
+CEM 模型由现有 `ModelPartRenderer` 入口分派，带 CEM 定义的子部件使用其自定义绘制和纹理。动画参数在生物模型姿态准备入口记录，装备附魔光和烟花混合分别复用已有装备与粒子提交入口。独立发光在读取基础纹理 ID 前执行待处理的纹理绑定，部件局部纹理绘制在切换前保存实际绑定。
+
+带 HD 字体定义的文本使用资源包实时布局，普通字体保留可选布局缓存。两类字体均通过同一字形度量接口保留宽度与 UV，资源重载使已有布局失效。
+
 `ResourcePackReload` 使用资源管理器收到的实际包列表，在 Minecraft 重载监听器运行前解析规则。方块图集拼接及模型烘焙完成后统一发布规则；更新图集前停止区块任务，发布后重新启动区块构建。各渲染入口只读取已发布结果；同步加载字体时可读取本次准备数据。
 
 HD 字体先选择 PNG，再读取相邻属性，图像度量和小数字宽随资源快照发布。`FontRenderer` 重载时接收取整后的兼容字宽，文本布局和普通、批处理绘制保留小数精度。Unicode provider 同步本次完整读取的字宽表。资源包字体的批处理命令按入队顺序提交并携带各自的混合状态，普通绘制及批处理提交后恢复调用方混合状态。
@@ -735,6 +824,8 @@ CEM 模型随资源快照发布后在渲染线程构造，实体查询、方块�
 ## 天气渲染
 
 `MixinEntityRendererWeather` 在 1.12.2 `renderRainSnow` 入口调用 `WeatherRenderer`。实例化路径按纹理提交原版雨雪和模组降水列。模组将实现 `WeatherColumnProvider` 的 Forge `IRenderHandler` 注册到维度，由 provider 决定是否保留原版雨雪。自定义列按 provider、revision、维度和相机方块坐标缓存。客户端切换世界时释放天气缓冲和 VAO。
+
+原版雨雪重建在单遍 column 遍历中生成两类实例，CPU compact 一次形成连续 rain/snow 范围，再执行一次 GPU upload。绘制按各自纹理和范围保持原顺序；自定义 provider 继续使用其独立列与更新规则。
 
 天气沿用调用方的 framebuffer、viewport 与深度写入规则。无光影时使用 GLSM 固定管线天气变体。有光影时在 Iris `RAIN_SNOW` 阶段绑定当前 pass 的天气变体。绘制结束后恢复 pass、纹理、混合及顶点输入。关闭天气实例化、后端不支持实例化或光影缺少天气变体时，由原有入口处理降水和 Forge handler。
 
@@ -778,12 +869,20 @@ CEM 模型随资源快照发布后在渲染线程构造，实体查询、方块�
   `net.irisshaders.iris.*`（shaderpack 解析、pipeline transform、uniforms、阴影）。
 - `net/minecraft/client/renderer/culling/ClippingHelperImpl.java` 为测试用 stub。
 
-普通单元测试适合覆盖属性解析、GLSL 变换、ID 映射、fallback 和打包契约。
+普通单元测试适合覆盖属性解析、GLSL 变换、ID 映射、fallback 和打包要求。
 OpenGL 状态恢复、画面正确性、驱动差异和性能仍需运行客户端验证，记录到兼容矩阵
 （`docs/compatibility-matrix.md`）。
 
+有限时长 benchmark 在采样 start/end 各读取一次当前线程 `ThreadMXBean` 累计分配字节，以首尾差和采样帧数计算 bytes/frame。逐帧仅记录时间间隔；JMX 计数器不参与逐帧采集。
+
 ## 文档索引
 
+- `docs/collection-audit.md`：枚举、集合与 Optional 替换及保留依据。
+- `docs/accelerated-rendering-research.md`：上游 mesh 缓存、compute、物品、字体和 GUI 与 0.1.1 的路径对照。
+- `docs/rendering-baseline-cleanup.md`：未提交批处理实验清理与构建验证记录。
+- `docs/rendering-optimization-plan.md`：渲染优化实现范围、后端设计与集中验收。
+- `docs/rendering-production-test-plan.md`：真实客户端调用链、场景与计量规则。
+- `docs/rendering-optimization-validation.md`：整包产物、构建/native 结果及实机配对记录。
 - `docs/bridges.md`：跨模块桥的登记与新增约定。
 - `docs/compatibility-matrix.md`：光影包/模组兼容现状。
 - `docs/roadmap.md`：当前路线图。
@@ -791,3 +890,5 @@ OpenGL 状态恢复、画面正确性、驱动差异和性能仍需运行客户�
 - `docs/project-structure-plan.md`：项目结构重构计划与最终结构。
 - `docs/compat/*.md`：单模组兼容研究记录（如 `draconic-evolution.md`）。
 - `docs/archive/`：历史方案归档（仅追溯决策）。
+
+实体 atlas 为每张已驻留纹理保存有效 slot 对应的变更标记，混合实体切换纹理时直接复用。删除计数、纹理变更与 PBR holder 更新使查询重新验证，重新验证失败的 slot 不进入快速路径。普通生物名字牌先检查强制显示与准星指向条件，再调用父类的队伍和可见性判断，外层 Forge 名字事件仍在原入口执行。阴影 stream 按记录数维护容量，只有扩容时调整 ByteBuffer position 以复制已写数据，上传使用明确的记录数确定范围。

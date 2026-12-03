@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 /** Reports weather path selections and submitted columns on the render thread. */
 final class WeatherRenderDiagnostics {
     private static final long REPORT_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
-    private static final Path[] PATHS = Path.values();
+    private static final Path[] PATHS = Path.VALUES;
     private static final int[] passes = new int[PATHS.length];
 
     private static long windowStart;
@@ -32,7 +32,12 @@ final class WeatherRenderDiagnostics {
         UNSUPPORTED_BACKEND,
         FORGE_HANDLER,
         IRIS_VARIANT_UNAVAILABLE,
-        FFP_UNAVAILABLE
+        FFP_UNAVAILABLE;
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Path[] VALUES = values();
     }
 
     static void recordPass(Path path) {

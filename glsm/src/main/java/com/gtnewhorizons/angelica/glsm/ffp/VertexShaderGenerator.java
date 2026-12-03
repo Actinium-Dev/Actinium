@@ -3,7 +3,7 @@ package com.gtnewhorizons.angelica.glsm.ffp;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 
 /**
- * Generates GLSL 330 core vertex shaders for FFP emulation.
+ * Generates core-profile vertex shaders for FFP emulation.
  * Follows Mesa's ffvertex_prog.c build order.
  *
  * Attribute locations are sourced from {@link VertexFormatElement.Usage} to stay in sync with GTNHLib's vertex format setup.
@@ -14,16 +14,29 @@ public final class VertexShaderGenerator {
 
     public static String generate(VertexKey key) {
         final StringBuilder sb = new StringBuilder(2048);
-        sb.append("#version 330 core\n\n");
+        sb.append(key.instancing().usesVertexStorage() ? "#version 430 core\n\n" : "#version 330 core\n\n");
 
         emitAttributes(sb, key);
         emitUniforms(sb, key);
         emitOutputs(sb, key);
+        if (key.instancing() == Instancing.SHARED_CUBE) {
+            for (String declaration : InstancedGlslHelpers.sharedCubeStorageDecls("a_")) {
+                sb.append(declaration).append('\n');
+            }
+        }
 
         sb.append("void main() {\n");
+        if (key.instancing() == Instancing.SHARED_CUBE) {
+            sb.append("  ").append(InstancedGlslHelpers.sharedCubeLoad("a_", "\n  ")).append('\n');
+        }
+        if (key.instancing() == Instancing.PROJECTED_SHADOW) {
+            sb.append("  ").append(ProjectedShadowGlsl.load("a_", "a_ShadowCorner", "\n  ")).append('\n');
+            sb.append("  a_InstOverlay = a_shadowOverlay; a_InstEntity = a_shadowEntity;\n");
+        }
         emitPositionTransform(sb, key);
-        if (key.instancing() == Instancing.WEATHER) {
-            sb.append("  v_Color = weatherColor;\n");
+        if (key.instancing() == Instancing.WEATHER || key.instancing().isShadow()) {
+            sb.append(key.instancing() == Instancing.PROJECTED_SHADOW ? "  v_Color = a_shadowColor;\n"
+                : key.instancing() == Instancing.SHADOW ? "  v_Color = a_InstColor;\n" : "  v_Color = weatherColor;\n");
             if (key.separateSpecular()) {
                 sb.append("  v_SpecularColor = vec3(0.0);\n");
             }
@@ -43,6 +56,9 @@ public final class VertexShaderGenerator {
         if (key.clipPlanesEnabled()) {
             emitClipDistances(sb, key);
         }
+        if (key.instancing() == Instancing.PROJECTED_SHADOW) {
+            sb.append("  if (!a_shadowValid) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n");
+        }
         sb.append("}\n");
         return sb.toString();
     }
@@ -50,11 +66,13 @@ public final class VertexShaderGenerator {
     private static void emitAttributes(StringBuilder sb, VertexKey key) {
         final Instancing kind = key.instancing();
         sb.append("// Vertex attributes\n");
-        if (kind != Instancing.WEATHER) {
+        if (kind != Instancing.WEATHER && !kind.isShadow()) {
             sb.append("layout(location = ").append(VertexFormatElement.Usage.POSITION.getAttributeLocation()).append(") in vec3 a_Position;\n");
         }
         if (kind == Instancing.WEATHER) {
             sb.append("layout(location = ").append(VertexFormatElement.Usage.PRIMARY_UV.getAttributeLocation()).append(") in vec2 a_WeatherCorner;\n");
+        } else if (kind.isShadow()) {
+            sb.append("layout(location = ").append(VertexFormatElement.Usage.PRIMARY_UV.getAttributeLocation()).append(") in vec2 a_ShadowCorner;\n");
         } else if (kind == Instancing.PARTICLE) {
             // The particle mesh carries the corner offset and the corner's share of the texture
             // rectangle. Colour, lightmap and the quad centre come from the instance, so no
@@ -69,7 +87,7 @@ public final class VertexShaderGenerator {
             // yields q == 1.0 (OpenGL fills the missing z/w with 0/1); the fragment stage divides
             // coord.st / q, so a wrong q would be fatal. Units 2/3 (issue #175) get their own attribute
             // slot so they are no longer a per-draw constant.
-            if (kind != Instancing.CUBE) {
+            if (!kind.isCube()) {
                 if (key.hasVertexTexCoord()) {
                     sb.append("layout(location = ").append(VertexFormatElement.Usage.PRIMARY_UV.getAttributeLocation()).append(") in vec4 a_TexCoord0;\n");
                 }
@@ -82,7 +100,7 @@ public final class VertexShaderGenerator {
                     }
                 }
             }
-            if (key.hasVertexNormal() || kind == Instancing.CUBE || key.lineQuads()) {
+            if (key.hasVertexNormal() || kind.isCube() || key.lineQuads()) {
                 if (key.hasVertexNormal()) {
                     sb.append("layout(location = ").append(VertexFormatElement.Usage.NORMAL.getAttributeLocation()).append(") in vec3 a_Normal;\n");
                 } else {
@@ -155,7 +173,9 @@ public final class VertexShaderGenerator {
             sb.append("uniform vec4 u_CurrentColor;\n");
         }
 
-        if (!key.hasVertexTexCoord() && key.unitTexCoordEnabled(0)) {
+        if (!key.hasVertexTexCoord() && (key.unitTexCoordEnabled(0)
+            || key.instancing() == Instancing.TEMPLATE_ATLAS && key.unit23UvFromUnit0()
+                && (key.unitTexCoordEnabled(2) || key.unitTexCoordEnabled(3)))) {
             sb.append("uniform vec4 u_CurrentTexCoord;\n");
         }
 
@@ -238,7 +258,7 @@ public final class VertexShaderGenerator {
     private static void emitOutputs(StringBuilder sb, VertexKey key) {
         sb.append("// Outputs\n");
         sb.append("out vec4 v_Color;\n");
-        if (key.instancing().hasInstanceHead()) {
+        if (key.instancing().hasInstanceMaterial()) {
             sb.append("out vec4 v_Overlay;\n");
         }
         if (key.lineStipple()) {
@@ -279,6 +299,12 @@ public final class VertexShaderGenerator {
             sb.append("  vec4 pos4, weatherColor, weatherTex, weatherLight;\n  ");
             sb.append(InstancedGlslHelpers.weatherPrologue("u_", "a_", "a_WeatherCorner",
                 "pos4", "weatherColor", "weatherTex", "weatherLight", "\n  ")).append('\n');
+        } else if (key.instancing() == Instancing.PROJECTED_SHADOW) {
+            sb.append("  vec4 pos4 = a_shadowPosition;\n");
+            sb.append("  v_Overlay = a_shadowOverlay;\n");
+        } else if (key.instancing() == Instancing.SHADOW) {
+            sb.append("  vec4 pos4 = ").append(InstancedGlslHelpers.shadowPos("a_InstShadowOrigin", "a_InstShadowSpan", "a_ShadowCorner")).append(";\n");
+            sb.append("  v_Overlay = a_InstOverlay;\n");
         } else if (key.instancing() == Instancing.PARTICLE) {
             // The instance carries the quad centre and its half extent; the vertex carries the
             // corner offset in the billboard basis baked into ParticleQuadMesh.
@@ -502,7 +528,13 @@ public final class VertexShaderGenerator {
     }
 
     private static void emitTexCoordPassthrough(StringBuilder sb, VertexKey key) {
-        final boolean cube = key.instancing() == Instancing.CUBE;
+        final boolean cube = key.instancing().isCube();
+        final boolean atlas = key.instancing() == Instancing.TEMPLATE_ATLAS;
+        if (atlas && (key.unitTexCoordEnabled(0) || key.hasVertexTexCoord()
+            || key.unit23UvFromUnit0() && (key.unitTexCoordEnabled(2) || key.unitTexCoordEnabled(3)))) {
+            sb.append("  vec4 templateAtlasUv = ").append(InstancedGlslHelpers.templateAtlasUv(
+                key.hasVertexTexCoord() ? "a_TexCoord0" : "u_CurrentTexCoord", "a_InstAtlasRect")).append(";\n");
+        }
         final boolean unit0FromCube = cube && !key.texGenEnabled() && (key.unitTexCoordEnabled(0) || key.hasVertexTexCoord());
         final boolean unit23FromCube = cube && key.unit23UvFromUnit0() && (key.unitTexCoordEnabled(2) || key.unitTexCoordEnabled(3));
         if (unit0FromCube || unit23FromCube) {
@@ -513,13 +545,19 @@ public final class VertexShaderGenerator {
         } else if (key.unitTexCoordEnabled(0) || key.hasVertexTexCoord()) {
             sb.append("  // Texture coordinates - unit 0\n");
             final String src;
-            if (unit0FromCube) {
+            if (atlas) {
+                src = "templateAtlasUv";
+            } else if (unit0FromCube) {
                 src = "cubeUv";
             } else if (key.instancing() == Instancing.PARTICLE) {
                 // The instance holds the quad's texture rectangle, the vertex its corner share.
                 src = InstancedGlslHelpers.particleUv("a_InstUv", "a_TexCoord0");
             } else if (key.instancing() == Instancing.WEATHER) {
                 src = "weatherTex";
+            } else if (key.instancing() == Instancing.PROJECTED_SHADOW) {
+                src = "a_shadowTexCoord";
+            } else if (key.instancing() == Instancing.SHADOW) {
+                src = InstancedGlslHelpers.particleUv("a_InstUv", "a_ShadowCorner");
             } else {
                 src = key.hasVertexTexCoord() ? "a_TexCoord0" : "u_CurrentTexCoord";
             }
@@ -532,8 +570,9 @@ public final class VertexShaderGenerator {
         if (key.lightmapEnabled()) {
             if (cube) {
                 sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * vec4(a_InstLightmapScale.xy, 0.0, 1.0);\n");
-            } else if (key.instancing() == Instancing.PARTICLE) {
-                // Particles carry the lightmap per instance; the vertex format has no lightmap element.
+            } else if (key.instancing() == Instancing.PROJECTED_SHADOW) {
+                sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * a_shadowLight;\n");
+            } else if (key.instancing() == Instancing.PARTICLE || key.instancing() == Instancing.SHADOW) {
                 sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * vec4(a_InstLightmap, 0.0, 1.0);\n");
             } else if (key.instancing() == Instancing.WEATHER) {
                 sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * weatherLight;\n");
@@ -552,7 +591,15 @@ public final class VertexShaderGenerator {
             // the unit's own per-vertex attribute, then the per-draw constant fallback (issue #175).
             final String src;
             if (key.unit23UvFromUnit0()) {
-                src = key.instancing() == Instancing.WEATHER ? "weatherTex" : "a_TexCoord0";
+                src = switch (key.instancing()) {
+                    case CUBE, SHARED_CUBE -> "cubeUv";
+                    case TEMPLATE_ATLAS -> "templateAtlasUv";
+                    case WEATHER -> "weatherTex";
+                    case PROJECTED_SHADOW -> "a_shadowTexCoord";
+                    case SHADOW -> InstancedGlslHelpers.particleUv("a_InstUv", "a_ShadowCorner");
+                    case PARTICLE -> InstancedGlslHelpers.particleUv("a_InstUv", "a_TexCoord0");
+                    default -> "a_TexCoord0";
+                };
             } else if (key.hasUnitVertexTexCoord(i)) {
                 src = "a_TexCoord" + i;
             } else {

@@ -1,0 +1,48 @@
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer PartInputs { uint parts[]; };
+layout(std430, binding = 1) readonly buffer CubeDescriptors { uint cubes[]; };
+layout(std430, binding = 2) readonly buffer CubeReferences { uvec2 references[]; };
+layout(std430, binding = 3) writeonly buffer CubeOutput { uint instances[]; };
+
+uniform uint cubeCount;
+uniform uint firstReference;
+uniform uint outputWordOffset;
+
+void main() {
+    uint referenceIndex = firstReference + gl_GlobalInvocationID.x;
+    if (referenceIndex >= cubeCount) return;
+    uvec2 reference = references[referenceIndex];
+    uint part = reference.x * 20u;
+    uint cube = reference.y * 16u;
+    uint target = outputWordOffset + referenceIndex * 24u;
+    float scale = uintBitsToFloat(parts[part + 17u]);
+    precise vec3 translation = vec3(uintBitsToFloat(cubes[cube]),
+        uintBitsToFloat(cubes[cube + 1u]), uintBitsToFloat(cubes[cube + 2u])) * scale;
+    precise vec3 span = vec3(uintBitsToFloat(cubes[cube + 4u]),
+        uintBitsToFloat(cubes[cube + 5u]), uintBitsToFloat(cubes[cube + 6u])) * scale;
+    for (uint row = 0u; row < 3u; row++) {
+        uint sourceRow = part + row * 4u;
+        uint outputRow = target + row * 4u;
+        vec4 pose = vec4(uintBitsToFloat(parts[sourceRow]), uintBitsToFloat(parts[sourceRow + 1u]),
+            uintBitsToFloat(parts[sourceRow + 2u]), uintBitsToFloat(parts[sourceRow + 3u]));
+        precise vec3 basis = pose.xyz * span;
+        precise float offset = ((pose.w + pose.x * translation.x) + pose.y * translation.y)
+            + pose.z * translation.z;
+        instances[outputRow] = floatBitsToUint(basis.x);
+        instances[outputRow + 1u] = floatBitsToUint(basis.y);
+        instances[outputRow + 2u] = floatBitsToUint(basis.z);
+        instances[outputRow + 3u] = floatBitsToUint(offset);
+    }
+    for (uint wordIndex = 12u; wordIndex < 16u; wordIndex++) {
+        instances[target + wordIndex] = parts[part + wordIndex];
+    }
+    uint light = parts[part + 16u];
+    instances[target + 16u] = floatBitsToUint(float(light & 65535u));
+    instances[target + 17u] = floatBitsToUint(float(light >> 16u));
+    instances[target + 18u] = cubes[cube + 12u];
+    instances[target + 19u] = cubes[cube + 13u];
+    for (uint textureWord = 0u; textureWord < 4u; textureWord++) {
+        instances[target + 20u + textureWord] = cubes[cube + 8u + textureWord];
+    }
+}

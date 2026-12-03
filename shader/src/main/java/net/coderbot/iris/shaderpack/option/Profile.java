@@ -2,10 +2,10 @@ package net.coderbot.iris.shaderpack.option;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -48,8 +48,8 @@ public final class Profile {
 
 	public static class Builder {
 		private final String name;
-		private final Map<String, String> optionValues = new HashMap<>();
-		private final List<String> disabledPrograms = new ArrayList<>();
+        private final Map<String, String> optionValues = new Object2ObjectOpenHashMap<>();
+        private final List<String> disabledPrograms = new ObjectArrayList<>();
 
 		public Builder(String name) {
 			this.name = name;

@@ -1,31 +1,30 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.GpuCommandDiagnostics;
-import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
+import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.gpuCheckpoint;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.isGpuDiagnosticCacheTrusted;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.requireContext;
-import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.isGpuDiagnosticCacheTrusted;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.remapPixelTypeForGLES;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.requireContext;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.restorePixelPackBuffer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.suspendPixelPackBuffer;
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMFramebuffer {
 
@@ -138,11 +137,15 @@ public final class GLSMFramebuffer {
         rejectExitCapture();
         if (target == GL30.GL_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer && ctx().readFramebuffer == framebuffer) return;
-            if (ctx().drawFramebuffer != framebuffer) ctx().drawFramebufferGeneration++;
+            if (ctx().drawFramebuffer != framebuffer) {
+                ctx().invalidateModelDrawInputs();
+                ctx().drawFramebufferGeneration++;
+            }
             ctx().drawFramebuffer = framebuffer;
             ctx().readFramebuffer = framebuffer;
         } else if (target == GL30.GL_DRAW_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer) return;
+            ctx().invalidateModelDrawInputs();
             ctx().drawFramebufferGeneration++;
             ctx().drawFramebuffer = framebuffer;
         } else if (target == GL30.GL_READ_FRAMEBUFFER) {
@@ -155,7 +158,10 @@ public final class GLSMFramebuffer {
 
     public static void glDeleteFramebuffers(int framebuffer) {
         rejectExitCapture();
-        if (ctx().drawFramebuffer == framebuffer) ctx().drawFramebuffer = 0;
+        if (ctx().drawFramebuffer == framebuffer) {
+            ctx().invalidateModelDrawInputs();
+            ctx().drawFramebuffer = 0;
+        }
         if (ctx().readFramebuffer == framebuffer) ctx().readFramebuffer = 0;
         // Slots of a deleted framebuffer no longer keep their textures alive.
         final int[] slots = ctx().framebufferTextures.remove(framebuffer);
@@ -229,8 +235,11 @@ public final class GLSMFramebuffer {
 
     public static void glNamedFramebufferTextureLayer(int framebuffer, int attachment, int texture, int level, int layer) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferTextureLayer(GL30.GL_DRAW_FRAMEBUFFER, attachment, texture, level, layer);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferTextureLayer(GL30.GL_DRAW_FRAMEBUFFER, attachment, texture, level, layer);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static void glFramebufferTextureFace(int target, int attachment, int texture, int level, int face) {
@@ -239,26 +248,38 @@ public final class GLSMFramebuffer {
 
     public static void glNamedFramebufferTextureEXT(int framebuffer, int attachment, int texture, int level) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferTexture(GL30.GL_DRAW_FRAMEBUFFER, attachment, texture, level);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferTexture(GL30.GL_DRAW_FRAMEBUFFER, attachment, texture, level);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static void glNamedFramebufferTexture1DEXT(int framebuffer, int attachment, int textarget, int texture, int level) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferTexture1D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferTexture1D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static void glNamedFramebufferTexture2DEXT(int framebuffer, int attachment, int textarget, int texture, int level) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static void glNamedFramebufferTexture3DEXT(int framebuffer, int attachment, int textarget, int texture, int level, int zoffset) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferTexture3D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level, zoffset);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferTexture3D(GL30.GL_DRAW_FRAMEBUFFER, attachment, textarget, texture, level, zoffset);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static void glNamedFramebufferTextureFaceEXT(int framebuffer, int attachment, int texture, int level, int face) {
@@ -268,6 +289,7 @@ public final class GLSMFramebuffer {
     private static int swapDrawFramebuffer(int framebuffer) {
         final GLContextState glCtx = ctx();
         final int previous = glCtx.drawFramebuffer;
+        if (previous != framebuffer) glCtx.invalidateModelDrawInputs();
         glCtx.drawFramebuffer = framebuffer;
         RENDER_BACKEND.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         return previous;
@@ -288,14 +310,23 @@ public final class GLSMFramebuffer {
 
     public static void glDeleteRenderbuffers(int renderbuffer) { rejectExitCapture(); RENDER_BACKEND.deleteRenderbuffers(renderbuffer); }
 
-    public static void glRenderbufferStorage(int target, int internalformat, int width, int height) { rejectExitCapture(); RENDER_BACKEND.renderbufferStorage(target, internalformat, width, height); }
+    public static void glRenderbufferStorage(int target, int internalformat, int width, int height) {
+        rejectExitCapture();
+        RENDER_BACKEND.renderbufferStorage(target, internalformat, width, height);
+    }
 
-    public static void glRenderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) { rejectExitCapture(); RENDER_BACKEND.renderbufferStorageMultisample(target, samples, internalformat, width, height); }
+    public static void glRenderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) {
+        rejectExitCapture();
+        RENDER_BACKEND.renderbufferStorageMultisample(target, samples, internalformat, width, height);
+    }
 
     public static void glNamedFramebufferRenderbuffer(int framebuffer, int attachment, int renderbuffertarget, int renderbuffer) {
         final int previous = swapDrawFramebuffer(framebuffer);
-        glFramebufferRenderbuffer(GL30.GL_DRAW_FRAMEBUFFER, attachment, renderbuffertarget, renderbuffer);
-        swapDrawFramebuffer(previous);
+        try {
+            glFramebufferRenderbuffer(GL30.GL_DRAW_FRAMEBUFFER, attachment, renderbuffertarget, renderbuffer);
+        } finally {
+            swapDrawFramebuffer(previous);
+        }
     }
 
     public static int glGenRenderbuffers() { return RENDER_BACKEND.genRenderbuffers(); }
@@ -322,27 +353,36 @@ public final class GLSMFramebuffer {
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
         rejectExitCapture();
-            type = remapPixelTypeForGLES(format, type);
-            suspendPixelPackBuffer();
+        type = remapPixelTypeForGLES(format, type);
+        suspendPixelPackBuffer();
+        try {
             RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixels);
+        } finally {
             restorePixelPackBuffer();
         }
+    }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) {
         rejectExitCapture();
-            type = remapPixelTypeForGLES(format, type);
-            suspendPixelPackBuffer();
+        type = remapPixelTypeForGLES(format, type);
+        suspendPixelPackBuffer();
+        try {
             RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixels);
+        } finally {
             restorePixelPackBuffer();
         }
+    }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) {
         rejectExitCapture();
-            type = remapPixelTypeForGLES(format, type);
-            suspendPixelPackBuffer();
+        type = remapPixelTypeForGLES(format, type);
+        suspendPixelPackBuffer();
+        try {
             RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixels);
+        } finally {
             restorePixelPackBuffer();
         }
+    }
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixelBufferOffset) {
         rejectExitCapture();
@@ -384,6 +424,7 @@ public final class GLSMFramebuffer {
     public static boolean isFramebufferEnabled() {
             return initConfig != null && initConfig.isFramebufferSupported() && initConfig.isFboEnabled();
         }
+
 
     public static int getDrawFramebufferGeneration() {
             return ctx().drawFramebufferGeneration;

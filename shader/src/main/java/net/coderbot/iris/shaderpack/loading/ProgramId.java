@@ -58,6 +58,11 @@ public enum ProgramId {
 	Final(ProgramGroup.Final, ""),
 	;
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final ProgramId[] VALUES = values();
+
 	private final ProgramGroup group;
 	private final String sourceName;
 	private final ProgramId fallback;

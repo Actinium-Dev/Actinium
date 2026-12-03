@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.uniform.DynamicUniformHolder;
@@ -11,7 +12,6 @@ import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
-import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.minecraft.launchwrapper.Launch;
@@ -74,7 +74,7 @@ class CommonUniformsRegistrationTest {
         );
         ShaderPackOptions options = new ShaderPackOptions(graph, Map.of());
         ShaderProperties properties = new ShaderProperties("", options, List.<StringPair>of(), () -> true);
-        return new PackDirectives(Set.of(), properties);
+        return new PackDirectives(IntSets.emptySet(), properties);
     }
 
     private static final class RecordingUniformHolder implements DynamicUniformHolder {

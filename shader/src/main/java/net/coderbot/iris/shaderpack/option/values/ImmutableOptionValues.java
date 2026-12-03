@@ -1,28 +1,31 @@
 package net.coderbot.iris.shaderpack.option.values;
 
 import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanMaps;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.option.OptionSet;
 
-import java.util.HashMap;
 import java.util.Optional;
 
 public class ImmutableOptionValues implements OptionValues {
 	private final OptionSet options;
-	private final ImmutableMap<String, Boolean> booleanValues;
+    private final Object2BooleanMap<String> booleanValues;
 	private final ImmutableMap<String, String> stringValues;
 
-	ImmutableOptionValues(OptionSet options, ImmutableMap<String, Boolean> booleanValues,
+    ImmutableOptionValues(OptionSet options, Object2BooleanMap<String> booleanValues,
 						  ImmutableMap<String, String> stringValues) {
 		this.options = options;
-		this.booleanValues = booleanValues;
+        this.booleanValues = Object2BooleanMaps.unmodifiable(new Object2BooleanOpenHashMap<>(booleanValues));
 		this.stringValues = stringValues;
 	}
 
 	@Override
 	public OptionalBoolean getBooleanValue(String name) {
 		if (booleanValues.containsKey(name)) {
-			return booleanValues.get(name) ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
+            return booleanValues.getBoolean(name) ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
 		} else {
 			return OptionalBoolean.DEFAULT;
 		}
@@ -40,7 +43,7 @@ public class ImmutableOptionValues implements OptionValues {
 
 	@Override
 	public MutableOptionValues mutableCopy() {
-		return new MutableOptionValues(options, new HashMap<>(booleanValues), new HashMap<>(stringValues));
+        return new MutableOptionValues(options, new Object2BooleanOpenHashMap<>(booleanValues), new Object2ObjectOpenHashMap<>(stringValues));
 	}
 
 	@Override

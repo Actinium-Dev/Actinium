@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Checks when a frame's terrain passes are prepared for compute culling.
@@ -22,10 +24,12 @@ class TerrainPassPreparationTest {
     @Test
     void preparesOnTheFirstTerrainDrawOfTheSetup() {
         this.preparation.markPending();
+        assertTrue(this.preparation.needsPreparation(false));
 
         this.preparation.prepareIfPending(false, this::prepareEveryPass);
 
         assertEquals(1, this.preparedPasses.get());
+        assertFalse(this.preparation.needsPreparation(false));
     }
 
     @Test
@@ -54,11 +58,13 @@ class TerrainPassPreparationTest {
     @Test
     void keepsThePreparationForTheMainDrawOfTheFrameWhenAShadowDrawComesFirst() {
         this.preparation.markPending();
+        assertFalse(this.preparation.needsPreparation(true));
 
         this.preparation.prepareIfPending(true, this::prepareEveryPass);
 
         assertEquals(0, this.preparedPasses.get(),
             "the shadow pass draws its own render lists, so its preparation would be discarded by the main draw");
+        assertTrue(this.preparation.needsPreparation(false));
 
         this.preparation.prepareIfPending(false, this::prepareEveryPass);
 
@@ -76,6 +82,7 @@ class TerrainPassPreparationTest {
                 throw failure;
             }));
         assertEquals(failure, thrown);
+        assertTrue(this.preparation.needsPreparation(false));
 
         this.preparation.prepareIfPending(false, this::prepareEveryPass);
 
@@ -85,9 +92,24 @@ class TerrainPassPreparationTest {
 
     @Test
     void doesNothingWithoutAPendingSetup() {
+        assertFalse(this.preparation.needsPreparation(false));
+        assertFalse(this.preparation.needsPreparation(true));
         this.preparation.prepareIfPending(false, this::prepareEveryPass);
 
         assertEquals(0, this.preparedPasses.get());
+    }
+
+    @Test
+    void queryingTheInputsDoesNotConsumeAPendingPreparation() {
+        this.preparation.markPending();
+
+        assertTrue(this.preparation.needsPreparation(false));
+        assertTrue(this.preparation.needsPreparation(false));
+        assertFalse(this.preparation.needsPreparation(true));
+        this.preparation.prepareIfPending(false, this::prepareEveryPass);
+
+        assertEquals(1, this.preparedPasses.get());
+        assertFalse(this.preparation.needsPreparation(false));
     }
 
     private void prepareEveryPass() {

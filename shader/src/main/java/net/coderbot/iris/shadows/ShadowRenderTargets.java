@@ -1,22 +1,24 @@
 package net.coderbot.iris.shadows;
 
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.rendertarget.DepthTexture;
-import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import org.lwjgl.opengl.GL11;
 
-import java.util.ArrayList;
-import java.util.List;
 
 public class ShadowRenderTargets {
 	private final RenderTarget[] targets;
@@ -27,7 +29,7 @@ public class ShadowRenderTargets {
 	private final GlFramebuffer noTranslucentsDestFb;
 	private final boolean[] flipped;
 
-	private final List<GlFramebuffer> ownedFramebuffers;
+    private final ObjectArrayList<GlFramebuffer> ownedFramebuffers;
 	private final int resolution;
 
 	private boolean fullClearRequired;
@@ -52,7 +54,7 @@ public class ShadowRenderTargets {
 		this.mainDepth = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 		this.noTranslucents = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 
-		this.ownedFramebuffers = new ArrayList<>();
+        this.ownedFramebuffers = new ObjectArrayList<>();
 
 		// Populate hardware/linear filtering settings from depth sampling settings
 		for (int i = 0; i < shadowDirectives.getDepthSamplingSettings().size(); i++) {
@@ -115,7 +117,10 @@ public class ShadowRenderTargets {
 	}
 
 	public void destroy() {
-		for (GlFramebuffer owned : ownedFramebuffers) {
+        final var ownedFramebuffersSize = ownedFramebuffers.size();
+        final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
+        for (int ownedIndex = 0; ownedIndex < ownedFramebuffersSize; ownedIndex++) {
+            GlFramebuffer owned = (GlFramebuffer) ownedFramebuffersArray[ownedIndex];
 			owned.destroy();
 		}
 
@@ -180,8 +185,8 @@ public class ShadowRenderTargets {
 		return createFullFramebuffer(true, drawBuffers);
 	}
 
-	private ImmutableSet<Integer> invert(ImmutableSet<Integer> base, int[] relevant) {
-		ImmutableSet.Builder<Integer> inverted = ImmutableSet.builder();
+    private IntSet invert(IntSet base, int[] relevant) {
+        IntSet inverted = new IntLinkedOpenHashSet();
 
 		for (int i : relevant) {
 			if (!base.contains(i)) {
@@ -189,7 +194,7 @@ public class ShadowRenderTargets {
 			}
 		}
 
-		return inverted.build();
+        return ReadOnlyIntSets.view(inverted);
 	}
 
 	private GlFramebuffer createEmptyFramebuffer() {
@@ -206,12 +211,12 @@ public class ShadowRenderTargets {
 		return framebuffer;
 	}
 
-	public GlFramebuffer createDHFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+    public GlFramebuffer createDHFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
 			return createEmptyFramebuffer();
 		}
 
-		ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+        IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
 
 		GlFramebuffer framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
 
@@ -220,12 +225,12 @@ public class ShadowRenderTargets {
 		return framebuffer;
 	}
 
-	public GlFramebuffer createShadowFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+    public GlFramebuffer createShadowFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
 			return createEmptyFramebuffer();
 		}
 
-		ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+        IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
         GlFramebuffer framebuffer =  createColorFramebuffer(stageWritesToMain, drawBuffers);
         framebuffer.addDepthAttachment(mainDepth.getTextureId());
 
@@ -237,16 +242,16 @@ public class ShadowRenderTargets {
 			return createEmptyFramebuffer();
 		}
 
-		ImmutableSet<Integer> stageWritesToMain = ImmutableSet.of();
+        IntSet stageWritesToMain = IntSets.emptySet();
 
 		if (!clearsAlt) {
-			stageWritesToMain = invert(ImmutableSet.of(), drawBuffers);
+            stageWritesToMain = invert(IntSets.emptySet(), drawBuffers);
 		}
 
 		return createColorFramebufferWithDepth(stageWritesToMain, drawBuffers);
 	}
 
-	public GlFramebuffer createColorFramebufferWithDepth(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+    public GlFramebuffer createColorFramebufferWithDepth(IntSet stageWritesToMain, int[] drawBuffers) {
 		GlFramebuffer framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
 
 		framebuffer.addDepthAttachment(mainDepth.getTextureId());
@@ -254,7 +259,7 @@ public class ShadowRenderTargets {
 		return framebuffer;
 	}
 
-	public GlFramebuffer createColorFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+    public GlFramebuffer createColorFramebuffer(IntSet stageWritesToMain, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
 			throw new IllegalArgumentException("Framebuffer must have at least one color buffer");
 		}
@@ -314,15 +319,15 @@ public class ShadowRenderTargets {
 		return formats[index];
 	}
 
-	public ImmutableSet<Integer> snapshot() {
-		ImmutableSet.Builder<Integer> builder = ImmutableSet.builder();
+    public IntSet snapshot() {
+        IntSet builder = new IntLinkedOpenHashSet();
 		for (int i = 0; i < flipped.length; i++) {
 			if (flipped[i]) {
 				builder.add(i);
 			}
 		}
 
-		return builder.build();
+        return ReadOnlyIntSets.view(builder);
 	}
 
 	public IntList getBuffersToBeCleared() {

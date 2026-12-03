@@ -203,7 +203,6 @@ final class ExitStateCapture {
         if (active()) result.valid = false;
     }
 
-    // Callers record before their cache's unchanged-value early return
     void write(int field) {
         if (active()) record(field);
     }

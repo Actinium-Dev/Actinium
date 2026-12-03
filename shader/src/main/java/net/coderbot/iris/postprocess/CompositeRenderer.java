@@ -1,15 +1,24 @@
 package net.coderbot.iris.postprocess;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.primitives.Ints;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
-import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
@@ -55,15 +64,9 @@ import org.lwjgl.opengl.GL43;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class CompositeRenderer {
 	private final RenderTargets renderTargets;
@@ -79,19 +82,19 @@ public class CompositeRenderer {
 	@Nullable private final WorldRenderingPipeline pipeline;
 	private final TextureStage textureStage;
 	@Getter
-    private final ImmutableSet<Integer> flippedAtLeastOnceFinal;
+    private final IntSet flippedAtLeastOnceFinal;
 
 	public CompositeRenderer(PackDirectives packDirectives, ProgramSource[] sources, ComputeSource[][] computes, RenderTargets renderTargets,
 							 TextureAccess noiseTexture, FrameUpdateNotifier updateNotifier,
 							 CenterDepthSampler centerDepthSampler, BufferFlipper bufferFlipper,
 							 Supplier<ShadowRenderTargets> shadowTargetsSupplier,
-							 Object2ObjectMap<String, TextureAccess> customTextureIds, ImmutableMap<Integer, Boolean> explicitPreFlips,
+                             Object2ObjectMap<String, TextureAccess> customTextureIds, Int2BooleanMap explicitPreFlips,
 							 CustomUniforms customUniforms,
-							 Map<Integer, CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures) {
+                             Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures) {
 		this(sources, computes, bufferFlipper, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null), explicitPreFlips, precomputedTransformFutures, "unknown", TextureStage.COMPOSITE_AND_FINAL);
 	}
 
-	public CompositeRenderer(ProgramSource[] sources, ComputeSource[][] computes, BufferFlipper bufferFlipper, ProgramBuildContext context, ImmutableMap<Integer, Boolean> explicitPreFlips, Map<Integer, CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures, String stageName, TextureStage textureStage) {
+    public CompositeRenderer(ProgramSource[] sources, ComputeSource[][] computes, BufferFlipper bufferFlipper, ProgramBuildContext context, Int2BooleanMap explicitPreFlips, Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures, String stageName, TextureStage textureStage) {
 		this.noiseTexture = context.noiseTexture();
 		this.updateNotifier = context.updateNotifier();
 		this.centerDepthSampler = context.centerDepthSampler();
@@ -104,22 +107,21 @@ public class CompositeRenderer {
 		this.textureStage = textureStage;
 
 		final ImmutableList.Builder<Pass> passes = ImmutableList.builder();
-		final ImmutableSet.Builder<Integer> flippedAtLeastOnce = new ImmutableSet.Builder<>();
+        final IntSet flippedAtLeastOnce = new IntLinkedOpenHashSet();
 
-		Map<Integer, CompletableFuture<Map<PatchShaderType, String>>> transformFutures = precomputedTransformFutures;
-
-		explicitPreFlips.forEach((buffer, shouldFlip) -> {
-			if (shouldFlip) {
-				bufferFlipper.flip(buffer);
+        for (var iterator = FastutilIterators.fastIterator(explicitPreFlips); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            if (entry.getBooleanValue()) {
+                bufferFlipper.flip(entry.getIntKey());
 				// NB: Flipping deferred_pre or composite_pre does NOT cause the "flippedAtLeastOnce" flag to trigger
 			}
-		});
+        }
 
 		for (int i = 0; i < sources.length; i++) {
 			final ProgramSource source = sources[i];
 
-			ImmutableSet<Integer> flipped = bufferFlipper.snapshot();
-			ImmutableSet<Integer> flippedAtLeastOnceSnapshot = flippedAtLeastOnce.build();
+            IntSet flipped = bufferFlipper.snapshot();
+            IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
 			if (source == null || !source.isValid()) {
 				if (computes[i] != null) {
@@ -133,7 +135,7 @@ public class CompositeRenderer {
 			final Pass pass = new Pass();
 			final ProgramDirectives directives = source.getDirectives();
 
-			Map<PatchShaderType, String> transformed = getTransformed(source, transformFutures, i, stageName);
+            Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFutures, i, stageName);
 			pass.sourceName = source.getName();
 			pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
             final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
@@ -151,7 +153,7 @@ public class CompositeRenderer {
 
 			int passWidth = 0, passHeight = 0;
 			// Flip the buffers that this shader wrote to, and set pass width and height
-			final ImmutableMap<Integer, Boolean> explicitFlips = directives.getExplicitFlips();
+            final Int2BooleanMap explicitFlips = directives.getExplicitFlips();
 
 			for (int buffer : drawBuffers) {
 				final RenderTarget target = renderTargets.get(buffer);
@@ -161,8 +163,7 @@ public class CompositeRenderer {
 				passWidth = target.getWidth();
 				passHeight = target.getHeight();
 
-				// compare with boxed Boolean objects to avoid NPEs
-				if (explicitFlips.get(buffer) == Boolean.FALSE) {
+                if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
 					continue;
 				}
 
@@ -170,12 +171,13 @@ public class CompositeRenderer {
 				flippedAtLeastOnce.add(buffer);
 			}
 
-			explicitFlips.forEach((buffer, shouldFlip) -> {
-				if (shouldFlip) {
-					bufferFlipper.flip(buffer);
-					flippedAtLeastOnce.add(buffer);
-				}
-			});
+            for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                if (entry.getBooleanValue()) {
+                    bufferFlipper.flip(entry.getIntKey());
+                    flippedAtLeastOnce.add(entry.getIntKey());
+                }
+            }
 
 			pass.drawBuffers = directives.getDrawBuffers();
 			pass.viewWidth = passWidth;
@@ -189,28 +191,20 @@ public class CompositeRenderer {
 		}
 
 		this.passes = passes.build();
-		this.flippedAtLeastOnceFinal = flippedAtLeastOnce.build();
+        this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
 	}
 
-	private Map<PatchShaderType, String> getTransformed(ProgramSource source, Map<Integer, CompletableFuture<Map<PatchShaderType, String>>> transformFutures, int index, String stageName) {
-		if (transformFutures != null) {
-			final CompletableFuture<Map<PatchShaderType, String>> future = transformFutures.get(index);
-			if (future != null) {
-				try {
-					final Map<PatchShaderType, String> result = future.join();
-					if (result != null) {
-						return result;
-					}
-				} catch (CompletionException e) {
-					throw new RuntimeException("Shader transformation failed for '" + source.getName() + "' in stage '" + stageName + "' (pass " + index + ")", e.getCause() != null ? e.getCause() : e);
-				}
-			}
-		}
-
-		// Fallback: transform synchronously
-		return TransformPatcher.patchComposite(source.getVertexSource().orElseThrow(NullPointerException::new), source.getGeometrySource().orElse(null), source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElseThrow(NullPointerException::new), this.textureStage, pipeline != null ? pipeline.getTextureMap() : null);
+    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
+        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
+        directives.getBufferBlendOverrides().forEach(information -> {
+            int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
+            if (drawBuffer >= 0) {
+                overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
+            }
+        });
+        return overrides;
 	}
 
     public void recalculateSizes() {
@@ -234,46 +228,6 @@ public class CompositeRenderer {
 		}
 	}
 
-	private static class Pass {
-		int[] drawBuffers;
-		int viewWidth;
-		int viewHeight;
-		String sourceName;
-		Program program;
-		ComputeProgram[] computes;
-		@Nullable ComputeProgram preRasterCompute;
-		@Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-		int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
-		GlFramebuffer framebuffer;
-		ImmutableSet<Integer> stageReadsFromAlt;
-		ImmutableSet<Integer> mipmappedBuffers;
-		ViewportData viewportScale;
-		@Nullable
-		BlendModeOverride blendModeOverride;
-		List<BufferBlendOverride> bufferBlendOverrides = List.of();
-
-		protected void destroy() {
-			this.program.destroy();
-			if (preRasterCompute != null) preRasterCompute.destroy();
-			for (ComputeProgram compute : this.computes) {
-				if (compute != null) {
-					compute.destroy();
-				}
-			}
-		}
-	}
-
-	private static List<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-		List<BufferBlendOverride> overrides = new ArrayList<>();
-		directives.getBufferBlendOverrides().forEach(information -> {
-			int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
-			if (drawBuffer >= 0) {
-				overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
-			}
-		});
-		return overrides;
-	}
-
 	private static void applyBlendOverrides(Pass pass) {
 		if (pass.blendModeOverride != null) {
 			pass.blendModeOverride.apply();
@@ -283,8 +237,83 @@ public class CompositeRenderer {
 			BlendModeOverride.restore();
 		}
 
-		pass.bufferBlendOverrides.forEach(BufferBlendOverride::apply);
-	}
+        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
+        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
+        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
+            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
+            override.apply();
+        }
+    }
+
+    private Map<PatchShaderType, String> getTransformed(ProgramSource source, Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> transformFutures, int index, String stageName) {
+        if (transformFutures != null) {
+            final CompletableFuture<Map<PatchShaderType, String>> future = transformFutures.get(index);
+            if (future != null) {
+                try {
+                    final Map<PatchShaderType, String> result = future.join();
+                    if (result != null) {
+                        return result;
+                    }
+                } catch (CompletionException e) {
+                    throw new RuntimeException("Shader transformation failed for '" + source.getName() + "' in stage '" + stageName + "' (pass " + index + ")", e.getCause() != null ? e.getCause() : e);
+                }
+            }
+        }
+
+        return TransformPatcher.patchComposite(source.getVertexSource().orElseThrow(NullPointerException::new), source.getGeometrySource().orElse(null), source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElseThrow(NullPointerException::new), this.textureStage, pipeline != null ? pipeline.getTextureMap() : null);
+    }
+
+    // TODO: Don't just copy this from DeferredWorldRenderingPipeline
+    private Program createProgramFromTransformed(ProgramSource source, Map<PatchShaderType, String> transformed,
+                                                 IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
+                                                 Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+        String vertex = transformed.get(PatchShaderType.VERTEX);
+        String geometry = transformed.get(PatchShaderType.GEOMETRY);
+        String tessControl = transformed.get(PatchShaderType.TESS_CONTROL);
+        String tessEval = transformed.get(PatchShaderType.TESS_EVAL);
+        String fragment = transformed.get(PatchShaderType.FRAGMENT);
+        PatchedShaderPrinter.debugPatchedShaders(source.getName(), vertex, geometry, tessControl, tessEval, fragment);
+
+        Objects.requireNonNull(flipped);
+        ProgramBuilder builder;
+
+        try {
+            builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
+                IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+        } catch (RuntimeException e) {
+            // TODO: Better error handling
+            throw new RuntimeException("Shader compilation failed!", e);
+        }
+
+        CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
+        this.customUniforms.assignTo(builder);
+
+        ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
+
+        IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
+        IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+        IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
+
+        IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
+        IrisImages.addCustomImages(builder, customImages);
+
+        IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
+        IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
+
+        if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
+            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+            IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+        }
+
+        // TODO: Don't duplicate this with FinalPassRenderer
+        centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
+
+        Program build = builder.build();
+
+        this.customUniforms.mapholderToPass(builder, build);
+
+        return build;
+    }
 
 	private static void restoreBlendOverrides(Pass pass) {
 		if (pass.blendModeOverride != null || !pass.bufferBlendOverrides.isEmpty()) {
@@ -429,59 +458,7 @@ public class CompositeRenderer {
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
 
-	// TODO: Don't just copy this from DeferredWorldRenderingPipeline
-	private Program createProgramFromTransformed(ProgramSource source, Map<PatchShaderType, String> transformed,
-												 ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot,
-												 Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
-		String vertex = transformed.get(PatchShaderType.VERTEX);
-		String geometry = transformed.get(PatchShaderType.GEOMETRY);
-		String tessControl = transformed.get(PatchShaderType.TESS_CONTROL);
-		String tessEval = transformed.get(PatchShaderType.TESS_EVAL);
-		String fragment = transformed.get(PatchShaderType.FRAGMENT);
-		PatchedShaderPrinter.debugPatchedShaders(source.getName(), vertex, geometry, tessControl, tessEval, fragment);
-
-		Objects.requireNonNull(flipped);
-		ProgramBuilder builder;
-
-		try {
-			builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
-				IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
-		} catch (RuntimeException e) {
-			// TODO: Better error handling
-			throw new RuntimeException("Shader compilation failed!", e);
-		}
-
-        CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-        this.customUniforms.assignTo(builder);
-
-		ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-		IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-		IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-		IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-		IrisImages.addCustomImages(builder, customImages);
-
-		IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-		IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-		}
-
-		// TODO: Don't duplicate this with FinalPassRenderer
-		centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-
-		Program build = builder.build();
-
-	    this.customUniforms.mapholderToPass(builder, build);
-
-        return build;
-    }
-
-	private ComputeProgram buildPreRasterCompute(String name, String computeSource, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
 		final ProgramBuilder builder;
 		try {
@@ -515,7 +492,7 @@ public class CompositeRenderer {
 		return cp;
 	}
 
-	private ComputeProgram[] createComputes(ComputeSource[] compute, ImmutableSet<Integer> flipped, ImmutableSet<Integer> flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		ComputeProgram[] programs = new ComputeProgram[compute.length];
 		for (int i = 0; i < programs.length; i++) {
 			ComputeSource source = compute[i];
@@ -570,6 +547,35 @@ public class CompositeRenderer {
 
 		return programs;
 	}
+
+    private static class Pass {
+        int[] drawBuffers;
+        int viewWidth;
+        int viewHeight;
+        String sourceName;
+        Program program;
+        ComputeProgram[] computes;
+        @Nullable ComputeProgram preRasterCompute;
+        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
+        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        GlFramebuffer framebuffer;
+        IntSet stageReadsFromAlt;
+        IntSet mipmappedBuffers;
+        ViewportData viewportScale;
+        @Nullable
+        BlendModeOverride blendModeOverride;
+        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
+
+        protected void destroy() {
+            this.program.destroy();
+            if (preRasterCompute != null) preRasterCompute.destroy();
+            for (ComputeProgram compute : this.computes) {
+                if (compute != null) {
+                    compute.destroy();
+                }
+            }
+        }
+    }
 
 	public void destroy() {
 		for (Pass renderPass : passes) {

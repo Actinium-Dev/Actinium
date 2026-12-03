@@ -1,30 +1,31 @@
 package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageBinding;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.IntSupplier;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
 public class ProgramImages {
 	private final ImmutableList<ImageBinding> imageBindings;
-	private List<GlUniform1iCall> initializer;
+    private ObjectArrayList<GlUniform1iCall> initializer;
 
-	private ProgramImages(ImmutableList<ImageBinding> imageBindings, List<GlUniform1iCall> initializer) {
+    private ProgramImages(ImmutableList<ImageBinding> imageBindings, ObjectArrayList<GlUniform1iCall> initializer) {
 		this.imageBindings = imageBindings;
 		this.initializer = initializer;
 	}
 
 	public void update() {
 		if (initializer != null) {
-			for (GlUniform1iCall call : initializer) {
+            final var initializerSize = initializer.size();
+            final Object[] initializerArray = initializer.elements();
+            for (int callIndex = 0; callIndex < initializerSize; callIndex++) {
+                GlUniform1iCall call = (GlUniform1iCall) initializerArray[callIndex];
 				RenderSystem.uniform1i(call.getLocation(), call.getValue());
 			}
 
@@ -47,14 +48,14 @@ public class ProgramImages {
 	public static final class Builder implements ImageHolder {
 		private final int program;
 		private final ImmutableList.Builder<ImageBinding> images;
-		private final List<GlUniform1iCall> calls;
+        private final ObjectArrayList<GlUniform1iCall> calls;
 		private int nextImageUnit;
 		private final int maxImageUnits;
 
 		private Builder(int program) {
 			this.program = program;
 			this.images = ImmutableList.builder();
-			this.calls = new ArrayList<>();
+            this.calls = new ObjectArrayList<>();
 			this.nextImageUnit = 0;
 			this.maxImageUnits = ImageLimits.get().getMaxImageUnits();
 		}

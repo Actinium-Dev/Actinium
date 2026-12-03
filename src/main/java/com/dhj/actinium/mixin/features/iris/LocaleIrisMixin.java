@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.gui.ShaderPackTranslationLookup;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.minecraft.client.Minecraft;
@@ -13,7 +14,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -79,7 +79,7 @@ public class LocaleIrisMixin {
      */
     @Unique
     private static List<String> actinium$preferredLanguageCodes() {
-        List<String> codes = new ArrayList<>(2);
+        List<String> codes = new ObjectArrayList<>(2);
         codes.add(Minecraft.getMinecraft().gameSettings.language);
         if (!codes.contains(actinium$FALLBACK_LANGUAGE_CODE)) {
             codes.add(actinium$FALLBACK_LANGUAGE_CODE);

@@ -1,7 +1,7 @@
 package com.dhj.actinium.render.translucency;
 
-import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -24,10 +24,8 @@ import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
-import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.function.BooleanSupplier;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
@@ -42,13 +40,16 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
 
+import java.nio.ByteBuffer;
+import java.util.function.BooleanSupplier;
+
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /** Captures translucent passes against the scene depth and composites premultiplied color back into the scene. */
 public final class TranslucencyLayers {
 
-    private static final int LAYERS = TranslucentLayer.values().length;
+    private static final int LAYERS = TranslucentLayer.VALUES.length;
     private static final int FIRST_LAYER_UNIT = 1;
     private static final int TERRAIN_BEHIND_UNIT = FIRST_LAYER_UNIT + 2 * LAYERS;
     private static final int SPLIT_DEPTH_UNIT = TERRAIN_BEHIND_UNIT + 1;
@@ -88,7 +89,7 @@ public final class TranslucencyLayers {
     private boolean savedLayerBlending;
     private boolean captureSuspended;
 
-    private final Deque<TerrainScope> terrainScopes = new ArrayDeque<>();
+    private final ObjectList<TerrainScope> terrainScopes = new ObjectArrayList<>();
     private final TextureBindings splitBinding = new TextureBindings(1);
     private final TextureBindings compositeBindings = new TextureBindings(TERRAIN_BEHIND_UNIT + 1);
     private boolean behindDrawn;
@@ -294,7 +295,7 @@ public final class TranslucencyLayers {
         final boolean split = layered && (drawnMask & (1 << TranslucentLayer.BLOCK_ENTITIES.ordinal())) != 0;
         final TerrainScope scope = new TerrainScope(program, layered, split);
         if (split && splitBinding.isSaved()) throw new IllegalStateException("Terrain split is already open");
-        terrainScopes.push(scope);
+        terrainScopes.add(scope);
         try {
             if (split) prepareTerrainSplit(scope);
             scope.apply(layered, split);
@@ -330,12 +331,12 @@ public final class TranslucencyLayers {
 
     public void endTerrainSplit() {
         if (terrainScopes.isEmpty()) return;
-        final TerrainScope scope = terrainScopes.pop();
+        final TerrainScope scope = terrainScopes.remove(terrainScopes.size() - 1);
         final int previousProgram = GLSMPrograms.getActiveProgram();
         try {
             GLSMPrograms.glUseProgram(scope.program);
             scope.apply(false, false);
-            final TerrainScope parent = terrainScopes.peek();
+            final TerrainScope parent = terrainScopes.isEmpty() ? null : terrainScopes.get(terrainScopes.size() - 1);
             if (parent != null && parent.program == scope.program) parent.apply(parent.layered, parent.split);
         } finally {
             GLSMPrograms.glUseProgram(previousProgram);

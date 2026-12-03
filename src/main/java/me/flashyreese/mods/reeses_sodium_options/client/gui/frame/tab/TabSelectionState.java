@@ -1,31 +1,31 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.tab;
 
 import com.dhj.actinium.gui.rso.compat.GuiEventListener;
+import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.ScrollableFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option.OptionRow;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.state.Holder;
-import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Consumer;
 
 final class TabSelectionState {
-    private final List<Tab<?>> tabs;
+    private final ObjectArrayList<Tab<?>> tabs;
     private final Holder<String> persistedTabKey;
     private final GuiScreen screen;
-    private final Map<Tab<?>, AbstractFrame> framesByTab = new HashMap<>();
-    private Optional<Tab<?>> selectedTab = Optional.empty();
+    private final Map<Tab<?>, AbstractFrame> framesByTab = new Object2ObjectOpenHashMap<>();
+    private @Nullable Tab<?> selectedTab;
     private @Nullable AbstractFrame selectedFrame;
 
-    TabSelectionState(List<Tab<?>> tabs, Holder<String> persistedTabKey, GuiScreen screen) {
+    TabSelectionState(ObjectArrayList<Tab<?>> tabs, Holder<String> persistedTabKey, GuiScreen screen) {
         this.tabs = tabs;
         this.persistedTabKey = persistedTabKey;
         this.screen = screen;
@@ -36,43 +36,62 @@ final class TabSelectionState {
             return;
         }
 
-        this.selectedTab = this.tabs.stream()
-                .filter(tab -> getTabKey(tab).equals(this.persistedTabKey.get()))
-                .findAny();
-        this.selectedTab.ifPresent(restoredTabConsumer);
+        this.selectedTab = null;
+        final var tabCount = this.tabs.size();
+        final Object[] tabArray = this.tabs.elements();
+        for (int i = 0; i < tabCount; i++) {
+            Tab<?> tab = (Tab<?>) tabArray[i];
+            if (getTabKey(tab).equals(this.persistedTabKey.get())) {
+                this.selectedTab = tab;
+                break;
+            }
+        }
+        if (this.selectedTab != null) {
+            restoredTabConsumer.accept(this.selectedTab);
+        }
     }
 
     void ensureSelectedTab(Consumer<Tab<?>> selectedTabConsumer) {
-        if (this.selectedTab.isPresent() || this.tabs.isEmpty()) {
+        if (this.selectedTab != null || this.tabs.isEmpty()) {
             return;
         }
 
-        this.selectedTab = Optional.ofNullable(this.tabs.get(0));
-        this.selectedTab.ifPresent(selectedTabConsumer);
+        this.selectedTab = this.tabs.get(0);
+        if (this.selectedTab != null) {
+            selectedTabConsumer.accept(this.selectedTab);
+        }
     }
 
-    void setSelectedTab(Optional<Tab<?>> tab) {
+    void setSelectedTab(@Nullable Tab<?> tab) {
         this.selectedTab = tab;
     }
 
     void activateSelectedTab() {
-        this.selectedTab.ifPresent(value -> {
-            if (value.getPage() instanceof ExternalPage externalPage) {
+        if (this.selectedTab != null) {
+            if (this.selectedTab.getPage() instanceof ExternalPage externalPage) {
                 externalPage.getScreenConsumer().accept(this.screen);
             } else {
-                this.persistedTabKey.set(getTabKey(value));
+                this.persistedTabKey.set(getTabKey(this.selectedTab));
             }
-        });
+        }
     }
 
     void warmInactiveFrames(LayoutBounds frameSection) {
-        this.tabs.stream()
-                .filter(tab -> this.selectedTab.filter(value -> value != tab).isPresent())
-                .forEach(tab -> this.frameFor(tab, frameSection));
+        final var tabCount = this.tabs.size();
+        final Object[] tabArray = this.tabs.elements();
+        for (int i = 0; i < tabCount; i++) {
+            Tab<?> tab = (Tab<?>) tabArray[i];
+            if (this.selectedTab != null && this.selectedTab != tab) {
+                this.frameFor(tab, frameSection);
+            }
+        }
     }
 
     void refreshFrames(LayoutBounds frameSection) {
-        for (Tab<?> tab : this.tabs) {
+        final var tabCount = this.tabs.size();
+        final Object[] tabArray = this.tabs.elements();
+        for (int i = 0; i < tabCount; i++) {
+            Tab<?> tab = (Tab<?>) tabArray[i];
             AbstractFrame frame = this.frameFor(tab, frameSection);
             if (frame != null) {
                 frame.rebuildFrameContent();
@@ -81,12 +100,12 @@ final class TabSelectionState {
     }
 
     void rebuildSelectedFrame(LayoutBounds frameSection, List<GuiEventListener> children) {
-        if (this.selectedTab.isEmpty()) {
+        if (this.selectedTab == null) {
             this.selectedFrame = null;
             return;
         }
 
-        AbstractFrame frame = this.frameFor(this.selectedTab.get(), frameSection);
+        AbstractFrame frame = this.frameFor(this.selectedTab, frameSection);
         if (frame != null) {
             this.selectedFrame = frame;
             frame.buildFrame();
@@ -94,7 +113,8 @@ final class TabSelectionState {
         }
     }
 
-    Optional<Tab<?>> selectedTab() {
+    @Nullable
+    Tab<?> selectedTab() {
         return this.selectedTab;
     }
 
@@ -103,8 +123,9 @@ final class TabSelectionState {
         return this.selectedFrame;
     }
 
-    Optional<String> selectedTabKey() {
-        return this.selectedTab.map(TabSelectionState::getTabKey);
+    @Nullable
+    String selectedTabKey() {
+        return this.selectedTab == null ? null : getTabKey(this.selectedTab);
     }
 
     @Nullable

@@ -2,24 +2,25 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.util.EnumBlockRenderType;
+import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.BlockPos.MutableBlockPos;
 import net.minecraft.world.World;
 
-import java.util.function.IntSupplier;
-
-/**
- * Remembers the lightmap the tile entity dispatcher looks up per tile per frame.
- *
- * <p>The combined light only changes inside a client tick: placing or breaking a light source and
- * the day cycle both take effect on the next tick. The cache is therefore keyed by the world's
- * tick count and dropped as soon as that count advances, so it cannot outlive the light it
- * remembers.</p>
- */
+/** Caches packed TESR light per world tick and entity shadow block samples per display frame. */
 public final class TesrLightCache {
 
     private static final int MISSING = Integer.MIN_VALUE;
 
     private static final Long2IntOpenHashMap CACHE = new Long2IntOpenHashMap();
+    private static final Long2ObjectOpenHashMap<ShadowReceiverImpl> SHADOW_RECEIVERS = new Long2ObjectOpenHashMap<>();
+    private static final ObjectArrayList<ShadowReceiverImpl> RECEIVER_POOL = new ObjectArrayList<>();
+    private static final MutableBlockPos BELOW_RECEIVER = new MutableBlockPos();
+    private static int receiversUsed;
 
     static {
         CACHE.defaultReturnValue(MISSING);
@@ -31,38 +32,76 @@ public final class TesrLightCache {
     private TesrLightCache() {
     }
 
-    /** Drops every cached value. */
+    /** Releases cached values and the sampled world reference. */
     public static void clear() {
         CACHE.clear();
+        beginFrame();
         samplerWorld = null;
         cachedTick = Long.MIN_VALUE;
     }
 
-    public static int get(World world, BlockPos pos, int minBlockLight, IntSupplier original) {
-        if (minBlockLight != 0 || !GLStateManager.isMainThread()) {
-            return original.getAsInt();
+    /** Expires shadow samples at the start of each display frame. */
+    public static void beginFrame() {
+        SHADOW_RECEIVERS.clear();
+        receiversUsed = 0;
+    }
+
+    /** Samples visibility, light and bounds once per receiver for the current display frame. */
+    public static ShadowReceiver getShadowReceiver(World world, BlockPos receiver) {
+        selectWorld(world);
+        final long key = receiver.toLong();
+        ShadowReceiverImpl sample = SHADOW_RECEIVERS.get(key);
+        if (sample != null) return sample;
+        if (receiversUsed == RECEIVER_POOL.size()) RECEIVER_POOL.add(new ShadowReceiverImpl());
+        sample = RECEIVER_POOL.get(receiversUsed++);
+        sample.bounds = null;
+        sample.light = 0;
+        BELOW_RECEIVER.setPos(receiver.getX(), receiver.getY() - 1, receiver.getZ());
+        final IBlockState state = world.getBlockState(BELOW_RECEIVER);
+        if (state.getRenderType() != EnumBlockRenderType.INVISIBLE) {
+            sample.light = world.getLightFromNeighbors(receiver);
+            if (sample.light > 3 && state.isFullCube()) sample.bounds = state.getBoundingBox(world, receiver);
         }
+        SHADOW_RECEIVERS.put(key, sample);
+        return sample;
+    }
+
+    private static final class ShadowReceiverImpl implements ShadowReceiver {
+        private AxisAlignedBB bounds;
+        private int light;
+
+        @Override
+        public AxisAlignedBB bounds() { return bounds; }
+
+        @Override
+        public int light() { return light; }
+    }
+
+    public static int get(World world, BlockPos pos, int minBlockLight) {
+        if (minBlockLight != 0 || !GLStateManager.isMainThread()) {
+            return world.getCombinedLight(pos, minBlockLight);
+        }
+        return lookup(world, pos, world.getTotalWorldTime());
+    }
+
+    private static void selectWorld(World world) {
         if (world != samplerWorld) {
             clear();
             samplerWorld = world;
         }
-        return lookup(pos.toLong(), world.getTotalWorldTime(), original);
     }
 
-    /**
-     * Looks one position up for the given tick, reusing the value cached for the same tick.
-     *
-     * <p>The tick is explicit so the refresh boundary is testable without a live world.</p>
-     */
-    static int lookup(long key, long tick, IntSupplier sampler) {
+    static int lookup(World world, BlockPos pos, long tick) {
+        selectWorld(world);
         if (tick != cachedTick) {
             CACHE.clear();
             cachedTick = tick;
         }
 
+        final long key = pos.toLong();
         int packed = CACHE.get(key);
         if (packed == MISSING) {
-            packed = sampler.getAsInt();
+            packed = world.getCombinedLight(pos, 0);
             CACHE.put(key, packed);
         }
         return packed;

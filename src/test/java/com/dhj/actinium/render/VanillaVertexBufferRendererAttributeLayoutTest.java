@@ -1,15 +1,12 @@
 package com.dhj.actinium.render;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
-
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
-
 import org.junit.jupiter.api.Test;
-
-import java.util.HashSet;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,7 +62,7 @@ class VanillaVertexBufferRendererAttributeLayoutTest {
 
     @Test
     void textureUnitSlotsNeverCollide() {
-        final Set<Integer> seen = new HashSet<>();
+        final IntSet seen = new IntOpenHashSet();
         for (int location : attributeLocations(perUnitUvFormat(0, 1, 2, 3))) {
             assertTrue(location >= 0, "every supported texture unit must resolve to a real slot");
             assertTrue(seen.add(location), "slot " + location + " is shared by two elements");

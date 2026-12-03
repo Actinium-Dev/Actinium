@@ -1,21 +1,22 @@
 package net.coderbot.batchedentityrendering.impl.ordering;
 
-import net.coderbot.batchedentityrendering.impl.TransparencyType;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import net.coderbot.batchedentityrendering.impl.TransparencyType;
 
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public class TranslucencyRenderOrderManager implements RenderOrderManager {
-    private final EnumMap<TransparencyType, LinkedHashSet<RenderLayer>> renderTypes;
+    private final EnumMap<TransparencyType, Set<RenderLayer>> renderTypes;
 
     public TranslucencyRenderOrderManager() {
         renderTypes = new EnumMap<>(TransparencyType.class);
 
-        for (TransparencyType type : TransparencyType.values()) {
-            renderTypes.put(type, new LinkedHashSet<>());
+        for (TransparencyType type : TransparencyType.VALUES) {
+            renderTypes.put(type, new ObjectLinkedOpenHashSet<>());
         }
     }
 
@@ -46,13 +47,13 @@ public class TranslucencyRenderOrderManager implements RenderOrderManager {
     public Iterable<RenderLayer> getRenderOrder() {
         int layerCount = 0;
 
-        for (LinkedHashSet<RenderLayer> set : renderTypes.values()) {
+        for (Set<RenderLayer> set : renderTypes.values()) {
             layerCount += set.size();
         }
 
-        List<RenderLayer> allRenderTypes = new ArrayList<>(layerCount);
+        List<RenderLayer> allRenderTypes = new ObjectArrayList<>(layerCount);
 
-        for (LinkedHashSet<RenderLayer> set : renderTypes.values()) {
+        for (Set<RenderLayer> set : renderTypes.values()) {
             allRenderTypes.addAll(set);
         }
 

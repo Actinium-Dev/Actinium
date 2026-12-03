@@ -11,6 +11,11 @@ public enum GlFlightEventPhase {
     /** Samples state at a single point without opening an operation. */
     INSTANT(3);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightEventPhase[] VALUES = values();
+
     private final int code;
 
     GlFlightEventPhase(int code) {
@@ -22,7 +27,7 @@ public enum GlFlightEventPhase {
     }
 
     static GlFlightEventPhase fromCode(int code) {
-        for (GlFlightEventPhase phase : values()) {
+        for (GlFlightEventPhase phase : VALUES) {
             if (phase.code == code) {
                 return phase;
             }

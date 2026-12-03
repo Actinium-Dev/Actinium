@@ -1,8 +1,6 @@
 package com.dhj.actinium.mixin.features.tesr;
 
 import com.gtnewhorizons.angelica.rendering.tesr.VanillaModelMeshes;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
@@ -12,6 +10,7 @@ import net.minecraft.tileentity.TileEntityEnderChest;
 import net.minecraft.util.ResourceLocation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 @Mixin(TileEntityEnderChestRenderer.class)
@@ -27,11 +26,11 @@ public abstract class MixinTileEntityEnderChestRenderer {
         return texture;
     }
 
-    @WrapOperation(
+    @Redirect(
         method = "render(Lnet/minecraft/tileentity/TileEntityEnderChest;DDDFIF)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/model/ModelChest;renderAll()V")
     )
-    private void actinium$renderCachedChest(ModelChest model, Operation<Void> original,
+    private void actinium$renderCachedChest(ModelChest model,
                                             @Local(argsOnly = true) TileEntityEnderChest chest,
                                             @Local(argsOnly = true) int destroyStage,
                                             @Local(argsOnly = true, ordinal = 1) float alpha,
@@ -39,7 +38,7 @@ public abstract class MixinTileEntityEnderChestRenderer {
         if (destroyStage < 0 && alpha == 1.0f && chest.hasWorld() && VanillaModelMeshes.canRenderCached(model)) {
             VanillaModelMeshes.renderChest(model, boundTexture.get(), false);
         } else {
-            original.call(model);
+            model.renderAll();
         }
     }
 }

@@ -1,10 +1,13 @@
 package net.coderbot.iris.gl.shader;
 
-import net.coderbot.iris.Iris;
-import net.coderbot.iris.debug.IrisDebugOptions;
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.Tags;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.compat.dh.DHCompat;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -14,16 +17,13 @@ import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
 import net.minecraft.init.Biomes;
 import net.minecraft.world.biome.Biome;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.minecraftforge.fml.common.Loader;
 import org.lwjgl.LWJGLUtil;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 
 public class StandardMacros {
 	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
@@ -97,7 +96,7 @@ public class StandardMacros {
     }
 
 	public static Iterable<StringPair> createStandardEnvironmentDefines() {
-		ArrayList<StringPair> standardDefines = new ArrayList<>();
+        ObjectArrayList<StringPair> standardDefines = new ObjectArrayList<>();
 
 		define(standardDefines, "MC_VERSION", getMcVersion());
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
@@ -339,8 +338,8 @@ public class StandardMacros {
 	}
 
 	public static Map<String, String> getRenderStages() {
-		Map<String, String> stages = new HashMap<>();
-		for (WorldRenderingPhase phase : WorldRenderingPhase.values()) {
+        Map<String, String> stages = new Object2ObjectOpenHashMap<>();
+        for (WorldRenderingPhase phase : WorldRenderingPhase.VALUES) {
 			stages.put("MC_RENDER_STAGE_" + phase.name(), String.valueOf(phase.ordinal()));
 		}
 		return stages;
@@ -352,7 +351,7 @@ public class StandardMacros {
 	 * @return List of definitions corresponding to the uniform names prefixed with "MC_"
 	 */
 	public static List<String> getIrisDefines() {
-		List<String> defines = new ArrayList<>();
+        List<String> defines = new ObjectArrayList<>();
 		// All Iris-exclusive uniforms should have a corresponding definition here. Example:
 		// defines.add("MC_UNIFORM_DRAGON_DEATH_PROGRESS");
 
@@ -366,8 +365,8 @@ public class StandardMacros {
 	 * @return Map of biome category defines and their ordinal values
 	 */
 	public static Map<String, String> getBiomeCategoryDefines() {
-		Map<String, String> defines = new HashMap<>();
-		for (BiomeCategories category : BiomeCategories.values()) {
+        Map<String, String> defines = new Object2ObjectOpenHashMap<>();
+        for (BiomeCategories category : BiomeCategories.VALUES) {
 			defines.put("CAT_" + category.name(), String.valueOf(category.ordinal()));
 		}
 		return defines;
@@ -380,7 +379,7 @@ public class StandardMacros {
 	 * @return Map of vanilla biome defines and their IDs
 	 */
 	public static Map<String, String> getVanillaBiomeDefines() {
-		final Map<String, String> defines = new HashMap<>();
+        final Map<String, String> defines = new Object2ObjectOpenHashMap<>();
 
 		for (VanillaBiomeList.BiomeEntry entry : VanillaBiomeList.getVanillaBiomes()) {
 			if (entry.biome != null) {

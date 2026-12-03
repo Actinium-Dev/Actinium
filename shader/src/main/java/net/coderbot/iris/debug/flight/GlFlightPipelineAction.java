@@ -11,6 +11,11 @@ public enum GlFlightPipelineAction {
     /** Records destruction of a world rendering pipeline. */
     DESTROY(3);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightPipelineAction[] VALUES = values();
+
     private final int code;
 
     GlFlightPipelineAction(int code) {
@@ -34,7 +39,7 @@ public enum GlFlightPipelineAction {
      * @throws IllegalArgumentException when the code is unknown
      */
     public static GlFlightPipelineAction fromCode(long code) {
-        for (GlFlightPipelineAction action : values()) {
+        for (GlFlightPipelineAction action : VALUES) {
             if (action.code == code) {
                 return action;
             }

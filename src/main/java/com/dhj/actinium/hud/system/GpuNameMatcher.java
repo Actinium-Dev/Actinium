@@ -3,7 +3,6 @@ package com.dhj.actinium.hud.system;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.OptionalInt;
 
 /**
  * Picks the graphics card whose name belongs to the renderer that opened the game.
@@ -26,20 +25,20 @@ final class GpuNameMatcher {
      *
      * @param rendererName renderer string the GL context reports
      * @param cardNames names of the cards the sensor library enumerates, in enumeration order
-     * @return index of the only matching card, or empty when the renderer cannot pick one
+     * @return index of the only matching card, or -1 when the renderer cannot pick one
      */
-    static OptionalInt match(String rendererName, List<String> cardNames) {
+    static int match(String rendererName, List<String> cardNames) {
         Objects.requireNonNull(rendererName, "rendererName");
         Objects.requireNonNull(cardNames, "cardNames");
         if (cardNames.isEmpty()) {
-            return OptionalInt.empty();
+            return -1;
         }
         if (cardNames.size() == 1) {
-            return OptionalInt.of(0);
+            return 0;
         }
         String foldedRenderer = fold(rendererName);
         if (foldedRenderer.isEmpty()) {
-            return OptionalInt.empty();
+            return -1;
         }
         int matchedIndex = -1;
         for (int index = 0; index < cardNames.size(); index++) {
@@ -48,11 +47,11 @@ final class GpuNameMatcher {
                 continue;
             }
             if (matchedIndex >= 0) {
-                return OptionalInt.empty();
+                return -1;
             }
             matchedIndex = index;
         }
-        return matchedIndex < 0 ? OptionalInt.empty() : OptionalInt.of(matchedIndex);
+        return matchedIndex;
     }
 
     private static boolean containsEitherWay(String foldedRenderer, String foldedCard) {

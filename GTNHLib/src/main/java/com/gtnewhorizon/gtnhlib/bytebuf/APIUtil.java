@@ -3,6 +3,23 @@
  */
 package com.gtnewhorizon.gtnhlib.bytebuf;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.PointerBuffer;
+
+import java.io.PrintStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiPredicate;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import static com.gtnewhorizon.gtnhlib.bytebuf.Checks.DEBUG;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.POINTER_SHIFT;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.POINTER_SIZE;
@@ -17,22 +34,6 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutLong;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.nmemFree;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.wrapBufferByte;
-
-import java.io.PrintStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.BiPredicate;
-import java.util.function.Supplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
-import org.jetbrains.annotations.Nullable;
-import org.lwjgl.PointerBuffer;
 
 /**
  * Utility class useful to API bindings. [INTERNAL USE ONLY]
@@ -135,6 +136,104 @@ public final class APIUtil {
         return bytes;
     }
 
+    /**
+     * Returns the {@link APIVersion} value of the specified option.
+     */
+    public static @Nullable APIVersion apiParseVersion(Object option) {
+        APIVersion version;
+
+        if (option instanceof String) {
+            version = apiParseVersion((String) option);
+        } else if (option instanceof APIVersion) {
+            version = (APIVersion) option;
+        } else {
+            version = null;
+        }
+
+        return version;
+    }
+
+    /**
+     * Returns a map of public static final integer fields in the specified classes, to their String representations. An
+     * optional filter can be specified to only include specific fields. The target map may be null, in which case a new
+     * map is allocated and returned.
+     *
+     * <p>
+     * This method is useful when debugging to quickly identify values returned from an API.
+     * </p>
+     */
+    public static Map<Integer, String> apiClassTokens(@Nullable BiPredicate<Field, Integer> filter,
+                                                      @Nullable Map<Integer, String> target, Class<?>... tokenClasses) {
+        if (target == null) {
+            // noinspection AssignmentToMethodParameter
+            target = new Int2ObjectOpenHashMap<>(64);
+        }
+
+        Int2ObjectMap<String> primitiveTarget = target instanceof Int2ObjectMap<String> primitive ? primitive : null;
+        int TOKEN_MODIFIERS = Modifier.PUBLIC | Modifier.STATIC | Modifier.FINAL;
+
+        for (Class<?> tokenClass : tokenClasses) {
+            for (Field field : tokenClass.getDeclaredFields()) {
+                if ((field.getModifiers() & TOKEN_MODIFIERS) == TOKEN_MODIFIERS && field.getType() == int.class) {
+                    try {
+                        int value = field.getInt(null);
+                        if (filter != null && !filter.test(field, value)) {
+                            continue;
+                        }
+
+                        String name;
+                        if (primitiveTarget != null) {
+                            name = primitiveTarget.containsKey(value) ? primitiveTarget.get(value) : null;
+                        } else {
+                            name = target.get(value);
+                        }
+                        String combined = name == null ? field.getName() : name + "|" + field.getName();
+                        if (primitiveTarget != null) {
+                            primitiveTarget.put(value, combined);
+                        } else {
+                            target.put(value, combined);
+                        }
+                    } catch (IllegalAccessException e) {
+                        // Ignore
+                    }
+                }
+            }
+        }
+
+        return target;
+    }
+
+    /**
+     * Parses a version string.
+     *
+     * <p>
+     * The version string must have the format {@code PREFIX MAJOR.MINOR.REVISION IMPL}, where {@code PREFIX} is a
+     * prefix without digits (string, optional), {@code MAJOR} is the major version (integer), {@code MINOR} is the
+     * minor version (integer), {@code REVISION} is the revision version (string, optional) and {@code IMPL} is
+     * implementation-specific information (string, optional).
+     * </p>
+     */
+    public static APIVersion apiParseVersion(String version) {
+        Matcher matcher = API_VERSION_PATTERN.matcher(version);
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(String.format("Malformed API version string [%s]", version));
+        }
+
+        return new APIVersion(
+            Integer.parseInt(matcher.group(1)),
+            Integer.parseInt(matcher.group(2)),
+            matcher.group(3),
+            matcher.group(4));
+    }
+
+    public static String apiUnknownToken(int token) {
+        return apiUnknownToken("Unknown", token);
+    }
+
+    public static String apiUnknownToken(String description, int token) {
+        return String.format("%s [0x%X]", description, token);
+    }
+
     /** A data class for API versioning information. */
     public static class APIVersion implements Comparable<APIVersion> {
 
@@ -175,11 +274,9 @@ public final class APIUtil {
             if (this == o) {
                 return true;
             }
-            if (!(o instanceof APIVersion)) {
+            if (!(o instanceof APIVersion that)) {
                 return false;
             }
-
-            APIVersion that = (APIVersion) o;
 
             return this.major == that.major && this.minor == that.major
                     && Objects.equals(this.revision, that.revision)
@@ -207,94 +304,6 @@ public final class APIUtil {
 
             return 0;
         }
-    }
-
-    /**
-     * Returns the {@link APIVersion} value of the specified option.
-     */
-    public static @Nullable APIVersion apiParseVersion(Object option) {
-        APIVersion version;
-
-        Object state = option;
-        if (state instanceof String) {
-            version = apiParseVersion((String) state);
-        } else if (state instanceof APIVersion) {
-            version = (APIVersion) state;
-        } else {
-            version = null;
-        }
-
-        return version;
-    }
-
-    /**
-     * Parses a version string.
-     *
-     * <p>
-     * The version string must have the format {@code PREFIX MAJOR.MINOR.REVISION IMPL}, where {@code PREFIX} is a
-     * prefix without digits (string, optional), {@code MAJOR} is the major version (integer), {@code MINOR} is the
-     * minor version (integer), {@code REVISION} is the revision version (string, optional) and {@code IMPL} is
-     * implementation-specific information (string, optional).
-     * </p>
-     */
-    public static APIVersion apiParseVersion(String version) {
-        Matcher matcher = API_VERSION_PATTERN.matcher(version);
-        if (!matcher.matches()) {
-            throw new IllegalArgumentException(String.format("Malformed API version string [%s]", version));
-        }
-
-        return new APIVersion(
-                Integer.parseInt(matcher.group(1)),
-                Integer.parseInt(matcher.group(2)),
-                matcher.group(3),
-                matcher.group(4));
-    }
-
-    public static String apiUnknownToken(int token) {
-        return apiUnknownToken("Unknown", token);
-    }
-
-    public static String apiUnknownToken(String description, int token) {
-        return String.format("%s [0x%X]", description, token);
-    }
-
-    /**
-     * Returns a map of public static final integer fields in the specified classes, to their String representations. An
-     * optional filter can be specified to only include specific fields. The target map may be null, in which case a new
-     * map is allocated and returned.
-     *
-     * <p>
-     * This method is useful when debugging to quickly identify values returned from an API.
-     * </p>
-     */
-    public static Map<Integer, String> apiClassTokens(@Nullable BiPredicate<Field, Integer> filter,
-            @Nullable Map<Integer, String> target, Class<?>... tokenClasses) {
-        if (target == null) {
-            // noinspection AssignmentToMethodParameter
-            target = new HashMap<>(64);
-        }
-
-        int TOKEN_MODIFIERS = Modifier.PUBLIC | Modifier.STATIC | Modifier.FINAL;
-
-        for (Class<?> tokenClass : tokenClasses) {
-            for (Field field : tokenClass.getDeclaredFields()) {
-                if ((field.getModifiers() & TOKEN_MODIFIERS) == TOKEN_MODIFIERS && field.getType() == int.class) {
-                    try {
-                        Integer value = field.getInt(null);
-                        if (filter != null && !filter.test(field, value)) {
-                            continue;
-                        }
-
-                        String name = target.get(value);
-                        target.put(value, name == null ? field.getName() : name + "|" + field.getName());
-                    } catch (IllegalAccessException e) {
-                        // Ignore
-                    }
-                }
-            }
-        }
-
-        return target;
     }
 
     /**

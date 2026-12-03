@@ -2,27 +2,26 @@ package me.flashyreese.mods.reeses_sodium_options.client.gui.frame.option;
 
 import com.dhj.actinium.gui.rso.compat.GuiEventListener;
 import com.dhj.actinium.gui.rso.compat.GuiGraphicsExtractor;
+import dhj.embeddedt.embeddium.api.options.structure.Option;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.config.ReeseSodiumOptionsConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
-
+import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.state.OptionStateStore;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultOrder;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.theme.GuiTheme;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.theme.GuiThemes;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.BaseWidget;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.LabelWidget;
-import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions;
-
-import dhj.embeddedt.embeddium.api.options.structure.Option;
-import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -32,8 +31,8 @@ public class PageFrame extends AbstractFrame {
     private final OptionStateStore optionStateStore;
     private final OptionRowFactory optionRowFactory;
     private final OptionTooltipController tooltipController;
-    private final Map<ResourceLocation, LabelWidget> groupHeaderWidgets = new HashMap<>();
-    private final Map<ResourceLocation, OptionRow> optionRowWidgets = new HashMap<>();
+    private final Map<ResourceLocation, LabelWidget> groupHeaderWidgets = new Object2ObjectOpenHashMap<>();
+    private final Map<ResourceLocation, OptionRow> optionRowWidgets = new Object2ObjectOpenHashMap<>();
     private @Nullable Consumer<ResourceLocation> groupToggleRebuildHandler;
     private PageLayout layout;
 
@@ -128,7 +127,10 @@ public class PageFrame extends AbstractFrame {
     }
 
     public boolean focusGroupHeader(ResourceLocation collapseKey) {
-        for (GuiEventListener child : this.children) {
+        final var childCount = this.children.size();
+        final Object[] childArray = ((ObjectArrayList<GuiEventListener>) this.children).elements();
+        for (int i = 0; i < childCount; i++) {
+            GuiEventListener child = (GuiEventListener) childArray[i];
             if (child instanceof LabelWidget labelWidget && collapseKey.equals(labelWidget.collapseKey())) {
                 this.setFocused(labelWidget);
                 return true;
@@ -186,12 +188,14 @@ public class PageFrame extends AbstractFrame {
         this.optionRowFactory.registerParentBounds(this.layout, this.getFrameDim());
 
         int childIndex = 0;
+        final var childCount = this.children.size();
+        final Object[] childArray = ((ObjectArrayList<GuiEventListener>) this.children).elements();
         for (PageLayout.Row row : this.layout.rows()) {
-            if (childIndex >= this.children.size()) {
+            if (childIndex >= childCount) {
                 return;
             }
 
-            GuiEventListener child = this.children.get(childIndex++);
+            GuiEventListener child = (GuiEventListener) childArray[childIndex++];
             if (child instanceof BaseWidget widget) {
                 LayoutBounds rowDim = this.createRowDimension(row.y());
                 widget.setDim(rowDim);
@@ -205,7 +209,7 @@ public class PageFrame extends AbstractFrame {
     @Override
     public void extractRenderState(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(guiGraphics, mouseX, mouseY, delta);
-        this.tooltipController.render(guiGraphics, this.optionRows, mouseX, mouseY);
+        this.tooltipController.render(guiGraphics, (ObjectArrayList<OptionRow>) this.optionRows, mouseX, mouseY);
     }
 
     private GuiTheme optionRowTheme() {

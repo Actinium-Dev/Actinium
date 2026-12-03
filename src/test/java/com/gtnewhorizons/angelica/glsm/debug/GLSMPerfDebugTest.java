@@ -18,6 +18,8 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GLSMPerfDebugTest {
@@ -73,6 +75,21 @@ class GLSMPerfDebugTest {
         EmptyTessellatorData tessellator = new EmptyTessellatorData();
 
         assertEquals(28, TessellatorStreamingDrawer.draw(tessellator));
+
+        assertTrue(tessellator.reset);
+        assertFalse(tessellator.drawing);
+        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_DRAW));
+    }
+
+    @Test
+    void failedTessellatorReadStillResetsTheDrawAndClosesItsSample() {
+        primeNextSample(GLSMPerfDebug.Stage.STREAM_DRAW);
+        final EmptyTessellatorData tessellator = new EmptyTessellatorData();
+        final IllegalStateException failure = new IllegalStateException("Unreadable vertex index");
+        tessellator.readFailure = failure;
+
+        assertSame(failure, assertThrows(IllegalStateException.class,
+            () -> TessellatorStreamingDrawer.draw(tessellator)));
 
         assertTrue(tessellator.reset);
         assertFalse(tessellator.drawing);
@@ -365,6 +382,7 @@ class GLSMPerfDebugTest {
     private static final class EmptyTessellatorData implements ITessellatorData {
         private boolean drawing = true;
         private boolean reset;
+        private RuntimeException readFailure;
 
         @Override
         public boolean isDrawing() {
@@ -388,6 +406,7 @@ class GLSMPerfDebugTest {
 
         @Override
         public int getRawBufferIndex() {
+            if (readFailure != null) throw readFailure;
             return 7;
         }
 

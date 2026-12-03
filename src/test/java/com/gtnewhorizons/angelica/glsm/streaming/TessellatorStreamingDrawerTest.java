@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import org.lwjgl.opengl.GL11;
 import org.junit.jupiter.api.Test;
 
@@ -7,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.COLOR_BIT;
 import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.NORMAL_BIT;
 import static com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags.TEXTURE_BIT;
@@ -55,10 +58,50 @@ class TessellatorStreamingDrawerTest {
     }
 
     @Test
-    void fallsBackForFormatsWithNormalData() {
-        final IntBuffer packed = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asIntBuffer();
+    void allBuiltInLayoutsMatchTheirGenericWriters() {
+        final VertexFormat[] formats = {
+            DefaultVertexFormat.POSITION, DefaultVertexFormat.POSITION_TEXTURE,
+            DefaultVertexFormat.POSITION_COLOR, DefaultVertexFormat.POSITION_TEXTURE_COLOR,
+            DefaultVertexFormat.POSITION_NORMAL, DefaultVertexFormat.POSITION_TEXTURE_NORMAL,
+            DefaultVertexFormat.POSITION_NORMAL_COLOR, DefaultVertexFormat.POSITION_TEXTURE_COLOR_NORMAL,
+            DefaultVertexFormat.POSITION_LIGHT, DefaultVertexFormat.POSITION_TEXTURE_LIGHT,
+            DefaultVertexFormat.POSITION_COLOR_LIGHT, DefaultVertexFormat.POSITION_TEXTURE_COLOR_LIGHT,
+            DefaultVertexFormat.POSITION_NORMAL_LIGHT, DefaultVertexFormat.POSITION_TEXTURE_LIGHT_NORMAL,
+            DefaultVertexFormat.POSITION_COLOR_LIGHT_NORMAL, DefaultVertexFormat.POSITION_COLOR_TEXTURE_LIGHT_NORMAL
+        };
+        final int[] raw = {0x3FC00000, 0xC0400000, 0x7FC01234, 0x3E800000, 0x3F400000, 0xD1B39577, 0xA12B7351, 0xABCD1234,
+            0x40000000, 0xBF800000, 0x3E000000, 0x3F200000, 0xBF000000, 0x78563412, 0xDBD63FB1, 0x001000F0};
+        for (int flags = 0; flags < formats.length; flags++) {
+            final VertexFormat registered = DefaultVertexFormat.ALL_FORMATS[flags];
+            final VertexFormat format = formats[flags];
+            try {
+                DefaultVertexFormat.ALL_FORMATS[flags] = format;
+                final int size = 2 * format.getVertexSize();
+                final ByteBuffer expected = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
+                final ByteBuffer actual = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
+                final long end = format.writeToBuffer0(memAddress0(expected), raw, raw.length);
+                assertEquals(size, end - memAddress0(expected));
+                final IntBuffer target = actual.asIntBuffer();
+                assertEquals(size, TessellatorStreamingDrawer.packRawVertices(target, raw, raw.length, flags));
+                assertEquals(size / Integer.BYTES, target.position());
+                assertArrayEquals(bytes(expected), bytes(actual), "flags=" + flags);
+            } finally {
+                DefaultVertexFormat.ALL_FORMATS[flags] = registered;
+            }
+        }
+    }
 
-        assertEquals(-1, TessellatorStreamingDrawer.packRawVertices(packed, new int[8], 8, NORMAL_BIT));
+    @Test
+    void customElementOrderKeepsTheGenericWriter() {
+        final VertexFormat registered = DefaultVertexFormat.ALL_FORMATS[NORMAL_BIT];
+        try {
+            new VertexFormat(DefaultVertexFormat.NORMAL_ELEMENT, DefaultVertexFormat.POSITION_ELEMENT);
+            final IntBuffer packed = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asIntBuffer();
+            assertEquals(-1, TessellatorStreamingDrawer.packRawVertices(packed, new int[8], 8, NORMAL_BIT));
+            assertEquals(0, packed.position());
+        } finally {
+            DefaultVertexFormat.ALL_FORMATS[NORMAL_BIT] = registered;
+        }
     }
 
     @Test
@@ -101,6 +144,12 @@ class TessellatorStreamingDrawerTest {
             result[i] = buffer.get(i);
         }
         return result;
+    }
+
+    private static byte[] bytes(ByteBuffer buffer) {
+        final byte[] bytes = new byte[buffer.capacity()];
+        buffer.get(0, bytes);
+        return bytes;
     }
 
     private static int[] rectangularQuad(int color) {

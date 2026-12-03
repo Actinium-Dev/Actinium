@@ -24,8 +24,10 @@ final class Pool<T> {
 
     int size() { return used; }
 
+    @SuppressWarnings("unchecked")
     void clear() {
-        for (int i = 0; i < used; i++) reset.accept(entries.get(i));
+        final Object[] entriesArray = entries.elements();
+        for (int i = 0; i < used; i++) reset.accept((T) entriesArray[i]);
         used = 0;
     }
 

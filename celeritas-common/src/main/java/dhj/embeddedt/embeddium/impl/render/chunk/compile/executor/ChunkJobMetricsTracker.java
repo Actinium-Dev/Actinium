@@ -1,10 +1,10 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMaps;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.concurrent.TimeUnit;
@@ -86,12 +86,12 @@ public class ChunkJobMetricsTracker {
             if (count == 0) {
                 return new MetricStats(0, 0, 0);
             }
-            var iter = observations.iterator();
+            final var array = observations.elements();
             long sum = 0;
             long min = Long.MAX_VALUE;
             long max = Long.MIN_VALUE;
-            while (iter.hasNext()) {
-                long observation = iter.next();
+            for (int i = 0; i < count; i++) {
+                long observation = array[i];
                 sum += observation;
                 min = Math.min(min, observation);
                 max = Math.max(max, observation);

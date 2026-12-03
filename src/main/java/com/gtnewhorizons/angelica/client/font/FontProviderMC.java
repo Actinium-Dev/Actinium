@@ -47,6 +47,24 @@ public final class FontProviderMC implements FontProvider {
         return MCFONT_ASCII_MAP.containsKey(chr);
     }
 
+    @Override
+    public boolean readGlyphMetrics(char chr, GlyphMetrics metrics) {
+        int lutIndex = lookupMcFontPosition(chr);
+        if (lutIndex == -1) {
+            return false;
+        }
+        boolean hd = useResourcePack && ResourcePackHd.hasFont(locationFontTexture);
+        float width = hd ? ResourcePackHd.fontWidth(locationFontTexture, lutIndex, charWidth[lutIndex]) : charWidth[lutIndex];
+        metrics.set(
+            ((lutIndex % 16) * 8) / 128.0F,
+            (float) ((lutIndex / 16) * 8) / 128.0F,
+            width,
+            hd ? 7.99F : width - 0.01F,
+            (hd ? 6.99F : width - 1.01F) / 128.0F,
+            7.99F / 128.0F);
+        return true;
+    }
+
     public char getRandomReplacement(char chr){
         int lutIndex = lookupMcFontPosition(chr);
         if (lutIndex != -1) {

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.states;
 
+import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
@@ -53,8 +54,13 @@ public class BooleanState implements ISettableState<BooleanState> {
     }
 
     public void setEnabled(boolean enabled) {
-        final boolean bypass = GLStateManager.shouldBypassCache();
-        if (stateUnknown || bypass || enabled != this.enabled || (this.glCap == GL11.GL_BLEND && GLStateManager.vendorIsAMD() && GLStateManager.isPoppingAttributes())) {
+        setEnabled(GLStateManager.ctx(), enabled, GLStateManager.shouldBypassCache());
+    }
+
+    /** Applies a capability write using its owning context and the caller's cache decision. */
+    protected void setEnabled(GLContextState glCtx, boolean enabled, boolean bypass) {
+        if (stateUnknown || bypass || enabled != this.enabled || (this.glCap == GL11.GL_BLEND && GLStateManager.vendorIsAMD() && glCtx.poppingAttributes)) {
+            if (stateUnknown || enabled != this.enabled) glCtx.invalidateModelDrawInputs();
             GLStateManager.beforeUncapturedCapabilityChange(glCap);
             stateUnknown = false;
             if (!bypass || tracksStateWhenCacheBypassed()) {

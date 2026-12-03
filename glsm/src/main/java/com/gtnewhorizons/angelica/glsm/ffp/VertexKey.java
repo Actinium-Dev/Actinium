@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.compat.FogDistanceModeBridge;
 import com.gtnewhorizons.angelica.glsm.states.TexGenState;
 import com.gtnewhorizons.angelica.glsm.states.TextureUnitArray;
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -55,8 +55,8 @@ public final class VertexKey {
     private static final int BIT_HAS_VERTEX_TEX2     = BIT_LINE_STIPPLE + 1;
     private static final int BIT_HAS_VERTEX_TEX3     = BIT_HAS_VERTEX_TEX2 + 1;
     private static final int BIT_INSTANCING          = BIT_HAS_VERTEX_TEX3 + 1;
-    private static final int BIT_CLIP_EMULATED       = BIT_INSTANCING + 3;
-    private static final long INSTANCING_MASK        = 0x7L;
+    private static final int BIT_CLIP_EMULATED       = BIT_INSTANCING + 4;
+    private static final long INSTANCING_MASK        = 0xFL;
 
     static {
         if (Instancing.VALUES.length > INSTANCING_MASK + 1) {
@@ -106,8 +106,8 @@ public final class VertexKey {
         return switch (unit) {
             case 0 -> hasVertexTexCoord();
             case 1 -> hasVertexLightmap();
-            case 2 -> bit(BIT_HAS_VERTEX_TEX2);
-            case 3 -> bit(BIT_HAS_VERTEX_TEX3);
+            case 2 -> instancing() == Instancing.NONE && bit(BIT_HAS_VERTEX_TEX2);
+            case 3 -> instancing() == Instancing.NONE && bit(BIT_HAS_VERTEX_TEX3);
             default -> false;
         };
     }
@@ -243,10 +243,13 @@ public final class VertexKey {
         if (hasTexCoord) bits |= (1L << BIT_HAS_VERTEX_TEX);
         if (hasLightmap) bits |= (1L << BIT_HAS_VERTEX_LIGHTMAP);
 
-        // Per-vertex texcoords for units 2/3 use their attribute slots because legacy flags cover units 0/1.
-        for (int i = 2; i < MAX_UNITS; i++) {
-            if (GLStateManager.getVaoManager().isAttribEnabled(VertexFormatElement.Usage.uvAttributeLocation(i))) {
-                bits |= (1L << (BIT_HAS_VERTEX_TEX2 + (i - 2)));
+        final Instancing instancing = GLStateManager.ctx().ffpInstancing;
+        // Instanced meshes use the extended UV locations for their instance records.
+        if (instancing == Instancing.NONE) {
+            for (int i = 2; i < MAX_UNITS; i++) {
+                if (GLStateManager.getVaoManager().isAttribEnabled(VertexFormatElement.Usage.uvAttributeLocation(i))) {
+                    bits |= (1L << (BIT_HAS_VERTEX_TEX2 + (i - 2)));
+                }
             }
         }
 
@@ -271,7 +274,7 @@ public final class VertexKey {
             bits |= (1L << BIT_LINE_STIPPLE);
         }
 
-        bits |= (long) GLStateManager.ctx().ffpInstancing.ordinal() << BIT_INSTANCING;
+        bits |= (long) instancing.ordinal() << BIT_INSTANCING;
 
         return bits;
     }

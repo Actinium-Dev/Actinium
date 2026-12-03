@@ -1,17 +1,19 @@
 package net.coderbot.iris.debug;
 
-import net.coderbot.iris.debug.flight.GlFlightRecording;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
+import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.compat.dh.DHCompat;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.shader.Framebuffer;
+import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.shader.Framebuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -19,17 +21,16 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.nio.ByteBuffer;
-import java.util.Locale;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public final class IrisGlDebug {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumGLDebug");
@@ -1849,7 +1850,7 @@ public final class IrisGlDebug {
         );
     }
 
-    public static void logFullscreenPassState(String stageName, String sourceName, int program, int[] drawBuffers, java.util.Set<Integer> readsFromAlt, RenderTargets renderTargets) {
+    public static void logFullscreenPassState(String stageName, String sourceName, int program, int[] drawBuffers, IntSet readsFromAlt, RenderTargets renderTargets) {
         if (!shouldCaptureGlState()) {
             return;
         }

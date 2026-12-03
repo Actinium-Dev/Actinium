@@ -1,25 +1,22 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
-import com.gtnewhorizons.angelica.glsm.DisplayListManager;
-import com.gtnewhorizons.angelica.glsm.GLContextState;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
-import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
-import com.gtnewhorizons.angelica.glsm.stacks.Color4Stack;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
+import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
+import com.gtnewhorizons.angelica.glsm.stacks.Color4Stack;
 import org.lwjgl.opengl.GL13;
 
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.changeColor;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.b2f;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.changeColor;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.changeSecondaryColor;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.setLightmapTextureCoords;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ub2f;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.b2f;
 
 public final class GLSMCurrentAttribs {
 
@@ -143,6 +140,7 @@ public final class GLSMCurrentAttribs {
             final GLContextState glCtx = ctx();
             glCtx.exitCapture.write(ExitStateCapture.OVERLAY_COLOR);
             if (r == glCtx.overlayR && g == glCtx.overlayG && b == glCtx.overlayB && a == glCtx.overlayA) return;
+            glCtx.invalidateModelDrawInputs();
             glCtx.overlayR = r; glCtx.overlayG = g; glCtx.overlayB = b; glCtx.overlayA = a;
             glCtx.fragmentGeneration++;
         }
@@ -151,6 +149,7 @@ public final class GLSMCurrentAttribs {
             final GLContextState glCtx = ctx();
             glCtx.exitCapture.write(ExitStateCapture.SHADER_COLOR);
             if (r == glCtx.shaderColorR && g == glCtx.shaderColorG && b == glCtx.shaderColorB && a == glCtx.shaderColorA) return;
+            glCtx.invalidateModelDrawInputs();
             glCtx.shaderColorR = r; glCtx.shaderColorG = g; glCtx.shaderColorB = b; glCtx.shaderColorA = a;
             if (GLSMHooks.SHADER_COLOR_CHANGE.hasListeners()) {
                 GLSMHooks.shaderColorChangeEvent.red = r;
@@ -376,6 +375,7 @@ public final class GLSMCurrentAttribs {
             if (unit == GL13.GL_TEXTURE1) {
                 final GLContextState glCtx = ctx();
                 glCtx.exitCapture.write(ExitStateCapture.LIGHTMAP);
+                if (glCtx.lastBrightnessX != x || glCtx.lastBrightnessY != y) glCtx.invalidateModelDrawInputs();
                 glCtx.lastBrightnessX = x;
                 glCtx.lastBrightnessY = y;
                 glCtx.dirtyLightmapAttrib = true;

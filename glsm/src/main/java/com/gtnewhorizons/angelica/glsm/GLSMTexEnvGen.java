@@ -1,18 +1,24 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import java.nio.DoubleBuffer;
-import java.nio.FloatBuffer;
-import java.nio.IntBuffer;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.recording.commands.DisplayListCommand;
+import com.gtnewhorizons.angelica.glsm.states.TexEnvState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.handleTexEnvScalar;
+
+import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+
 import static com.gtnewhorizons.angelica.glsm.GLSMDraws.guardUnsupportedFFP;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.BYPASS_CACHE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.glTexParameterf;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.handleTexEnvScalar;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.texGenTempPlane;
 
 public final class GLSMTexEnvGen {
@@ -24,38 +30,136 @@ public final class GLSMTexEnvGen {
     }
 
     public static void glTexEnvf(int target, int pname, float param) {
-            handleTexEnvScalar(target, pname, param);
-        }
+        handleTexEnvScalar(target, pname, param);
+    }
 
     public static void glTexEnv(int target, int pname, FloatBuffer params) {
-        rejectExitCapture();
-            if (target == GL11.GL_TEXTURE_ENV && pname == GL11.GL_TEXTURE_ENV_COLOR && params.remaining() >= 4) {
-                beforeUncapturedStateChange();
-                final int pos = params.position();
-                final var envState = ctx().textures.getTexEnvState(ctx().activeTextureUnit.getValue());
-                envState.beforeModify();
-                envState.envColorR = params.get(pos);
-                envState.envColorG = params.get(pos + 1);
-                envState.envColorB = params.get(pos + 2);
-                envState.envColorA = params.get(pos + 3);
-                ctx().fragmentGeneration++;
-                return;
-            }
-            if (target == GL14.GL_TEXTURE_FILTER_CONTROL) {
-                guardUnsupportedFFP(
-                        "glTexEnv",
-                        "LOD bias via buffer glTexEnv is not supported; use glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, value) instead.");
-                return;
-            }
-            // Silently ignore other buffer glTexEnv calls (some mods pass combine params via buffers)
+        if (target == GL11.GL_TEXTURE_ENV && pname == GL11.GL_TEXTURE_ENV_COLOR && params.remaining() >= 4) {
+            final int pos = params.position();
+            applyColor(params.get(pos), params.get(pos + 1), params.get(pos + 2), params.get(pos + 3));
+            return;
         }
+        rejectExitCapture();
+        if (target == GL14.GL_TEXTURE_FILTER_CONTROL) {
+            guardUnsupportedFFP(
+                "glTexEnv",
+                "LOD bias via buffer glTexEnv is not supported; use glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, value) instead.");
+        }
+    }
 
     public static void glTexEnv(int target, int pname, IntBuffer params) {
+        if (target == GL11.GL_TEXTURE_ENV) {
+            handleTexEnvScalar(target, pname, (float) params.get(params.position()));
+        } else {
+            rejectExitCapture();
+        }
+    }
+
+    /**
+     * Records list state before considering the live value, which can differ when the list is replayed.
+     */
+    static void applyScalar(int target, int pname, float param) {
+        if (target == GL14.GL_TEXTURE_FILTER_CONTROL) {
+            glTexParameterf(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_LOD_BIAS, param);
+            return;
+        }
+        if (target != GL11.GL_TEXTURE_ENV) return;
         rejectExitCapture();
-            if (target == GL11.GL_TEXTURE_ENV) {
-                handleTexEnvScalar(target, pname, (float) params.get(params.position()));
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(new ScalarCommand(pname, param));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        final var glCtx = ctx();
+        final TexEnvState env = glCtx.textures.getTexEnvState(glCtx.activeTextureUnit.getValue());
+        final int integer = (int) param;
+        final boolean changed;
+        switch (pname) {
+            case GL11.GL_TEXTURE_ENV_MODE -> changed = env.mode != integer;
+            case GL13.GL_COMBINE_RGB -> changed = env.combineRgb != integer;
+            case GL13.GL_COMBINE_ALPHA -> changed = env.combineAlpha != integer;
+            case GL13.GL_SOURCE0_RGB -> changed = env.sourceRgb[0] != integer;
+            case GL13.GL_SOURCE1_RGB -> changed = env.sourceRgb[1] != integer;
+            case GL13.GL_SOURCE2_RGB -> changed = env.sourceRgb[2] != integer;
+            case GL13.GL_SOURCE0_ALPHA -> changed = env.sourceAlpha[0] != integer;
+            case GL13.GL_SOURCE1_ALPHA -> changed = env.sourceAlpha[1] != integer;
+            case GL13.GL_SOURCE2_ALPHA -> changed = env.sourceAlpha[2] != integer;
+            case GL13.GL_OPERAND0_RGB -> changed = env.operandRgb[0] != integer;
+            case GL13.GL_OPERAND1_RGB -> changed = env.operandRgb[1] != integer;
+            case GL13.GL_OPERAND2_RGB -> changed = env.operandRgb[2] != integer;
+            case GL13.GL_OPERAND0_ALPHA -> changed = env.operandAlpha[0] != integer;
+            case GL13.GL_OPERAND1_ALPHA -> changed = env.operandAlpha[1] != integer;
+            case GL13.GL_OPERAND2_ALPHA -> changed = env.operandAlpha[2] != integer;
+            case GL13.GL_RGB_SCALE -> changed = env.scaleRgb != param;
+            case GL11.GL_ALPHA_SCALE -> changed = env.scaleAlpha != param;
+            default -> {
+                return;
             }
         }
+        if (!changed && !BYPASS_CACHE && isCachingEnabled()) return;
+        beforeUncapturedStateChange();
+        env.beforeModify();
+        switch (pname) {
+            case GL11.GL_TEXTURE_ENV_MODE -> env.mode = integer;
+            case GL13.GL_COMBINE_RGB -> env.combineRgb = integer;
+            case GL13.GL_COMBINE_ALPHA -> env.combineAlpha = integer;
+            case GL13.GL_SOURCE0_RGB -> env.sourceRgb[0] = integer;
+            case GL13.GL_SOURCE1_RGB -> env.sourceRgb[1] = integer;
+            case GL13.GL_SOURCE2_RGB -> env.sourceRgb[2] = integer;
+            case GL13.GL_SOURCE0_ALPHA -> env.sourceAlpha[0] = integer;
+            case GL13.GL_SOURCE1_ALPHA -> env.sourceAlpha[1] = integer;
+            case GL13.GL_SOURCE2_ALPHA -> env.sourceAlpha[2] = integer;
+            case GL13.GL_OPERAND0_RGB -> env.operandRgb[0] = integer;
+            case GL13.GL_OPERAND1_RGB -> env.operandRgb[1] = integer;
+            case GL13.GL_OPERAND2_RGB -> env.operandRgb[2] = integer;
+            case GL13.GL_OPERAND0_ALPHA -> env.operandAlpha[0] = integer;
+            case GL13.GL_OPERAND1_ALPHA -> env.operandAlpha[1] = integer;
+            case GL13.GL_OPERAND2_ALPHA -> env.operandAlpha[2] = integer;
+            case GL13.GL_RGB_SCALE -> env.scaleRgb = param;
+            case GL11.GL_ALPHA_SCALE -> env.scaleAlpha = param;
+        }
+        glCtx.fragmentGeneration++;
+    }
+
+    private static void applyColor(float red, float green, float blue, float alpha) {
+        rejectExitCapture();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(new ColorCommand(red, green, blue, alpha));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        final var glCtx = ctx();
+        final TexEnvState env = glCtx.textures.getTexEnvState(glCtx.activeTextureUnit.getValue());
+        if (!BYPASS_CACHE && isCachingEnabled() && red == env.envColorR && green == env.envColorG
+            && blue == env.envColorB && alpha == env.envColorA) return;
+        beforeUncapturedStateChange();
+        env.beforeModify();
+        env.envColorR = red;
+        env.envColorG = green;
+        env.envColorB = blue;
+        env.envColorA = alpha;
+        glCtx.fragmentGeneration++;
+    }
+
+    /**
+     * Stores explicit scalar state even when the compilation context already has that value.
+     */
+    private record ScalarCommand(int pname, float value) implements DisplayListCommand {
+        @Override
+        public void execute() {
+            applyScalar(GL11.GL_TEXTURE_ENV, pname, value);
+        }
+    }
+
+    /**
+     * Owns the sampled color independently of the caller's reusable buffer.
+     */
+    private record ColorCommand(float red, float green, float blue, float alpha) implements DisplayListCommand {
+        @Override
+        public void execute() {
+            applyColor(red, green, blue, alpha);
+        }
+    }
 
     public static float glGetTexEnvf(int target, int pname) {
             return (float) glGetTexEnvi(target, pname);

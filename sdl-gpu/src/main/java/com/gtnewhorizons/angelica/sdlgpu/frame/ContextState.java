@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
+import com.gtnewhorizons.angelica.sdlgpu.resource.PixelUploadWorkspace;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
@@ -40,6 +41,9 @@ import java.util.BitSet;
 public final class ContextState {
 
     public final Thread owner = Thread.currentThread();
+
+    /** Reuses CPU texture conversion memory after each upload copies it into transfer storage. */
+    public final PixelUploadWorkspace pixelUploads = new PixelUploadWorkspace();
 
     public static final int MAX_INDEXED_BUFFERS = 16;
     public static final int MAX_IMAGE_UNITS = 8;
@@ -394,6 +398,10 @@ public final class ContextState {
     public final int[] materializeFlushBatchIdx = new int[MAX_COLOR_ATTACHMENTS];
 
     public long vboBindingsAddr;
+    /** GL names resolved during the current vertex buffer binding update. */
+    public final int[] resolvedVertexBufferIds = new int[MAX_VERTEX_ATTRIBS];
+    /** Handles paired with the current update's resolved GL names. */
+    public final long[] resolvedVertexBufferHandles = new long[MAX_VERTEX_ATTRIBS];
     public SDL_GPUBufferBinding eboBinding;
     public SDL_GPUViewport cachedViewport;
     public SDL_Rect cachedScissor;

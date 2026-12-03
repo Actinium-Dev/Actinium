@@ -1,11 +1,11 @@
 package net.coderbot.iris.pipeline.transform;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.List;
 
 final class GlslAstHelpers {
@@ -13,8 +13,8 @@ final class GlslAstHelpers {
     private GlslAstHelpers() {}
 
     @SuppressWarnings("unchecked")
-    static <T extends ParseTree> List<T> collectAll(ParseTree root, Class<T> klass) {
-        final List<T> out = new ArrayList<>();
+    static <T extends ParseTree> ObjectArrayList<T> collectAll(ParseTree root, Class<T> klass) {
+        final ObjectArrayList<T> out = new ObjectArrayList<>();
         walk(root, klass, out);
         return out;
     }

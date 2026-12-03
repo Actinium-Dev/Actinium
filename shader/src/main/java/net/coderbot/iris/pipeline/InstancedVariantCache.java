@@ -1,10 +1,9 @@
 package net.coderbot.iris.pipeline;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -22,7 +21,7 @@ import java.util.function.Function;
  */
 final class InstancedVariantCache<T> {
 
-    private final Map<Object, T> variants = new HashMap<>();
+    private final Map<Object, T> variants = new Object2ObjectOpenHashMap<>();
     private final Consumer<T> destroyer;
 
     InstancedVariantCache(Consumer<T> destroyer) {
@@ -50,10 +49,14 @@ final class InstancedVariantCache<T> {
     }
 
     /** Destroys every built value once and forgets all keys. */
+    @SuppressWarnings("unchecked")
     void destroyAll() {
-        final List<T> built = new ArrayList<>(variants.values());
+        final ObjectArrayList<T> built = new ObjectArrayList<>(variants.values());
         variants.clear();
-        for (T value : built) {
+        final var builtSize = built.size();
+        final Object[] builtArray = built.elements();
+        for (int valueIndex = 0; valueIndex < builtSize; valueIndex++) {
+            T value = (T) builtArray[valueIndex];
             if (value != null) {
                 destroyer.accept(value);
             }

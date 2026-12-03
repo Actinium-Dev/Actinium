@@ -1,11 +1,14 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +27,7 @@ public final class PropertiesTokenizer {
 	}
 
 	private static List<String> tokenizeSimple(String input, char delimiter) {
-		List<String> result = new ArrayList<>();
+        List<String> result = new ObjectArrayList<>();
 		boolean whitespaceDelimiter = Character.isWhitespace(delimiter);
 
 		if (whitespaceDelimiter) {
@@ -47,7 +50,7 @@ public final class PropertiesTokenizer {
 
 	private static List<String> tokenizeFull(String input, char delimiter) {
 		boolean whitespaceDelimiter = Character.isWhitespace(delimiter);
-		List<String> result = new ArrayList<>();
+        List<String> result = new ObjectArrayList<>();
 		StringBuilder current = new StringBuilder();
 		boolean inQuotes = false;
 		boolean escaped = false;
@@ -213,13 +216,13 @@ public final class PropertiesTokenizer {
 	}
 
 	private static ParsedBlockIdentifier splitBaseEntry(String entry, String baseEntry, Map<String, NbtValue> nbtProperties) {
-		Set<Integer> metas = new HashSet<>();
+        IntSet metas = new IntOpenHashSet();
 		Map<String, String> stateProperties = new LinkedHashMap<>();
 
 		if (baseEntry.isEmpty()) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId("minecraft", baseEntry),
-				Collections.emptySet(),
+                IntSets.emptySet(),
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -230,7 +233,7 @@ public final class PropertiesTokenizer {
 		if (splitStates.length == 1) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId("minecraft", baseEntry),
-				Collections.emptySet(),
+                IntSets.emptySet(),
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -241,7 +244,7 @@ public final class PropertiesTokenizer {
 			&& !splitStates[1].contains("=")) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId(splitStates[0], splitStates[1]),
-				Collections.emptySet(),
+                IntSets.emptySet(),
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -285,7 +288,7 @@ public final class PropertiesTokenizer {
 
 		return new ParsedBlockIdentifier(
 			id,
-			metas.isEmpty() ? Collections.emptySet() : metas,
+            metas.isEmpty() ? IntSets.emptySet() : ReadOnlyIntSets.view(metas),
 			stateProperties.isEmpty() ? Collections.emptyMap() : stateProperties,
 			nbtProperties
 		);

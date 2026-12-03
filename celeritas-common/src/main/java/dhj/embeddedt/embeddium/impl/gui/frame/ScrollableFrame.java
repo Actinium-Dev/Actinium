@@ -1,9 +1,9 @@
 package dhj.embeddedt.embeddium.impl.gui.frame;
 
+import dhj.embeddedt.embeddium.impl.gui.frame.components.ScrollBarComponent;
 import dhj.embeddedt.embeddium.impl.gui.framework.DrawContext;
 import dhj.embeddedt.embeddium.impl.gui.framework.InteractionContext;
 import dhj.embeddedt.embeddium.impl.util.Dim2i;
-import dhj.embeddedt.embeddium.impl.gui.frame.components.ScrollBarComponent;
 
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -66,15 +66,11 @@ public class ScrollableFrame extends AbstractFrame {
         }
 
         if (this.canScrollHorizontal) {
-            this.horizontalScrollBar = new ScrollBarComponent(new Dim2i(this.viewPortDimension.x(), this.viewPortDimension.getLimitY() + 1, this.viewPortDimension.width(), 10), ScrollBarComponent.Mode.HORIZONTAL, this.frame.dim.width(), this.viewPortDimension.width(), offset -> {
-                horizontalScrollBarOffset.set(offset);
-            });
+            this.horizontalScrollBar = new ScrollBarComponent(new Dim2i(this.viewPortDimension.x(), this.viewPortDimension.getLimitY() + 1, this.viewPortDimension.width(), 10), ScrollBarComponent.Mode.HORIZONTAL, this.frame.dim.width(), this.viewPortDimension.width(), horizontalScrollBarOffset::set);
             this.horizontalScrollBar.setOffset(horizontalScrollBarOffset.get());
         }
         if (this.canScrollVertical) {
-            this.verticalScrollBar = new ScrollBarComponent(new Dim2i(this.viewPortDimension.getLimitX() + 1, this.viewPortDimension.y(), 10, this.viewPortDimension.height()), ScrollBarComponent.Mode.VERTICAL, this.frame.dim.height(), this.viewPortDimension.height(), offset -> {
-                verticalScrollBarOffset.set(offset);
-            }, this.viewPortDimension);
+            this.verticalScrollBar = new ScrollBarComponent(new Dim2i(this.viewPortDimension.getLimitX() + 1, this.viewPortDimension.y(), 10, this.viewPortDimension.height()), ScrollBarComponent.Mode.VERTICAL, this.frame.dim.height(), this.viewPortDimension.height(), verticalScrollBarOffset::set, this.viewPortDimension);
             this.verticalScrollBar.setOffset(verticalScrollBarOffset.get());
         }
     }

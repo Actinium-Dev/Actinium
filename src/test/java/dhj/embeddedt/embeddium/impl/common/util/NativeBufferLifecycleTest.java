@@ -1,8 +1,8 @@
 package dhj.embeddedt.embeddium.impl.common.util;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.Test;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -50,18 +50,26 @@ class NativeBufferLifecycleTest {
     void workerAllocationsAndMainThreadFreesKeepAccurateAccounting() throws Exception {
         long allocatedBefore = NativeBuffer.getTotalAllocated();
         int trackedBefore = NativeBuffer.getTrackedBufferCount();
-        List<NativeBuffer> buffers = new ObjectArrayList<>();
+        ObjectArrayList<NativeBuffer> buffers = new ObjectArrayList<>();
         try (var workers = Executors.newFixedThreadPool(4)) {
-            List<Future<NativeBuffer>> results = new ObjectArrayList<>();
+            ObjectArrayList<Future<NativeBuffer>> results = new ObjectArrayList<>();
             for (int i = 0; i < 256; i++) {
                 results.add(workers.submit(() -> new NativeBuffer(128)));
             }
-            for (Future<NativeBuffer> result : results) {
+            final var resultsValues1Size = results.size();
+            final Object[] resultsValues1Array = results.elements();
+            for (int resultsValues1Index = 0; resultsValues1Index < resultsValues1Size; resultsValues1Index++) {
+                Future<NativeBuffer> result = (Future<NativeBuffer>) resultsValues1Array[resultsValues1Index];
                 buffers.add(result.get());
+
             }
             assertEquals(allocatedBefore + 256 * 128, NativeBuffer.getTotalAllocated());
         } finally {
-            buffers.forEach(NativeBuffer::free);
+            final var size = buffers.size();
+            final Object[] array = buffers.elements();
+            for (int i = 0; i < size; i++) {
+                ((NativeBuffer) array[i]).free();
+            }
         }
         assertEquals(allocatedBefore, NativeBuffer.getTotalAllocated());
         assertEquals(trackedBefore, NativeBuffer.getTrackedBufferCount());

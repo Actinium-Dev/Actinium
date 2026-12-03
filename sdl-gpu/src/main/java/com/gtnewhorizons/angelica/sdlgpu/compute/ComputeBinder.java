@@ -9,26 +9,42 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import org.lwjgl.PointerBuffer;
-import org.lwjgl.sdl.SDL_GPUStorageBufferReadWriteBinding;
-import org.lwjgl.sdl.SDL_GPUStorageTextureReadWriteBinding;
-import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.sdl.SDL_GPUStorageBufferReadWriteBinding;
+import org.lwjgl.sdl.SDL_GPUStorageTextureReadWriteBinding;
+import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUComputePass;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputePipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputeSamplers;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputeStorageBuffers;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputeStorageTextures;
+import static org.lwjgl.sdl.SDLGPU.SDL_DispatchGPUCompute;
+import static org.lwjgl.sdl.SDLGPU.SDL_DispatchGPUComputeIndirect;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUComputePass;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUComputeUniformData;
 
 public final class ComputeBinder implements ComputeDispatchSink {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final Tracy.ZoneId Z_SDL_COMPUTE_PASS = Tracy.zoneId("sdlComputePass", Tracy.COLOR_TERRAIN);
     private final IntOpenHashSet loggedRoWithoutReadUsage = new IntOpenHashSet();
     private final LongOpenHashSet loggedMissingBindings = new LongOpenHashSet();
+    private boolean droppedDispatchWarned;
+    private ShaderManager.ProgramObject lastUniformProgram;
+    private long lastUniformCb;
+    private long[] samplerOverrides;
+    private long[] rwBufferOverrides;
+    private ByteBuffer[] uniformBlockOverrides;
+
 
     private void warnRoWithoutReadUsage(ContextState st, int glId, int unit, int usage) {
         if (!loggedRoWithoutReadUsage.add(glId)) return;
@@ -41,20 +57,14 @@ public final class ComputeBinder implements ComputeDispatchSink {
         LOG.warn("[ComputeBinder] program " + st.boundProgram + " has nothing bound at " + kind + " " + slotOrUnit + (dropped ? "; skipping the dispatch" : "; substituting a zeroed stand-in"), new Throwable("binding site"));
     }
 
+    public void setSamplerOverrides(long[] byUnit) {
+        samplerOverrides = byUnit;
+    }
+
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
     private final SamplerBinder samplerBinder;
-    private boolean droppedDispatchWarned;
-    private ShaderManager.ProgramObject lastUniformProgram;
-    private long lastUniformCb;
-    private long[] samplerOverrides;
-    private long[] rwBufferOverrides;
-    private ByteBuffer[] uniformBlockOverrides;
-
-    public void setSamplerOverrides(long[] byUnit) {
-        samplerOverrides = byUnit;
-    }
 
     public void setReadWriteStorageBufferOverrides(long[] byGlSlot) {
         rwBufferOverrides = byGlSlot;
@@ -62,6 +72,68 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public void setUniformBlockOverrides(ByteBuffer[] byIndex) {
         uniformBlockOverrides = byIndex;
+    }
+
+    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers) {
+        final int programId = st.boundProgram;
+        if (programId == 0) return 0;
+        final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
+        if (prog == null || !prog.linked || prog.sdlComputePipeline == 0) return 0;
+
+        frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
+        frameManager.endCopyPassIfActive();
+        final long cb = frameManager.getCommandBuffer();
+        if (cb == 0) {
+            FrameManager.warnDroppedOutsideFrame(droppedDispatchWarned, "compute dispatch");
+            droppedDispatchWarned = true;
+            return 0;
+        }
+
+        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
+        final int[] samplerSlots = map.samplerGlSlots();
+        final int[] rwTexSlots = map.rwStorageTextureGlSlots();
+        final int[] roBufSlots = map.roSsboGlSlots();
+        final int[] rwBufSlots = map.rwSsboGlSlots();
+        final int[] uboSlots = map.uboGlSlots();
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
+            if (rwTexSlots.length == 0) {
+                rwTex = null;
+            } else {
+                rwTex = buildRwTextureBindings(st, prog, map, stack);
+                if (rwTex == null) return 0;
+            }
+            final SDL_GPUStorageBufferReadWriteBinding.Buffer rwBuf;
+            if (rwBufSlots.length == 0) {
+                rwBuf = null;
+            } else {
+                rwBuf = buildRwBufferBindings(st, rwBufSlots, stack, cycleRwBuffers);
+                if (rwBuf == null) return 0;
+            }
+
+            final long pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
+            if (pass == 0) return 0;
+            frameManager.noteComputePassBegun();
+            if (rwTex != null) {
+                for (int i = 0; i < rwTex.limit(); i++) {
+                    resourceManager.markTextureWritten(MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE));
+                }
+            }
+
+            final boolean ok = bindComputeSamplers(st, prog, pass, samplerSlots, map.samplerNames(), stack)
+                && bindRoStorageTextures(st, prog, pass, map, stack)
+                && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
+            if (!ok) {
+                SDL_EndGPUComputePass(pass);
+                frameManager.noteComputePassEnded();
+                return 0;
+            }
+            pushComputeUboData(st, cb, prog, uboSlots);
+
+            SDL_BindGPUComputePipeline(pass, prog.sdlComputePipeline);
+            return pass;
+        }
     }
 
     public long samplerHandle(int samplerObject, int glTexId) {
@@ -211,66 +283,19 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
     }
 
-    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers) {
-        final int programId = st.boundProgram;
-        if (programId == 0) return 0;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
-        if (prog == null || !prog.linked || prog.sdlComputePipeline == 0) return 0;
+    private SDL_GPUStorageBufferReadWriteBinding.Buffer buildRwBufferBindings(ContextState st, int[] slots, MemoryStack stack, boolean cycle) {
+        final SDL_GPUStorageBufferReadWriteBinding.Buffer buf = SDL_GPUStorageBufferReadWriteBinding.calloc(slots.length, stack);
+        for (int i = 0; i < slots.length; i++) {
+            final long handle = rwBufferOverrides != null && slots[i] < rwBufferOverrides.length ? rwBufferOverrides[slots[i]] : resolveStorageBufHandle(st, slots[i]);
 
-        frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
-        frameManager.endCopyPassIfActive();
-        final long cb = frameManager.getCommandBuffer();
-        if (cb == 0) {
-            FrameManager.warnDroppedOutsideFrame(droppedDispatchWarned, "compute dispatch");
-            droppedDispatchWarned = true;
-            return 0;
+            if (handle == 0) {
+                warnMissingBinding(st, 1, "RW storage buffer slot", slots[i], true);
+                return null;
+            }
+            buf.get(i).buffer(handle).cycle(cycle);
         }
-
-        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final int[] samplerSlots = map.samplerGlSlots();
-        final int[] rwTexSlots = map.rwStorageTextureGlSlots();
-        final int[] roBufSlots = map.roSsboGlSlots();
-        final int[] rwBufSlots = map.rwSsboGlSlots();
-        final int[] uboSlots = map.uboGlSlots();
-
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
-            if (rwTexSlots.length == 0) {
-                rwTex = null;
-            } else {
-                rwTex = buildRwTextureBindings(st, prog, map, stack);
-                if (rwTex == null) return 0;
-            }
-            final SDL_GPUStorageBufferReadWriteBinding.Buffer rwBuf;
-            if (rwBufSlots.length == 0) {
-                rwBuf = null;
-            } else {
-                rwBuf = buildRwBufferBindings(st, rwBufSlots, stack, cycleRwBuffers);
-                if (rwBuf == null) return 0;
-            }
-
-            final long pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
-            if (pass == 0) return 0;
-            frameManager.noteComputePassBegun();
-            if (rwTex != null) {
-                for (int i = 0; i < rwTex.limit(); i++) {
-                    resourceManager.markTextureWritten(MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE));
-                }
-            }
-
-            final boolean ok = bindComputeSamplers(st, prog, pass, samplerSlots, map.samplerNames(), stack)
-                && bindRoStorageTextures(st, prog, pass, map, stack)
-                && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
-            if (!ok) {
-                SDL_EndGPUComputePass(pass);
-                frameManager.noteComputePassEnded();
-                return 0;
-            }
-            pushComputeUboData(st, cb, prog, uboSlots);
-
-            SDL_BindGPUComputePipeline(pass, prog.sdlComputePipeline);
-            return pass;
-        }
+        buf.position(0);
+        return buf;
     }
 
     @Override
@@ -359,18 +384,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return buf;
     }
 
-    private SDL_GPUStorageBufferReadWriteBinding.Buffer buildRwBufferBindings(ContextState st, int[] slots, MemoryStack stack, boolean cycle) {
-        final SDL_GPUStorageBufferReadWriteBinding.Buffer buf = SDL_GPUStorageBufferReadWriteBinding.calloc(slots.length, stack);
-        for (int i = 0; i < slots.length; i++) {
-            final long handle = rwBufferOverrides != null && slots[i] < rwBufferOverrides.length ? rwBufferOverrides[slots[i]] : resolveStorageBufHandle(st, slots[i]);
-
-            if (handle == 0) { warnMissingBinding(st, 1, "RW storage buffer slot", slots[i], true); return null; }
-            buf.get(i).buffer(handle).cycle(cycle);
-        }
-        buf.position(0);
-        return buf;
-    }
-
     private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, int[] units, String[] names, MemoryStack stack) {
         if (units.length == 0) return true;
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
@@ -395,6 +408,51 @@ public final class ComputeBinder implements ComputeDispatchSink {
         buf.position(0);
         SDL_BindGPUComputeSamplers(pass, 0, buf);
         return true;
+    }
+
+    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots) {
+        if (prog.lastComputeUboHash == null || prog.lastComputeUboHash.length != uboSlots.length) {
+            prog.lastComputeUboHash = new long[uboSlots.length];
+            prog.lastComputeCb = 0;
+            prog.lastComputeFrame = 0;
+        }
+        final long curFrame = frameManager.getFrameNumber();
+        final boolean cacheValid = cb == prog.lastComputeCb && curFrame == prog.lastComputeFrame
+            && lastUniformProgram == prog && lastUniformCb == cb;
+        final long[] cache = prog.lastComputeUboHash;
+        if (!cacheValid) {
+            for (int i = 0; i < cache.length; i++) cache[i] = 0L;
+            prog.lastComputeCb = cb;
+            prog.lastComputeFrame = curFrame;
+        }
+        lastUniformProgram = prog;
+        lastUniformCb = cb;
+        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
+        final boolean[] isDefault = map.uboIsDefaultBlock();
+        final UniformStaging us = st.uniformStaging(prog);
+        for (int i = 0; i < uboSlots.length; i++) {
+            final ByteBuffer view;
+            if (i < isDefault.length && isDefault[i]) {
+                if (us.fsUniformBuf == null || prog.fragmentUboSize <= 0) continue;
+                view = us.fsUniformBuf;
+                view.position(0).limit(prog.fragmentUboSize);
+            } else if (uniformBlockOverrides != null && i < uniformBlockOverrides.length && uniformBlockOverrides[i] != null) {
+                view = uniformBlockOverrides[i];
+                view.position(0);
+                if (!view.hasRemaining()) continue;
+            } else {
+                view = uniformBlockView(st, prog, i);
+                if (view == null) continue;
+            }
+            final int pos = view.position();
+            final int len = view.remaining();
+            final long hash = Hashing.hashBytes(view, pos, len);
+            if (cache[i] == hash && hash != 0L) {
+                continue;
+            }
+            SDL_PushGPUComputeUniformData(cb, i, view);
+            cache[i] = hash;
+        }
     }
 
     private boolean bindRoStorageTextures(ContextState st, ShaderManager.ProgramObject prog, long pass, ShaderManager.ComputeBindingMap map, MemoryStack stack) {
@@ -461,48 +519,4 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return view;
     }
 
-    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots) {
-        if (prog.lastComputeUboHash == null || prog.lastComputeUboHash.length != uboSlots.length) {
-            prog.lastComputeUboHash = new long[uboSlots.length];
-            prog.lastComputeCb = 0;
-            prog.lastComputeFrame = 0;
-        }
-        final long curFrame = frameManager.getFrameNumber();
-        final boolean cacheValid = cb == prog.lastComputeCb && curFrame == prog.lastComputeFrame
-            && lastUniformProgram == prog && lastUniformCb == cb;
-        final long[] cache = prog.lastComputeUboHash;
-        if (!cacheValid) {
-            for (int i = 0; i < cache.length; i++) cache[i] = 0L;
-            prog.lastComputeCb = cb;
-            prog.lastComputeFrame = curFrame;
-        }
-        lastUniformProgram = prog;
-        lastUniformCb = cb;
-        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final boolean[] isDefault = map.uboIsDefaultBlock();
-        final UniformStaging us = st.uniformStaging(prog);
-        for (int i = 0; i < uboSlots.length; i++) {
-            final ByteBuffer view;
-            if (i < isDefault.length && isDefault[i]) {
-                if (us.fsUniformBuf == null || prog.fragmentUboSize <= 0) continue;
-                view = us.fsUniformBuf;
-                view.position(0).limit(prog.fragmentUboSize);
-            } else if (uniformBlockOverrides != null && i < uniformBlockOverrides.length && uniformBlockOverrides[i] != null) {
-                view = uniformBlockOverrides[i];
-                view.position(0);
-                if (!view.hasRemaining()) continue;
-            } else {
-                view = uniformBlockView(st, prog, i);
-                if (view == null) continue;
-            }
-            final int pos = view.position();
-            final int len = view.remaining();
-            final long hash = Hashing.hashBytes(view, pos, len);
-            if (cache[i] == hash && hash != 0L) {
-                continue;
-            }
-            SDL_PushGPUComputeUniformData(cb, i, view);
-            cache[i] = hash;
-        }
-    }
 }

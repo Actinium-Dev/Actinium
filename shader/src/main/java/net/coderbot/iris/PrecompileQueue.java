@@ -1,9 +1,9 @@
 package net.coderbot.iris;
 
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -17,7 +17,7 @@ public final class PrecompileQueue {
 
 	private static PrecompileBackend backend = new PrecompileBackendImpl();
 
-	private static final List<Job> jobs = new ArrayList<>();
+    private static final ObjectArrayList<Job> jobs = new ObjectArrayList<>();
 	private static int index;
 	private static boolean running;
 	private static boolean skipNextFrame;
@@ -164,8 +164,10 @@ public final class PrecompileQueue {
 	public static float packProgress(String packName) {
 		int packTotal = 0;
 		int packFilled = 0;
-		for (int i = 0; i < jobs.size(); i++) {
-			if (!jobs.get(i).packName().equals(packName)) continue;
+        final var jobsSize = jobs.size();
+        final Object[] jobsArray = jobs.elements();
+        for (int i = 0; i < jobsSize; i++) {
+            if (!((Job) jobsArray[i]).packName().equals(packName)) continue;
 			packTotal++;
 			if (isFilled(i)) packFilled++;
 		}
@@ -173,8 +175,10 @@ public final class PrecompileQueue {
 	}
 
 	public static float folderProgress(String packName, @Nullable String folder) {
-		for (int i = 0; i < jobs.size(); i++) {
-			final Job job = jobs.get(i);
+        final var jobsSize = jobs.size();
+        final Object[] jobsArray = jobs.elements();
+        for (int i = 0; i < jobsSize; i++) {
+            final Job job = ((Job) jobsArray[i]);
 			if (job.packName().equals(packName) && Objects.equals(job.folder(), folder)) {
 				return isFilled(i) ? 1.0F : 0.0F;
 			}

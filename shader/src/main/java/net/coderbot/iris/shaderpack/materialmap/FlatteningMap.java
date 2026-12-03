@@ -1,15 +1,22 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
-import java.util.ArrayList;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 public final class FlatteningMap {
-    private static final Map<String, List<BlockEntry>> MODERN_TO_LEGACY = new HashMap<>();
-    private static final Map<String, List<BlockEntry>> STATE_MAPPINGS = new HashMap<>();
+    private static final Map<String, List<BlockEntry>> MODERN_TO_LEGACY = new Object2ObjectOpenHashMap<>();
+    private static final Map<String, List<BlockEntry>> STATE_MAPPINGS = new Object2ObjectOpenHashMap<>();
 
     private static final String[] COLORS = {
             "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
@@ -556,7 +563,7 @@ public final class FlatteningMap {
             }
 
             if (remaining == null) {
-                remaining = new java.util.LinkedHashMap<>(stateProperties);
+                remaining = new LinkedHashMap<>(stateProperties);
             }
 
             remaining.remove(property.getKey());
@@ -571,7 +578,7 @@ public final class FlatteningMap {
 
     public static List<BlockEntry> toLegacy(String modernName, Map<String, String> stateProperties) {
         if (stateProperties != null && !stateProperties.isEmpty()) {
-            List<List<BlockEntry>> propertyResults = new ArrayList<>();
+            ObjectArrayList<List<BlockEntry>> propertyResults = new ObjectArrayList<>();
 
             for (Map.Entry<String, String> property : stateProperties.entrySet()) {
                 List<BlockEntry> result = STATE_MAPPINGS.get(stateKey(modernName, property.getKey(), property.getValue()));
@@ -586,8 +593,10 @@ public final class FlatteningMap {
 
             if (propertyResults.size() > 1) {
                 List<BlockEntry> combined = propertyResults.get(0);
-                for (int i = 1; i < propertyResults.size(); i++) {
-                    combined = intersectBlockEntries(combined, propertyResults.get(i));
+                final var propertyResultsSize = propertyResults.size();
+                final Object[] propertyResultsArray = propertyResults.elements();
+                for (int i = 1; i < propertyResultsSize; i++) {
+                    combined = intersectBlockEntries(combined, ((List<BlockEntry>) propertyResultsArray[i]));
                     if (combined.isEmpty()) {
                         break;
                     }
@@ -603,7 +612,7 @@ public final class FlatteningMap {
     }
 
     private static List<BlockEntry> intersectBlockEntries(List<BlockEntry> a, List<BlockEntry> b) {
-        List<BlockEntry> result = new ArrayList<>(Math.min(a.size(), b.size()));
+        List<BlockEntry> result = new ObjectArrayList<>(Math.min(a.size(), b.size()));
         for (BlockEntry entryA : a) {
             for (BlockEntry entryB : b) {
                 if (!entryA.getId().equals(entryB.getId())) {
@@ -614,16 +623,18 @@ public final class FlatteningMap {
                 Set<Integer> metasB = entryB.getMetas();
 
                 if (metasA.isEmpty() && metasB.isEmpty()) {
-                    result.add(new BlockEntry(entryA.getId(), Collections.emptySet()));
+                    result.add(new BlockEntry(entryA.getId(), IntSets.emptySet()));
                 } else if (metasA.isEmpty()) {
                     result.add(new BlockEntry(entryA.getId(), metasB));
                 } else if (metasB.isEmpty()) {
                     result.add(new BlockEntry(entryA.getId(), metasA));
                 } else {
-                    Set<Integer> intersection = new java.util.HashSet<>(metasA);
-                    intersection.retainAll(metasB);
+                    IntSet intersection = metasA instanceof IntSet primitiveMetas
+                        ? new IntOpenHashSet(primitiveMetas) : new IntOpenHashSet(metasA);
+                    if (metasB instanceof IntSet primitiveMetas) intersection.retainAll(primitiveMetas);
+                    else intersection.retainAll(metasB);
                     if (!intersection.isEmpty()) {
-                        result.add(new BlockEntry(entryA.getId(), Set.copyOf(intersection)));
+                        result.add(new BlockEntry(entryA.getId(), ReadOnlyIntSets.view(new IntLinkedOpenHashSet(intersection))));
                     }
                 }
             }
@@ -633,25 +644,22 @@ public final class FlatteningMap {
     }
 
     private static void rename(String modern, String legacy) {
-        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), Collections.emptySet())));
+        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), IntSets.emptySet())));
     }
 
     private static void meta(String modern, String legacy, int meta) {
-        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), Collections.singleton(meta))));
+        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), IntSets.singleton(meta))));
     }
 
     private static void metas(String modern, String legacy, int... metaValues) {
-        ArrayList<Integer> metaList = new ArrayList<>(metaValues.length);
-        for (int metaValue : metaValues) {
-            metaList.add(metaValue);
-        }
-        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), Set.copyOf(metaList))));
+        IntSet metaSet = new IntLinkedOpenHashSet(metaValues);
+        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), ReadOnlyIntSets.view(metaSet))));
     }
 
     private static void pot(String modern, String itemName, int data) {
         MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(
                 new NamespacedId("minecraft", "flower_pot"),
-                Collections.emptySet(),
+            IntSets.emptySet(),
                 Collections.emptyMap(),
                 Map.of(
                         "Item", new PropertiesTokenizer.NbtValue("minecraft:" + itemName, false),
@@ -662,7 +670,7 @@ public final class FlatteningMap {
     private static void head(String modern, int skullType) {
         MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(
                 new NamespacedId("minecraft", "skull"),
-                Collections.emptySet(),
+            IntSets.emptySet(),
                 Collections.emptyMap(),
                 Map.of("SkullType", new PropertiesTokenizer.NbtValue(String.valueOf(skullType), false))
         )));
@@ -687,15 +695,12 @@ public final class FlatteningMap {
     }
 
     private static BlockEntry entry(String legacyName) {
-        return new BlockEntry(new NamespacedId("minecraft", legacyName), Collections.emptySet());
+        return new BlockEntry(new NamespacedId("minecraft", legacyName), IntSets.emptySet());
     }
 
     private static BlockEntry entryMetas(String legacyName, int... metaValues) {
-        ArrayList<Integer> metaList = new ArrayList<>(metaValues.length);
-        for (int metaValue : metaValues) {
-            metaList.add(metaValue);
-        }
-        return new BlockEntry(new NamespacedId("minecraft", legacyName), Set.copyOf(metaList));
+        IntSet metaSet = new IntLinkedOpenHashSet(metaValues);
+        return new BlockEntry(new NamespacedId("minecraft", legacyName), ReadOnlyIntSets.view(metaSet));
     }
 
     private static void logVariants(String logName, String woodName, int typeOffset) {

@@ -3,11 +3,10 @@ package net.coderbot.iris.pipeline;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.TextureType;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.Program;
@@ -15,12 +14,13 @@ import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VertexInput;
 import net.coderbot.iris.samplers.IrisSamplers;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +33,7 @@ import java.util.function.IntSupplier;
  */
 final class VertexWriteReplays {
 
-    private final List<ComputeProgram> twins = new ArrayList<>();
+    private final ObjectArrayList<ComputeProgram> twins = new ObjectArrayList<>();
     private final Int2ObjectMap<List<String>> writtenImagesByProgram = new Int2ObjectOpenHashMap<>();
 
     boolean writesImage(Program program, String image) {
@@ -59,9 +59,9 @@ final class VertexWriteReplays {
         }
 
         final List<String> writtenImages = RwImageStoreExtractor.parseVertexReplayImages(source);
-        final List<String> images = new ArrayList<>(writtenImages);
+        final List<String> images = new ObjectArrayList<>(writtenImages);
         images.addAll(RwImageStoreExtractor.parseVertexReplayReadImages(source));
-        final List<String> samplers = new ArrayList<>();
+        final List<String> samplers = new ObjectArrayList<>();
         for (String sampler : RwImageStoreExtractor.parseVertexReplaySamplers(source)) {
             if (RenderSystem.getUniformLocation(twin.getProgramId(), sampler) != -1) samplers.add(sampler);
         }
@@ -93,7 +93,12 @@ final class VertexWriteReplays {
     void destroy() {
         for (IntIterator it = writtenImagesByProgram.keySet().iterator(); it.hasNext(); ) BackendManager.RENDER_BACKEND.setVertexWriteReplay(it.nextInt(), null);
         writtenImagesByProgram.clear();
-        for (ComputeProgram twin : twins) twin.destroy();
+        final var twinsSize = twins.size();
+        final Object[] twinsArray = twins.elements();
+        for (int twinIndex = 0; twinIndex < twinsSize; twinIndex++) {
+            ComputeProgram twin = (ComputeProgram) twinsArray[twinIndex];
+            twin.destroy();
+        }
         twins.clear();
     }
 

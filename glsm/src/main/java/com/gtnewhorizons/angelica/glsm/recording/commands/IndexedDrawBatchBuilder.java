@@ -1,20 +1,20 @@
 package com.gtnewhorizons.angelica.glsm.recording.commands;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 
 /**
  * Groups a display list's {@link IndexedDrawCapture}s by {@link AttribLayoutKey} and
@@ -24,7 +24,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
  */
 public final class IndexedDrawBatchBuilder {
 
-    private final List<IndexedDrawCapture> captures = new ArrayList<>();
+    private final ObjectArrayList<IndexedDrawCapture> captures = new ObjectArrayList<>();
 
     public boolean isEmpty() {
         return captures.isEmpty();
@@ -38,52 +38,13 @@ public final class IndexedDrawBatchBuilder {
         return captures;
     }
 
-    public List<IndexedDrawBatch> build() {
-        final List<IndexedDrawBatch> out = new ArrayList<>();
-        if (captures.isEmpty()) return out;
-
-        final int prevVBO = GLStateManager.getBoundVBO();
-        final int prevEBO = GLStateManager.getBoundEBO();
-
-        final List<GroupResult> results = new ArrayList<>();
-        boolean success = false;
-        try {
-            final Object2ObjectLinkedOpenHashMap<AttribLayoutKey, List<IndexedDrawCapture>> groups = new Object2ObjectLinkedOpenHashMap<>();
-            for (IndexedDrawCapture c : captures) {
-                groups.computeIfAbsent(c.layoutKey, k -> new ArrayList<>()).add(c);
-            }
-
-            for (List<IndexedDrawCapture> group : groups.values()) {
-                results.add(buildGroup(group));
-            }
-            // Placeholder fill is deferred until every group's GL work has succeeded.
-            for (GroupResult r : results) r.commit();
-            for (GroupResult r : results) out.add(r.batch);
-            success = true;
-        } finally {
-            if (!success) {
-                for (GroupResult r : results) r.batch.delete();
-            }
-            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEBO);
-            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVBO);
-        }
-
-        return out;
-    }
-
-    private record GroupResult(IndexedDrawBatch batch, List<IndexedDrawCapture> captures,
-                               int[] drawModes, int[] indexCounts, long[] indexOffsets) {
-        void commit() {
-            for (int i = 0; i < captures.size(); i++) {
-                captures.get(i).placeholder.fill(batch, drawModes[i], indexCounts[i], GL11.GL_UNSIGNED_INT, indexOffsets[i]);
-            }
-        }
-    }
-
-    private static GroupResult buildGroup(List<IndexedDrawCapture> group) {
+    private static GroupResult buildGroup(ObjectArrayList<IndexedDrawCapture> group) {
         long totalVertexBytes = 0;
         long totalIndexBytes = 0;
-        for (IndexedDrawCapture c : group) {
+        final var groupSize = group.size();
+        final Object[] groupArray = group.elements();
+        for (int cIndex = 0; cIndex < groupSize; cIndex++) {
+            IndexedDrawCapture c = (IndexedDrawCapture) groupArray[cIndex];
             totalVertexBytes += (long) c.vertexCount * c.layoutKey.stride();
             totalIndexBytes += (long) c.indexCount * 4;   // always GL_UNSIGNED_INT
         }
@@ -115,7 +76,7 @@ public final class IndexedDrawBatchBuilder {
             final long eboAddr = memAddress0(eboData);
 
             for (int g = 0; g < n; g++) {
-                final IndexedDrawCapture c = group.get(g);
+                final IndexedDrawCapture c = (IndexedDrawCapture) groupArray[g];
                 final int vBytes = c.vertexCount * c.layoutKey.stride();
                 GLSMBuffers.glBufferSubData(GL15.GL_ARRAY_BUFFER, vboBytePos, c.vertexData);
 
@@ -155,6 +116,69 @@ public final class IndexedDrawBatchBuilder {
             if (!success) {
                 if (sharedVBO != 0) GLSMBuffers.glDeleteBuffers(sharedVBO);
                 if (sharedEBO != 0) GLSMBuffers.glDeleteBuffers(sharedEBO);
+            }
+        }
+    }
+
+    public List<IndexedDrawBatch> build() {
+        final ObjectArrayList<IndexedDrawBatch> out = new ObjectArrayList<>();
+        if (captures.isEmpty()) return out;
+
+        final int prevVBO = GLStateManager.getBoundVBO();
+        final int prevEBO = GLStateManager.getBoundEBO();
+
+        final ObjectArrayList<GroupResult> results = new ObjectArrayList<>();
+        boolean success = false;
+        try {
+            final Object2ObjectLinkedOpenHashMap<AttribLayoutKey, ObjectArrayList<IndexedDrawCapture>> groups = new Object2ObjectLinkedOpenHashMap<>();
+            final var capturesSize = captures.size();
+            final Object[] capturesArray = captures.elements();
+            for (int cIndex = 0; cIndex < capturesSize; cIndex++) {
+                IndexedDrawCapture c = (IndexedDrawCapture) capturesArray[cIndex];
+                groups.computeIfAbsent(c.layoutKey, k -> new ObjectArrayList<>()).add(c);
+            }
+
+            for (ObjectArrayList<IndexedDrawCapture> group : groups.values()) {
+                results.add(buildGroup(group));
+            }
+            // Placeholder fill is deferred until every group's GL work has succeeded.
+            final var resultsSize = results.size();
+            final Object[] resultsArray = results.elements();
+            for (int rIndex = 0; rIndex < resultsSize; rIndex++) {
+                GroupResult r = (GroupResult) resultsArray[rIndex];
+                r.commit();
+            }
+            final var results2Size = results.size();
+            final Object[] results2Array = results.elements();
+            for (int rIndex = 0; rIndex < results2Size; rIndex++) {
+                GroupResult r = (GroupResult) results2Array[rIndex];
+                out.add(r.batch);
+
+            }
+            success = true;
+        } finally {
+            if (!success) {
+                final var results3Size = results.size();
+                final Object[] results3Array = results.elements();
+                for (int rIndex = 0; rIndex < results3Size; rIndex++) {
+                    GroupResult r = (GroupResult) results3Array[rIndex];
+                    r.batch.delete();
+                }
+            }
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEBO);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVBO);
+        }
+
+        return out;
+    }
+
+    private record GroupResult(IndexedDrawBatch batch, ObjectArrayList<IndexedDrawCapture> captures,
+                               int[] drawModes, int[] indexCounts, long[] indexOffsets) {
+        void commit() {
+            final var size = captures.size();
+            final Object[] array = captures.elements();
+            for (int i = 0; i < size; i++) {
+                ((IndexedDrawCapture) array[i]).placeholder.fill(batch, drawModes[i], indexCounts[i], GL11.GL_UNSIGNED_INT, indexOffsets[i]);
             }
         }
     }

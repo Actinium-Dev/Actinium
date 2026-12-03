@@ -1,25 +1,27 @@
 package com.gtnewhorizon.gtnhlib.util;
 
-import java.util.ArrayDeque;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
+
 import java.util.Collection;
 import java.util.function.Supplier;
 
 public final class ObjectPooler<T> {
     private final Supplier<T> instanceSupplier;
-    private final ArrayDeque<T> availableInstances = new ArrayDeque<>();
+    private final ObjectList<T> availableInstances = new ObjectArrayList<>();
 
     public ObjectPooler(Supplier<T> instanceSupplier) {
         this.instanceSupplier = instanceSupplier;
     }
 
     public T getInstance() {
-        T instance = availableInstances.pollLast();
+        T instance = availableInstances.isEmpty() ? null : availableInstances.remove(availableInstances.size() - 1);
         return instance != null ? instance : instanceSupplier.get();
     }
 
     public void releaseInstance(T instance) {
         if (instance != null) {
-            availableInstances.addLast(instance);
+            availableInstances.add(instance);
         }
     }
 

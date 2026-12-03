@@ -6,16 +6,12 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
-import net.coderbot.iris.gl.framebuffer.ViewportData;
-import net.coderbot.iris.gl.image.ImageInformation;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.PixelFormat;
-import net.coderbot.iris.gl.texture.PixelType;
-import net.coderbot.iris.gl.texture.TextureDefinition;
-import net.coderbot.iris.gl.texture.TextureType;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.blending.AlphaTest;
@@ -25,7 +21,15 @@ import net.coderbot.iris.gl.blending.BlendModeFunction;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendInformation;
 import net.coderbot.iris.gl.blending.BufferBlendingSupport;
+import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
+import net.coderbot.iris.gl.framebuffer.ViewportData;
+import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
+import net.coderbot.iris.gl.texture.TextureDefinition;
 import net.coderbot.iris.gl.texture.TextureScaleOverride;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
@@ -33,6 +37,7 @@ import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.minecraft.client.Minecraft;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -41,8 +46,6 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,6 +53,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.ObjIntConsumer;
 
 /**
  * The parsed representation of the shaders.properties file. This class is not meant to be stored permanently, rather
@@ -93,15 +97,20 @@ public class ShaderProperties {
 	@Getter private ShadowCullState shadowCulling = ShadowCullState.DEFAULT;
 	@Getter private OptionalBoolean shadowEnabled = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean dhShadowEnabled = OptionalBoolean.DEFAULT;
-	private Optional<ParticleRenderingSettings> particleRenderingSettings = Optional.empty();
+    @Getter
+    private final Map<String, List<String>> profiles = new Object2ObjectLinkedOpenHashMap<>();
 	@Getter private OptionalBoolean prepareBeforeShadow = OptionalBoolean.DEFAULT;
-	@Getter private List<String> sliderOptions = new ArrayList<>();
-	@Getter private final Map<String, List<String>> profiles = new LinkedHashMap<>();
-    @Getter private final Map<String, List<String>> profiles2 = new LinkedHashMap<>();
+    @Getter
+    private final Map<String, List<String>> profiles2 = new Object2ObjectLinkedOpenHashMap<>();
+    @Getter
+    private final Map<String, List<String>> subScreenOptions = new Object2ObjectOpenHashMap<>();
+    private final Object2IntMap<String> subScreenColumnCount = new Object2IntOpenHashMap<>();
 	private List<String> mainScreenOptions = null;
-	@Getter private final Map<String, List<String>> subScreenOptions = new HashMap<>();
+    @Nullable
+    private ParticleRenderingSettings particleRenderingSettings;
 	private Integer mainScreenColumnCount = null;
-	@Getter private final Map<String, Integer> subScreenColumnCount = new HashMap<>();
+    @Getter
+    private List<String> sliderOptions = new ObjectArrayList<>();
 	@Getter private int fallbackTex = 0;
 	// TODO: private Map<String, String> optifineVersionRequirements;
 	// TODO: Parse custom uniforms / variables
@@ -116,8 +125,10 @@ public class ShaderProperties {
 	@Getter private final Object2ObjectMap<String, Object2BooleanMap<String>> explicitFlips = new Object2ObjectOpenHashMap<>();
 	private String noiseTexturePath = null;
 	@Getter private Object2ObjectMap<String, String> conditionallyEnabledPrograms = new Object2ObjectOpenHashMap<>();
-	@Getter private List<String> requiredFeatureFlags = new ArrayList<>();
-	@Getter private List<String> optionalFeatureFlags = new ArrayList<>();
+    @Getter
+    private List<String> requiredFeatureFlags = new ObjectArrayList<>();
+    @Getter
+    private List<String> optionalFeatureFlags = new ObjectArrayList<>();
 	@Getter private final Object2ObjectMap<String, ImageInformation> customImages = new Object2ObjectOpenHashMap<>();
 	@Getter private final Int2ObjectMap<ShaderStorageInfo> bufferObjects = new Int2ObjectOpenHashMap<>();
 	@Getter private final Object2ObjectMap<String, TextureDefinition> irisCustomTextures = new Object2ObjectOpenHashMap<>();
@@ -160,15 +171,12 @@ public class ShaderProperties {
 			}
 
 			if ("clouds".equals(key)) {
-				if ("off".equals(value)) {
-					cloudSetting = CloudSetting.OFF;
-				} else if ("fast".equals(value)) {
-					cloudSetting = CloudSetting.FAST;
-				} else if ("fancy".equals(value)) {
-					cloudSetting = CloudSetting.FANCY;
-				} else {
-					Iris.logger.error("Unrecognized clouds setting: " + value);
-				}
+                switch (value) {
+                    case "off" -> cloudSetting = CloudSetting.OFF;
+                    case "fast" -> cloudSetting = CloudSetting.FAST;
+                    case "fancy" -> cloudSetting = CloudSetting.FANCY;
+                    case null, default -> Iris.logger.error("Unrecognized clouds setting: " + value);
+                }
 
 				if (dhCloudSetting == CloudSetting.DEFAULT) {
 					dhCloudSetting = cloudSetting;
@@ -186,15 +194,12 @@ public class ShaderProperties {
 			}
 
 			if ("shadow.culling".equals(key)) {
-				if ("false".equals(value)) {
-					shadowCulling = ShadowCullState.DISTANCE;
-				} else if ("true".equals(value)) {
-					shadowCulling = ShadowCullState.ADVANCED;
-				} else if ("reversed".equals(value) || "safe_zone".equals(value)) {
-					shadowCulling = ShadowCullState.SAFE_ZONE;
-				} else {
-					Iris.logger.error("Unrecognized shadow culling setting: " + value);
-				}
+                switch (value) {
+                    case "false" -> shadowCulling = ShadowCullState.DISTANCE;
+                    case "true" -> shadowCulling = ShadowCullState.ADVANCED;
+                    case "reversed", "safe_zone" -> shadowCulling = ShadowCullState.SAFE_ZONE;
+                    case null, default -> Iris.logger.error("Unrecognized shadow culling setting: " + value);
+                }
 			}
 
 			handleBooleanDirective(key, value, "oldHandLight", bool -> oldHandLight = bool);
@@ -227,8 +232,8 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "shadow.enabled", bool -> shadowEnabled = bool);
 			handleBooleanDirective(key, value, "dhShadow.enabled", bool -> dhShadowEnabled = bool);
 			handleBooleanDirective(key, value, "particles.before.deferred", bool -> {
-				if (bool.orElse(false) && particleRenderingSettings.isEmpty()) {
-					particleRenderingSettings = Optional.of(ParticleRenderingSettings.BEFORE);
+                if (bool.orElse(false) && particleRenderingSettings == null) {
+                    particleRenderingSettings = ParticleRenderingSettings.BEFORE;
 				}
 			});
 			handleBooleanDirective(key, value, "prepareBeforeShadow", bool -> prepareBeforeShadow = bool);
@@ -246,7 +251,7 @@ public class ShaderProperties {
 			if (key.startsWith("particles.ordering")) {
 				Optional<ParticleRenderingSettings> settings = ParticleRenderingSettings.fromString(value.trim().toUpperCase(Locale.ROOT));
 				if (settings.isPresent()) {
-					particleRenderingSettings = settings;
+                    particleRenderingSettings = settings.orElse(null);
 				} else {
 					throw new RuntimeException("Failed to parse particle rendering order! " + value);
 				}
@@ -350,9 +355,7 @@ public class ShaderProperties {
 				blendModeOverrides.put(pass, new BlendModeOverride(new BlendState(modes[0], modes[1], modes[2], modes[3])));
 			});
 
-			handleProgramEnabledDirective("program.", key, value, program -> {
-				conditionallyEnabledPrograms.put(program, value);
-			});
+            handleProgramEnabledDirective("program.", key, value, program -> conditionallyEnabledPrograms.put(program, value));
 
 			handlePassDirective("indirect.", key, value, pass -> {
 				try {
@@ -426,26 +429,18 @@ public class ShaderProperties {
 						.put(samplerName, new TextureDefinition.PNGDefinition(value));
 			});
 
-			handleTwoArgDirective("flip.", key, value, (pass, buffer) -> {
-				handleBooleanValue(key, value, shouldFlip -> {
-					explicitFlips.computeIfAbsent(pass, _pass -> new Object2BooleanOpenHashMap<>())
-							.put(buffer, shouldFlip);
-				});
-			});
+            handleTwoArgDirective("flip.", key, value, (pass, buffer) -> handleBooleanValue(key, value, shouldFlip -> explicitFlips.computeIfAbsent(pass, _pass -> new Object2BooleanOpenHashMap<>())
+                                                                                                                                   .put(buffer, shouldFlip)));
 
 
 			handleWhitespacedListDirective(key, value, "iris.features.required", options -> requiredFeatureFlags = options);
 			handleWhitespacedListDirective(key, value, "iris.features.optional", options -> optionalFeatureFlags = options);
 
 			// Parse custom images: image.<name> = <sampler> <pixelFormat> <internalFormat> <pixelType> <clear> <relative> [dimensions...]
-			handlePassDirective("image.", key, value, imageName -> {
-				parseCustomImage(imageName, value);
-			});
+            handlePassDirective("image.", key, value, imageName -> parseCustomImage(imageName, value));
 
 			// Parse buffer objects: bufferObject.<index> = <size> [relative <scaleX> <scaleY>]
-			handlePassDirective("bufferObject.", key, value, indexStr -> {
-				parseBufferObject(indexStr, value);
-			});
+            handlePassDirective("bufferObject.", key, value, indexStr -> parseBufferObject(indexStr, value));
 
 			// Parse custom textures: customTexture.<name> = <path> [type format sizeX [sizeY [sizeZ]] pixelFormat pixelType]
 			handlePassDirective("customTexture.", key, value, samplerName -> {
@@ -549,7 +544,7 @@ public class ShaderProperties {
 		return true;
 	}
 
-	private static boolean handleAffixedIntDirective(String prefix, String suffix, String key, String value, BiConsumer<String, Integer> handler) {
+    private static boolean handleAffixedIntDirective(String prefix, String suffix, String key, String value, ObjIntConsumer<String> handler) {
 		if (key.startsWith(prefix) && key.endsWith(suffix)) {
             final int substrBegin = prefix.length();
             final int substrEnd = key.length() - suffix.length();
@@ -635,12 +630,16 @@ public class ShaderProperties {
 		return Optional.ofNullable(mainScreenColumnCount);
 	}
 
+    public Object2IntMap<String> getSubScreenColumnCount() {
+        return subScreenColumnCount;
+    }
+
 	public Optional<ParticleRenderingSettings> getParticleRenderingSettings() {
 		// MIXED is implied if separateEntityDraws is true.
 		if (separateEntityDraws == OptionalBoolean.TRUE) {
 			return Optional.of(ParticleRenderingSettings.MIXED);
-		}
-		return particleRenderingSettings;
+        }
+        return Optional.ofNullable(particleRenderingSettings);
 	}
 
 	/**

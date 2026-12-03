@@ -1,8 +1,12 @@
 package net.coderbot.iris.shaderpack;
 
-import com.google.common.collect.ImmutableMap;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import it.unimi.dsi.fastutil.ints.Int2BooleanLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -14,10 +18,10 @@ import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.util.ReadOnlyIntMaps;
 import org.joml.Vector2i;
 
 import java.util.Optional;
-import java.util.Set;
 
 public class PackDirectives {
 	@Getter private int noiseTextureResolution;
@@ -58,7 +62,7 @@ public class PackDirectives {
 	@Getter private final PackRenderTargetDirectives renderTargetDirectives;
 	@Getter private final PackShadowDirectives shadowDirectives;
 
-	private PackDirectives(Set<Integer> supportedRenderTargets, PackShadowDirectives packShadowDirectives) {
+    private PackDirectives(IntSet supportedRenderTargets, PackShadowDirectives packShadowDirectives) {
 		noiseTextureResolution = 256;
 		sunPathRotation = 0.0F;
 		supportsColorCorrection = false;
@@ -72,7 +76,7 @@ public class PackDirectives {
 		shadowDirectives = packShadowDirectives;
 	}
 
-	PackDirectives(Set<Integer> supportedRenderTargets, ShaderProperties properties) {
+    PackDirectives(IntSet supportedRenderTargets, ShaderProperties properties) {
 		this(supportedRenderTargets, new PackShadowDirectives(properties));
 		cloudSetting = properties.getCloudSetting();
 		dhCloudSetting = properties.getDhCloudSetting();
@@ -103,7 +107,7 @@ public class PackDirectives {
 		bufferObjects = properties.getBufferObjects();
 	}
 
-	PackDirectives(Set<Integer> supportedRenderTargets, PackDirectives directives) {
+    PackDirectives(IntSet supportedRenderTargets, PackDirectives directives) {
 		this(supportedRenderTargets, new PackShadowDirectives(directives.getShadowDirectives()));
 		cloudSetting = directives.cloudSetting;
 		separateAo = directives.separateAo;
@@ -202,8 +206,8 @@ public class PackDirectives {
 		directives.acceptConstFloatDirective("centerDepthHalflife", centerDepthHalfLife -> this.centerDepthHalfLife = centerDepthHalfLife);
 	}
 
-	public ImmutableMap<Integer, Boolean> getExplicitFlips(String pass) {
-		final ImmutableMap.Builder<Integer, Boolean> explicitFlips = ImmutableMap.builder();
+    public Int2BooleanMap getExplicitFlips(String pass) {
+        final Int2BooleanMap explicitFlips = new Int2BooleanLinkedOpenHashMap();
 
 		Object2BooleanMap<String> explicitFlipsStr = this.explicitFlips.get(pass);
 
@@ -211,7 +215,9 @@ public class PackDirectives {
 			explicitFlipsStr = Object2BooleanMaps.emptyMap();
 		}
 
-		explicitFlipsStr.forEach((buffer, shouldFlip) -> {
+        for (var iterator = FastutilIterators.fastIterator(explicitFlipsStr); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            String buffer = entry.getKey();
 			int index = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.indexOf(buffer);
 
 			if (index == -1 && buffer.startsWith("colortex")) {
@@ -225,13 +231,16 @@ public class PackDirectives {
 			}
 
 			if (index != -1) {
-				explicitFlips.put(index, shouldFlip);
+                if (explicitFlips.containsKey(index)) {
+                    throw new IllegalArgumentException("Multiple flip directives for buffer " + index + " in pass " + pass);
+                }
+                explicitFlips.put(index, entry.getBooleanValue());
 			} else {
 				Iris.logger.warn("Unknown buffer with ID " + buffer + " specified in flip directive for pass " + pass);
 			}
-		});
+        }
 
-		return explicitFlips.build();
+        return ReadOnlyIntMaps.booleanSnapshot(explicitFlips);
 	}
 
 	public Vector2i getTextureScaleOverride(int index, int dimensionX, int dimensionY) {

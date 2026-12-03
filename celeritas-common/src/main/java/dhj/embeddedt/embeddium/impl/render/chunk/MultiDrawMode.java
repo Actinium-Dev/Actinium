@@ -8,6 +8,11 @@ public enum MultiDrawMode implements TextProvider {
     INDIRECT("indirect", "sodium.options.multidraw_mode.indirect"),
     INDIVIDUAL("individual", "sodium.options.multidraw_mode.individual");
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final MultiDrawMode[] VALUES = values();
+
     private final String id;
     private final TextComponent name;
 
@@ -26,7 +31,7 @@ public enum MultiDrawMode implements TextProvider {
     }
 
     public static MultiDrawMode fromProperty(String value) {
-        for (MultiDrawMode mode : values()) {
+        for (MultiDrawMode mode : VALUES) {
             if (mode.id.equalsIgnoreCase(value)) {
                 return mode;
             }

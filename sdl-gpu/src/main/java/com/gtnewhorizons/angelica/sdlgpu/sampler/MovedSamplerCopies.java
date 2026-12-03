@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.sampler;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -104,8 +105,10 @@ public final class MovedSamplerCopies {
         stale.clear();
         collectStale(st, f, vertexUnits, keepsOpenPass);
         collectStale(st, f, fragmentUnits, keepsOpenPass);
-        for (int i = 0; i < stale.size(); i++) {
-            final long source = stale.getLong(i);
+        final var staleSize = stale.size();
+        final var staleArray = stale.elements();
+        for (int i = 0; i < staleSize; i++) {
+            final long source = staleArray[i];
             final Copy copy = bySource.get(source);
             if (copy == null) continue;
             final ResourceManager.TextureMeta m = copy.meta;
@@ -191,7 +194,7 @@ public final class MovedSamplerCopies {
     public synchronized void releaseUnused() {
         frameNumber++;
         if (bySource.isEmpty()) return;
-        for (var it = bySource.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+        for (var it = FastutilIterators.fastIterator(bySource); it.hasNext(); ) {
             final Long2ObjectMap.Entry<Copy> e = it.next();
             if (frameNumber - e.getValue().lastUsedFrame > UNUSED_FRAMES_BEFORE_RELEASE) {
                 resourceManager.stopTrackingTextureWrites(e.getLongKey());
@@ -202,7 +205,7 @@ public final class MovedSamplerCopies {
     }
 
     public synchronized void releaseAll() {
-        for (var it = bySource.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+        for (var it = FastutilIterators.fastIterator(bySource); it.hasNext(); ) {
             final Long2ObjectMap.Entry<Copy> e = it.next();
             resourceManager.stopTrackingTextureWrites(e.getLongKey());
             resourceManager.releaseTextureHandle(e.getValue().texture);

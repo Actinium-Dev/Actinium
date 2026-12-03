@@ -48,7 +48,7 @@ public class ShaderPackSourceNames {
 		ImmutableList.Builder<String> potentialFileNames = ImmutableList.builder();
 
 		// TODO: Iterate over program groups for exact iteration order.
-		for (ProgramArrayId programArrayId : ProgramArrayId.values()) {
+        for (ProgramArrayId programArrayId : ProgramArrayId.VALUES) {
 			for (int i = 0; i < programArrayId.getNumPrograms(); i++) {
 				String name = programArrayId.getSourcePrefix();
 				String suffix = "";
@@ -61,7 +61,7 @@ public class ShaderPackSourceNames {
 			}
 		}
 
-		for (ProgramId programId : ProgramId.values()) {
+        for (ProgramId programId : ProgramId.VALUES) {
 			if (programId == ProgramId.Final || programId == ProgramId.Shadow) {
 				addComputeStarts(potentialFileNames, programId.getSourceName());
 			} else {

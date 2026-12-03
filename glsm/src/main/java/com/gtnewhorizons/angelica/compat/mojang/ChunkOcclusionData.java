@@ -6,7 +6,7 @@ import java.util.BitSet;
 import java.util.Set;
 
 public class ChunkOcclusionData {
-    private static final int DIRECTION_COUNT = EnumFacing.values().length;
+    private static final int DIRECTION_COUNT = EnumFacing.VALUES.length;
     private final BitSet visibility;
 
     public ChunkOcclusionData() {

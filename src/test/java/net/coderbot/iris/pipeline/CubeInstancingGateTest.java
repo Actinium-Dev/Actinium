@@ -40,6 +40,25 @@ class CubeInstancingGateTest {
     }
 
     @Test
+    void templateAtlasUsesItsOwnHostOptionWithoutEnablingCubes() {
+        final boolean[] atlas = {false};
+        InstancingSupportProvider.setProvider(new InstancingSupportProvider.Provider() {
+            @Override
+            public boolean cubeInstancingEnabled() { return false; }
+
+            @Override
+            public boolean templateAtlasEnabled() { return atlas[0]; }
+        });
+        assertFalse(DeferredWorldRenderingPipeline.initialInstancingSupport()[Instancing.TEMPLATE_ATLAS.ordinal()]);
+        atlas[0] = true;
+        final boolean[] enabled = DeferredWorldRenderingPipeline.initialInstancingSupport();
+        assertTrue(enabled[Instancing.TEMPLATE_ATLAS.ordinal()]);
+        assertFalse(enabled[Instancing.CUBE.ordinal()]);
+        atlas[0] = false;
+        assertFalse(DeferredWorldRenderingPipeline.initialInstancingSupport()[Instancing.TEMPLATE_ATLAS.ordinal()]);
+    }
+
+    @Test
     void anUnregisteredProviderKeepsCubeVariantsOff() {
         assertFalse(InstancingSupportProvider.cubeInstancingEnabled(),
             "a pipeline built before the host registers has no cube variants");

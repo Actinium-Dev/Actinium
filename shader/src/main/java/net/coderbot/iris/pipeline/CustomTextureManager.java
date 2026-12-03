@@ -1,9 +1,12 @@
 package net.coderbot.iris.pipeline;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.texture.GlTexture;
@@ -27,16 +30,11 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.io.FilenameUtils;
-import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
 import org.lwjgl.opengl.GL11;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Optional;
-import com.gtnewhorizons.angelica.glsm.GLSMQueries;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class CustomTextureManager {
 	@Getter private final EnumMap<TextureStage, Object2ObjectMap<String, TextureAccess>> customTextureIdMap = new EnumMap<>(TextureStage.class);
@@ -47,8 +45,8 @@ public class CustomTextureManager {
 	 * List of all OpenGL texture objects owned by this CustomTextureManager that need to be deleted in order to avoid leaks.
 	 * Make sure any textures added to this list call releaseId from the close method.
 	 */
-	private final List<AbstractTexture> ownedTextures = new ArrayList<>();
-	private final List<GlTexture> ownedRawTextures = new ArrayList<>();
+    private final ObjectArrayList<AbstractTexture> ownedTextures = new ObjectArrayList<>();
+    private final ObjectArrayList<GlTexture> ownedRawTextures = new ObjectArrayList<>();
 
 	public CustomTextureManager(PackDirectives packDirectives,
 								EnumMap<TextureStage, Object2ObjectMap<String, CustomTextureData>> customTextureDataMap,
@@ -200,10 +198,20 @@ public class CustomTextureManager {
 	}
 
     public void destroy() {
-		ownedTextures.forEach(AbstractTexture::deleteGlTexture);
+        final var ownedTexturesSize = ownedTextures.size();
+        final Object[] ownedTexturesArray = ownedTextures.elements();
+        for (int valueIndex = 0; valueIndex < ownedTexturesSize; valueIndex++) {
+            AbstractTexture value = (AbstractTexture) ownedTexturesArray[valueIndex];
+            value.deleteGlTexture();
+        }
 		ownedTextures.clear();
 
-		ownedRawTextures.forEach(GlTexture::destroy);
+        final var ownedRawTexturesSize = ownedRawTextures.size();
+        final Object[] ownedRawTexturesArray = ownedRawTextures.elements();
+        for (int valueIndex = 0; valueIndex < ownedRawTexturesSize; valueIndex++) {
+            GlTexture value = (GlTexture) ownedRawTexturesArray[valueIndex];
+            value.destroy();
+        }
 		ownedRawTextures.clear();
 	}
 }

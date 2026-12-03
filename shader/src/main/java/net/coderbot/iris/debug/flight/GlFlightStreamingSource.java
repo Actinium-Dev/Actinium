@@ -9,6 +9,11 @@ public enum GlFlightStreamingSource {
     /** Actinium's persistent BufferBuilder streaming buffers. */
     BUFFER_BUILDER(2);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightStreamingSource[] VALUES = values();
+
     private final int code;
 
     GlFlightStreamingSource(int code) {
@@ -32,7 +37,7 @@ public enum GlFlightStreamingSource {
      * @throws IllegalArgumentException when the code is unknown
      */
     public static GlFlightStreamingSource fromCode(long code) {
-        for (GlFlightStreamingSource source : values()) {
+        for (GlFlightStreamingSource source : VALUES) {
             if (source.code == code) {
                 return source;
             }

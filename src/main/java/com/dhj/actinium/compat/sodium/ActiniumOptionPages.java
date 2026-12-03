@@ -6,12 +6,12 @@ import com.dhj.actinium.gui.GraphicsOptionPage;
 import com.dhj.actinium.gui.ResourcePackOptionPage;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import net.irisshaders.iris.compat.sodium.IrisConfigEntryPoint;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.gui.options.CommonOptionPages;
-import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.irisshaders.iris.compat.sodium.IrisConfigEntryPoint;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -30,7 +30,7 @@ public final class ActiniumOptionPages {
 
     /** Builds the built-in pages exposed by the supplied configuration snapshot. */
     static List<OptionPage> builtInPages(SodiumGameOptions options) {
-        List<OptionPage> pages = new ArrayList<>(List.of(
+        List<OptionPage> pages = new ObjectArrayList<>(List.of(
                 ActiniumGameOptionPages.general(),
                 ActiniumGameOptionPages.quality(),
                 CommonOptionPages.performance(options),

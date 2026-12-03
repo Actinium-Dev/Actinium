@@ -4,6 +4,8 @@ import com.gtnewhorizons.angelica.glsm.recording.AccumulatedDraw;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBuffer;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBufferProcessor;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.util.List;
 
 /**
@@ -24,6 +26,9 @@ public final class CommandBufferBuilder {
             List<AccumulatedDraw> accumulatedDraws,
             CommandBuffer finalBuffer) {
 
+        final var drawCount = accumulatedDraws.size();
+        final Object[] drawArray = accumulatedDraws instanceof ObjectArrayList<AccumulatedDraw> list
+            ? list.elements() : null;
         rawBuffer.resetRead();
         int cmdIndex = 0;
         int rangeIndex = 0;
@@ -32,7 +37,7 @@ public final class CommandBufferBuilder {
         while (rawBuffer.hasRemaining()) {
             CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
 
-            while (rangeIndex < accumulatedDraws.size() && (draw = accumulatedDraws.get(rangeIndex)).commandIndex == cmdIndex) {
+            while (rangeIndex < drawCount && (draw = (drawArray == null ? accumulatedDraws.get(rangeIndex) : (AccumulatedDraw) drawArray[rangeIndex])).commandIndex == cmdIndex) {
                 emitDrawRangeToBuffer(draw, finalBuffer, rangeIndex);
                 rangeIndex++;
             }
@@ -40,8 +45,8 @@ public final class CommandBufferBuilder {
             cmdIndex++;
         }
 
-        while (rangeIndex < accumulatedDraws.size()) {
-            emitDrawRangeToBuffer(accumulatedDraws.get(rangeIndex), finalBuffer, rangeIndex);
+        while (rangeIndex < drawCount) {
+            emitDrawRangeToBuffer((drawArray == null ? accumulatedDraws.get(rangeIndex) : (AccumulatedDraw) drawArray[rangeIndex]), finalBuffer, rangeIndex);
             rangeIndex++;
         }
     }

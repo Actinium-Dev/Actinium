@@ -1,9 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.util.iterator.ReversibleObjectArrayIterator;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 import java.util.Set;
 
@@ -21,7 +21,10 @@ public class SortedRenderLists implements ChunkRenderListIterable {
     private static ReferenceOpenHashSet<TerrainRenderPass> getAllPassesInLists(ObjectArrayList<ChunkRenderList> lists) {
         ReferenceOpenHashSet<TerrainRenderPass> usedPasses = new ReferenceOpenHashSet<>();
 
-        for (var list : lists) {
+        final var listCount = lists.size();
+        final Object[] listArray = lists.elements();
+        for (int i = 0; i < listCount; i++) {
+            ChunkRenderList list = (ChunkRenderList) listArray[i];
             usedPasses.addAll(list.getRegion().getPasses());
         }
 

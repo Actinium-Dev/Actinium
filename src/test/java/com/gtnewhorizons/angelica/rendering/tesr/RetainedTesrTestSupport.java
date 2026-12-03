@@ -93,13 +93,20 @@ public final class RetainedTesrTestSupport {
 
         private final boolean matrixVariant;
         private final boolean cubeVariant;
+        private final boolean atlasVariant;
         int rebinds;
         int matrixBinds;
         int cubeBinds;
+        int atlasBinds;
 
         CountingPipeline(boolean matrixVariant, boolean cubeVariant) {
+            this(matrixVariant, cubeVariant, false);
+        }
+
+        CountingPipeline(boolean matrixVariant, boolean cubeVariant, boolean atlasVariant) {
             this.matrixVariant = matrixVariant;
             this.cubeVariant = cubeVariant;
+            this.atlasVariant = atlasVariant;
         }
 
         @Override
@@ -112,6 +119,7 @@ public final class RetainedTesrTestSupport {
             return switch (kind) {
                 case TEMPLATE -> matrixVariant;
                 case CUBE -> cubeVariant;
+                case TEMPLATE_ATLAS -> atlasVariant;
                 default -> false;
             };
         }
@@ -121,6 +129,7 @@ public final class RetainedTesrTestSupport {
             switch (kind) {
                 case TEMPLATE -> matrixBinds++;
                 case CUBE -> cubeBinds++;
+                case TEMPLATE_ATLAS -> atlasBinds++;
                 default -> throw new AssertionError(kind);
             }
         }

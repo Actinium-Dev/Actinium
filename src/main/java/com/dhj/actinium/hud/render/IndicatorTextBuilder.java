@@ -5,9 +5,9 @@ import com.dhj.actinium.hud.layout.IndicatorRowType;
 import com.dhj.actinium.hud.metric.IndicatorSnapshot;
 import com.dhj.actinium.hud.metric.MetricStatistic;
 import com.dhj.actinium.hud.system.SystemMetricsSnapshot;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.resources.I18n;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
@@ -40,20 +40,12 @@ public final class IndicatorTextBuilder {
     private static final double HERTZ_PER_MEGAHERTZ = 1.0e6;
     private static final double HERTZ_PER_GIGAHERTZ = 1.0e9;
 
-    /**
-     * Builds the lines of one publish.
-     *
-     * @param layout layout whose enabled rows are formatted, in display order
-     * @param snapshot values of the most recent publish
-     * @return one line per enabled row, in display order, empty when the layout holds no row
-     */
-    public List<String> build(IndicatorLayout layout, IndicatorSnapshot snapshot) {
-        final List<IndicatorRowType> enabledRows = layout.enabledRows();
-        final List<String> rows = new ArrayList<>(enabledRows.size());
-        for (IndicatorRowType type : enabledRows) {
-            rows.add(row(type, snapshot));
+    private static String vramUsage(OptionalDouble usedBytes, OptionalDouble totalBytes) {
+        if (totalBytes.isEmpty()) {
+            return formatScaled(usedBytes, BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE, GIBIBYTE_UNIT);
         }
-        return List.copyOf(rows);
+        return formatScaled(usedBytes, BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE) + " / "
+            + format(totalBytes.getAsDouble() / BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE) + " " + GIBIBYTE_UNIT;
     }
 
     private String row(IndicatorRowType type, IndicatorSnapshot snapshot) {
@@ -72,10 +64,8 @@ public final class IndicatorTextBuilder {
         return label(type) + ": " + format(statistic.current(), scale) + " " + range(statistic, scale);
     }
 
-    private String gibibyteStatisticRow(IndicatorRowType type, MetricStatistic statistic) {
-        final MetricStatistic gibibytes = divide(statistic, BYTES_PER_GIBIBYTE);
-        return label(type) + ": " + format(gibibytes.current(), GIBIBYTE_SCALE, GIBIBYTE_UNIT)
-            + " " + range(gibibytes, GIBIBYTE_SCALE);
+    private static String formatScaled(OptionalDouble value, double divisor, int scale) {
+        return value.isEmpty() ? NOT_AVAILABLE : format(value.getAsDouble() / divisor, scale);
     }
 
     private String percentRow(IndicatorRowType type, OptionalDouble loadPercent, OptionalDouble frequencyHz) {
@@ -91,13 +81,20 @@ public final class IndicatorTextBuilder {
             + formatScaled(system.vramFrequencyHz(), HERTZ_PER_MEGAHERTZ, MEGAHERTZ_SCALE, MEGAHERTZ_UNIT);
     }
 
-    private static String vramUsage(OptionalDouble usedBytes, OptionalDouble totalBytes) {
-        final OptionalDouble used = divide(usedBytes, BYTES_PER_GIBIBYTE);
-        final OptionalDouble total = divide(totalBytes, BYTES_PER_GIBIBYTE);
-        if (total.isEmpty()) {
-            return format(used, GIBIBYTE_SCALE, GIBIBYTE_UNIT);
+    /**
+     * Builds the lines of one publish.
+     *
+     * @param layout   layout whose enabled rows are formatted, in display order
+     * @param snapshot values of the most recent publish
+     * @return one line per enabled row, in display order, empty when the layout holds no row
+     */
+    public List<String> build(IndicatorLayout layout, IndicatorSnapshot snapshot) {
+        final List<IndicatorRowType> enabledRows = layout.enabledRows();
+        final List<String> rows = new ObjectArrayList<>(enabledRows.size());
+        for (IndicatorRowType type : enabledRows) {
+            rows.add(row(type, snapshot));
         }
-        return format(used, GIBIBYTE_SCALE) + " / " + format(total, GIBIBYTE_SCALE) + " " + GIBIBYTE_UNIT;
+        return List.copyOf(rows);
     }
 
     private static String range(MetricStatistic statistic, int scale) {
@@ -108,23 +105,14 @@ public final class IndicatorTextBuilder {
         return I18n.format(LABEL_KEY_PREFIX + type.id());
     }
 
-    private static MetricStatistic divide(MetricStatistic statistic, double divisor) {
-        return new MetricStatistic(
-            divide(statistic.current(), divisor),
-            divide(statistic.min(), divisor),
-            divide(statistic.max(), divisor));
-    }
-
-    private static OptionalDouble divide(OptionalDouble value, double divisor) {
-        return value.isEmpty() ? value : OptionalDouble.of(value.getAsDouble() / divisor);
-    }
-
     private static String format(OptionalDouble value, int scale) {
         return value.isEmpty() ? NOT_AVAILABLE : format(value.getAsDouble(), scale);
     }
 
-    private static String format(OptionalDouble value, int scale, String unit) {
-        return value.isEmpty() ? NOT_AVAILABLE : format(value.getAsDouble(), scale) + " " + unit;
+    private String gibibyteStatisticRow(IndicatorRowType type, MetricStatistic statistic) {
+        return label(type) + ": " + formatScaled(statistic.current(), BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE, GIBIBYTE_UNIT)
+            + " (min " + formatScaled(statistic.min(), BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE)
+            + " / max " + formatScaled(statistic.max(), BYTES_PER_GIBIBYTE, GIBIBYTE_SCALE) + ")";
     }
 
     private static String formatScaled(OptionalDouble value, double divisor, int scale, String unit) {

@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm.stacks;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.stacks.IStateStack;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 
 public interface CowStateStack<T> extends IStateStack<T> {
@@ -12,6 +13,11 @@ public interface CowStateStack<T> extends IStateStack<T> {
     void restoreSlot(int slot);
 
     boolean slotChanged(int slot);
+
+    /** Compares the effective draw inputs before restoring a saved state. */
+    default boolean modelInputsChanged(int slot) {
+        return slotChanged(slot);
+    }
 
     default int stackId() {
         return cowDepths().id;
@@ -40,12 +46,16 @@ public interface CowStateStack<T> extends IStateStack<T> {
 
     @Override
     default void beforeModify() {
+        beforeModify(GLStateManager.ctx());
+    }
+
+    /** Captures a change using the context already resolved by the caller. */
+    default void beforeModify(GLContextState glCtx) {
         final CowDepths depths = cowDepths();
-        final GLContextState glCtx = GLStateManager.ctx();
         final int depth = glCtx.attribDepth;
         if (depth == 0 || depths.claimedAt(depth) || !glCtx.savesState(stackId())) return;
         captureSlot(depths.claim(depth));
-        GLStateManager.registerModifiedState(stackId());
+        GLSMAttribStack.registerModifiedState(glCtx, stackId());
     }
 
     @Override
@@ -55,7 +65,10 @@ public interface CowStateStack<T> extends IStateStack<T> {
 
     default void drain() {
         int slot;
-        while ((slot = cowDepths().pop()) >= 0) restoreSlot(slot);
+        while ((slot = cowDepths().pop()) >= 0) {
+            CowDispatch.invalidateModelDrawInputs(this, slot);
+            restoreSlot(slot);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -72,6 +85,7 @@ public interface CowStateStack<T> extends IStateStack<T> {
         if (slot < 0) {
             throw new IllegalStateException("Stack underflow");
         }
+        CowDispatch.invalidateModelDrawInputs(this, slot);
         restoreSlot(slot);
         return (T) this;
     }

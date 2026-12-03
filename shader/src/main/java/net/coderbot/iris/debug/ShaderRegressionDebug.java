@@ -21,6 +21,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ShaderRegressionDebug {
+    private static final String DEBUG_OVERRIDE = System.getProperty("actinium.glDebug");
+    private static final boolean DEBUG_OVERRIDE_ENABLED = Boolean.parseBoolean(DEBUG_OVERRIDE);
     private static final Logger LOGGER = LogManager.getLogger("ActiniumShaderDebug");
     private static final Map<String, Integer> ENTITY_COLOR_COUNTS = new ConcurrentHashMap<>();
     private static final Map<String, Integer> ENTITY_PHASE_COUNTS = new ConcurrentHashMap<>();
@@ -32,16 +34,9 @@ public final class ShaderRegressionDebug {
     }
 
     public static boolean isEnabled() {
-        String override = System.getProperty("actinium.glDebug");
-        if (override != null) {
-            return Boolean.parseBoolean(override);
-        }
+        if (DEBUG_OVERRIDE != null) return DEBUG_OVERRIDE_ENABLED;
 
-        try {
-            return IrisDebugOptions.enableActiniumGlDebug();
-        } catch (RuntimeException ignored) {
-            return false;
-        }
+        return IrisDebugOptions.enableActiniumGlDebug();
     }
 
     public static void logEntityColor(String stage, EntityLivingBase entity, float r, float g, float b, float a) {

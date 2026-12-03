@@ -1,15 +1,15 @@
 package net.coderbot.iris.shaderpack.option.menu;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 public class OptionMenuElementScreen {
-	public final List<OptionMenuElement> elements = new ArrayList<>();
+    public final List<OptionMenuElement> elements = new ObjectArrayList<>();
 
 	private final Optional<Integer> columnCount;
 

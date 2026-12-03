@@ -18,6 +18,13 @@ public final class FontStrategist {
         return renderer.unicodeProvider;
     }
 
+    /** Resolves the atlas and reads its glyph data together, returning null when no glyph is available. */
+    static FontProvider resolveGlyph(FontProvider primary, FontProvider unicode, boolean isSGA, boolean bookMode,
+                                     boolean forceUnicode, char chr, GlyphMetrics metrics) {
+        if ((isSGA || !bookMode && !forceUnicode) && primary.readGlyphMetrics(chr, metrics)) return primary;
+        return unicode.readGlyphMetrics(chr, metrics) ? unicode : null;
+    }
+
     public static boolean isSplashFontRendererActive(FontRenderer fontRenderer) {
         boolean active = false;
         try {

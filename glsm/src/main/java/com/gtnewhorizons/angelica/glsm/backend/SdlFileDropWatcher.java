@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.sdl.SDL_DropEvent;
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.sdl.SDL_EventFilter;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -67,7 +67,7 @@ public final class SdlFileDropWatcher {
             return Collections.emptyList();
         }
 
-        List<String> paths = new ArrayList<>();
+        List<String> paths = new ObjectArrayList<>();
         String path;
         while ((path = DROPPED_FILES.poll()) != null) {
             paths.add(path);

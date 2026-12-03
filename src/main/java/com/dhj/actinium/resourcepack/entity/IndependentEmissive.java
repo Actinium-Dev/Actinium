@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.entity;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import net.minecraft.client.renderer.texture.SimpleTexture;
@@ -65,7 +66,8 @@ final class IndependentEmissive {
 
     Draw bound(TextureManager manager, ResourceLocation selected) {
         ResourceLocation glow = companion(selected);
-        return glow == null || manager.getTexture(selected) == TextureUtil.MISSING_TEXTURE
-            ? null : new Draw(manager, GLSMTextures.getBoundTextureForServerState(0), glow);
+        if (glow == null || manager.getTexture(selected) == TextureUtil.MISSING_TEXTURE) return null;
+        DeferredTextureBinding.consumeNow();
+        return new Draw(manager, GLSMTextures.getBoundTextureForServerState(0), glow);
     }
 }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.redirect;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -13,21 +14,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
 /**
- * Verifies that every {@code glGetActiveUniform} signature the GL redirector can
- * produce (it rewrites matching {@code org.lwjgl.opengl.GL20} calls by method name,
- * preserving the caller's descriptor) actually exists on the GLSM
- * {@code GLStateManager}.
- *
- * <p>HammerLib calls {@code GL20.glGetActiveUniform(int, int, int)} returning
- * {@code String} (issue #40); the redirector rewrites that to
- * {@code GLSMPrograms.glGetActiveUniform(III)Ljava/lang/String;}, which was
- * missing and failed on mod init with {@code NoSuchMethodError}. A unit test
- * cannot load {@code GLStateManager} because its static initializer requires a
- * live GL context, so the contract is asserted against the compiled class bytes
- * instead (same pattern as {@code MixinConfigurationTest}).</p>
+ * Checks redirect targets without initializing GLStateManager, which requires a live GL context.
  */
 class GLStateManagerRedirectContractTest {
     private static final String GL_STATE_MANAGER = "com/gtnewhorizons.angelica.glsm.GLStateManager";
@@ -36,9 +25,47 @@ class GLStateManagerRedirectContractTest {
     private static final String LEGACY_STRING_FORM = "(III)Ljava/lang/String;";
     private static final String BUFFER_FORM =
         "(IILjava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/ByteBuffer;)V";
+    private static ClassNode stateManager;
+
+    private static Set<String> methodDescriptors(String methodName) {
+        return stateManager.methods.stream()
+            .filter(method -> method.name.equals(methodName))
+            .map(method -> method.desc)
+            .collect(Collectors.toSet());
+    }
+
+    private static Set<String> glGetActiveUniformDescriptors() {
+        return methodDescriptors("glGetActiveUniform");
+    }
+
+    private static boolean methodReferencesField(String methodName, String fieldName) {
+        for (MethodNode method : stateManager.methods) {
+            if (!method.name.equals(methodName)) {
+                continue;
+            }
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof FieldInsnNode fieldAccess && fieldAccess.name.equals(fieldName)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @BeforeAll
+    static void loadClassNode() throws IOException {
+        stateManager = new ClassNode();
+        try (InputStream in = GLStateManagerRedirectContractTest.class.getClassLoader()
+            .getResourceAsStream(GL_STATE_MANAGER_FILE)) {
+            if (in == null) {
+                throw new IOException("Could not find " + GL_STATE_MANAGER_FILE + " on the test classpath");
+            }
+            new ClassReader(in).accept(stateManager, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+    }
 
     @Test
-    void glGetActiveUniformLegacyStringFormExists() throws IOException {
+    void glGetActiveUniformLegacyStringFormExists() {
         assertTrue(
             glGetActiveUniformDescriptors().contains(LEGACY_STRING_FORM),
             "GLStateManager must expose glGetActiveUniform(int, int, int) returning String: "
@@ -48,7 +75,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void glGetActiveUniformBufferFormStillExists() throws IOException {
+    void glGetActiveUniformBufferFormStillExists() {
         assertTrue(
             glGetActiveUniformDescriptors().contains(BUFFER_FORM),
             "GLStateManager must keep the buffer-based glGetActiveUniform overload"
@@ -56,7 +83,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void glRotatefFloatFormExists() throws IOException {
+    void glRotatefFloatFormExists() {
         assertTrue(
             methodDescriptors("glRotatef").contains("(FFFF)V"),
             "GLStateManager must expose glRotatef(float, float, float, float), the redirect target "
@@ -65,7 +92,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void glRotatefDoubleAngleFormExists() throws IOException {
+    void glRotatefDoubleAngleFormExists() {
         assertTrue(
             methodDescriptors("glRotatef").contains("(DFFF)V"),
             "GLStateManager must expose glRotatef(double, float, float, float): the GL redirector "
@@ -75,12 +102,12 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void outlineModeMethodsExistForVanillaGlowRendering() throws IOException {
+    void outlineModeMethodsExistForVanillaGlowRendering() {
         assertTrue(
             methodDescriptors("enableOutlineMode").contains("(I)V"),
             "GLStateManager must expose enableOutlineMode(int): the GL redirector rewrites vanilla "
                 + "GlStateManager.func_187431_e(I)V to it, and RenderLivingBase calls it whenever a living entity "
-                + "is glowing (spectral arrow, glowing potion, etc.) — missing it crashes rendering with "
+                + "is glowing (spectral arrow, glowing potion, etc.); missing it crashes rendering with "
                 + "NoSuchMethodError"
         );
         assertTrue(
@@ -90,7 +117,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void colorMatrixGetterExists() throws IOException {
+    void colorMatrixGetterExists() {
         assertTrue(
             methodDescriptors("getColorMatrix").contains("()Lorg/joml/Matrix4fStack;"),
             "GLStateManager must expose getColorMatrix() for GL_COLOR matrix operations"
@@ -98,7 +125,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void colorMatrixModeIsRoutedToTrackedColorStack() throws IOException {
+    void colorMatrixModeIsRoutedToTrackedColorStack() {
         assertTrue(
             methodReferencesField("getMatrixStack", "colorMatrix"),
             "GLStateManager.getMatrixStack() must route GL11.GL_COLOR mode to the tracked colorMatrix "
@@ -113,7 +140,7 @@ class GLStateManagerRedirectContractTest {
     }
 
     @Test
-    void arbUniformBufferFormsExist() throws IOException {
+    void arbUniformBufferFormsExist() {
         for (String name : new String[] {"glUniform1ARB", "glUniform2ARB", "glUniform3ARB", "glUniform4ARB"}) {
             Set<String> descriptors = methodDescriptors(name);
             assertTrue(
@@ -131,9 +158,8 @@ class GLStateManagerRedirectContractTest {
         }
     }
 
-    /** LWJGL helper call-site batch: redirect targets must exist on GLStateManager. */
     @Test
-    void lwjglHelperBatchEntryPointsExist() throws IOException {
+    void lwjglHelperBatchEntryPointsExist() {
         String[][] sigs = {
             {"checkGLError", "()V"},
             {"setupDebugMessageCallback", "(Ljava/io/PrintStream;)Lorg/lwjgl/system/Callback;"},
@@ -147,12 +173,8 @@ class GLStateManagerRedirectContractTest {
         }
     }
 
-    /**
-     * Signatures produced by the hbm/vanilla-FFP/xaero batch must exist on GLStateManager; the
-     * GLContext probe target is included since the redirector rewrites to it by desc.
-     */
     @Test
-    void hbmCompatBatchEntryPointsExist() throws IOException {
+    void hbmCompatBatchEntryPointsExist() {
         String[][] sigs = {
             {"currentContextCapabilities", "()Lorg/lwjgl/opengl/ContextCapabilities;"},
             {"glBlitFramebuffer", "(IIIIIIIIII)V"},
@@ -178,9 +200,8 @@ class GLStateManagerRedirectContractTest {
         }
     }
 
-    /** FluxLoading batch: every signature the redirector can produce must exist on GLStateManager. */
     @Test
-    void fluxLoadingBatchEntryPointsExist() throws IOException {
+    void fluxLoadingBatchEntryPointsExist() {
         String[][] sigs = {
             {"glGetQueryObject", "(IILjava/nio/IntBuffer;)V"},
             {"glGetVertexAttrib", "(IILjava/nio/IntBuffer;)V"},
@@ -197,12 +218,8 @@ class GLStateManagerRedirectContractTest {
         }
     }
 
-    /**
-     * Every signature the redirector can produce for the kirino/OpenGlHelper/IrisGlDebug batch
-     * must exist on GLStateManager, or the rewritten call dies with NoSuchMethodError at runtime.
-     */
     @Test
-    void dsaUniformQueryBatchEntryPointsExist() throws IOException {
+    void dsaUniformQueryBatchEntryPointsExist() {
         String[][] sigs = {
             {"glCreateTextures", "(I)I"},
             {"glBindTextureUnit", "(II)V"},
@@ -250,42 +267,5 @@ class GLStateManagerRedirectContractTest {
                 "GLStateManager must expose " + sig[0] + sig[1] + ": the GL redirector rewrites calls to it"
             );
         }
-    }
-
-    private static Set<String> methodDescriptors(String methodName) throws IOException {
-        return loadClassNode().methods.stream()
-            .filter(method -> method.name.equals(methodName))
-            .map(method -> method.desc)
-            .collect(Collectors.toSet());
-    }
-
-    private static Set<String> glGetActiveUniformDescriptors() throws IOException {
-        return methodDescriptors("glGetActiveUniform");
-    }
-
-    private static boolean methodReferencesField(String methodName, String fieldName) throws IOException {
-        for (MethodNode method : loadClassNode().methods) {
-            if (!method.name.equals(methodName)) {
-                continue;
-            }
-            for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof FieldInsnNode fieldAccess && fieldAccess.name.equals(fieldName)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static ClassNode loadClassNode() throws IOException {
-        ClassNode classNode = new ClassNode();
-        try (InputStream in = GLStateManagerRedirectContractTest.class.getClassLoader()
-            .getResourceAsStream(GL_STATE_MANAGER_FILE)) {
-            if (in == null) {
-                throw new IOException("Could not find " + GL_STATE_MANAGER_FILE + " on the test classpath");
-            }
-            new ClassReader(in).accept(classNode, 0);
-        }
-        return classNode;
     }
 }

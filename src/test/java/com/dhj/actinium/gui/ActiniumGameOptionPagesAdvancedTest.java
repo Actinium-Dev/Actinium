@@ -88,10 +88,10 @@ class ActiniumGameOptionPagesAdvancedTest {
     }
 
     private static OptionGroup entityBatchingGroup(OptionPage page) {
-        OptionIdentifier<Boolean> batching = OptionIdentifier.create(ActiniumRuntime.MODID, "entity_batching", boolean.class);
+        OptionIdentifier<Void> batching = OptionIdentifier.create(ActiniumRuntime.MODID, "entity_batching_group", Void.class);
 
         return page.getGroups().stream()
-                .filter(group -> group.getOptions().stream().anyMatch(option -> batching.equals(option.getId())))
+                   .filter(group -> batching.equals(group.getId()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("advanced page has no entity batching group"));
     }

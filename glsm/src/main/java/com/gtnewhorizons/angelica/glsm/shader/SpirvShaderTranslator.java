@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
@@ -14,19 +16,16 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.grammar.GLSLParserBaseListener;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.startIdx;
@@ -80,7 +79,7 @@ public final class SpirvShaderTranslator {
         }
 
         final DefaultBlockInfo block = findDefaultBlock(root);
-        final List<Edit> edits = new ArrayList<>();
+        final ObjectArrayList<Edit> edits = new ObjectArrayList<>();
 
         if (block != null) {
             edits.add(new Edit(startIdx(block.structExternalDecl), stopIdx(block.structExternalDecl), buildLooseUniforms(block.members, boolUniformNames)));
@@ -93,13 +92,12 @@ public final class SpirvShaderTranslator {
         return GlslVulkanPreprocess.applyEdits(glslEs, edits);
     }
 
-    private record DefaultBlockInfo(ParserRuleContext structExternalDecl, ParserRuleContext uniformExternalDecl, String blockVarName, List<MemberInfo> members) {}
-
-    private record MemberInfo(String typePrefix, String name) {}
-
-    private static String buildLooseUniforms(List<MemberInfo> members, Set<String> boolNames) {
+    private static String buildLooseUniforms(ObjectArrayList<MemberInfo> members, Set<String> boolNames) {
         final StringBuilder sb = new StringBuilder();
-        for (MemberInfo m : members) {
+        final var members1Size = members.size();
+        final Object[] members1Array = members.elements();
+        for (int mIndex = 0; mIndex < members1Size; mIndex++) {
+            MemberInfo m = (MemberInfo) members1Array[mIndex];
             if (boolNames.contains(m.name)) {
                 sb.append("uniform bool ").append(m.name).append(";\n");
             } else {
@@ -108,6 +106,13 @@ public final class SpirvShaderTranslator {
         }
         if (!sb.isEmpty() && sb.charAt(sb.length() - 1) == '\n') sb.deleteCharAt(sb.length() - 1);
         return sb.toString();
+    }
+
+    private record MemberInfo(String typePrefix, String name) {
+    }
+
+    private record DefaultBlockInfo(ParserRuleContext structExternalDecl, ParserRuleContext uniformExternalDecl,
+                                    String blockVarName, ObjectArrayList<MemberInfo> members) {
     }
 
     private static @Nullable DefaultBlockInfo findDefaultBlock(GLSLParser.Translation_unitContext root) {
@@ -122,7 +127,7 @@ public final class SpirvShaderTranslator {
         ParserRuleContext structExternalDecl;
         ParserRuleContext uniformExternalDecl;
         String blockVarName;
-        final List<MemberInfo> members = new ArrayList<>();
+        final ObjectArrayList<MemberInfo> members = new ObjectArrayList<>();
 
         @Override
         public void enterStruct_specifier(GLSLParser.Struct_specifierContext ctx) {
@@ -193,15 +198,22 @@ public final class SpirvShaderTranslator {
     private static final class UseSiteRewriter extends GLSLParserBaseListener {
         private final @Nullable DefaultBlockInfo block;
         private final Set<String> boolNames;
-        private final List<Edit> edits;
+        private final ObjectArrayList<Edit> edits;
         private final Set<String> memberNames;
 
-        UseSiteRewriter(@Nullable DefaultBlockInfo block, Set<String> boolNames, List<Edit> edits) {
+        UseSiteRewriter(@Nullable DefaultBlockInfo block, Set<String> boolNames, ObjectArrayList<Edit> edits) {
             this.block = block;
             this.boolNames = boolNames;
             this.edits = edits;
-            this.memberNames = new HashSet<>();
-            if (block != null) for (MemberInfo m : block.members) memberNames.add(m.name);
+            this.memberNames = new ObjectOpenHashSet<>();
+            if (block != null) {
+                final var blockmembers1Size = block.members.size();
+                final Object[] blockmembers1Array = block.members.elements();
+                for (int mIndex = 0; mIndex < blockmembers1Size; mIndex++) {
+                    MemberInfo m = (MemberInfo) blockmembers1Array[mIndex];
+                    memberNames.add(m.name);
+                }
+            }
         }
 
         @Override
@@ -262,7 +274,10 @@ public final class SpirvShaderTranslator {
 
         private boolean coveredByAncestorBoolCompare(GLSLParser.Postfix_expressionContext ctx) {
             final int start = startIdx(ctx), stop = stopIdx(ctx);
-            for (Edit e : edits) {
+            final var edits1Size = edits.size();
+            final Object[] edits1Array = edits.elements();
+            for (int eIndex = 0; eIndex < edits1Size; eIndex++) {
+                Edit e = (Edit) edits1Array[eIndex];
                 if (e.startIdx() <= start && stop <= e.stopIdx() && e.stopIdx() > stop) return true;
             }
             return false;

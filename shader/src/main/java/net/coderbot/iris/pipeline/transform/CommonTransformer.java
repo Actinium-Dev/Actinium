@@ -4,15 +4,14 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ClipDistanceGlsl;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
-
-import java.util.HashSet;
-import java.util.Set;
 
 public class CommonTransformer {
 
@@ -49,10 +48,11 @@ public class CommonTransformer {
 
 			if (core) {
 				// Core profile: gl_FragData doesn't exist. Flatten gl_FragData[N] → iris_FragDataN with layout-qualified out declarations.
-				Set<Integer> found = new HashSet<>();
+                IntSet found = new IntOpenHashSet();
 				root.renameArray("gl_FragData", "iris_FragData", found);
 
-				for (Integer i : found) {
+                for (var iterator = found.iterator(); iterator.hasNext(); ) {
+                    int i = iterator.nextInt();
 					root.injectVariable("layout (location = " + i + ") out vec4 iris_FragData" + i + ";");
 				}
 

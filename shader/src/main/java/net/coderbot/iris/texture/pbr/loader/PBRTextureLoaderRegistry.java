@@ -1,12 +1,11 @@
 package net.coderbot.iris.texture.pbr.loader;
 
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.HashMap;
-import java.util.Map;
 
 public class PBRTextureLoaderRegistry {
 	public static final PBRTextureLoaderRegistry INSTANCE = new PBRTextureLoaderRegistry();
@@ -16,7 +15,7 @@ public class PBRTextureLoaderRegistry {
 		INSTANCE.register(TextureMap.class, new AtlasPBRLoader());
 	}
 
-	private final Map<Class<?>, PBRTextureLoader<?>> loaderMap = new HashMap<>();
+    private final Reference2ObjectMap<Class<?>, PBRTextureLoader<?>> loaderMap = new Reference2ObjectOpenHashMap<>();
 
 	public <T extends AbstractTexture> void register(Class<? extends T> clazz, PBRTextureLoader<T> loader) {
 		loaderMap.put(clazz, loader);

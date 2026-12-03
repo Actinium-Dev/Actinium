@@ -1,14 +1,14 @@
 package net.coderbot.iris.shaderpack;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -221,8 +221,8 @@ public class ProgramSet {
 	}
 
 	private void locateDirectives() {
-		List<ProgramSource> programs = new ArrayList<>();
-		List<ComputeSource> computes = new ArrayList<>();
+        ObjectArrayList<ProgramSource> programs = new ObjectArrayList<>();
+        ObjectArrayList<ComputeSource> computes = new ObjectArrayList<>();
 
 		programs.add(shadow);
 		programs.add(shadowWater);
@@ -265,8 +265,10 @@ public class ProgramSet {
 
 		Collections.addAll(computes, finalCompute);
 		Collections.addAll(computes, shadowCompute);
-
-		for (ComputeSource source : computes) {
+        final var computesSize = computes.size();
+        final Object[] computesArray = computes.elements();
+        for (int sourceIndex = 0; sourceIndex < computesSize; sourceIndex++) {
+            ComputeSource source = (ComputeSource) computesArray[sourceIndex];
 			if (source != null) {
 				source.getSource().map(ConstDirectiveParser::findDirectives).ifPresent(constDirectives -> {
 					for (ConstDirectiveParser.ConstDirective directive : constDirectives) {
@@ -289,8 +291,10 @@ public class ProgramSet {
 		DispatchingDirectiveHolder packDirectiveHolder = new DispatchingDirectiveHolder();
 
 		packDirectives.acceptDirectivesFrom(packDirectiveHolder);
-
-		for (ProgramSource source : programs) {
+        final var programsSize = programs.size();
+        final Object[] programsArray = programs.elements();
+        for (int sourceIndex = 0; sourceIndex < programsSize; sourceIndex++) {
+            ProgramSource source = (ProgramSource) programsArray[sourceIndex];
 			if (source == null) {
 				continue;
 			}
@@ -302,8 +306,10 @@ public class ProgramSet {
 			});
 		}
 
-		packDirectives.getRenderTargetDirectives().getRenderTargetSettings().forEach((index, settings) ->
-			Iris.logger.debug("Render target settings for colortex" + index + ": " + settings));
+        for (var iterator = FastutilIterators.fastIterator(packDirectives.getRenderTargetDirectives().getRenderTargetSettings()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            Iris.logger.debug("Render target settings for colortex" + entry.getIntKey() + ": " + entry.getValue());
+        }
 	}
 
 	public Optional<ProgramSource> getShadow() {

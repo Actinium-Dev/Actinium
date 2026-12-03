@@ -248,8 +248,9 @@ public class BoxFinder {
         final int limit = sortedBoxes.size();
         final IntArrayList boxes = this.boxes;
 
+        final var array = sortedBoxes.elements();
         for (int i = 0; i < limit; i++) {
-            final long box = sortedBoxes.getLong(i);
+            final long box = array[i];
             final int areaIndex = (int) (box >> 10) & 0xFFFFFF;
 
             final int z0 = (int) box & 31;
@@ -268,8 +269,9 @@ public class BoxFinder {
         final int limit = sortedBoxes.size();
         final IntArrayList boxes = this.boxes;
 
+        final var array = sortedBoxes.elements();
         for (int i = 0; i < limit; i++) {
-            final long box = sortedBoxes.getLong(i);
+            final long box = array[i];
             final int areaIndex = (int) (box >> 10) & 0xFFFFFF;
             final int z0 = (int) box & 31;
             final int z1 = (int) (box >> 5) & 31;

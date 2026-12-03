@@ -19,6 +19,11 @@ public enum GlFlightEventKind {
     /** Records insertion and non-blocking completion of a GPU fence checkpoint. */
     GPU_CHECKPOINT(7);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightEventKind[] VALUES = values();
+
     private final int code;
 
     GlFlightEventKind(int code) {
@@ -30,7 +35,7 @@ public enum GlFlightEventKind {
     }
 
     static GlFlightEventKind fromCode(int code) {
-        for (GlFlightEventKind kind : values()) {
+        for (GlFlightEventKind kind : VALUES) {
             if (kind.code == code) {
                 return kind;
             }

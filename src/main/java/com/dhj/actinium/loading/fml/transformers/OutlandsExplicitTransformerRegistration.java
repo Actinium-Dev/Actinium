@@ -1,6 +1,7 @@
 package com.dhj.actinium.loading.fml.transformers;
 
 import com.dhj.actinium.startup.SdlGpuBootstrap;
+import com.dhj.actinium.render.model.VanillaModelAnimationTargets;
 import top.outlands.foundation.IExplicitTransformer;
 import top.outlands.foundation.TransformerDelegate;
 
@@ -46,6 +47,12 @@ public final class OutlandsExplicitTransformerRegistration {
             new Adapter(new LwjglContextVersionTransformer());
         private static final IExplicitTransformer SDL_HOST =
             new Adapter(new SdlGpuHostTransformer());
+        private static final IExplicitTransformer MODEL_ANIMATION =
+            new Adapter(new ModelAnimationReuseTransformer());
+        private static final IExplicitTransformer ENTITY_DATA_ENTRIES =
+            new Adapter(new EntityDataEntriesTransformer());
+        private static final IExplicitTransformer LIVING_RENDER_EVENTS =
+            new Adapter(new LivingRenderEventsTransformer());
 
         private static synchronized void register() {
             Map<String, PriorityQueue<IExplicitTransformer>> registry =
@@ -54,6 +61,11 @@ public final class OutlandsExplicitTransformerRegistration {
                 register(registry, LIFECYCLE, target);
             }
             register(registry, VERSION, CONTEXT_ATTRIBS);
+            for (String target : VanillaModelAnimationTargets.CLASSES) {
+                register(registry, MODEL_ANIMATION, target);
+            }
+            register(registry, ENTITY_DATA_ENTRIES, EntityDataEntriesTransformer.TARGET);
+            register(registry, LIVING_RENDER_EVENTS, LivingRenderEventsTransformer.TARGET);
             if (SdlGpuBootstrap.isSupported()) {
                 for (String target : SdlGpuHostTransformer.TARGETS) {
                     register(registry, SDL_HOST, target);

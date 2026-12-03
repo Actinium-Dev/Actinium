@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering;
 
+import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.entity.EntityLivingBase;
 
@@ -10,10 +11,11 @@ import net.minecraft.entity.EntityLivingBase;
  * keeps the model and records the two calls, so the test can assert them without a real
  * {@code RenderLivingBase}, whose static initialiser uploads a texture and therefore needs a client.</p>
  */
-public class OverlayTestRenderer {
+public class OverlayTestRenderer implements LivingEntityLayerAccess {
 
     private final ModelBase model;
 
+    public boolean outlineActive;
     public boolean brightnessSet;
     public boolean brightnessUnset;
     public boolean lastCombineTextures;
@@ -23,6 +25,26 @@ public class OverlayTestRenderer {
     }
 
     /** The model the replay saves and restores state on. */
+    @Override
+    public ModelBase actinium$getMainModel() {
+        return model;
+    }
+
+    @Override
+    public boolean actinium$isRenderOutline() {
+        return outlineActive;
+    }
+
+    @Override
+    public boolean actinium$setBrightness(EntityLivingBase entity, float partialTicks, boolean combineTextures) {
+        return setBrightness(entity, partialTicks, combineTextures);
+    }
+
+    @Override
+    public void actinium$unsetBrightness() {
+        unsetBrightness();
+    }
+
     public ModelBase model() {
         return model;
     }

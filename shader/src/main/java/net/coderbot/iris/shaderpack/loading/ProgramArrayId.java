@@ -9,6 +9,11 @@ public enum ProgramArrayId {
 	Composite(ProgramGroup.Composite, 100),
 	;
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final ProgramArrayId[] VALUES = values();
+
 	private final ProgramGroup group;
 	private final int numPrograms;
 

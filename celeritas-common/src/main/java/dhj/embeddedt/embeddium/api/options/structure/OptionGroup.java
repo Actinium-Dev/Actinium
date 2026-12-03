@@ -1,10 +1,10 @@
 package dhj.embeddedt.embeddium.api.options.structure;
 
-import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.api.OptionGroupConstructionEvent;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
+import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -43,7 +43,7 @@ public class OptionGroup {
     }
 
     public static class Builder {
-        private final List<Option<?>> options = new ArrayList<>();
+        private final List<Option<?>> options = new ObjectArrayList<>();
 
         private OptionIdentifier<Void> id;
 

@@ -1,11 +1,11 @@
 package net.coderbot.iris.shaderpack.option;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.IrisLogging;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,10 +15,10 @@ import java.util.function.BiConsumer;
 
 public class ProfileSet {
 	private final LinkedHashMap<String, Profile> orderedProfiles; // The order that profiles should cycle through
-	private final List<Profile> sortedProfiles; // The order that profiles should be scanned through
+    private final ObjectArrayList<Profile> sortedProfiles; // The order that profiles should be scanned through
 
 	public ProfileSet(LinkedHashMap<String, Profile> orderedProfiles) {
-		List<Profile> sorted = new ArrayList<>(orderedProfiles.values());
+        ObjectArrayList<Profile> sorted = new ObjectArrayList<>(orderedProfiles.values());
 
 		Comparator<Profile> lowToHigh = Comparator.comparing(p -> p.precedence);
 		Comparator<Profile> highToLow = lowToHigh.reversed();
@@ -29,7 +29,12 @@ public class ProfileSet {
 		sorted.sort(highToLow);
 
 		if (IrisLogging.ENABLE_SPAM) {
-			sorted.forEach(p -> System.out.println(p.name + ":" + p.precedence));
+            final var sortedSize = sorted.size();
+            final Object[] sortedArray = sorted.elements();
+            for (int pIndex = 0; pIndex < sortedSize; pIndex++) {
+                Profile p = (Profile) sortedArray[pIndex];
+                System.out.println(p.name + ":" + p.precedence);
+            }
 		}
 
 		this.sortedProfiles = sorted;
@@ -40,17 +45,29 @@ public class ProfileSet {
 		orderedProfiles.forEach(action);
 	}
 
+    public static ProfileSet fromTree(Map<String, List<String>> tree, OptionSet optionSet) {
+        LinkedHashMap<String, Profile> profiles = new LinkedHashMap<>();
+
+        for (String name : tree.keySet()) {
+            profiles.put(name, parse(name, new ObjectArrayList<>(), tree, optionSet));
+        }
+
+        return new ProfileSet(profiles);
+    }
+
 	public ProfileResult scan(OptionSet options, OptionValues values) {
 		if (sortedProfiles.size() <= 0) {
 			return new ProfileResult(null, null, null);
 		}
 
-		for (int i = 0; i < sortedProfiles.size(); i++) {
-			Profile current = sortedProfiles.get(i);
+        final var sortedProfilesSize = sortedProfiles.size();
+        final Object[] sortedProfilesArray = sortedProfiles.elements();
+        for (int i = 0; i < sortedProfilesSize; i++) {
+            Profile current = ((Profile) sortedProfilesArray[i]);
 
 			if (current.matches(options, values)) {
-				Profile next = sortedProfiles.get(Math.floorMod(i + 1, sortedProfiles.size()));
-				Profile prev = sortedProfiles.get(Math.floorMod(i - 1, sortedProfiles.size()));
+                Profile next = (Profile) sortedProfilesArray[Math.floorMod(i + 1, sortedProfilesSize)];
+                Profile prev = (Profile) sortedProfilesArray[Math.floorMod(i - 1, sortedProfilesSize)];
 
 				return new ProfileResult(current, next, prev);
 			}
@@ -61,16 +78,6 @@ public class ProfileSet {
 		Profile prev = sortedProfiles.get(sortedProfiles.size() - 1);
 
 		return new ProfileResult(null, next, prev);
-	}
-
-	public static ProfileSet fromTree(Map<String, List<String>> tree, OptionSet optionSet) {
-		LinkedHashMap<String, Profile> profiles = new LinkedHashMap<>();
-
-		for (String name : tree.keySet()) {
-			profiles.put(name, parse(name, new ArrayList<>(), tree, optionSet));
-		}
-
-		return new ProfileSet(profiles);
 	}
 
 	private static Profile parse(String name, List<String> parents, Map<String, List<String>> tree, OptionSet optionSet) throws IllegalArgumentException {

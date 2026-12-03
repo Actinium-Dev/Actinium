@@ -36,8 +36,18 @@ public interface ITessellatorData {
     void setDrawing(boolean drawing);
     int getVertexCount();
 
-    /** @return the packed vertices in the eight-int layout described above */
+    /** @return the packed vertices in the eight-int layout described above, with the implementor's storage lifetime */
     int[] getRawBuffer();
+
+    /**
+     * Returns packed vertices for synchronous consumption. The array may be reused after reset or
+     * another draw and must be copied before it is retained. Materialising {@link #getRawBuffer()}
+     * may also replace the current view. Changes to an already materialised raw array remain
+     * visible through subsequent calls to this method.
+     */
+    default int[] getBorrowedRawBuffer() {
+        return getRawBuffer();
+    }
 
     /** @return the next free int index in {@link #getRawBuffer()}, not a byte offset */
     int getRawBufferIndex();

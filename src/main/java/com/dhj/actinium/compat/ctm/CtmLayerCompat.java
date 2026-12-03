@@ -12,6 +12,8 @@ import team.chisel.ctm.client.asm.CTMCoreMethods;
 
 /** Keeps CTM texture layer filtering independent of the shader pack's terrain pass. */
 public final class CtmLayerCompat {
+    private static final BlockRenderLayer[] SOURCE_LAYERS = BlockRenderLayer.values();
+
     private CtmLayerCompat() {
     }
 
@@ -31,7 +33,7 @@ public final class CtmLayerCompat {
         BlockRenderLayer previousLayer = MinecraftForgeClient.getRenderLayer();
         try {
             ForgeHooksClient.setRenderLayer(null);
-            for (BlockRenderLayer sourceLayer : BlockRenderLayer.values()) {
+            for (BlockRenderLayer sourceLayer : SOURCE_LAYERS) {
                 if (state.getBlock().canRenderInLayer(state, sourceLayer)) {
                     ForgeHooksClient.setRenderLayer(sourceLayer);
                     draw.run();

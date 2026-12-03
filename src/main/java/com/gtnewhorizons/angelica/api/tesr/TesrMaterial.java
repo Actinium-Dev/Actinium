@@ -48,6 +48,14 @@ public final class TesrMaterial {
     private final SpecialRender special;
     private final TesrShader shader;
 
+    /** Preserves drawing attributes while selecting per-frame instance collection. */
+    public TesrMaterial streamed() {
+        if (isStream) return this;
+        return intern(new TesrMaterial(hasColor, colorRed, colorGreen, colorBlue, colorAlpha, hasLightmap,
+            lightmapX, lightmapY, isNoCull, isUnlit, isNoDepthWrite, isDepthOnly, true, cutoutAlpha,
+            isDepthEqual, isUnfilteredAtlas, transparency, special, shader));
+    }
+
     public static Builder builder() {
         return new Builder();
     }

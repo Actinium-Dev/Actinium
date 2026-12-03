@@ -2,9 +2,11 @@ package net.coderbot.iris.uniforms.custom;
 
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.collect.ImmutableMap;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -24,22 +26,21 @@ import net.coderbot.iris.parsing.IrisOptions;
 import net.coderbot.iris.parsing.VectorType;
 import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 
 public class CustomUniforms implements FunctionContext {
 	private final Map<String, CachedUniform> variables = new Object2ObjectLinkedOpenHashMap<>();
-	private final Map<String, Expression> variablesExpressions = new Object2ObjectLinkedOpenHashMap<>();
+    private final Object2ObjectMap<String, Expression> variablesExpressions = new Object2ObjectLinkedOpenHashMap<>();
 	private final CustomUniformFixedInputUniformsHolder inputHolder;
-	private final List<CachedUniform> uniformOrder;
+    private final ObjectArrayList<CachedUniform> uniformOrder;
 	private final Map<Object, Object2IntMap<CachedUniform>> locationMap = new Object2ObjectOpenHashMap<>();
-	private final Map<CachedUniform, List<CachedUniform>> dependsOn;
+    private final Map<CachedUniform, ObjectArrayList<CachedUniform>> dependsOn;
 
 	private CustomUniforms(CustomUniformFixedInputUniformsHolder inputHolder, Map<String, Builder.Variable> variables) {
 		this.inputHolder = inputHolder;
@@ -62,10 +63,6 @@ public class CustomUniforms implements FunctionContext {
 				CachedUniform cachedUniform = CachedUniform
 					.forExpression(variable.name, variable.type, expression, this);
 				this.addVariable(expression, cachedUniform);
-				if (variable.uniform) {
-					List<CachedUniform> uniforms = new ArrayList<>();
-					uniforms.add(cachedUniform);
-				}
 			} catch (Exception e) {
 				Iris.logger
 					.warn("Failed to resolve uniform " + variable.name + ", reason: " + e
@@ -73,108 +70,115 @@ public class CustomUniforms implements FunctionContext {
 			}
 		}
 
-		{
-			// toposort
+        // toposort
 
-			this.dependsOn = new Object2ObjectOpenHashMap<>();
-			Map<CachedUniform, List<CachedUniform>> requiredBy = new Object2ObjectOpenHashMap<>();
-			Object2IntMap<CachedUniform> dependsOnCount = new Object2IntOpenHashMap<>();
+        this.dependsOn = new Object2ObjectOpenHashMap<>();
+        Map<CachedUniform, ObjectArrayList<CachedUniform>> requiredBy = new Object2ObjectOpenHashMap<>();
+        Object2IntMap<CachedUniform> dependsOnCount = new Object2IntOpenHashMap<>();
 
-			for (CachedUniform input : this.inputHolder.getAll()) {
-				requiredBy.put(input, new ObjectArrayList<>());
-			}
+        for (CachedUniform input : this.inputHolder.getAll()) {
+            requiredBy.put(input, new ObjectArrayList<>());
+        }
 
-			for (CachedUniform input : this.variables.values()) {
-				requiredBy.put(input, new ObjectArrayList<>());
-			}
+        for (CachedUniform input : this.variables.values()) {
+            requiredBy.put(input, new ObjectArrayList<>());
+        }
 
-			FunctionReturn functionReturn = new FunctionReturn();
-			Set<VariableExpression> requires = new ObjectOpenHashSet<>();
-			Set<CachedUniform> brokenUniforms = new ObjectOpenHashSet<>();
+        FunctionReturn functionReturn = new FunctionReturn();
+        Set<VariableExpression> requires = new ObjectOpenHashSet<>();
+        Set<CachedUniform> brokenUniforms = new ObjectOpenHashSet<>();
 
-			for (Map.Entry<String, Expression> entry : this.variablesExpressions.entrySet()) {
-				requires.clear();
+        for (var iterator = FastutilIterators.fastIterator(this.variablesExpressions); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            requires.clear();
 
-				entry.getValue().listVariables(requires);
-				if (requires.isEmpty()) {
-					continue;
-				}
+            entry.getValue().listVariables(requires);
+            if (requires.isEmpty()) {
+                continue;
+            }
 
-				CachedUniform uniform = this.variables.get(entry.getKey());
+            CachedUniform uniform = this.variables.get(entry.getKey());
 
-				List<CachedUniform> dependencies = new ArrayList<>();
-				for (VariableExpression v : requires) {
-					Expression evaluated = v.partialEval(this, functionReturn);
-					if (evaluated instanceof CachedUniform) {
-						dependencies.add((CachedUniform) evaluated);
-					} else {
-						// we are depending on a broken uniform
-						brokenUniforms.add(uniform);
-					}
-				}
+            ObjectArrayList<CachedUniform> dependencies = new ObjectArrayList<>();
+            for (VariableExpression v : requires) {
+                Expression evaluated = v.partialEval(this, functionReturn);
+                if (evaluated instanceof CachedUniform) {
+                    dependencies.add((CachedUniform) evaluated);
+                } else {
+                    // we are depending on a broken uniform
+                    brokenUniforms.add(uniform);
+                }
+            }
 
-				if (dependencies.isEmpty()) {
-					// can be empty if we rely on broken uniforms
-					continue;
-				}
+            if (dependencies.isEmpty()) {
+                // can be empty if we rely on broken uniforms
+                continue;
+            }
 
-				dependsOn.put(uniform, dependencies);
-				dependsOnCount.put(uniform, dependencies.size());
+            dependsOn.put(uniform, dependencies);
+            dependsOnCount.put(uniform, dependencies.size());
+            final var dependenciesSize = dependencies.size();
+            final Object[] dependenciesArray = dependencies.elements();
+            for (int dependencyIndex = 0; dependencyIndex < dependenciesSize; dependencyIndex++) {
+                CachedUniform dependency = (CachedUniform) dependenciesArray[dependencyIndex];
+                requiredBy.get(dependency).add(uniform);
+            }
+        }
 
-				for (CachedUniform dependency : dependencies) {
-					requiredBy.get(dependency).add(uniform);
-				}
-			}
+        // actual toposort:
+        ObjectArrayList<CachedUniform> ordered = new ObjectArrayList<>();
+        ObjectArrayList<CachedUniform> free = new ObjectArrayList<>();
 
-			// actual toposort:
-			List<CachedUniform> ordered = new ObjectArrayList<>();
-			List<CachedUniform> free = new ObjectArrayList<>();
+        // init
+        for (CachedUniform entry : requiredBy.keySet()) {
+            if (!dependsOnCount.containsKey(entry)) {
+                free.add(entry);
+            }
+        }
 
-			// init
-			for (CachedUniform entry : requiredBy.keySet()) {
-				if (!dependsOnCount.containsKey(entry)) {
-					free.add(entry);
-				}
-			}
+        while (!free.isEmpty()) {
+            CachedUniform pop = free.remove(free.size() - 1);
+            if (!brokenUniforms.contains(pop)) {
+                // only add those that aren't broken
+                ordered.add(pop);
+            } else {
+                // mark all those that rely on use as broken too
+                brokenUniforms.addAll(requiredBy.get(pop));
+            }
+            final ObjectArrayList<CachedUniform> dependents = requiredBy.get(pop);
+            final var dependentsSize = dependents.size();
+            final Object[] dependentsArray = dependents.elements();
+            for (int dependentIndex = 0; dependentIndex < dependentsSize; dependentIndex++) {
+                CachedUniform dependent = (CachedUniform) dependentsArray[dependentIndex];
+                int count = dependsOnCount.getInt(dependent) - 1;
+                dependsOnCount.put(dependent, count);
+                assert count >= 0;
+                if (count == 0) {
+                    free.add(dependent);
+                    dependsOnCount.removeInt(dependent);
+                }
+            }
+        }
 
-			while (!free.isEmpty()) {
-				CachedUniform pop = free.remove(free.size() - 1);
-				if (!brokenUniforms.contains(pop)) {
-					// only add those that aren't broken
-					ordered.add(pop);
-				} else {
-					// mark all those that rely on use as broken too
-					brokenUniforms.addAll(requiredBy.get(pop));
-				}
-				for (CachedUniform dependent : requiredBy.get(pop)) {
-					int count = dependsOnCount.getInt(dependent) - 1;
-					dependsOnCount.put(dependent, count);
-					assert count >= 0;
-					if (count == 0) {
-						free.add(dependent);
-						dependsOnCount.removeInt(dependent);
-					}
-				}
-			}
+        if (!brokenUniforms.isEmpty()) {
+            Iris.logger.warn(
+                "The following uniforms won't work, either because they are broken, or reference a broken uniform: \n" +
+                    brokenUniforms.stream().map(CachedUniform::getName).collect(Collectors.joining(", ")));
+        }
 
-			if (!brokenUniforms.isEmpty()) {
-				Iris.logger.warn(
-					"The following uniforms won't work, either because they are broken, or reference a broken uniform: \n" +
-						brokenUniforms.stream().map(CachedUniform::getName).collect(Collectors.joining(", ")));
-			}
+        if (!dependsOnCount.isEmpty()) {
+            StringJoiner circularReferences = new StringJoiner(", ");
+            for (var iterator = FastutilIterators.fastIterator(dependsOnCount); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                circularReferences.add(entry.getKey().getName() + " (" + entry.getIntValue() + ")");
+            }
+            throw new IllegalStateException("Circular reference detected between: " +
+                circularReferences
+            );
+        }
 
-			if (!dependsOnCount.isEmpty()) {
-				throw new IllegalStateException("Circular reference detected between: " +
-					dependsOnCount.object2IntEntrySet()
-						.stream()
-						.map(entry -> entry.getKey().getName() + " (" + entry.getIntValue() + ")")
-						.collect(Collectors.joining(", "))
-				);
-			}
-
-			this.uniformOrder = ordered;
-		}
-	}
+        this.uniformOrder = ordered;
+    }
 
 	private void addVariable(Expression expression, CachedUniform uniform) throws Exception {
 		String name = uniform.getName();
@@ -189,7 +193,10 @@ public class CustomUniforms implements FunctionContext {
 
 	public void assignTo(LocationalUniformHolder targetHolder) {
 		Object2IntMap<CachedUniform> locations = new Object2IntOpenHashMap<>();
-		for (CachedUniform uniform : this.uniformOrder) {
+        final var uniformOrderSize = this.uniformOrder.size();
+        final Object[] uniformOrderArray = this.uniformOrder.elements();
+        for (int uniformIndex = 0; uniformIndex < uniformOrderSize; uniformIndex++) {
+            CachedUniform uniform = (CachedUniform) uniformOrderArray[uniformIndex];
 			try {
 				OptionalInt location = targetHolder.location(uniform.getName(), Type.convert(uniform.getType()));
 				if (location.isPresent()) {
@@ -213,7 +220,10 @@ public class CustomUniforms implements FunctionContext {
 
 
 	public void update() {
-		for (CachedUniform value : this.uniformOrder) {
+        final var uniformOrderSize = this.uniformOrder.size();
+        final Object[] uniformOrderArray = this.uniformOrder.elements();
+        for (int valueIndex = 0; valueIndex < uniformOrderSize; valueIndex++) {
+            CachedUniform value = (CachedUniform) uniformOrderArray[valueIndex];
 			value.update();
 		}
 	}
@@ -249,8 +259,11 @@ public class CustomUniforms implements FunctionContext {
 		Object2IntMap<CachedUniform> dependedByCount = new Object2IntOpenHashMap<>();
 
 		// Count the times a uniform is depended on
-		for (List<CachedUniform> dependencies : this.dependsOn.values()) {
-			for (CachedUniform dependency : dependencies) {
+        for (ObjectArrayList<CachedUniform> dependencies : this.dependsOn.values()) {
+            final var dependenciesSize = dependencies.size();
+            final Object[] dependenciesArray = dependencies.elements();
+            for (int dependencyIndex = 0; dependencyIndex < dependenciesSize; dependencyIndex++) {
+                CachedUniform dependency = (CachedUniform) dependenciesArray[dependencyIndex];
 				dependedByCount.put(dependency, dependedByCount.getInt(dependency) + 1);
 			}
 		}
@@ -265,15 +278,20 @@ public class CustomUniforms implements FunctionContext {
 
 
 		Set<CachedUniform> unused = new ObjectOpenHashSet<>();
-		for (int i = this.uniformOrder.size() - 1; i >= 0; i--) {
-			CachedUniform uniform = this.uniformOrder.get(i);
+        final var uniformOrderSize = this.uniformOrder.size();
+        final Object[] uniformOrderArray = this.uniformOrder.elements();
+        for (int i = uniformOrderSize - 1; i >= 0; i--) {
+            CachedUniform uniform = (CachedUniform) uniformOrderArray[i];
 			if (!dependedByCount.containsKey(uniform)) {
 				// not used
 				unused.add(uniform);
 				// remove dependencies
-				List<CachedUniform> dependencies = this.dependsOn.get(uniform);
+                ObjectArrayList<CachedUniform> dependencies = this.dependsOn.get(uniform);
 				if (dependencies != null) {
-					for (CachedUniform dependency : dependencies) {
+                    final var dependenciesSize = dependencies.size();
+                    final Object[] dependenciesArray = dependencies.elements();
+                    for (int dependencyIndex = 0; dependencyIndex < dependenciesSize; dependencyIndex++) {
+                        CachedUniform dependency = (CachedUniform) dependenciesArray[dependencyIndex];
 						// reduce count by 1
 						dependedByCount.put(dependency, dependedByCount.getInt(dependency) - 1);
 					}

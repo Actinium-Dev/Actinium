@@ -1,5 +1,6 @@
 package net.coderbot.iris.debug.flight;
 
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -54,9 +54,9 @@ class GlFlightRecordingTest {
         }
 
         GlFlightTimeline timeline = GlFlightRecordingReader.read(path);
-        assertEquals(List.of(3L, 4L, 5L), timeline.events().stream().map(GlFlightEvent::sequence).toList());
-        assertEquals(List.of(3L, 4L, 5L), timeline.events().stream().map(GlFlightEvent::frame).toList());
-        assertEquals(List.of(30L, 40L, 50L), timeline.events().stream().map(GlFlightEvent::argument0).toList());
+        assertEquals(LongList.of(3L, 4L, 5L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
+        assertEquals(LongList.of(3L, 4L, 5L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
+        assertEquals(LongList.of(30L, 40L, 50L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::argument0).toArray()));
     }
 
     @Test
@@ -121,8 +121,8 @@ class GlFlightRecordingTest {
 
             GlFlightTimeline timeline = GlFlightRecordingReader.read(path);
             assertFalse(timeline.cleanClose());
-            assertEquals(List.of(1L, 2L), timeline.events().stream().map(GlFlightEvent::sequence).toList());
-            assertEquals(List.of(-1L, 77L), timeline.events().stream().map(GlFlightEvent::frame).toList());
+            assertEquals(LongList.of(1L, 2L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
+            assertEquals(LongList.of(-1L, 77L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
             assertEquals(11L, timeline.events().getFirst().argument0());
         });
     }

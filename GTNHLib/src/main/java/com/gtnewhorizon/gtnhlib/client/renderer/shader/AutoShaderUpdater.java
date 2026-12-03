@@ -1,17 +1,23 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.shader;
 
-import java.io.File;
-import java.nio.file.*;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
+
+import java.io.File;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
+import java.util.Set;
 
 /**
  * Automatically detects for updates in the specified shader files to instantly update the shader. <strong>Make sure to
@@ -26,8 +32,8 @@ public class AutoShaderUpdater {
     private static AutoShaderUpdater instance;
 
     private WatchService watchService;
-    private final List<ListeningShader> listeningShaders = new ArrayList<>();
-    private final Set<Path> watchedPaths = new HashSet<>();
+    private final ObjectArrayList<ListeningShader> listeningShaders = new ObjectArrayList<>();
+    private final Set<Path> watchedPaths = new ObjectOpenHashSet<>();
 
     public static AutoShaderUpdater getInstance() {
         if (instance == null) {
@@ -113,7 +119,10 @@ public class AutoShaderUpdater {
                     WatchKey key = watchService.take();
                     for (WatchEvent<?> event : key.pollEvents()) {
                         final String file = event.context().toString();
-                        for (ListeningShader shader : listeningShaders) {
+                        final var listeningShaders1Size = listeningShaders.size();
+                        final Object[] listeningShaders1Array = listeningShaders.elements();
+                        for (int listeningShaders1Index = 0; listeningShaders1Index < listeningShaders1Size; listeningShaders1Index++) {
+                            ListeningShader shader = (ListeningShader) listeningShaders1Array[listeningShaders1Index];
                             if (shader.fragmentPath.getFileName().toString().equals(file)
                                     || shader.vertexPath.getFileName().toString().equals(file)) {
                                 System.out.println("Shader " + file + " changed, recompiling...");

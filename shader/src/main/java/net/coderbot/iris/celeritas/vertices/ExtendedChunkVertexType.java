@@ -61,7 +61,7 @@ public class ExtendedChunkVertexType implements ChunkVertexType {
 
     private static GlVertexFormat createVertexFormat(TerrainVertexFormatRequirements requirements) {
         int stride = baseVertexStrideWithoutBilinearCorrection();
-        for (TerrainVertexFormatRequirements.Attribute attribute : TerrainVertexFormatRequirements.Attribute.values()) {
+        for (TerrainVertexFormatRequirements.Attribute attribute : TerrainVertexFormatRequirements.Attribute.VALUES) {
             if (requirements.requires(attribute)) {
                 stride += attributeSize(attribute);
             }

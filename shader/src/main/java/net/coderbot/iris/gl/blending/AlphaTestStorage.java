@@ -1,11 +1,12 @@
 package net.coderbot.iris.gl.blending;
 
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import lombok.Getter;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 
 public class AlphaTestStorage {
 	private static boolean originalAlphaTestEnable;
@@ -19,12 +20,11 @@ public class AlphaTestStorage {
 		if (!overrideHeld) {
             final AlphaState alphaState = GLStateManager.getAlphaState();
 
-			// Only save the previous state if the alpha test wasn't already locked
 			originalAlphaTestEnable = GLStateManager.getAlphaTest().isEnabled();
 			originalAlphaTest = new AlphaTest(AlphaTestFunction.fromGlId(alphaState.getFunction()).orElse(AlphaTestFunction.ALWAYS), alphaState.getReference());
 		}
 
-		overrideHeld = true;
+		setOverrideHeld(true);
 		alphaTestLocked = false;
 		try {
 			if (override == null) {
@@ -39,11 +39,19 @@ public class AlphaTestStorage {
 	}
 
 	public static void deferAlphaTestToggle(boolean enabled) {
+		if (overrideHeld && originalAlphaTestEnable != enabled) {
+			ModelDrawInputs.invalidateCurrent();
+		}
 		originalAlphaTestEnable = enabled;
 	}
 
 	public static void deferAlphaFunc(int function, float reference) {
-		originalAlphaTest = new AlphaTest(AlphaTestFunction.fromGlId(function).get(), reference);
+		final AlphaTestFunction alphaFunction = AlphaTestFunction.fromGlId(function).get();
+		if (overrideHeld && (originalAlphaTest.getFunction() != alphaFunction
+			|| Float.compare(originalAlphaTest.getReference(), reference) != 0)) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+		originalAlphaTest = new AlphaTest(alphaFunction, reference);
 	}
 
 	public static void restoreAlphaTest() {
@@ -60,7 +68,21 @@ public class AlphaTestStorage {
 		}
 
         GLSMDepthStencilAlpha.glAlphaFunc(originalAlphaTest.getFunction().getGlId(), originalAlphaTest.getReference());
-		overrideHeld = false;
+		setOverrideHeld(false);
+	}
+
+	/** Invalidates model inputs only when changing between live and deferred values changes them. */
+	private static void setOverrideHeld(boolean held) {
+		if (overrideHeld == held) {
+			return;
+		}
+		final AlphaState live = GLStateManager.getAlphaState();
+		if (originalAlphaTestEnable != GLStateManager.getAlphaTest().isEnabled()
+			|| originalAlphaTest.getFunction().getGlId() != live.getFunction()
+			|| Float.compare(originalAlphaTest.getReference(), live.getReference()) != 0) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+		overrideHeld = held;
 	}
 
 	/** Exposes the deferred vanilla alpha-test enable state to GLSM. */

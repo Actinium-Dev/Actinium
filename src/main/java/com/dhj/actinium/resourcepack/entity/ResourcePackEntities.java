@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.entity;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
@@ -70,6 +71,7 @@ public final class ResourcePackEntities {
     public static void withTexture(ResourceLocation texture, Runnable draw) {
         int previousUnit = GLSMTextures.getActiveTextureUnit();
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        DeferredTextureBinding.consumeNow();
         int previousId = GLSMTextures.getBoundTextureForServerState(0);
         var batchTexture = new ModelPartBatcher.BoundTexture();
         batchTexture.capture();

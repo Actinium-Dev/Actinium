@@ -1,12 +1,12 @@
 package net.coderbot.iris.shaderpack;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Optional;
 
 public class ConstDirectiveParser {
 	public static List<ConstDirective> findDirectives(String source) {
-		List<ConstDirective> directives = new ArrayList<>();
+        List<ConstDirective> directives = new ObjectArrayList<>();
 
 		// Walk the "const" occurrences and widen each to its containing line, instead of splitting the whole
 		// source into a string per line.

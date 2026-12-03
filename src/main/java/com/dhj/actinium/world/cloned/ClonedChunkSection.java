@@ -1,5 +1,10 @@
 package com.dhj.actinium.world.cloned;
 
+import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.compat.fluidlogged.FluidStateStorage;
+import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
+import com.dhj.actinium.world.WorldSlice;
+import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
 import lombok.Getter;
@@ -13,12 +18,7 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.NibbleArray;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
-import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import org.jetbrains.annotations.Nullable;
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
-import com.dhj.actinium.compat.fluidlogged.FluidStateStorage;
-import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
-import com.dhj.actinium.world.WorldSlice;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -34,6 +34,7 @@ import java.util.Map;
  * still cached, and overwrites every copied array, so no data of a previous position survives.
  */
 public class ClonedChunkSection {
+    private static final int LIGHT_TYPE_COUNT = EnumSkyBlock.values().length;
     private static final ExtendedBlockStorage EMPTY_SECTION = new ExtendedBlockStorage(0, false);
 
     private static final int SECTION_BLOCK_COUNT = 16 * 16 * 16;
@@ -58,7 +59,7 @@ public class ClonedChunkSection {
     // Chunk-builder workers read them while the light engine keeps mutating the live
     // NibbleArrays, and a torn read bakes transient darkness into the mesh (e.g. water and
     // fluidlogged quads turning black after a burst of relighting).
-    private final NibbleArray[] lightData = new NibbleArray[EnumSkyBlock.values().length];
+    private final NibbleArray[] lightData = new NibbleArray[LIGHT_TYPE_COUNT];
 
     private long lastUsedTimestamp = Long.MAX_VALUE;
 

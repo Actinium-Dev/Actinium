@@ -1,27 +1,31 @@
 package net.coderbot.iris;
 
-import net.coderbot.iris.debug.IrisDebugOptions;
 import com.google.common.base.Throwables;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.Tags;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import lombok.Getter;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.celeritas.buffer.ShaderMaterialOverrideState;
 import net.coderbot.iris.celeritas.debug.IrisRenderDebugHooks;
+import net.coderbot.iris.client.IrisDebugScreenHandler;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.config.IrisConfig;
-import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
-import net.coderbot.iris.client.IrisDebugScreenHandler;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
-import net.coderbot.iris.gl.shader.StandardMacros;
 import net.coderbot.iris.gl.program.RetainedPrograms;
+import net.coderbot.iris.gl.shader.StandardMacros;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.FixedFunctionWorldRenderingPipeline;
@@ -49,15 +53,14 @@ import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
-import net.minecraftforge.fml.client.registry.ClientRegistry;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.client.registry.ClientRegistry;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.InputEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -65,6 +68,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.lang.ref.SoftReference;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemAlreadyExistsException;
@@ -76,22 +80,19 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
@@ -139,7 +140,7 @@ public class Iris {
     private static FileSystem zipFileSystem;
 
     @Getter
-    private static final Map<String, String> shaderPackOptionQueue = new HashMap<>();
+    private static final Map<String, String> shaderPackOptionQueue = new Object2ObjectOpenHashMap<>();
     // Used in favor of queueDefaultShaderPackOptionValues() for resetting as the
     // behavior is more concrete and therefore is more likely to repair a user's issues
     private static boolean resetShaderPackOptions = false;
@@ -536,6 +537,9 @@ public class Iris {
         }
     }
 
+    private static final Map<String, PackPreview> packPreviews = new Object2ObjectOpenHashMap<>();
+    private static volatile SoftReference<PreparedPack> preparedPack;
+
     private static boolean loadExternalShaderpack(String name) {
         final Path shaderPackRoot;
         final Path shaderPackConfigTxt;
@@ -552,10 +556,10 @@ public class Iris {
         final Path shaderPackPath;
 
         if (shaderPackRoot.toString().endsWith(".zip")) {
-            final Optional<Path> optionalPath;
+            final @Nullable Path shadersDirectory;
 
             try {
-                optionalPath = loadExternalZipShaderpack(shaderPackRoot);
+                shadersDirectory = loadExternalZipShaderpack(shaderPackRoot);
             } catch (FileSystemNotFoundException | NoSuchFileException e) {
                 logger.error("Failed to load the shaderpack \"{}\" because it does not exist in your shaderpacks folder!", name);
 
@@ -571,8 +575,8 @@ public class Iris {
                 return false;
             }
 
-            if (optionalPath.isPresent()) {
-                shaderPackPath = optionalPath.get();
+            if (shadersDirectory != null) {
+                shaderPackPath = shadersDirectory;
             } else {
                 logger.error("Could not load the shaderpack \"{}\" because it appears to lack a \"shaders\" directory", name);
 
@@ -622,9 +626,11 @@ public class Iris {
 
             final MutableOptionValues changedConfigsValues = currentPack.getShaderPackOptions().getOptionValues().mutableCopy();
 
-            // Store changed values from those currently in use by the shader pack
             final Properties configsToSave = new Properties();
-            changedConfigsValues.getBooleanValues().forEach((k, v) -> configsToSave.setProperty(k, Boolean.toString(v)));
+            for (var iterator = FastutilIterators.fastIterator(changedConfigsValues.getBooleanValues()); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                configsToSave.setProperty(entry.getKey(), Boolean.toString(entry.getBooleanValue()));
+            }
             changedConfigsValues.getStringValues().forEach(configsToSave::setProperty);
 
             tryUpdateConfigPropertiesFile(shaderPackConfigTxt, configsToSave);
@@ -648,16 +654,12 @@ public class Iris {
         return true;
     }
 
-    private record PreparedPack(String settings, ShaderPack pack, @Nullable FileSystem fileSystem) {}
-
-    private static volatile SoftReference<PreparedPack> preparedPack;
-
     @Nullable
     public static Runnable prepareSelectedShaderPack() {
         if (irisConfig == null || !irisConfig.areShadersEnabled() || currentPack != null) return null;
         final Optional<String> name = irisConfig.getShaderPackName();
         if (name.isEmpty()) return null;
-        final List<StringPair> environmentDefines = new ArrayList<>();
+        final ObjectArrayList<StringPair> environmentDefines = new ObjectArrayList<>();
         StandardMacros.createStandardEnvironmentDefines().forEach(environmentDefines::add);
         return () -> {
             try {
@@ -667,33 +669,6 @@ public class Iris {
                 logger.debug("Could not read shaderpack \"{}\" ahead of time", name.get(), e);
             }
         };
-    }
-
-    @Nullable
-    private static PreparedPack readPreparedPack(String name, List<StringPair> environmentDefines) throws IOException {
-        final Path shaderPackRoot = getShaderpacksDirectory().resolve(name);
-        final Map<String, String> changedConfigs = readChangedConfigs(getShaderpacksDirectory().resolve(name + ".txt"));
-        final String settings = describeSettings(name, shaderPackRoot, toProperties(changedConfigs), environmentDefines, false);
-        if (settings == null) return null;
-
-        if (Files.isDirectory(shaderPackRoot)) {
-            return new PreparedPack(settings, parsePack(shaderPackRoot.resolve("shaders"), changedConfigs, environmentDefines), null);
-        }
-
-        FileSystem fileSystem = null;
-        try {
-            fileSystem = FileSystems.newFileSystem(shaderPackRoot, Iris.class.getClassLoader());
-            final Optional<Path> shadersDirectory = findShadersDirectory(fileSystem);
-            if (shadersDirectory.isEmpty()) {
-                closeQuietly(fileSystem);
-                return null;
-            }
-            final ShaderPack pack = parsePack(shadersDirectory.get(), changedConfigs, environmentDefines);
-            return new PreparedPack(settings, pack, fileSystem);
-        } catch (IOException | RuntimeException | Error e) {
-            closeQuietly(fileSystem);
-            throw e;
-        }
     }
 
     private static ShaderPack parsePack(Path shadersDirectory, Map<String, String> changedConfigs,
@@ -719,12 +694,38 @@ public class Iris {
         return prepared;
     }
 
+    @Nullable
+    private static PreparedPack readPreparedPack(String name, List<StringPair> environmentDefines) throws IOException {
+        final Path shaderPackRoot = getShaderpacksDirectory().resolve(name);
+        final Map<String, String> changedConfigs = readChangedConfigs(getShaderpacksDirectory().resolve(name + ".txt"));
+        final String settings = describeSettings(name, shaderPackRoot, toProperties(changedConfigs), environmentDefines, false);
+        if (settings == null) return null;
+
+        if (Files.isDirectory(shaderPackRoot)) {
+            return new PreparedPack(settings, parsePack(shaderPackRoot.resolve("shaders"), changedConfigs, environmentDefines), null);
+        }
+
+        FileSystem fileSystem = null;
+        try {
+            fileSystem = FileSystems.newFileSystem(shaderPackRoot, Iris.class.getClassLoader());
+            final @Nullable Path shadersDirectory = findShadersDirectory(fileSystem);
+            if (shadersDirectory == null) {
+                closeQuietly(fileSystem);
+                return null;
+            }
+            final ShaderPack pack = parsePack(shadersDirectory, changedConfigs, environmentDefines);
+            return new PreparedPack(settings, pack, fileSystem);
+        } catch (IOException | RuntimeException | Error e) {
+            closeQuietly(fileSystem);
+            throw e;
+        }
+    }
+
     private static Map<String, String> readChangedConfigs(Path shaderPackConfigTxt) {
-        @SuppressWarnings("unchecked")
-        final Map<String, String> changedConfigs = tryReadConfigProperties(shaderPackConfigTxt)
-            .map(properties -> (Map<String, String>) (Map<?, ?>) properties)
-            .orElse(new HashMap<>());
-        return new HashMap<>(changedConfigs);
+        final @Nullable Properties properties = tryReadConfigProperties(shaderPackConfigTxt);
+        @SuppressWarnings("unchecked") final Map<String, String> changedConfigs = properties == null
+            ? new Object2ObjectOpenHashMap<>() : (Map<String, String>) (Map<?, ?>) properties;
+        return new Object2ObjectOpenHashMap<>(changedConfigs);
     }
 
     private static Properties toProperties(Map<String, String> values) {
@@ -733,7 +734,8 @@ public class Iris {
         return properties;
     }
 
-    private static Optional<Path> loadExternalZipShaderpack(Path shaderpackPath) throws IOException {
+    @Nullable
+    private static Path loadExternalZipShaderpack(Path shaderpackPath) throws IOException {
         FileSystem zipSystem;
         try {
             zipSystem = FileSystems.newFileSystem(shaderpackPath, Iris.class.getClassLoader());
@@ -744,15 +746,16 @@ public class Iris {
         return findShadersDirectory(zipSystem);
     }
 
-    private static Optional<Path> findShadersDirectory(FileSystem zipSystem) throws IOException {
+    @Nullable
+    private static Path findShadersDirectory(FileSystem zipSystem) throws IOException {
         final Path root = zipSystem.getRootDirectories().iterator().next();
         final Path potentialShaderDir = zipSystem.getPath("shaders");
         if (Files.exists(potentialShaderDir)) {
-            return Optional.of(potentialShaderDir);
+            return potentialShaderDir;
         }
 
         try (Stream<Path> stream = Files.walk(root)) {
-            return stream.filter(Files::isDirectory).filter(path -> path.endsWith("shaders")).findFirst();
+            return stream.filter(Files::isDirectory).filter(path -> path.endsWith("shaders")).findFirst().orElse(null);
         }
     }
 
@@ -786,7 +789,8 @@ public class Iris {
         runtimeGlInitialized = true;
     }
 
-    private static Optional<Properties> tryReadConfigProperties(Path path) {
+    @Nullable
+    private static Properties tryReadConfigProperties(Path path) {
         final Properties properties = new Properties();
 
         if (Files.exists(path)) {
@@ -795,12 +799,12 @@ public class Iris {
                 //     so we don't need to do the UTF-8 workaround here.
                 properties.load(is);
             } catch (IOException e) {
-                // TODO: Better error handling
-                return Optional.empty();
+                logger.error("Failed to read shader pack configuration at {}", path, e);
+                return null;
             }
         }
 
-        return Optional.of(properties);
+        return properties;
     }
 
     private static void tryUpdateConfigPropertiesFile(Path path, Properties properties) {
@@ -1013,16 +1017,25 @@ public class Iris {
         }
         settings.append('\n');
         new TreeMap<>(options).forEach((key, value) -> settings.append(key).append('=').append(value).append('\n'));
-        for (StringPair define : environmentDefines) {
-            settings.append('#').append(define.getKey()).append(' ').append(define.getValue()).append('\n');
+        if (environmentDefines instanceof ObjectArrayList<?> defines) {
+            final var size = defines.size();
+            final Object[] array = defines.elements();
+            for (int i = 0; i < size; i++) {
+                StringPair define = (StringPair) array[i];
+                settings.append('#').append(define.getKey()).append(' ').append(define.getValue()).append('\n');
+            }
+        } else {
+            for (StringPair define : environmentDefines) {
+                settings.append('#').append(define.getKey()).append(' ').append(define.getValue()).append('\n');
+            }
         }
         return settings.toString();
     }
 
     private static Map<String, String> describeFolder(Path root, VisitedFolder folder, List<VisitedFolder> ancestors, boolean byContent) {
-        final Map<String, String> files = new HashMap<>();
-        final List<Supplier<Map<String, String>>> subfolders = new ArrayList<>();
-        final List<VisitedFolder> lineage = new ArrayList<>(ancestors);
+        final Map<String, String> files = new Object2ObjectOpenHashMap<>();
+        final List<Supplier<Map<String, String>>> subfolders = new ObjectArrayList<>();
+        final ObjectArrayList<VisitedFolder> lineage = new ObjectArrayList<>(ancestors);
         lineage.add(folder);
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder.path())) {
             for (Path entry : entries) {
@@ -1034,7 +1047,10 @@ public class Iris {
                 }
                 if (attributes.isDirectory()) {
                     final VisitedFolder subfolder = new VisitedFolder(entry, attributes.fileKey());
-                    for (VisitedFolder ancestor : lineage) {
+                    final var lineageSize = lineage.size();
+                    final Object[] lineageArray = lineage.elements();
+                    for (int ancestorIndex = 0; ancestorIndex < lineageSize; ancestorIndex++) {
+                        VisitedFolder ancestor = (VisitedFolder) lineageArray[ancestorIndex];
                         final boolean same = subfolder.key() != null && ancestor.key() != null
                             ? subfolder.key().equals(ancestor.key())
                             : Files.isSameFile(ancestor.path(), entry);
@@ -1099,7 +1115,7 @@ public class Iris {
     /** All shader packs under the shaderpacks folder, in display order. */
     public static List<String> listShaderPacks() {
         try {
-            return new ArrayList<>(getShaderpacksDirectoryManager().enumerate());
+            return new ObjectArrayList<>(getShaderpacksDirectoryManager().enumerate());
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to list shader packs", e);
             return List.of();
@@ -1113,7 +1129,7 @@ public class Iris {
     public static @Nullable List<PrecompileEntry> packEntries(String packName) {
         final PackPreview preview = previewOf(packName);
         if (preview == null) return null;
-        final List<PrecompileEntry> entries = new ArrayList<>(preview.folderNames.size());
+        final ObjectArrayList<PrecompileEntry> entries = new ObjectArrayList<>(preview.folderNames.size());
         for (String folder : preview.folderNames) {
             entries.add(new PrecompileEntry(folder, describeFolderName(folder),
                 ProgramBinaryCache.isFolderCompiledFor(packName, preview.settings, folderKey(folder))));
@@ -1218,17 +1234,6 @@ public class Iris {
         }
     }
 
-    private static final Map<String, PackPreview> packPreviews = new HashMap<>();
-
-    @Nullable
-    private static PackPreview previewOf(String packName) {
-        final PackPreview cached = packPreviews.get(packName);
-        if (cached != null) return cached;
-        final PackPreview opened = openPack(packName);
-        if (opened != null) packPreviews.put(packName, opened);
-        return opened;
-    }
-
     @Nullable
     private static PackPreview openPack(String packName) {
         final Path root;
@@ -1239,9 +1244,9 @@ public class Iris {
             return null;
         }
 
-        final Properties configs = tryReadConfigProperties(getShaderpacksDirectory().resolve(packName + ".txt"))
-            .orElseGet(Properties::new);
-        final List<StringPair> defines = new ArrayList<>();
+        final @Nullable Properties loadedConfigs = tryReadConfigProperties(getShaderpacksDirectory().resolve(packName + ".txt"));
+        final Properties configs = loadedConfigs == null ? new Properties() : loadedConfigs;
+        final List<StringPair> defines = new ObjectArrayList<>();
         StandardMacros.createStandardEnvironmentDefines().forEach(defines::add);
 
         final String settings = describeSettings(packName, root, configs, defines, false);
@@ -1260,22 +1265,19 @@ public class Iris {
         final PackPreview preview = new PackPreview(packName, root, settings, List.of(), configs, defines);
         final Map<String, ProgramSet> programs = ensurePrograms(preview);
         if (programs == null) return null;
-        final List<String> folderNames = new ArrayList<>(programs.keySet());
+        final ObjectArrayList<String> folderNames = new ObjectArrayList<>(programs.keySet());
         writeFolderList(packName, settings, folderNames);
         preview.folderNames = folderNames;
         return preview;
     }
 
-    private record LoadedPrograms(Map<String, ProgramSet> programs, FileSystem fileSystem) {}
-
     @Nullable
-    private static Map<String, ProgramSet> ensurePrograms(PackPreview preview) {
-        if (preview.programs != null) return preview.programs;
-        final LoadedPrograms loaded = loadPrograms(preview.packName, preview.root, preview.configs, preview.defines);
-        if (loaded == null) return null;
-        preview.programs = loaded.programs();
-        preview.fileSystem = loaded.fileSystem();
-        return preview.programs;
+    private static PackPreview previewOf(String packName) {
+        final PackPreview cached = packPreviews.get(packName);
+        if (cached != null) return cached;
+        final PackPreview opened = openPack(packName);
+        if (opened != null) packPreviews.put(packName, opened);
+        return opened;
     }
 
     @Nullable
@@ -1295,7 +1297,7 @@ public class Iris {
                 return null;
             }
 
-            final Map<String, String> changedConfigs = new HashMap<>();
+            final Map<String, String> changedConfigs = new Object2ObjectOpenHashMap<>();
             for (String key : configs.stringPropertyNames()) {
                 changedConfigs.put(key, configs.getProperty(key));
             }
@@ -1310,10 +1312,13 @@ public class Iris {
     }
 
     @Nullable
-    private static Path folderListFile(String packName) {
-        final Path root = ShaderDiskCache.root();
-        if (root == null) return null;
-        return root.resolve("pack-folders").resolve(sanitizePackName(packName) + ".txt");
+    private static Map<String, ProgramSet> ensurePrograms(PackPreview preview) {
+        if (preview.programs != null) return preview.programs;
+        final LoadedPrograms loaded = loadPrograms(preview.packName, preview.root, preview.configs, preview.defines);
+        if (loaded == null) return null;
+        preview.programs = loaded.programs();
+        preview.fileSystem = loaded.fileSystem();
+        return preview.programs;
     }
 
     @Nullable
@@ -1323,7 +1328,7 @@ public class Iris {
         try {
             final List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             if (lines.size() < 2 || !lines.get(0).equals(settingsHash(settings))) return null;
-            final List<String> folders = new ArrayList<>(lines.size() - 1);
+            final ObjectArrayList<String> folders = new ObjectArrayList<>(lines.size() - 1);
             for (int i = 1; i < lines.size(); i++) {
                 final String line = lines.get(i);
                 folders.add(BASE_FOLDER_MARKER.equals(line) ? null : line);
@@ -1335,19 +1340,35 @@ public class Iris {
         }
     }
 
-    private static void writeFolderList(String packName, String settings, List<String> folders) {
+    @Nullable
+    private static Path folderListFile(String packName) {
+        final Path root = ShaderDiskCache.root();
+        if (root == null) return null;
+        return root.resolve("pack-folders").resolve(sanitizePackName(packName) + ".txt");
+    }
+
+    private static void writeFolderList(String packName, String settings, ObjectArrayList<String> folders) {
         final Path file = folderListFile(packName);
         if (file == null) return;
         try {
             Files.createDirectories(file.getParent());
             final StringBuilder body = new StringBuilder(settingsHash(settings)).append('\n');
-            for (String folder : folders) {
+            final var foldersSize = folders.size();
+            final Object[] foldersArray = folders.elements();
+            for (int folderIndex = 0; folderIndex < foldersSize; folderIndex++) {
+                String folder = (String) foldersArray[folderIndex];
                 body.append(folder == null ? BASE_FOLDER_MARKER : folder).append('\n');
             }
             Files.write(file, body.toString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             logger.warn("Failed to cache the folder list for shader pack '{}'", packName, e);
         }
+    }
+
+    private record LoadedPrograms(Map<String, ProgramSet> programs, FileSystem fileSystem) {
+    }
+
+    private record PreparedPack(String settings, ShaderPack pack, @Nullable FileSystem fileSystem) {
     }
 
     private static String settingsHash(String settings) {

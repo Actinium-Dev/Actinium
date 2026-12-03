@@ -1,10 +1,15 @@
 package com.dhj.actinium.render.particles;
 
 import com.dhj.actinium.mixinterface.features.iris.ParticleVertexRange;
+import com.dhj.actinium.render.vertex.FastVertexLayout;
+import com.dhj.actinium.render.vertex.VertexWriter;
+import com.dhj.actinium.render.vertex.VertexWriters;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.relauncher.Side;
@@ -17,6 +22,7 @@ import org.spongepowered.asm.service.clean.ICleanMixinService;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +32,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,10 +104,14 @@ public class ParticleBufferRewindTest {
             assertSame(storage, run.getByteBuffer(), "The rewound int view has room for two more quads");
             range.actinium$rewindParticleVertices(first);
             assertArrayEquals(prefix, run.getVertexState().getRawBuffer());
+            run.pos(999, 999, 999);
+            range.actinium$rewindParticleVertices(first);
             writeQuad(run, 20);
             run.finishDrawing();
             assertEquals(2 * first * stride, run.getByteBuffer().remaining());
             assertEquals(20f, run.getByteBuffer().getFloat(first * stride));
+            assertEquals(0f, run.getByteBuffer().getFloat(first * stride + 12));
+            assertEquals(11, run.getByteBuffer().get(first * stride + 20));
             assertFalse(range.actinium$canRewindParticleVertices());
 
             run.begin(GL11.GL_QUADS, DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP);
@@ -119,7 +130,62 @@ public class ParticleBufferRewindTest {
             run.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
             assertFalse(range.actinium$canRewindParticleVertices());
             assertThrows(IllegalStateException.class, () -> range.actinium$rewindParticleVertices(0));
+            run.finishDrawing();
+            verifyWriterSelection();
             Files.createFile(Path.of("rewind.ok"));
+        }
+
+        private static void verifyWriterSelection() {
+            final BufferBuilder buffer = new BufferBuilder(4096);
+            final VertexFormat mutable = new VertexFormat();
+            final VertexFormatElement.EnumType[] types = VertexFormatElement.EnumType.values();
+            for (int type = 0; type < types.length; type++) {
+                mutable.clear();
+                mutable.addElement(new VertexFormatElement(0, types[type], VertexFormatElement.EnumUsage.POSITION, 3));
+                mutable.addElement(DefaultVertexFormats.PADDING_1B);
+                mutable.addElement(new VertexFormatElement(0, types[(type + 1) % types.length], VertexFormatElement.EnumUsage.COLOR, 4));
+                mutable.addElement(new VertexFormatElement(0, types[(type + 2) % types.length], VertexFormatElement.EnumUsage.UV, 2));
+                mutable.addElement(new VertexFormatElement(1, types[(type + 3) % types.length], VertexFormatElement.EnumUsage.UV, 2));
+                mutable.addElement(new VertexFormatElement(0, types[(type + 4) % types.length], VertexFormatElement.EnumUsage.NORMAL, 3));
+                mutable.addElement(DefaultVertexFormats.PADDING_1B);
+                while ((mutable.getSize() & 3) != 0) {
+                    mutable.addElement(DefaultVertexFormats.PADDING_1B);
+                }
+                verifyEncodedVertices(buffer, mutable);
+                verifyEncodedVertices(buffer, new VertexFormat(mutable));
+            }
+        }
+
+        private static void verifyEncodedVertices(BufferBuilder buffer, VertexFormat format) {
+            final FastVertexLayout layout = (FastVertexLayout) format;
+            final VertexWriter[] writers = layout.actinium$writers();
+            for (int element = 0; element < format.getElementCount(); element++) {
+                assertSame(VertexWriters.forType(format.getElement(element).getType()), writers[element]);
+            }
+            final ByteBuffer actual = buffer.getByteBuffer();
+            actual.clear();
+            for (int index = 0; index < actual.capacity(); index++) actual.put(index, (byte) 0);
+            final ByteBuffer expected = ByteBuffer.allocateDirect(2 * format.getSize()).order(ByteOrder.nativeOrder());
+            buffer.setTranslation(0.75, -1.25, 0.5);
+            buffer.begin(GL11.GL_POINTS, format);
+            for (int vertex = 0; vertex < 2; vertex++) {
+                buffer.pos(2.25 + vertex, -3.5, 9.25).color(17, 66, 143, 213).tex(-0.375, 0.625)
+                    .lightmap(240, 16).normal(0.25f, -0.5f, 0.75f).endVertex();
+                final long base = memAddress0(expected) + (long) vertex * format.getSize();
+                final int[] offsets = layout.actinium$offsets();
+                VertexWriters.forType(format.getElement(0).getType()).writePosition(base + offsets[0],
+                    2.25 + vertex, -3.5, 9.25, 0.75, -1.25, 0.5);
+                VertexWriters.forType(format.getElement(2).getType()).writeColor(base + offsets[2], 17, 66, 143, 213);
+                VertexWriters.forType(format.getElement(3).getType()).writeTexCoord(base + offsets[3], -0.375, 0.625);
+                VertexWriters.forType(format.getElement(4).getType()).writeLightmap(base + offsets[4], 240, 16);
+                VertexWriters.forType(format.getElement(5).getType()).writeNormal(base + offsets[5], 0.25f, -0.5f, 0.75f);
+            }
+            buffer.finishDrawing();
+            final byte[] expectedBytes = new byte[expected.capacity()];
+            final byte[] actualBytes = new byte[expected.capacity()];
+            expected.get(0, expectedBytes);
+            actual.get(0, actualBytes);
+            assertArrayEquals(expectedBytes, actualBytes, format.toString());
         }
 
         private static void writeQuad(BufferBuilder run, int x) {

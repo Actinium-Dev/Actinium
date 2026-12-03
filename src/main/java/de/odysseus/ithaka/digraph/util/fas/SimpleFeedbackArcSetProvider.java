@@ -20,14 +20,14 @@ import de.odysseus.ithaka.digraph.DigraphFactory;
 import de.odysseus.ithaka.digraph.Digraphs;
 import de.odysseus.ithaka.digraph.EdgeWeights;
 import de.odysseus.ithaka.digraph.MapDigraph;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
@@ -60,8 +60,9 @@ public class SimpleFeedbackArcSetProvider extends AbstractFeedbackArcSetProvider
 		List<Digraph<V>> copies = new ArrayList<>();
 		copies.add(digraph);
 
-		final List<Integer> shuffle = new ArrayList<>();
-		final Map<V, Integer> order = new HashMap<>();
+        final IntArrayList shuffle = new IntArrayList();
+        final Object2IntMap<V> order = new Object2IntOpenHashMap<>();
+        order.defaultReturnValue(-1);
 		int index = 0;
 		for (V source : digraph.vertices()) {
 			order.put(source, index);
@@ -69,9 +70,16 @@ public class SimpleFeedbackArcSetProvider extends AbstractFeedbackArcSetProvider
 		}
 
 		Random random = new Random(7);
+        final var shuffleSize = shuffle.size();
+        final var shuffleArray = shuffle.elements();
 		for (int i = 0; i < count; i++) {
-			Collections.shuffle(shuffle, random);
-			List<Integer> mapping = new ArrayList<>(shuffle);
+            for (int size = shuffleSize; size > 1; size--) {
+                int other = random.nextInt(size);
+                int lastValue = shuffleArray[size - 1];
+                shuffleArray[size - 1] = shuffleArray[other];
+                shuffleArray[other] = lastValue;
+            }
+            IntArrayList mapping = new IntArrayList(shuffle);
 
 			copies.add(Digraphs.copy(digraph, new DigraphFactory<Digraph<V>>() {
 				@Override
@@ -79,8 +87,11 @@ public class SimpleFeedbackArcSetProvider extends AbstractFeedbackArcSetProvider
 					return new MapDigraph<>(new Comparator<V>() {
 						@Override
 						public int compare(V v1, V v2) {
-							int value1 = mapping.get(order.get(v1));
-							int value2 = mapping.get(order.get(v2));
+                            int position1 = order.getInt(v1);
+                            int position2 = order.getInt(v2);
+                            if (position1 < 0 || position2 < 0) throw new NullPointerException();
+                            int value1 = mapping.getInt(position1);
+                            int value2 = mapping.getInt(position2);
 							return Integer.compare(value1, value2);
 						}
 					});
@@ -118,7 +129,7 @@ public class SimpleFeedbackArcSetProvider extends AbstractFeedbackArcSetProvider
 		 */
 		List<Digraph<V>> copies = copies(tangle, Math.min(10, tangle.getVertexCount()));
 		List<V> finished = new ArrayList<>(tangle.getVertexCount());
-		Set<V> discovered = new HashSet<>(tangle.getVertexCount());
+        Set<V> discovered = new ObjectOpenHashSet<>(tangle.getVertexCount());
 		for (V start : tangle.vertices()) {
 			for (Digraph<V> copy : copies) {
 				finished.clear();

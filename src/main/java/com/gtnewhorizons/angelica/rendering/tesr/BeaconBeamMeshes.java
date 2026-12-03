@@ -8,15 +8,15 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tileentity.TileEntityBeacon;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.opengl.GL11;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Draws the beacon beam from cached meshes instead of rebuilding both shells every frame.
@@ -46,8 +46,8 @@ public final class BeaconBeamMeshes {
     private static final int BEAM_COLOR = 0xFFF0F0;
     private static final float LIGHTMAP = 240.0F;
 
-    private static final Map<Long, Object> INNER_KEYS = new HashMap<>();
-    private static final Map<Long, Object> OUTER_KEYS = new HashMap<>();
+    private static final Long2ObjectMap<Object> INNER_KEYS = new Long2ObjectOpenHashMap<>();
+    private static final Long2ObjectMap<Object> OUTER_KEYS = new Long2ObjectOpenHashMap<>();
 
     private BeaconBeamMeshes() {
     }
@@ -182,7 +182,7 @@ public final class BeaconBeamMeshes {
         t.addVertexWithUV(x1, height, z1, 0.0, vTop);
     }
 
-    private static Object keyFor(Map<Long, Object> keys, int height, float[] colors) {
+    private static Object keyFor(Long2ObjectMap<Object> keys, int height, float[] colors) {
         final long key = ((long) height << 32) | (colorKey(colors) & 0xFFFFFFFFL);
         return keys.computeIfAbsent(key, ignored -> new Object());
     }

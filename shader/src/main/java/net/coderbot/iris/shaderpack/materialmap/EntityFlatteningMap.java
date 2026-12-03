@@ -1,15 +1,17 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
  * Maps modern entity names to their 1.12-era runtime equivalents used by this project.
  */
 public final class EntityFlatteningMap {
-    private static final Map<String, String> MODERN_TO_LEGACY = new HashMap<>();
-    private static final Map<String, BlockEntry> MODERN_TO_LEGACY_NBT = new HashMap<>();
+    private static final Map<String, String> MODERN_TO_LEGACY = new Object2ObjectOpenHashMap<>();
+    private static final Map<String, BlockEntry> MODERN_TO_LEGACY_NBT = new Object2ObjectOpenHashMap<>();
 
     static {
         simple("Arrow", "arrow");
@@ -74,30 +76,30 @@ public final class EntityFlatteningMap {
         simple("MinecartTNT", "tnt_minecart");
 
         MODERN_TO_LEGACY_NBT.put("skeleton", new BlockEntry(
-                new NamespacedId("Skeleton"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Skeleton"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("SkeletonType", new PropertiesTokenizer.NbtValue("0", false))));
         MODERN_TO_LEGACY_NBT.put("wither_skeleton", new BlockEntry(
-                new NamespacedId("Skeleton"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Skeleton"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("SkeletonType", new PropertiesTokenizer.NbtValue("1", false))));
 
         MODERN_TO_LEGACY_NBT.put("horse", new BlockEntry(
-                new NamespacedId("EntityHorse"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("0", false))));
         MODERN_TO_LEGACY_NBT.put("donkey", new BlockEntry(
-                new NamespacedId("EntityHorse"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("1", false))));
         MODERN_TO_LEGACY_NBT.put("mule", new BlockEntry(
-                new NamespacedId("EntityHorse"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("2", false))));
         MODERN_TO_LEGACY_NBT.put("zombie_horse", new BlockEntry(
-                new NamespacedId("EntityHorse"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("3", false))));
         MODERN_TO_LEGACY_NBT.put("skeleton_horse", new BlockEntry(
-                new NamespacedId("EntityHorse"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("4", false))));
 
         MODERN_TO_LEGACY_NBT.put("zombie_villager", new BlockEntry(
-                new NamespacedId("Zombie"), Collections.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Zombie"), IntSets.emptySet(), Collections.emptyMap(),
                 Map.of("IsVillager", new PropertiesTokenizer.NbtValue("1", false))));
     }
 

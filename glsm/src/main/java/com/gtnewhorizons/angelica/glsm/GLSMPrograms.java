@@ -1,17 +1,17 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
-import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
-import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
-import org.lwjgl.opengl.ARBShaderObjects;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL20;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
+import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.ARBShaderObjects;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.KHRDebug;
 import org.lwjgl.system.MemoryUtil;
 
@@ -24,7 +24,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.BYPASS_CACHE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.TEXTURE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.TEXTURE_RENAMED;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.decodeShaderSourceString;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.generateVertexShaderIfNeeded;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
@@ -32,9 +32,8 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.isFragmentShader;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isTextureBuffer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.programLifetimeGeneration;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.decodeShaderSourceString;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.glGetInteger;
 
 public final class GLSMPrograms {
 
@@ -42,6 +41,7 @@ public final class GLSMPrograms {
 
     /** Selects the instancing layout that the next FFP program selection compiles for. */
     public static void setFfpInstancing(Instancing mode) {
+        if (ctx().ffpInstancing != mode) ctx().invalidateModelDrawInputs();
         ctx().ffpInstancing = mode;
     }
 
@@ -62,6 +62,7 @@ public final class GLSMPrograms {
             if (caching && prev == 0 && ffp.isActive()) {
                 return;
             }
+            if (prev != 0 || !ffp.isActive()) ctx().invalidateModelDrawInputs();
             if (caching) {
                 if (prev != 0) ctx().programGeneration++;
                 ctx().activeProgram = 0; // Track that FFP was requested
@@ -85,11 +86,13 @@ public final class GLSMPrograms {
 
         // Non-zero program or FFP emulation not enabled
         if (ffp.isActive()) {
+            ctx().invalidateModelDrawInputs();
             ffp.deactivate();
         }
 
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || program != ctx().activeProgram) {
+            if (program != ctx().activeProgram) ctx().invalidateModelDrawInputs();
             final int prev = ctx().activeProgram;
             if (caching) {
                 ctx().programGeneration++;
@@ -146,6 +149,7 @@ public final class GLSMPrograms {
 
     public static void glLinkProgram(int program) {
         rejectExitCapture();
+        if (ctx().activeProgram == program) ctx().invalidateModelDrawInputs();
         if (ShaderManager.getInstance().isEnabled()) {
             generateVertexShaderIfNeeded(program);
         }

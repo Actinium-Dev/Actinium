@@ -1,8 +1,7 @@
 package net.coderbot.iris.shaderpack.include;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -59,7 +58,7 @@ public class AbsolutePackPath {
 		}
 
 		String[] segments = path.split(Pattern.quote("/"));
-		List<String> parsedSegments = new ArrayList<>();
+        ObjectArrayList<String> parsedSegments = new ObjectArrayList<>();
 
 		for (String segment : segments) {
 			if (segment.isEmpty() || segment.equals(".")) {
@@ -80,8 +79,10 @@ public class AbsolutePackPath {
 		}
 
 		StringBuilder normalized = new StringBuilder();
-
-		for (String segment : parsedSegments) {
+        final var parsedSegmentsSize = parsedSegments.size();
+        final Object[] parsedSegmentsArray = parsedSegments.elements();
+        for (int segmentIndex = 0; segmentIndex < parsedSegmentsSize; segmentIndex++) {
+            String segment = (String) parsedSegmentsArray[segmentIndex];
 			normalized.append('/');
 			normalized.append(segment);
 		}

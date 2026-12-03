@@ -1,8 +1,8 @@
 package com.dhj.actinium.render;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.EnumFacing;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
@@ -35,7 +35,7 @@ final class EndPortalMesh {
      * @return immutable visible face list
      */
     static List<FaceQuad> visibleFaces(Predicate<EnumFacing> shouldRenderFace, float topOffset) {
-        List<FaceQuad> faces = new ArrayList<>(6);
+        List<FaceQuad> faces = new ObjectArrayList<>(6);
         add(faces, shouldRenderFace, EnumFacing.SOUTH,
             point(0.0D, 0.0D, 1.0D), point(1.0D, 0.0D, 1.0D),
             point(1.0D, 1.0D, 1.0D), point(0.0D, 1.0D, 1.0D));
@@ -81,7 +81,7 @@ final class EndPortalMesh {
         if (layers.isEmpty()) {
             throw new IllegalArgumentException("layers must not be empty");
         }
-        List<Triangle> triangles = new ArrayList<>();
+        List<Triangle> triangles = new ObjectArrayList<>();
         for (FaceQuad face : faces) {
             if (cullOffscreenFaces && outsideSidePlanes(face, projection, renderX, renderY, renderZ)) {
                 continue;
@@ -220,27 +220,32 @@ final class EndPortalMesh {
         MeshVertex second,
         MeshVertex third
     ) {
-        List<MeshVertex> polygon = new ArrayList<>(List.of(first, second, third));
+        ObjectArrayList<MeshVertex> polygon = new ObjectArrayList<>(List.of(first, second, third));
         polygon = clip(polygon, vertex -> vertex.clip().z() + vertex.clip().w());
         polygon = clip(polygon, vertex -> vertex.clip().w() - MINIMUM_CLIP_W);
         if (polygon.size() < 3) {
             return;
         }
         MeshVertex origin = polygon.getFirst();
-        for (int index = 1; index < polygon.size() - 1; index++) {
-            output.add(new Triangle(face, origin, polygon.get(index), polygon.get(index + 1)));
+        final var polygonSize = polygon.size();
+        final Object[] polygonArray = polygon.elements();
+        for (int index = 1; index < polygonSize - 1; index++) {
+            output.add(new Triangle(face, origin, (MeshVertex) polygonArray[index], (MeshVertex) polygonArray[index + 1]));
         }
     }
 
-    private static List<MeshVertex> clip(List<MeshVertex> input, ToDoubleFunction<MeshVertex> plane) {
+    private static ObjectArrayList<MeshVertex> clip(ObjectArrayList<MeshVertex> input, ToDoubleFunction<MeshVertex> plane) {
         if (input.isEmpty()) {
             return input;
         }
-        List<MeshVertex> output = new ArrayList<>(input.size() + 1);
+        ObjectArrayList<MeshVertex> output = new ObjectArrayList<>(input.size() + 1);
         MeshVertex previous = input.getLast();
         double previousDistance = plane.applyAsDouble(previous);
         boolean previousInside = previousDistance >= 0.0D;
-        for (MeshVertex current : input) {
+        final var currentCount = input.size();
+        final Object[] currentArray = input.elements();
+        for (int i = 0; i < currentCount; i++) {
+            MeshVertex current = (MeshVertex) currentArray[i];
             double currentDistance = plane.applyAsDouble(current);
             boolean currentInside = currentDistance >= 0.0D;
             if (currentInside != previousInside) {

@@ -9,17 +9,19 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCommands.DrawInputs;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
+import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import lombok.Setter;
 import net.coderbot.iris.pipeline.ShadowRenderer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.ICamera;
 import net.minecraft.client.renderer.entity.Render;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
@@ -40,10 +42,10 @@ public final class EntityShadowReplay {
     private static final long P_STREAM_ENTRIES = Tracy.plotHandle("entityReplay.streamEntries");
     private static final long P_RECORDED = Tracy.plotHandle("entityReplay.recorded");
     private static final long P_OUTSIDE_MAIN_VIEW = Tracy.plotHandle("entityReplay.outsideMainView");
-    private static final Rejection[] REJECTIONS = Rejection.values();
+    private static final Rejection[] REJECTIONS = Rejection.VALUES;
     private static final long[] rejected = new long[REJECTIONS.length];
     private static final Reference2ObjectOpenHashMap<Entity, Record> records = new Reference2ObjectOpenHashMap<>();
-    private static final Reference2ObjectOpenHashMap<Class<?>, Boolean> excluded = new Reference2ObjectOpenHashMap<>();
+    private static final Reference2BooleanOpenHashMap<Class<?>> excluded = new Reference2BooleanOpenHashMap<>();
     private static final Reference2ObjectOpenHashMap<Class<?>, Reference2IntOpenHashMap<Class<?>>> loggedRejections = new Reference2ObjectOpenHashMap<>();
     private static final Pool<Record> recordPool = new Pool<>(Record::new, Record::clear);
     private static final EntityRenderCommands commands = new EntityRenderCommands();
@@ -81,6 +83,7 @@ public final class EntityShadowReplay {
     }
 
     private static void resetRecords() {
+        final boolean drawInputsChanged = isRecording() || overlayOnlyDepth != 0;
         if (recording != null && recording.capturingState) GLStateManager.cancelExitCapture();
         overlayOnlyDepth = 0;
         records.clear();
@@ -88,6 +91,7 @@ public final class EntityShadowReplay {
         recordPool.clear();
         recording = null;
         shadowViewValid = shadowAvailable = mainReady = false;
+        if (drawInputsChanged) ModelDrawInputs.invalidateCurrent();
     }
 
     static void beginPass(boolean shadow, int renderPass) {
@@ -132,6 +136,7 @@ public final class EntityShadowReplay {
         record.rejection = null;
         records.put(entity, record);
         recording = record;
+        ModelDrawInputs.invalidateCurrent();
         record.capturingState = true;
         GLStateManager.beginExitCapture(record.exitState);
         drawsAtStart = GLSMDraws.drawCalls;
@@ -149,8 +154,10 @@ public final class EntityShadowReplay {
         if (!completed) reject(Rejection.RENDER_FAILED);
         recording.end = commands.size();
         if (recording.start == recording.end) reject(Rejection.EMPTY_RECORD);
-        if (recording.rejection == null) recording.texture.capture();
+        final boolean wasRecording = recording.rejection == null;
+        if (wasRecording) recording.texture.capture();
         recording = null;
+        if (wasRecording) ModelDrawInputs.invalidateCurrent();
     }
 
     public static boolean beginRenderer(Render renderer, Entity entity, float partialTicks, byte batchState) {
@@ -179,22 +186,23 @@ public final class EntityShadowReplay {
 
     static boolean isExcluded(Class<?> type) {
         if (type == lastType) return lastExcluded;
-        Boolean result = excluded.get(type);
-        if (result == null) {
-            result = EntityPlayer.class.isAssignableFrom(type);
-            final List<String> names = AngelicaConfig.entityShadowReplayExcludedClasses();
-            for (Class<?> parent = type; !result && parent != null; parent = parent.getSuperclass()) {
-                for (int i = 0, n = names.size(); i < n; i++) {
-                    if (parent.getName().equals(names.get(i))) {
-                        result = true;
-                        break;
-                    }
-                }
-            }
-            excluded.put(type, result);
-        }
+        boolean result = excluded.computeBooleanIfAbsent(type, EntityShadowReplay::computeExcluded);
         lastType = type;
         lastExcluded = result;
+        return result;
+    }
+
+    private static boolean computeExcluded(Class<?> type) {
+        boolean result = EntityPlayer.class.isAssignableFrom(type);
+        final List<String> names = AngelicaConfig.entityShadowReplayExcludedClasses();
+        for (Class<?> parent = type; !result && parent != null; parent = parent.getSuperclass()) {
+            for (int i = 0, n = names.size(); i < n; i++) {
+                if (parent.getName().equals(names.get(i))) {
+                    result = true;
+                    break;
+                }
+            }
+        }
         return result;
     }
 
@@ -307,7 +315,7 @@ public final class EntityShadowReplay {
      * counter again, and only the outermost close ends the suppression.</p>
      */
     public static void beginOverlayOnlyRecording() {
-        overlayOnlyDepth++;
+        if (overlayOnlyDepth++ == 0) ModelDrawInputs.invalidateCurrent();
     }
 
     /** Closes the window opened by {@link #beginOverlayOnlyRecording}. */
@@ -315,7 +323,7 @@ public final class EntityShadowReplay {
         if (overlayOnlyDepth == 0) {
             throw new IllegalStateException("No overlay-only recording window is open");
         }
-        overlayOnlyDepth--;
+        if (--overlayOnlyDepth == 0) ModelDrawInputs.invalidateCurrent();
     }
 
     /** Whether model, stream and glint submissions are being dropped for one inline overlay layer. */
@@ -338,6 +346,7 @@ public final class EntityShadowReplay {
                 GLStateManager.cancelExitCapture();
                 recording.capturingState = false;
             }
+            ModelDrawInputs.invalidateCurrent();
         }
     }
 
@@ -394,6 +403,11 @@ public final class EntityShadowReplay {
         EXIT_STATE_UNSUPPORTED( "exitStateUnsupported", "Renderer state includes an unsupported operation, state query, or unbalanced stack."),
         ENTRY_STATE_CHANGED(    "entryStateChanged",    "Main renderer entry state differs from a captured dependency, or a texture was deleted."),
         SHARED_RANGE_CHANGED(   "sharedRangeChanged",   "Captured instance storage was rebuilt or shortened.");
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Rejection[] VALUES = values();
 
         final long plot;
         final String label, description;

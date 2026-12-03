@@ -67,6 +67,7 @@ public class Uniforms {
     }
 
     public void upload(Program program) {
+        program.syncCubePartBase();
         final ProgramUniformState uploaded = program.getUniformState();
         if (program.getVertexKey().instancing() == Instancing.WEATHER && uploaded.needsWeatherParamsUpload(WeatherParams.generation)) {
             uploadWeatherParams(program);

@@ -1,51 +1,42 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.render.model.PreparedModelAnimation;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.mixins.interfaces.IBatchEligibility;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.model.ModelBase;
+import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.entity.Render;
+import net.minecraft.client.renderer.entity.RenderManager;
+import net.minecraft.client.renderer.entity.layers.LayerHeldBlock;
+import net.minecraft.client.renderer.entity.layers.LayerRenderer;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.tileentity.TileEntity;
 import org.joml.Matrix4f;
 
-/**
- * Opens and closes the brackets that surround the renderers the TESR batch records.
- *
- * <p>Each entry point takes the renderer call as a callback so the brackets stay balanced when the
- * call throws, and so the injections only have to name the work instead of repeating the state it
- * needs. The state owned here is the batch scope, the blend attribute bracket, the attribution of
- * the current renderable, the draw-eligibility bracket of one renderer, and the shadow-pass record
- * brackets.</p>
- */
+/** Maintains batch attribution and eligibility around renderer calls. */
 public final class TesrBrackets {
 
     private TesrBrackets() {
     }
 
-    /**
-     * Runs one tile entity renderer inside the TESR batch scope and its eligibility bracket.
-     *
-     * <p>The scope makes the meshes the renderer queues part of one batch that flushes with the
-     * block entity pass. The bracket records whether the renderer drew its own geometry alongside
-     * them, so a mixed renderer stops being batched after its first frame. A registered
-     * {@link com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider} replaces the renderer call
-     * entirely and runs outside the bracket.</p>
-     */
-    public static void renderTileEntity(TileEntitySpecialRenderer<?> renderer, TileEntity te, double x, double y,
-                                        double z, float partialTicks, int destroyStage, float alpha, Runnable render) {
-        if (TesrGlowReplay.renderNested(renderer, te, x, y, z, render)) return;
+    /** Runs a tile renderer inside its batch, attribution and glow scopes. */
+    public static void renderTileEntity(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity te,
+                                        double x, double y, double z, float partialTicks, int destroyStage, float alpha) {
+        if (TesrGlowReplay.renderNested(renderer, te, x, y, z, partialTicks, destroyStage, alpha)) return;
         TesrBatchRenderer.INSTANCE.beginScope();
         final int blendDepth = GLSMAttribStack.pushState(StateSet.BLEND);
         final Class<?> previousRenderable = TesrAttribution.currentRenderable;
         TesrAttribution.currentRenderable = te == null ? null : te.getClass();
         try {
             PassRebindGate.rebindIfDirty();
-            TesrGlowReplay.track(renderer, te, x, y, z, partialTicks, destroyStage, alpha,
-                () -> renderTileEntityBatched(renderer, te, x, y, z, render));
+            TesrGlowReplay.track(renderer, te, x, y, z, partialTicks, destroyStage, alpha);
         } finally {
             TesrAttribution.currentRenderable = previousRenderable;
             GLSMAttribStack.popStateTo(blendDepth);
@@ -53,77 +44,100 @@ public final class TesrBrackets {
         }
     }
 
-    private static void renderTileEntityBatched(TileEntitySpecialRenderer<?> renderer, TileEntity te,
-                                                double x, double y, double z, Runnable render) {
-        if (TesrProviderDispatch.tryRender(renderer, te, x, y, z)) return;
-        if (!AngelicaConfig.enableEntityBatching()) {
-            render.run();
-            return;
-        }
-
-        final IBatchEligibility holder = (IBatchEligibility) renderer;
-        final byte state = holder.angelica$batchState();
-        BatchEligibility.begin(state, GLSMDraws.drawCalls);
+    /** Draws an entity with primitive coordinates inside its batch and replay scope. */
+    public static void renderEntity(Render<Entity> renderer, Entity entity, double x, double y, double z,
+                                    float yaw, float partialTicks) {
+        final int scope = beginEntity(renderer, entity, partialTicks);
+        boolean completed = false;
         try {
-            render.run();
+            EntityRenderCalls.drawRenderer(renderer, entity, x, y, z, yaw, partialTicks);
+            completed = true;
         } finally {
-            final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
-            if (next != state) {
-                holder.angelica$setBatchState(next);
-                BatchEligibility.onStateChange(renderer, te, next);
-            }
+            endEntity(renderer, entity, scope, completed);
         }
     }
 
-    /**
-     * Runs one entity renderer call inside its eligibility bracket and the shadow-pass record.
-     *
-     * <p>The bracket proves the renderer batches cleanly, and the record marks the entity whose
-     * draws the shadow pass is capturing, which is what lets the main pass replay them.</p>
-     */
-    public static void renderEntity(Render<?> renderer, Entity entity, float partialTicks, Runnable render) {
+    private static int beginEntity(Render<?> renderer, Entity entity, float partialTicks) {
         final IBatchEligibility holder = (IBatchEligibility) renderer;
         final byte state = holder.angelica$batchState();
         final boolean recording = AngelicaConfig.entityShadowReplayEnabled()
             && EntityShadowReplay.beginRenderer(renderer, entity, partialTicks, state);
         BatchEligibility.begin(state, GLSMDraws.drawCalls);
-        boolean completed = false;
-        try {
-            render.run();
-            completed = true;
-        } finally {
-            final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
-            if (recording) {
-                EntityShadowReplay.endRenderer(completed, next);
-            }
-            if (next != state) {
-                holder.angelica$setBatchState(next);
-                BatchEligibility.onStateChange(renderer, entity, next);
-            }
+        return (state & 0xFF) | (recording ? 0x100 : 0);
+    }
+
+    private static void endEntity(Render<?> renderer, Entity entity, int scope, boolean completed) {
+        final byte state = (byte) scope;
+        final byte observed = BatchEligibility.end(state, GLSMDraws.drawCalls);
+        final byte next = completed ? observed : BatchEligibility.DENIED;
+        if ((scope & 0x100) != 0) {
+            EntityShadowReplay.endRenderer(completed, next);
+        }
+        if (next != state) {
+            ((IBatchEligibility) renderer).angelica$setBatchState(next);
+            BatchEligibility.onStateChange(renderer, entity, next);
         }
     }
 
-    /** Accounts for immediate draws made by a known entity model or layer. */
-    public static void expectedDraws(Runnable render) {
+    /** Accounts for a model call without allocating a callback or boxed animation parameters. */
+    public static void renderModel(ModelBase model, Entity entity, float swing, float amount, float age,
+                                   float yaw, float pitch, float scale) {
+        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
         BatchEligibility.beginExpectedDraws(GLSMDraws.drawCalls);
         try {
-            render.run();
+            if (batching) ModelPartBatcher.INSTANCE.beginModelSubmission();
+            try {
+                PreparedModelAnimation.begin(model, entity);
+                try {
+                    model.render(entity, swing, amount, age, yaw, pitch, scale);
+                } finally {
+                    PreparedModelAnimation.end();
+                }
+            } finally {
+                if (batching) ModelPartBatcher.INSTANCE.endModelSubmission();
+            }
         } finally {
             BatchEligibility.endExpectedDraws(GLSMDraws.drawCalls);
         }
     }
 
-    /** Keeps nameplate draws eligible for model batching and rejects their shadow replay. */
-    public static void renderNameplate(Runnable render) {
-        EntityShadowReplay.rejectForeignDraw();
-        expectedDraws(render);
+    /** Scopes each layer submission while preserving immediate held-block draw ordering. */
+    @SuppressWarnings("unchecked")
+    public static void renderLayer(LayerRenderer<?> layer, EntityLivingBase entity, float limbSwing,
+                                   float limbSwingAmount, float partialTicks, float ageInTicks,
+                                   float netHeadYaw, float headPitch, float scale) {
+        final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
+        if (batching) ModelPartBatcher.INSTANCE.beginModelSubmission();
+        try {
+            if (layer instanceof LayerHeldBlock && ModelPartBatcher.INSTANCE.entitiesActive()) {
+                BatchStateGuard.beforeChange();
+                EntityShadowReplay.rejectForeignDraw();
+                BatchEligibility.beginExpectedDraws(GLSMDraws.drawCalls);
+                try {
+                    ((LayerRenderer<EntityLivingBase>) layer).doRenderLayer(entity, limbSwing, limbSwingAmount,
+                        partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
+                } finally {
+                    BatchEligibility.endExpectedDraws(GLSMDraws.drawCalls);
+                }
+            } else {
+                ((LayerRenderer<EntityLivingBase>) layer).doRenderLayer(entity, limbSwing, limbSwingAmount,
+                    partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
+            }
+        } finally {
+            if (batching) ModelPartBatcher.INSTANCE.endModelSubmission();
+        }
     }
 
-    /** Flushes entity geometry before the vanilla enderman-held block draws immediately. */
-    public static void renderImmediateEntityLayer(Runnable render) {
-        BatchStateGuard.beforeChange();
+    /** Keeps nameplate arguments primitive while preserving draw attribution. */
+    public static void renderNameplate(FontRenderer font, String name, float x, float y, float z, int offset,
+                                       float viewYaw, float viewPitch, boolean reversePitch, boolean sneaking) {
         EntityShadowReplay.rejectForeignDraw();
-        expectedDraws(render);
+        BatchEligibility.beginExpectedDraws(GLSMDraws.drawCalls);
+        try {
+            EntityRenderer.drawNameplate(font, name, x, y, z, offset, viewYaw, viewPitch, reversePitch, sneaking);
+        } finally {
+            BatchEligibility.endExpectedDraws(GLSMDraws.drawCalls);
+        }
     }
 
     /** Runs the shadow pass block entities through the shadow batch bracket. */
@@ -152,12 +166,12 @@ public final class TesrBrackets {
     }
 
     /** Runs one shadow-pass entity draw with its replay record, if the record accepts it. */
-    public static void shadowEntity(Entity entity, float partialTicks, Runnable render) {
+    public static void shadowEntity(RenderManager manager, Entity entity, float partialTicks, boolean fancy) {
         final boolean recording = AngelicaConfig.entityShadowReplayEnabled()
             && EntityShadowReplay.beginEntity(entity, partialTicks);
         boolean completed = false;
         try {
-            render.run();
+            EntityRenderCalls.renderStatic(manager, entity, partialTicks, fancy);
             completed = true;
         } finally {
             if (recording) {

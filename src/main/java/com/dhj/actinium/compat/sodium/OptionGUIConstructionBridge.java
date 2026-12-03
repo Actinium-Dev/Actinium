@@ -4,12 +4,11 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.HashSet;
 
 /** Collects option GUI page contributions while isolating each failing event listener. */
 public final class OptionGUIConstructionBridge {
@@ -22,7 +21,7 @@ public final class OptionGUIConstructionBridge {
      */
     public static void collectExtensions(List<OptionPage> mutablePages) {
         List<OptionPage> builtInPages = List.copyOf(mutablePages);
-        Set<OptionPage> builtInIdentities = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<OptionPage> builtInIdentities = new ReferenceOpenHashSet<>();
         builtInIdentities.addAll(builtInPages);
         OptionGUIConstructionEvent event = new OptionGUIConstructionEvent(mutablePages);
         OptionGUIConstructionEvent.BUS.dispatchHandlers(handler -> {
@@ -46,7 +45,7 @@ public final class OptionGUIConstructionBridge {
     }
 
     private static void validatePages(List<OptionPage> pages, Set<OptionPage> builtInPages) {
-        Set<OptionIdentifier<?>> pageIds = new HashSet<>();
+        Set<OptionIdentifier<?>> pageIds = new ObjectOpenHashSet<>();
         for (OptionPage page : pages) {
             if (page == null) {
                 throw new IllegalArgumentException("Option GUI listener inserted a null page");

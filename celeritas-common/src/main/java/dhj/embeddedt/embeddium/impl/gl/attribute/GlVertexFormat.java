@@ -1,9 +1,9 @@
 package dhj.embeddedt.embeddium.impl.gl.attribute;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
 import lombok.AllArgsConstructor;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -123,13 +123,16 @@ public class GlVertexFormat {
                 throw new IllegalArgumentException("Attempted to construct vertex format with no attributes");
             }
 
-            ArrayList<GlVertexAttribute> allAttributes = new ArrayList<>(this.attributes.values());
+            ObjectArrayList<GlVertexAttribute> allAttributes = new ObjectArrayList<>(this.attributes.values());
 
             allAttributes.sort(Comparator.comparingInt(GlVertexAttribute::getPointer));
 
             GlVertexAttribute prevAttribute = null;
 
-            for (var attribute : allAttributes) {
+            final var attributeCount = allAttributes.size();
+            final Object[] attributeArray = allAttributes.elements();
+            for (int i = 0; i < attributeCount; i++) {
+                GlVertexAttribute attribute = (GlVertexAttribute) attributeArray[i];
                 if (prevAttribute != null && attribute.getPointer() < (prevAttribute.getPointer() + prevAttribute.getSize())) {
                     throw new IllegalArgumentException("Attribute " + attribute.getName() + " overlaps with " + prevAttribute.getName());
                 }

@@ -1,14 +1,13 @@
 package com.dhj.actinium.compat.ccl;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
-import org.lwjgl.opengl.GL11;
-
-import java.util.ArrayDeque;
-import java.util.Deque;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
+import org.lwjgl.opengl.GL11;
 
 /**
  * Replacement save/restore logic for CodeChickenLib's {@code GlStateTracker}.
@@ -26,7 +25,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
  */
 public final class GlStateTrackerSnapshot {
 
-    private static final Deque<Saved> STATE_STACK = new ArrayDeque<>();
+    private static final ObjectList<Saved> STATE_STACK = new ObjectArrayList<>();
 
     private GlStateTrackerSnapshot() {
     }
@@ -49,14 +48,14 @@ public final class GlStateTrackerSnapshot {
         state.cull = GLStateManager.getCullState().isEnabled();
         state.cullMode = GLSMQueries.glGetInteger(GL11.GL_CULL_FACE_MODE);
         state.rescaleNormal = GLStateManager.getRescaleNormalState().isEnabled();
-        STATE_STACK.push(state);
+        STATE_STACK.add(state);
     }
 
     public static void pop() {
         if (STATE_STACK.isEmpty()) {
             throw new IllegalStateException("Unable to pop the GL state as there is no saved state!");
         }
-        final Saved state = STATE_STACK.pop();
+        final Saved state = STATE_STACK.remove(STATE_STACK.size() - 1);
         if (state.alphaTest) {
             GLStateManager.enableAlphaTest();
         } else {

@@ -1,10 +1,13 @@
 package com.dhj.actinium.debug;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongAVLTreeMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.block.Block;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -14,10 +17,8 @@ import net.minecraft.util.math.BlockPos;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.BitSet;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
 
 /** Accumulates terrain mesh and main-view draw candidates on the render thread for one renderer lifetime. */
 public final class TerrainRenderInventory {
@@ -29,7 +30,7 @@ public final class TerrainRenderInventory {
 
     /** Carries block positions through the build and deferred capture until the mesh is installed. */
     public static final class SectionData extends MinecraftBuiltRenderSectionData<TextureAtlasSprite, TileEntity> {
-        private Map<ResourceLocation, BitSet> blocks = new HashMap<>();
+        private Map<ResourceLocation, BitSet> blocks = new Object2ObjectOpenHashMap<>();
         private boolean sampledForDraw;
 
         /** Records a block ID at its local position, regardless of how many layers it used. */
@@ -108,10 +109,10 @@ public final class TerrainRenderInventory {
 
     private static final class History {
         private final Long2ObjectOpenHashMap<Map<ResourceLocation, BitSet>> sections = new Long2ObjectOpenHashMap<>();
-        private final Map<String, Long> totals = new TreeMap<>();
+        private final Object2LongAVLTreeMap<String> totals = new Object2LongAVLTreeMap<>();
 
         private boolean record(long section, Map<ResourceLocation, BitSet> blocks) {
-            var known = this.sections.computeIfAbsent(section, ignored -> new HashMap<>());
+            var known = this.sections.computeIfAbsent(section, ignored -> new Object2ObjectOpenHashMap<>());
             boolean changed = false;
             for (var block : blocks.entrySet()) {
                 ResourceLocation id = block.getKey();
@@ -134,15 +135,17 @@ public final class TerrainRenderInventory {
                     }
                     known.put(id, union);
                 }
-                this.totals.merge(id.toString(), (long) added, Long::sum);
+                this.totals.addTo(id.toString(), added);
                 changed = true;
             }
             return changed;
         }
 
         private void appendCounts(StringBuilder output, String label) {
-            this.totals.forEach((id, count) ->
-                    output.append('\n').append(label).append('\t').append(count).append('\t').append(id));
+            for (var iterator = FastutilIterators.fastIterator(this.totals); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                output.append('\n').append(label).append('\t').append(entry.getLongValue()).append('\t').append(entry.getKey());
+            }
         }
     }
 }

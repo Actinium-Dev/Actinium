@@ -1,13 +1,13 @@
 package com.dhj.actinium.render.entity;
 
+import com.dhj.actinium.mixin.vintage.core.terrain.AccessorChunk;
+import com.dhj.actinium.mixin.vintage.core.terrain.AccessorChunkProviderClient;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.ClassInheritanceMultiMap;
 import net.minecraft.world.chunk.Chunk;
-import com.dhj.actinium.mixin.vintage.core.terrain.AccessorChunk;
-import com.dhj.actinium.mixin.vintage.core.terrain.AccessorChunkProviderClient;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -21,7 +21,7 @@ public class EntityGatherer {
     public EntityGatherer() {
         this.entityLists = new List[NUM_PASSES];
         for (int i = 0; i < NUM_PASSES; i++) {
-            this.entityLists[i] = new ArrayList<>();
+            this.entityLists[i] = new ObjectArrayList<>();
         }
         var entityLists = this.entityLists;
         this.addEntity = entity -> {

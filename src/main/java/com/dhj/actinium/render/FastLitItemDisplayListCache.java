@@ -1,32 +1,35 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibility;
+import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.rendering.items.ItemModelGeometry;
+import com.gtnewhorizons.angelica.rendering.items.ItemTintColors;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import net.minecraft.client.renderer.EntityRenderer;
-import net.minecraft.client.renderer.RenderItem;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.SimpleBakedModel;
 import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.client.model.BakedItemModel;
 import org.lwjgl.opengl.GL11;
-import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
+import java.util.ConcurrentModificationException;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 
 public final class FastLitItemDisplayListCache {
     private static final int MAX_ENTRIES = Integer.getInteger("actinium.fastLitItemDisplayListCacheSize", 256);
@@ -36,17 +39,8 @@ public final class FastLitItemDisplayListCache {
     private static final int NON_ITEM_FORMAT = 1;
     private static final int MAX_SAMPLE_LINES = 8;
 
-    private static final Map<CacheKey, CachedDisplayList> CACHE = new LinkedHashMap<CacheKey, CachedDisplayList>(64, 0.75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<CacheKey, CachedDisplayList> eldest) {
-            if (this.size() <= MAX_ENTRIES) {
-                return false;
-            }
-
-            eldest.getValue().delete();
-            return true;
-        }
-    };
+    private static final Object2ObjectLinkedOpenHashMap<CacheKey, CachedDisplayList> CACHE = new Object2ObjectLinkedOpenHashMap<>(64, 0.75F);
+    private static final Object2IntMap<String> unstableModelSamples = new Object2IntOpenHashMap<>();
     private static int hits;
     private static int misses;
     private static int compiles;
@@ -57,13 +51,27 @@ public final class FastLitItemDisplayListCache {
     private static int nonItemFormatFallbacks;
     private static int tintedQuadFallbacks;
     private static int compileFailedFallbacks;
-    private static final Map<String, Integer> unstableModelSamples = new HashMap<>();
-    private static final Map<String, Integer> nonItemFormatSamples = new HashMap<>();
+    private static final Object2IntMap<String> nonItemFormatSamples = new Object2IntOpenHashMap<>();
+    private static int dynamicVertexFallbacks;
+    private static int modifications;
+    private static final int[] NO_COLORS = new int[0];
+    private static final CacheKey LOOKUP = new CacheKey(null, NO_COLORS);
 
     private FastLitItemDisplayListCache() {
     }
 
     public static synchronized CachedDisplayList getOrCompile(RenderItem renderItem, IBakedModel model, List<BakedQuad> quads, int color, ItemStack stack) {
+        return getOrCompile(renderItem, model, quads, null, color, stack);
+    }
+
+    /** Uses the item cache's stable source before the caller repeats directional queries or flattening. */
+    static synchronized CachedDisplayList getOrCompile(RenderItem renderItem, IBakedModel model,
+                                                       ItemModelGeometry geometry, int color, ItemStack stack) {
+        return getOrCompile(renderItem, model, geometry.quads(), geometry, color, stack);
+    }
+
+    private static CachedDisplayList getOrCompile(RenderItem renderItem, IBakedModel model, List<BakedQuad> quads,
+                                                  ItemModelGeometry geometry, int color, ItemStack stack) {
         if (MAX_ENTRIES <= 0) {
             recordFallback(FallbackReason.DISABLED, model, null);
             return null;
@@ -74,42 +82,88 @@ public final class FastLitItemDisplayListCache {
             return null;
         }
 
-        if (!isStableModel(model)) {
+        if (geometry == null && !isStableModel(model)) {
             recordFallback(FallbackReason.UNSTABLE_MODEL, model, null);
             return null;
         }
 
-        int cacheability = getCacheability(quads);
+        if (geometry == null && (CeleritasExtraBatchCompatibility.active() || PulsarBatchCompatibility.requiresVertexTint())) {
+            recordFallback(FallbackReason.DYNAMIC_VERTICES, model, null);
+            return null;
+        }
+
+        int cacheability = geometry == null ? getCacheability(quads)
+            : geometry.itemFormat() ? CACHEABLE_QUADS : NON_ITEM_FORMAT;
         if (cacheability != CACHEABLE_QUADS) {
             recordFallback(FallbackReason.NON_ITEM_FORMAT, model, quads);
             return null;
         }
 
-        int[] colors = getQuadColors(renderItem.itemColors, quads, color, stack);
-        CacheKey lookupKey = new CacheKey(model, colors);
-        CachedDisplayList cached = CACHE.get(lookupKey);
+        int[] colors = geometry == null ? getQuadColors(renderItem.itemColors, quads, color, stack)
+            : geometry.layerColors(renderItem.itemColors, color, stack);
+        CachedDisplayList cached = getCached(LOOKUP.set(model, colors));
         if (cached != null) {
             hits++;
             return cached;
         }
 
         misses++;
-        cached = compile(renderItem, quads, color, stack);
+        cached = geometry == null ? compile(renderItem, quads, color, stack)
+            : compile(renderItem, geometry, colors);
         if (cached == null) {
             recordFallback(FallbackReason.COMPILE_FAILED, model, null);
             return null;
         }
 
-        CACHE.put(lookupKey, cached);
+        putCached(new CacheKey(model, colors), cached);
         compiles++;
         return cached;
     }
 
-    public static synchronized void clear() {
-        for (CachedDisplayList cached : CACHE.values()) {
-            cached.delete();
+    /**
+     * Requires the cache class monitor, also held by delete callbacks during clear.
+     */
+    static CachedDisplayList getCached(CacheKey key) {
+        assert Thread.holdsLock(FastLitItemDisplayListCache.class);
+        final CacheKey previousLast = CACHE.isEmpty() ? null : CACHE.lastKey();
+        final CachedDisplayList cached = CACHE.getAndMoveToLast(key);
+        if (!CACHE.isEmpty() && CACHE.lastKey() != previousLast) modifications++;
+        return cached;
+    }
+
+    /**
+     * Requires the cache class monitor so eviction and resource deletion remain one operation.
+     */
+    static void putCached(CacheKey key, CachedDisplayList cached) {
+        assert Thread.holdsLock(FastLitItemDisplayListCache.class);
+        final boolean inserted = !CACHE.containsKey(key);
+        final CacheKey previousLast = CACHE.isEmpty() ? null : CACHE.lastKey();
+        CACHE.putAndMoveToLast(key, cached);
+        if (inserted || CACHE.lastKey() != previousLast) modifications++;
+        if (inserted && CACHE.size() > MAX_ENTRIES) {
+            final CacheKey eldest = CACHE.firstKey();
+            CACHE.get(eldest).delete();
+            if (!CACHE.isEmpty() && CACHE.firstKey() == eldest) {
+                CACHE.removeFirst();
+                modifications++;
+            } else if (CACHE.containsKey(eldest)) {
+                CACHE.remove(eldest);
+                modifications++;
+            }
         }
+    }
+
+    public static synchronized void clear() {
+        final int expectedModifications = modifications;
+        for (var iterator = CACHE.values().iterator(); iterator.hasNext(); ) {
+            if (modifications != expectedModifications) {
+                throw new ConcurrentModificationException("Display-list cache changed while deleting lists");
+            }
+            iterator.next().delete();
+        }
+        modifications++;
         CACHE.clear();
+        LOOKUP.set(null, NO_COLORS);
     }
 
     /** Whether the model class guarantees the same quads on every frame, so a captured mesh stays valid. */
@@ -122,7 +176,10 @@ public final class FastLitItemDisplayListCache {
     }
 
     private static int getCacheability(List<BakedQuad> quads) {
-        for (BakedQuad quad : quads) {
+        final var size = quads.size();
+        final Object[] array = quads instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : null;
+        for (int i = 0; i < size; i++) {
+            BakedQuad quad = array == null ? quads.get(i) : (BakedQuad) array[i];
             if (!isItemFormat(quad)) {
                 return NON_ITEM_FORMAT;
             }
@@ -140,22 +197,42 @@ public final class FastLitItemDisplayListCache {
      */
     public static int[] getQuadColors(ItemColors itemColors, List<BakedQuad> quads, int color, ItemStack stack) {
         int[] colors = new int[quads.size()];
-        boolean resolveTint = color == -1 && stack != null && !stack.isEmpty();
+        final boolean resolveTint = color == -1 && stack != null && !stack.isEmpty();
+        fillQuadColors(itemColors, quads, color, stack, colors, 0, resolveTint);
+        return colors;
+    }
 
-        for (int i = 0; i < quads.size(); i++) {
-            BakedQuad quad = quads.get(i);
-            int quadColor = color;
-            if (resolveTint && quad.hasTintIndex()) {
-                quadColor = itemColors.colorMultiplier(stack, quad.getTintIndex());
-                if (EntityRenderer.anaglyphEnable) {
-                    quadColor = TextureUtil.anaglyphColor(quadColor);
-                }
-                quadColor |= -16777216;
-            }
-            colors[i] = quadColor;
+    /**
+     * Resolves quad colours in face order without building a flattened quad list.
+     *
+     * @return one colour per quad, in face and list order
+     */
+    public static int[] getQuadColors(ItemColors itemColors, List<BakedQuad>[] faces, int color, ItemStack stack) {
+        int size = 0;
+        for (List<BakedQuad> face : faces) {
+            size += face.size();
+        }
+        final int[] colors = new int[size];
+        final boolean resolveTint = color == -1 && stack != null && !stack.isEmpty();
+        int offset = 0;
+        for (List<BakedQuad> face : faces) {
+            offset += fillQuadColors(itemColors, face, color, stack, colors, offset, resolveTint);
+        }
+        return colors;
+    }
+
+    private static int fillQuadColors(ItemColors itemColors, List<BakedQuad> quads, int color, ItemStack stack,
+                                      int[] colors, int offset, boolean resolveTint) {
+        final int size = quads.size();
+        final Object[] array = quads instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : null;
+
+        for (int i = 0; i < size; i++) {
+            BakedQuad quad = array == null ? quads.get(i) : (BakedQuad) array[i];
+            colors[offset + i] = resolveTint
+                ? ItemTintColors.resolve(itemColors, quad.getTintIndex(), color, stack) : color;
         }
 
-        return colors;
+        return size;
     }
 
     /** Whether the quad carries the 28 byte vertex layout {@code RenderItem.renderQuads} writes. */
@@ -169,7 +246,7 @@ public final class FastLitItemDisplayListCache {
             return null;
         }
 
-        List<TextureAtlasSprite> sprites = collectSprites(quads);
+        ObjectArrayList<TextureAtlasSprite> sprites = collectSprites(quads);
         GLSMDraws.glNewList(list, GL11.GL_COMPILE);
         try {
             Tessellator tessellator = Tessellator.getInstance();
@@ -184,11 +261,34 @@ public final class FastLitItemDisplayListCache {
         return new CachedDisplayList(list, sprites);
     }
 
-    private static List<TextureAtlasSprite> collectSprites(List<BakedQuad> quads) {
-        Set<TextureAtlasSprite> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<TextureAtlasSprite> sprites = new ArrayList<>();
+    private static CachedDisplayList compile(RenderItem renderItem, ItemModelGeometry geometry, int[] colors) {
+        final int list = GLSMDraws.glGenLists(1);
+        if (list == 0) return null;
+        final TextureAtlasSprite[] sprites = geometry.sprites();
+        GLSMDraws.glNewList(list, GL11.GL_COMPILE);
+        try {
+            final Tessellator tessellator = Tessellator.getInstance();
+            final BufferBuilder buffer = tessellator.getBuffer();
+            buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+            final ItemModelGeometry.Layer[] layers = geometry.layers();
+            for (int i = 0; i < layers.length; i++) {
+                renderItem.renderQuads(buffer, layers[i].quads(), colors[i], ItemStack.EMPTY);
+            }
+            tessellator.draw();
+        } finally {
+            GLSMDraws.glEndList();
+        }
+        return new CachedDisplayList(list, sprites);
+    }
 
-        for (BakedQuad quad : quads) {
+    private static ObjectArrayList<TextureAtlasSprite> collectSprites(List<BakedQuad> quads) {
+        Set<TextureAtlasSprite> seen = new ReferenceOpenHashSet<>();
+        ObjectArrayList<TextureAtlasSprite> sprites = new ObjectArrayList<>();
+
+        final var size = quads.size();
+        final Object[] array = quads instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : null;
+        for (int i = 0; i < size; i++) {
+            BakedQuad quad = array == null ? quads.get(i) : (BakedQuad) array[i];
             TextureAtlasSprite sprite = quad.getSprite();
             if (sprite != null && seen.add(sprite)) {
                 sprites.add(sprite);
@@ -211,6 +311,7 @@ public final class FastLitItemDisplayListCache {
             + ",nonItemFormat=" + nonItemFormatFallbacks
             + ",tintedQuad=" + tintedQuadFallbacks
             + ",compileFailed=" + compileFailedFallbacks
+            + ",dynamicVertices=" + dynamicVertexFallbacks
             + "]";
         stats += appendTopSamples(" unstableModels", unstableModelSamples);
         stats += appendTopSamples(" nonItemFormats", nonItemFormatSamples);
@@ -224,6 +325,7 @@ public final class FastLitItemDisplayListCache {
         nonItemFormatFallbacks = 0;
         tintedQuadFallbacks = 0;
         compileFailedFallbacks = 0;
+        dynamicVertexFallbacks = 0;
         unstableModelSamples.clear();
         nonItemFormatSamples.clear();
         return stats;
@@ -252,6 +354,9 @@ public final class FastLitItemDisplayListCache {
             case COMPILE_FAILED:
                 compileFailedFallbacks++;
                 break;
+            case DYNAMIC_VERTICES:
+                dynamicVertexFallbacks++;
+                break;
         }
     }
 
@@ -260,7 +365,10 @@ public final class FastLitItemDisplayListCache {
             return;
         }
 
-        for (BakedQuad quad : quads) {
+        final var size = quads.size();
+        final Object[] array = quads instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : null;
+        for (int i = 0; i < size; i++) {
+            BakedQuad quad = array == null ? quads.get(i) : (BakedQuad) array[i];
             if (!isItemFormat(quad)) {
                 incrementSample(nonItemFormatSamples, String.valueOf(quad.getFormat()));
                 return;
@@ -268,11 +376,11 @@ public final class FastLitItemDisplayListCache {
         }
     }
 
-    private static void incrementSample(Map<String, Integer> samples, String key) {
-        samples.put(key, samples.getOrDefault(key, 0) + 1);
+    private static void incrementSample(Object2IntMap<String> samples, String key) {
+        samples.mergeInt(key, 1, Integer::sum);
     }
 
-    private static String appendTopSamples(String label, Map<String, Integer> samples) {
+    private static String appendTopSamples(String label, Object2IntMap<String> samples) {
         if (samples.isEmpty()) {
             return "";
         }
@@ -282,10 +390,11 @@ public final class FastLitItemDisplayListCache {
         for (int i = 0; i < MAX_SAMPLE_LINES; i++) {
             String bestKey = null;
             int bestCount = 0;
-            for (Map.Entry<String, Integer> entry : samples.entrySet()) {
-                if (entry.getValue() > bestCount) {
+            for (var iterator = FastutilIterators.fastIterator(samples); iterator.hasNext(); ) {
+                Object2IntMap.Entry<String> entry = iterator.next();
+                if (entry.getIntValue() > bestCount) {
                     bestKey = entry.getKey();
-                    bestCount = entry.getValue();
+                    bestCount = entry.getIntValue();
                 }
             }
             if (bestKey == null) {
@@ -295,7 +404,7 @@ public final class FastLitItemDisplayListCache {
                 sb.append(';');
             }
             sb.append(bestKey).append('=').append(bestCount);
-            samples.remove(bestKey);
+            samples.removeInt(bestKey);
         }
         sb.append(']');
         return sb.toString();
@@ -307,18 +416,24 @@ public final class FastLitItemDisplayListCache {
         UNSTABLE_MODEL,
         NON_ITEM_FORMAT,
         TINTED_QUAD,
-        COMPILE_FAILED
+        COMPILE_FAILED,
+        DYNAMIC_VERTICES
     }
 
-    private static final class CacheKey {
-        private final IBakedModel model;
-        private final int[] colors;
-        private final int hash;
+    static final class CacheKey {
+        private IBakedModel model;
+        private int[] colors;
+        private int hash;
 
-        private CacheKey(IBakedModel model, int[] colors) {
+        CacheKey(IBakedModel model, int[] colors) {
+            set(model, colors);
+        }
+
+        private CacheKey set(IBakedModel model, int[] colors) {
             this.model = model;
             this.colors = colors;
             this.hash = System.identityHashCode(model) * 31 + Arrays.hashCode(colors);
+            return this;
         }
 
         @Override
@@ -339,17 +454,19 @@ public final class FastLitItemDisplayListCache {
 
     public static final class CachedDisplayList {
         private final int list;
-        private final List<TextureAtlasSprite> sprites;
+        private final TextureAtlasSprite[] sprites;
 
-        private CachedDisplayList(int list, List<TextureAtlasSprite> sprites) {
+        CachedDisplayList(int list, ObjectArrayList<TextureAtlasSprite> sprites) {
+            this(list, sprites.toArray(TextureAtlasSprite[]::new));
+        }
+
+        CachedDisplayList(int list, TextureAtlasSprite[] sprites) {
             this.list = list;
             this.sprites = sprites;
         }
 
         public void render() {
-            for (TextureAtlasSprite sprite : this.sprites) {
-                SpriteUtil.markSpriteActive(sprite);
-            }
+            for (TextureAtlasSprite sprite : sprites) SpriteUtil.markSpriteActive(sprite);
             GLSMDraws.glCallList(this.list);
         }
 

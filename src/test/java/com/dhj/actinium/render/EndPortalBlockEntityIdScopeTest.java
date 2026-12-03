@@ -1,9 +1,9 @@
 package com.dhj.actinium.render;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,7 +12,7 @@ class EndPortalBlockEntityIdScopeTest {
     @Test
     void notifiesNeutralIdBeforeDrawAndRestoresPortalIdAfterward() {
         int[] currentId = {5025};
-        List<Integer> notifications = new ArrayList<>();
+        IntList notifications = new IntArrayList();
 
         EndPortalBlockEntityIdScope.run(
             () -> currentId[0],
@@ -23,14 +23,14 @@ class EndPortalBlockEntityIdScopeTest {
             () -> assertEquals(0, currentId[0])
         );
 
-        assertEquals(List.of(0, 5025), notifications);
+        assertEquals(IntList.of(0, 5025), notifications);
         assertEquals(5025, currentId[0]);
     }
 
     @Test
     void restoresPortalIdWhenDrawFails() {
         int[] currentId = {9000};
-        List<Integer> notifications = new ArrayList<>();
+        IntList notifications = new IntArrayList();
 
         assertThrows(IllegalStateException.class, () -> EndPortalBlockEntityIdScope.run(
             () -> currentId[0],
@@ -43,14 +43,14 @@ class EndPortalBlockEntityIdScopeTest {
             }
         ));
 
-        assertEquals(List.of(0, 9000), notifications);
+        assertEquals(IntList.of(0, 9000), notifications);
         assertEquals(9000, currentId[0]);
     }
 
     @Test
     void restoresPortalIdWhenNeutralIdNotificationFailsAfterAssignment() {
         int[] currentId = {119};
-        List<Integer> notifications = new ArrayList<>();
+        IntList notifications = new IntArrayList();
 
         assertThrows(IllegalStateException.class, () -> EndPortalBlockEntityIdScope.run(
             () -> currentId[0],
@@ -66,7 +66,7 @@ class EndPortalBlockEntityIdScopeTest {
             }
         ));
 
-        assertEquals(List.of(0, 119), notifications);
+        assertEquals(IntList.of(0, 119), notifications);
         assertEquals(119, currentId[0]);
     }
 }
