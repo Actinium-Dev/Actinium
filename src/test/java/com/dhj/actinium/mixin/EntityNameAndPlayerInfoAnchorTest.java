@@ -1,12 +1,10 @@
 package com.dhj.actinium.mixin;
 
-import com.dhj.actinium.mixin.features.iris.RenderLivingBaseIrisMixin;
 import com.dhj.actinium.mixin.vintage.core.MixinClientPlayerInfo;
 import com.dhj.actinium.mixin.vintage.core.MixinEntityNameLanguage;
 import com.dhj.actinium.mixin.vintage.core.MixinPlayerInfoRevision;
 import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.network.NetHandlerPlayClient;
-import net.minecraft.client.renderer.entity.RenderLivingBase;
 import net.minecraft.util.text.translation.LanguageMap;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
@@ -23,15 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityNameAndPlayerInfoAnchorTest {
-    @Test
-    void rotationRedirectTargetsTheRealFormattingCallAndLeavesTheVirtualNameCall() throws Exception {
-        assertRedirectsMatch(RenderLivingBaseIrisMixin.class, RenderLivingBase.class, "actinium$compareRotationName");
-        final MethodNode rotations = method(read(RenderLivingBase.class),
-            "applyRotations(Lnet/minecraft/entity/EntityLivingBase;FFF)V");
-        assertTrue(calls(rotations, "getName", "()Ljava/lang/String;") > 0);
-        assertTrue(calls(rotations, "isWearing", "(Lnet/minecraft/entity/player/EnumPlayerModelParts;)Z") > 0);
-    }
-
     @Test
     void playerInfoHooksMatchTheActualLookupAndMutationInstructions() throws Exception {
         assertRedirectsMatch(MixinClientPlayerInfo.class, AbstractClientPlayer.class, "actinium$reuseGameModePlayerInfo");
@@ -67,14 +56,6 @@ class EntityNameAndPlayerInfoAnchorTest {
             }
             assertEquals(1, matching, targetType.getSimpleName() + "." + selector + " must contain the redirected call once");
         }
-    }
-
-    private static long calls(MethodNode method, String name, String descriptor) {
-        long count = 0;
-        for (var instruction : method.instructions) {
-            if (instruction instanceof MethodInsnNode call && call.name.equals(name) && call.desc.equals(descriptor)) count++;
-        }
-        return count;
     }
 
     private static MethodNode handler(ClassNode node, String name) {

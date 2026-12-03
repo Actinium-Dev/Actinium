@@ -241,8 +241,6 @@ actinium.dynamic_lights.ticks=%s 刻
 
 sodium.options.actinium.model_face_culling.name=静态模型透明面裁减
 sodium.options.actinium.model_face_culling.tooltip=缓存标准静态 cutout 模型的纹理相关几何，移除采样完全透明的面。会增加缓存占用，仅用于无光影包且符合采样条件的静态纹理。默认关闭。
-sodium.options.actinium.text_layout_cache.name=文字布局缓存
-sodium.options.actinium.text_layout_cache.tooltip=缓存稳定文字的布局与几何。会增加缓存占用，字体与资源变化后重新构建，随机字形保持动态选择。默认关闭。
 
 sodium.options.actinium.gpu_shadow_projection.name=GPU 阴影投影
 sodium.options.actinium.gpu_shadow_projection.tooltip=独立于模型数据，在 GPU 上计算实体阴影 UV 和透明度。会增加 GPU 缓冲区占用，按后端和程序能力启用，默认关闭。修改后需重启游戏。

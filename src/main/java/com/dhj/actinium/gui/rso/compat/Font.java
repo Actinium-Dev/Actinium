@@ -1,8 +1,8 @@
 package com.dhj.actinium.gui.rso.compat;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.gui.FontRenderer;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -53,7 +53,7 @@ public final class Font {
 
     public List<FormattedCharSequence> split(Component text, int maxWidth) {
         List<String> lines = this.delegate.listFormattedStringToWidth(text.getString(), maxWidth);
-        List<FormattedCharSequence> result = new ObjectArrayList<>(lines.size());
+        List<FormattedCharSequence> result = new ArrayList<>(lines.size());
         for (String line : lines) {
             result.add(FormattedCharSequence.forward(line));
         }
