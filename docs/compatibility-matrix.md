@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-11-27。
+最后更新：2026-12-03。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -8,6 +8,12 @@
 
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
+
+> 2026-12-03：应用使用默认 `colortex0` 雾色的光影包时，清屏分组键在哈希探测中对空颜色调用
+> `equals`，导致管线创建失败。修复后，按颜色、宽和高比较并计算哈希，绘制时仍读取当帧雾色。
+> 在 Windows、Java 25 和 fastutil 7.1.0 下，用 `fe97f37c` 的分组键复现了异常。
+> 修复后的同一用例连续运行 256 次，每次都将 16 个同尺寸缓冲分成雾色、白色和透明黑色三组。
+> [客户端日志](https://mclo.gs/3R9ud8K)
 
 > 2026-11-22 追加：LibrarianLib Continuous（CurseForge `1058274:6617935`）的方块发光回调在
 > Actinium 快速区块构建后仍尝试回写原版 `BufferBuilder`。快速路径将顶点写入区块网格缓冲区，
