@@ -48,7 +48,7 @@ public final class ResourcePackIndex {
     private final Map<ResourceLocation, Integer> discovered;
     private final Map<ResourceLocation, Integer> priorities = new ConcurrentHashMap<>();
 
-    static ResourcePackIndex load(IResourceManager manager, List<IResourcePack> packs) {
+    static ResourcePackIndex load(IResourceManager manager, List<IResourcePack> packs, Map<IResourcePack, Set<String>> domains) {
         var external = new ArrayList<Path>(2);
         var client = Minecraft.getMinecraft();
         boolean resourceLoader = Loader.isModLoaded("resourceloader");
@@ -58,10 +58,15 @@ public final class ResourcePackIndex {
         if (resourceLoader) {
             external.add(client.gameDir.toPath().resolve("oresources"));
         }
-        return new ResourcePackIndex(manager, packs, external);
+        return new ResourcePackIndex(manager, packs, external, domains);
     }
 
     ResourcePackIndex(IResourceManager manager, List<IResourcePack> packs, List<Path> externalRoots) {
+        this(manager, packs, externalRoots, Map.of());
+    }
+
+    ResourcePackIndex(IResourceManager manager, List<IResourcePack> packs, List<Path> externalRoots,
+                      Map<IResourcePack, Set<String>> registeredDomains) {
         this.manager = manager;
         this.packs = List.copyOf(packs);
         var discovered = new HashMap<ResourceLocation, Integer>();
@@ -69,7 +74,8 @@ public final class ResourcePackIndex {
         var paths = new HashSet<Path>();
         for (int i = 0; i < packs.size(); i++) {
             IResourcePack source = packs.get(i);
-            Set<String> domains = source.getResourceDomains();
+            Set<String> registered = registeredDomains.get(source);
+            Set<String> domains = registered != null ? registered : source.getResourceDomains();
             for (String domain : domains) {
                 packsByDomain.computeIfAbsent(domain, key -> new ArrayList<>()).add(i);
             }

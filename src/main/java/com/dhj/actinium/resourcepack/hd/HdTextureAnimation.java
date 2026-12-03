@@ -12,17 +12,19 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /** Resolves each independent animation against the active resource stack. */
 record HdTextureAnimation(ResourceLocation target, HdAnimation frames) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
+    private static final Pattern ANIMATION_FILE = Pattern.compile("(?:optifine|mcpatcher)/anim/.+\\.properties");
 
     static List<HdTextureAnimation> load(ResourcePackIndex index) {
         Comparator<PackResource> precedence = Comparator.comparingInt(PackResource::priority)
                 .thenComparing(copy -> copy.id().getPath().startsWith("optifine/"))
                 .thenComparing(copy -> copy.id().toString());
         var configurations = new ArrayList<PackResource>();
-        for (var id : index.find(path -> path.getPath().matches("(?:optifine|mcpatcher)/anim/.+\\.properties"))) {
+        for (var id : index.find(path -> ANIMATION_FILE.matcher(path.getPath()).matches())) {
             var copies = index.copies(id);
             if (id.getPath().startsWith("optifine/")) configurations.addAll(copies);
             else if (!copies.isEmpty()) configurations.add(copies.getFirst());

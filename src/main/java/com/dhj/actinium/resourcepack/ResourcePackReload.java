@@ -19,8 +19,10 @@ import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Coordinates pack state with the atlas and models that depend on it. */
 public final class ResourcePackReload {
@@ -128,6 +130,12 @@ public final class ResourcePackReload {
         return stack.manager == manager ? stack.index() : new ResourcePackIndex(manager, List.of(), List.of());
     }
 
+    /** Reuses the domains that Minecraft consulted when installing each pack. */
+    public static void registerDomains(IResourceManager manager, IResourcePack pack, Set<String> domains) {
+        PackStack stack = activePacks;
+        if (stack.manager == manager) stack.registerDomains(pack, domains);
+    }
+
     /** Handles the initial model listener registration, which runs outside a full reload. */
     public static void bakeModels(IResourceManager manager, Runnable action) {
         if (current != null) {
@@ -232,6 +240,7 @@ public final class ResourcePackReload {
     }
 
     private static final class PackStack {
+        private final Map<IResourcePack, Set<String>> domains = new IdentityHashMap<>();
         private final IResourceManager manager;
         private final List<IResourcePack> packs;
         private ResourcePackIndex index;
@@ -242,8 +251,15 @@ public final class ResourcePackReload {
         }
 
         private synchronized ResourcePackIndex index() {
-            if (index == null) index = ResourcePackIndex.load(manager, packs);
+            if (index == null) {
+                index = ResourcePackIndex.load(manager, packs, domains);
+                domains.clear();
+            }
             return index;
+        }
+
+        private synchronized void registerDomains(IResourcePack pack, Set<String> names) {
+            if (index == null) domains.put(pack, Set.copyOf(names));
         }
     }
 
