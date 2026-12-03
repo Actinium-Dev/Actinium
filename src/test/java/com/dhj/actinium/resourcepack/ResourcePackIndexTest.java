@@ -68,7 +68,8 @@ class ResourcePackIndexTest {
         for (int i = 0; i < 32; i++) {
             Files.createFile(models.resolve(i + ".json"));
         }
-        Path overrideRoot = Files.createDirectory(directory.resolve("overrides"));
+        Path overrideRoot = directory.resolve("overrides");
+        Files.createDirectories(overrideRoot.resolve("assets/minecraft"));
         var probes = new AtomicInteger();
         var overrides = new FolderResourcePack(overrideRoot.toFile()) {
             @Override
@@ -93,6 +94,32 @@ class ResourcePackIndexTest {
         var reloaded = new ResourcePackIndex(manager, List.of(base, overrides), List.of());
         assertEquals(new ResourceLocation("models/0.json"), reloaded.find(id -> true).getFirst());
         assertEquals(1, reloaded.priority(new ResourceLocation("models/0.json")));
+    }
+
+    @Test
+    void cachesMissingPathsAndSkipsOtherDomains() {
+        var pack = new GeneratedPack("assets/minecraft/optifine/dynamic_lights.properties");
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+        var missing = new ResourceLocation("optifine/missing.properties");
+        assertFalse(index.exists(missing));
+        assertEquals(-1, index.priority(missing));
+        var other = new ResourceLocation("quark_custom", missing.getPath());
+        assertFalse(index.exists(other));
+        assertEquals(List.of(), index.copies(other));
+        assertEquals(1, pack.probes);
+    }
+
+    @Test
+    void discoversGeneratedLightRulesAndCachesTheirPriority() {
+        var rule = new ResourceLocation("optifine/dynamic_lights.properties");
+        var pack = new GeneratedPack("assets/minecraft/" + rule.getPath());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResourcePack(pack);
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+        assertEquals(Set.of(rule), index.findPackFiles(rule.getPath()));
+        assertEquals(0, index.priority(rule));
+        assertEquals(1, pack.probes);
     }
 
     @Test
@@ -138,6 +165,7 @@ class ResourcePackIndexTest {
 
     private static final class GeneratedPack extends AbstractResourcePack {
         private final String resource;
+        private int probes;
 
         private GeneratedPack(String resource) {
             super(null);
@@ -156,6 +184,7 @@ class ResourcePackIndexTest {
 
         @Override
         protected boolean hasResourceName(String name) {
+            probes++;
             return resource.equals(name);
         }
 

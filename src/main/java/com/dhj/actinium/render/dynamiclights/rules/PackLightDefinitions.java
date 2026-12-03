@@ -33,10 +33,8 @@ public final class PackLightDefinitions {
         items.forEach((item, source) -> itemPriorities.put(item, index.priority(new ResourceLocation(
                 source.id().getNamespace(), source.id().getPath() + ".json"))));
         Map<Class<? extends Entity>, Integer> entities = new HashMap<>();
-        var paths = index.manager().getResourceDomains().stream()
-                .map(namespace -> new ResourceLocation(namespace, "optifine/dynamic_lights.properties"))
-                .sorted(Comparator.<ResourceLocation>comparingInt(index::priority)
-                        .thenComparing(ResourceLocation::toString)).toList();
+        var paths = index.orderByPriority(index.findPackFiles("optifine/dynamic_lights.properties"),
+                Comparator.naturalOrder());
         for (ResourceLocation path : paths) {
             try {
                 Properties values = index.readProperties(path);

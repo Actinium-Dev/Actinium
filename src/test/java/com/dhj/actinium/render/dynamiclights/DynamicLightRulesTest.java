@@ -5,6 +5,7 @@ import com.dhj.actinium.api.dynamiclights.DynamicLightHandlers;
 import com.dhj.actinium.api.dynamiclights.ItemLightSource.StaticItemLightSource;
 import com.dhj.actinium.api.dynamiclights.ItemLightSources;
 import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.ExplosiveMode;
+import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.Mode;
 import com.dhj.actinium.render.dynamiclights.rules.PackLightDefinitions;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import net.minecraft.block.Block;
@@ -14,6 +15,7 @@ import net.minecraft.block.state.BlockStateContainer;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.resources.FileResourcePack;
 import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
@@ -43,6 +45,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,6 +71,42 @@ class DynamicLightRulesTest {
     @AfterEach
     void restorePackRules() {
         reloadPacks(List.of(builtInPack()));
+    }
+
+    @Test
+    void defersRuleReadsUntilEnabledAndUsesChangesFromDisabledReloads() throws Exception {
+        var resources = new SimpleReloadableResourceManager(new MetadataSerializer()) {
+            int reads;
+
+            @Override
+            public IResource getResource(ResourceLocation id) throws IOException {
+                reads++;
+                return super.getResource(id);
+            }
+        };
+        Path rules = tempDir.resolve("assets/minecraft/optifine/dynamic_lights.properties");
+        Files.createDirectories(rules.getParent());
+        Files.writeString(rules, "items=stick:3");
+        var packs = List.<IResourcePack>of(builtInPack(), new FolderResourcePack(tempDir.toFile()));
+        resources.reloadResources(packs);
+        var options = settings();
+        options.mode = Mode.OFF;
+        DynamicLights.initialize(resources, options);
+        assertEquals(0, resources.reads);
+
+        options.mode = Mode.FAST;
+        DynamicLights.settingsChanged();
+        var stick = new ItemStack(Items.STICK);
+        assertEquals(3, ItemLightSources.getLuminance(stick, () -> false));
+        int reads = resources.reads;
+        options.mode = Mode.OFF;
+        DynamicLights.settingsChanged();
+        Files.writeString(rules, "items=stick:9");
+        resources.reloadResources(packs);
+        assertEquals(reads, resources.reads);
+        options.mode = Mode.REALTIME;
+        DynamicLights.settingsChanged();
+        assertEquals(9, ItemLightSources.getLuminance(stick, () -> false));
     }
 
     @Test
