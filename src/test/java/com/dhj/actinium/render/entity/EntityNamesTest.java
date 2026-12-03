@@ -1,6 +1,5 @@
 package com.dhj.actinium.render.entity;
 
-import net.minecraft.util.text.TextFormatting;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,35 +16,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityNamesTest {
-    @Test
-    void rotationComparisonMatchesVanillaForEveryFormattingCodeCharacter() {
-        for (int code = Character.MIN_VALUE; code <= Character.MAX_VALUE; code++) {
-            assertRotationMatchesVanilla("\u00a7" + (char) code + "Dinnerbone");
-            assertRotationMatchesVanilla("Gr\u00a7" + (char) code + "umm");
-        }
-    }
-
-    @Test
-    void rotationComparisonPreservesIncompleteInvalidAndRepeatedFormatting() {
-        for (String name : List.of("", "Dinnerbone", "Grumm", "dinnerbone", "GRUMM", "Dinnerbone ",
-            "\u00a7a\u00a7lDinnerbone\u00a7r", "G\u00a7Rr\u00a7Uumm", "\u00a7\u00a7aDinnerbone", "Dinnerbone\u00a7",
-            "\u00a7aGr\u00a7bumm\u00a7r", "\u00a7xDinnerbone", "Dinner\u00a7xbone", "Grumm\u00a7r\u00a7")) {
-            assertRotationMatchesVanilla(name);
-        }
-        assertNull(EntityNames.rotationName(null));
-    }
-
-    private static void assertRotationMatchesVanilla(String name) {
-        final String stripped = TextFormatting.getTextWithoutFormattingCodes(name);
-        final String expected = "Dinnerbone".equals(stripped) ? "Dinnerbone" : "Grumm".equals(stripped) ? "Grumm" : null;
-        assertEquals(expected, EntityNames.rotationName(name), () -> "name=" + name);
-    }
-
     @Test
     void reusesEquivalentNamesAndKeepsDistinctRegistrationNamesSeparate() {
         final String first = EntityNames.translationKey("actinium:reused");

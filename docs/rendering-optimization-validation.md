@@ -650,7 +650,7 @@ D 盘原始资料为 [本轮根目录](D:/gradle/actinium-model-gpu-implementati
 | 链路 | 实际变化 | 验证 |
 | --- | --- | --- |
 | 客户端 `EntityDataManager.getEntry` | 主线程从唯一 Map 存储按整数 ID 直读，跳过读锁、装箱和 `Map.get(Object)` | 真实 MC manager 子 JVM 覆盖原服务端/worker 路径、晚注册、参数替换、dirty、序列化、回调与嵌套更新；新 JFR 出现 primitive get 调用栈，原读锁叶热点消失 |
-| 默认名称与翻转 | EntityEntry 复用译文，语言替换和注入更新 generation；逐字符匹配格式化的 Dinnerbone/Grumm | 真实挂点与行为测试；保留 `getName` 虚调用、cape 条件和 Specials 事件顺序 |
+| 默认名称与翻转 | EntityEntry 复用译文，语言替换和注入更新 generation；格式码移除和 Dinnerbone/Grumm 匹配恢复原版调用 | 真实挂点与行为测试；保留 `getName` 虚调用、cape 条件和 Specials 事件顺序 |
 | 观察者与创造模式 | 按连接、revision、UUID 复用同一 player-info 对象，游戏模式读取当前字段 | ADD/REMOVE、模式原地修改、连接切换、null UUID 和皮肤 UUID 差异测试 |
 | 普通实体 renderer | shouldRender、主绘制、multipass 判断共用一次选择和一次 scope | 原 RenderManager 三阶段子 JVM 对照、嵌套和异常恢复、outline/multipass 顺序检查；普通访问复用字段与数组 |
 | context 与 lighting | 显式登记客户端线程，主线程 lighting 直接取稳定实例 | context 迁移、splash 保持、worker 隔离与 lighting 嵌套检查；游戏记录中 main/current 均为 Client thread 38 |

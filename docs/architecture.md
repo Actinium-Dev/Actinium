@@ -221,7 +221,7 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 `RetainedTesrGroups` 通过既有 `LayerDrawHook` 在原 layer 顺序中提交阴影实例，按连续 model-view 分 run，复用实体 `InstanceRing` 和 fence。framebuffer、viewport、program、纹理与深度/混合状态继续归所属 layer/pass，GL 与 SDL 经各自 native 实例路径执行。基础 shader 为 GLSL 330，需后端实例化及 FFP shader 支持；Iris 按当前 pass 的 SHADOW variant 动态判断，资格不足时生成四顶点并沿既有 `queueEntityEffect` / 原 draw 路径提交。
 
-GUI 在同一帧共用 scale 计算结果。`TextFormatting` 经 `FormattingCodes.strip` 扫描原版格式码，无有效格式码时返回原字符串，保留未知码和末尾单独的节号。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
+GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配沿用原版文本处理。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
 
 ## 根项目包详解（`com.dhj.actinium`）
 

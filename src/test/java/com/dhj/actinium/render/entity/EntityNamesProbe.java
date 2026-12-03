@@ -69,14 +69,6 @@ public final class EntityNamesProbe {
         final OverrideEntity overridden = new OverrideEntity();
         equal("Subclass name", overridden.getName());
         equal(0, overridden.flagQueries);
-
-        overridden.name = "\u00a7aDinnerbone";
-        equal("Dinnerbone", EntityNames.rotationName(overridden.getName()));
-        overridden.name = "Grumm\u00a7R";
-        equal("Grumm", EntityNames.rotationName(overridden.getName()));
-        overridden.name = "Ordinary name";
-        equal(null, EntityNames.rotationName(overridden.getName()));
-        equal(0, overridden.flagQueries);
     }
 
     private static void replaceLanguage(Map<String, String> translations) {
