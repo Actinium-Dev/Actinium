@@ -96,8 +96,8 @@ public final class ShaderManager {
 
     public void setUniformReleaseListener(Consumer<ProgramObject> listener) { this.uniformReleaseListener = listener; }
 
-    private int nextShaderId = 1;
-    private int nextProgramId = 1;
+    // ARB_shader_objects queries and deletes both object types by name alone.
+    private int nextShaderOrProgramId = 1;
     private final Int2ObjectOpenHashMap<ShaderObject> shaderObjects = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<ProgramObject> programObjects = new Int2ObjectOpenHashMap<>();
 
@@ -222,7 +222,7 @@ public final class ShaderManager {
     }
 
     public int createShader(int type) {
-        final int id = nextShaderId++;
+        final int id = nextShaderOrProgramId++;
         shaderObjects.put(id, new ShaderObject(type));
         return id;
     }
@@ -570,7 +570,7 @@ public final class ShaderManager {
     }
 
     public int createProgram() {
-        final int id = nextProgramId++;
+        final int id = nextShaderOrProgramId++;
         programObjects.put(id, new ProgramObject());
         return id;
     }
