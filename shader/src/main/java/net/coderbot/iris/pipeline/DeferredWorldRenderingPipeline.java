@@ -25,6 +25,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.gl.profiling.TimerQueryManager;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
@@ -41,6 +42,7 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisGlDebug;
@@ -271,6 +273,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private boolean instancedVariantsCompiled;
     private boolean hasRenderedPreparePass = false;
     private GlUniformMatrix4f voxelizationModelView;
+    private ChunkVoxelizationLayout voxelizationLayout;
     private GlUniformMatrix3f voxelizationNormalMatrix;
 
     public DeferredWorldRenderingPipeline(ProgramSet programs) {
@@ -2151,8 +2154,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private boolean isRenderingWorld = false;
 	private boolean isRenderingFullScreenPass = false;
 
-    public void prepareShadowVoxelizationCompute(Matrix4fc modelView) {
+    public void prepareShadowVoxelizationCompute(Matrix4fc modelView, GlVertexFormat format) {
         if (shadowVoxelizationCompute == null) return;
+        voxelizationLayout.bind(format);
         if (voxelizationModelView != null) {
             voxelizationModelView.set(modelView);
         }
@@ -2455,6 +2459,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     .sorted(Comparator.comparing(GlImage::getName))
                     .forEach(image -> builder.addTextureImage(image::getId, image.getInternalFormat(), image.getName()));
         final ComputeProgram program = builder.buildCompute();
+        voxelizationLayout = new ChunkVoxelizationLayout(program.getProgramId(), src);
         this.customUniforms.mapholderToPass(builder, program);
         return program;
     }

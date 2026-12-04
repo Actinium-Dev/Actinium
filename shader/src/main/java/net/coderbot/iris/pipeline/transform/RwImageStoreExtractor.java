@@ -1,18 +1,15 @@
 package net.coderbot.iris.pipeline.transform;
 
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
-import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
 import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -29,8 +26,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class RwImageStoreExtractor {
 
@@ -47,12 +42,6 @@ public final class RwImageStoreExtractor {
 
     public record VertexInput(String name, String glslType, int location) {}
 
-    public record AttributeSlot(String name, String glslType, int byteOffset, String unpackExpr, boolean liveBranch) {
-        public AttributeSlot(String name, String glslType, int byteOffset, String unpackExpr) {
-            this(name, glslType, byteOffset, unpackExpr, true);
-        }
-    }
-
     public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode, Set<String> atomicImages) {}
 
     public record ImageDecl(String name, String glslType, String layoutFormat) {}
@@ -68,10 +57,6 @@ public final class RwImageStoreExtractor {
     public static final int VG_REPLAY_VERTEX_BUFFER_BINDING = 9;
     public static final int VG_REPLAY_VERTEX_BUFFER_COUNT = 4;
     public static final int VG_REPLAY_INDEX_BUFFER_BINDING = VG_REPLAY_VERTEX_BUFFER_BINDING + VG_REPLAY_VERTEX_BUFFER_COUNT;
-    private static final GlVertexFormat CHUNK_VERTEX_FORMAT = new ExtendedChunkVertexType().getVertexFormat();
-    private static final int STRIDE_BYTES = CHUNK_VERTEX_FORMAT.getStride();
-    private static final int STRIDE_UINTS = STRIDE_BYTES / 4;
-
     private static volatile Map<String, ImageInformation> activeCustomImages = Map.of();
 
     static Map<String, ImageInformation> activeCustomImages() {
@@ -108,6 +93,9 @@ public final class RwImageStoreExtractor {
         "imageAtomicAdd", "imageAtomicAnd", "imageAtomicOr", "imageAtomicXor",
         "imageAtomicMin", "imageAtomicMax", "imageAtomicExchange", "imageAtomicCompSwap"
     );
+    private static final Set<String> TERRAIN_INPUT_NAMES = Set.of("a_PosId", "a_Color", "a_TexCoord", "a_LightCoord",
+        "at_midBlock", "at_tangent", "mc_Entity", "mc_midTexCoord", "iris_Vertex", "iris_Normal", "iris_Color",
+        "iris_MultiTexCoord0", "iris_MultiTexCoord1");
 
     public static Result tryExtract(String source, PatchShaderType stage, String programName) {
         return tryExtract(source, stage, programName, null);
@@ -117,6 +105,9 @@ public final class RwImageStoreExtractor {
         if (source == null || !mayWriteImages(source)) return null;
         if (stage != PatchShaderType.VERTEX && stage != PatchShaderType.FRAGMENT) return null;
 
+        if (stage == PatchShaderType.VERTEX && vertexMode == RwExtractMode.CHUNK) {
+            source = JcppProcessor.glslPreprocessSource(source, List.of());
+        }
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
@@ -132,27 +123,28 @@ public final class RwImageStoreExtractor {
         classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
         if (writtenImages.isEmpty()) return null;
 
-        final Map<String, String> chunkAttrAstTypes = (stage == PatchShaderType.VERTEX) ? collectChunkAttrAstTypes(decls) : Map.of();
-        final Set<String> chunkAttrsUsed = (stage == PatchShaderType.VERTEX) ? collectChunkAttrsUsed(decls, root, source) : Set.of();
-
-        final RwExtractMode mode = (stage == PatchShaderType.VERTEX)
-            ? (vertexMode != null ? vertexMode : chunkAttrsUsed.isEmpty() ? RwExtractMode.COMPOSITE_VSH : RwExtractMode.CHUNK)
-            : RwExtractMode.COMPOSITE_FSH;
-
-        final List<AttributeSlot> attrs = (mode == RwExtractMode.CHUNK) ? collectVertexAttributes(chunkAttrsUsed, chunkAttrAstTypes) : List.of();
+        List<VertexInput> inputs = stage == PatchShaderType.VERTEX && (vertexMode == null || vertexMode == RwExtractMode.CHUNK)
+            ? collectVertexInputs(decls) : List.of();
+        if (vertexMode == null && inputs != null && inputs.stream().anyMatch(input -> TERRAIN_INPUT_NAMES.contains(input.name()))) {
+            return tryExtract(source, stage, programName, RwExtractMode.CHUNK);
+        }
+        final RwExtractMode mode = stage == PatchShaderType.FRAGMENT ? RwExtractMode.COMPOSITE_FSH
+            : vertexMode == null ? RwExtractMode.COMPOSITE_VSH : vertexMode;
+        if (mode != RwExtractMode.CHUNK) inputs = List.of();
+        if (inputs == null) throw new UnknownAttributeException("Unsupported terrain vertex input in " + programName);
         final Set<String> quadInputs = (mode == RwExtractMode.COMPOSITE_VSH) ? declaredQuadInputs(decls) : Set.of();
         final boolean definesFtransform = definesFunction(root, "iris_ftransform");
 
         final String stripped = buildRasterOutputViaSourceSlicing(source, decls, exprs, writtenImages, declared, mode);
 
         final Transformer tc = new Transformer(root);
-        applyComputeMutations(tc, writtenImages, declared, mode == RwExtractMode.COMPOSITE_VSH ? quadInputs : chunkAttrsUsed, mode, nonWriteonlyImages);
+        applyComputeMutations(tc, writtenImages, declared, quadInputs, mode, nonWriteonlyImages);
         if (mode == RwExtractMode.COMPOSITE_VSH && !definesFtransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(root, mode, writtenImages, nonWriteonlyImages, declared, attrs, quadInputs, null);
+        final String compute = buildComputeOutput(root, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, null);
 
         return new Result(stripped, compute, writtenImages, mode, atomicImages(root, writtenImages));
     }
@@ -202,9 +194,14 @@ public final class RwImageStoreExtractor {
     private static final String REPLAY_READ_IMAGES_HEADER = "// _vg_read_images:";
     private static final String REPLAY_SAMPLERS_HEADER = "// _vg_samplers:";
 
-    private static String replayHeader(List<VertexInput> inputs, Set<String> writtenImages, List<String> readImages, List<String> samplers) {
+    private static StringBuilder inputHeader(List<VertexInput> inputs) {
         final StringBuilder out = new StringBuilder(REPLAY_INPUTS_HEADER);
         for (VertexInput input : inputs) out.append(' ').append(input.name()).append(':').append(input.glslType()).append(':').append(input.location());
+        return out;
+    }
+
+    private static String replayHeader(List<VertexInput> inputs, Set<String> writtenImages, List<String> readImages, List<String> samplers) {
+        final StringBuilder out = inputHeader(inputs);
         out.append('\n').append(REPLAY_IMAGES_HEADER);
         for (String image : sortedImages(writtenImages)) out.append(' ').append(image);
         out.append('\n').append(REPLAY_READ_IMAGES_HEADER);
@@ -240,7 +237,7 @@ public final class RwImageStoreExtractor {
         return headerTokens(computeSource, REPLAY_SAMPLERS_HEADER);
     }
 
-    /** The inputs of a vertex-replay compute source, in the order of its {@code _vg_attr} slots. */
+    /** The vertex inputs in descriptor order for a chunk or vertex-replay compute program. */
     public static List<VertexInput> parseVertexReplayInputs(String computeSource) {
         final List<VertexInput> out = new ObjectArrayList<>();
         for (String token : headerTokens(computeSource, REPLAY_INPUTS_HEADER)) {
@@ -409,49 +406,6 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    private static Set<String> collectChunkAttrsUsed(ObjectArrayList<GLSLParser.Single_declarationContext> decls, GLSLParser.Translation_unitContext root, String source) {
-        final Set<String> out = new ObjectLinkedOpenHashSet<>();
-        final var declsSize = decls.size();
-        final Object[] declsArray = decls.elements();
-        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
-            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
-            if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
-            final String name = decl.typeless_declaration().IDENTIFIER().getText();
-            if (CHUNK_VERTEX_ATTRS.containsKey(name)) out.add(name);
-        }
-        final var refNodes1 = GlslAstHelpers.collectAll(root, GLSLParser.Variable_identifierContext.class);
-        final var refNodes1Size = refNodes1.size();
-        final Object[] refNodes1Array = refNodes1.elements();
-        for (int refIndex = 0; refIndex < refNodes1Size; refIndex++) {
-            GLSLParser.Variable_identifierContext ref = (GLSLParser.Variable_identifierContext) refNodes1Array[refIndex];
-            if (ref.IDENTIFIER() == null) continue;
-            final String name = ref.IDENTIFIER().getText();
-            if (CHUNK_VERTEX_ATTRS.containsKey(name)) out.add(name);
-        }
-        for (String attr : CHUNK_VERTEX_ATTRS.keySet()) {
-            if (containsAsToken(source, attr)) out.add(attr);
-        }
-        return out;
-    }
-
-    private static boolean containsAsToken(String text, String name) {
-        int from = 0;
-        while (true) {
-            final int idx = text.indexOf(name, from);
-            if (idx < 0) return false;
-            final boolean beforeOk = idx == 0 || !isIdentChar(text.charAt(idx - 1));
-            final int end = idx + name.length();
-            final boolean afterOk = end >= text.length() || !isIdentChar(text.charAt(end));
-            if (beforeOk && afterOk) return true;
-            from = idx + 1;
-        }
-    }
-
-    private static boolean isIdentChar(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-    }
-
-
     private record SourceEdit(int start, int stop, String replacement) {}
 
     private static String buildRasterOutputViaSourceSlicing(String source, ObjectArrayList<GLSLParser.Single_declarationContext> decls, ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared, RwExtractMode mode) {
@@ -525,26 +479,13 @@ public final class RwImageStoreExtractor {
         if (mode != RwExtractMode.VERTEX_REPLAY) rewriteImageAtomicsToNonAtomic(tc, declared, writtenImages, nonWriteonlyImages);
         for (String name : writtenImages) tc.removeVariable(name);
         if (mode == RwExtractMode.CHUNK || mode == RwExtractMode.VERTEX_REPLAY) {
-            for (String name : chunkAttrsUsed) tc.removeVariable(name);
-            if (mode == RwExtractMode.CHUNK) {
-                tc.mutateTree(tree -> {
-                    tree.children.removeIf(child -> child instanceof GLSLParser.External_declarationContext declaration
-                        && declaration.function_definition() != null
-                        && "_vert_init".equals(declaration.function_definition().function_prototype().IDENTIFIER().getText()));
-                    final var callNodes2 = GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class);
-                    final var callNodes2Size = callNodes2.size();
-                    final Object[] callNodes2Array = callNodes2.elements();
-                    for (int callIndex = 0; callIndex < callNodes2Size; callIndex++) {
-                        GLSLParser.Postfix_expressionContext call = (GLSLParser.Postfix_expressionContext) callNodes2Array[callIndex];
-                        if ("_vert_init".equals(GlslAstHelpers.extractCallName(call))) GlslAstHelpers.deleteStatementContaining(call);
-                    }
-                });
+            if (mode == RwExtractMode.VERTEX_REPLAY) {
+                for (String name : chunkAttrsUsed) tc.removeVariable(name);
             }
             convertInterfaceBlocks(tc);
-            if (mode == RwExtractMode.VERTEX_REPLAY) {
-                stripInterfaceLayoutQualifiers(tc);
-                removeQualifierOnlyDeclarations(tc);
-            }
+            stripInterfaceLayoutQualifiers(tc);
+            removeQualifierOnlyDeclarations(tc);
+            if (mode == RwExtractMode.CHUNK) stripStorageQualifiers(tc, Set.of("in", "attribute"));
             stripStorageQualifiers(tc, Set.of("out", "varying"));
         } else if (mode == RwExtractMode.COMPOSITE_VSH) {
             for (String name : chunkAttrsUsed) tc.removeVariable(name);
@@ -981,13 +922,14 @@ public final class RwImageStoreExtractor {
         return false;
     }
 
-    private static String buildComputeOutput(GLSLParser.Translation_unitContext computeRoot, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<AttributeSlot> attrs, Set<String> quadInputs, ReplayLayout replay) {
+    private static String buildComputeOutput(GLSLParser.Translation_unitContext computeRoot, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs, Set<String> quadInputs, ReplayLayout replay) {
         final StringBuilder out = new StringBuilder(8192);
         out.append("// _vg_mode: ").append(modeTag(mode)).append('\n');
+        if (mode == RwExtractMode.CHUNK) out.append(inputHeader(chunkInputs)).append('\n');
         if (replay != null) out.append(replay.header());
         out.append("#version 460 core\n");
         switch (mode) {
-            case CHUNK -> emitChunkPrelude(out, writtenImages, nonWriteonlyImages, declared, attrs);
+            case CHUNK -> emitChunkPrelude(out, writtenImages, nonWriteonlyImages, declared, chunkInputs);
             case COMPOSITE_VSH -> emitCompositeVshPrelude(out, writtenImages, nonWriteonlyImages, declared, quadInputs);
             case COMPOSITE_FSH -> emitCompositeFshPrelude(out, writtenImages, nonWriteonlyImages, declared);
             case VERTEX_REPLAY -> emitVertexReplayPrelude(out, writtenImages, nonWriteonlyImages, declared, replay);
@@ -995,7 +937,7 @@ public final class RwImageStoreExtractor {
         out.append('\n');
         out.append(GlslTransformUtils.getFormattedShader(computeRoot, ""));
         out.append('\n');
-        emitDispatchMain(out, mode, attrs, replay != null ? replay.inputs() : List.of(), quadInputs);
+        emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs);
         return out.toString();
     }
 
@@ -1031,7 +973,7 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    private static void emitChunkPrelude(StringBuilder out, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<AttributeSlot> attrs) {
+    private static void emitChunkPrelude(StringBuilder out, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs) {
         out.append("layout(local_size_x = 64) in;\n\n");
         emitImageDecls(out, writtenImages, nonWriteonlyImages, declared);
         out.append("\nuniform int _vg_rangeBase;\n");
@@ -1049,13 +991,9 @@ public final class RwImageStoreExtractor {
         out.append("#define gl_VertexIndex _vg_id_global\n");
         out.append("#define gl_InstanceID 0\n");
         out.append("#define gl_InstanceIndex 0\n\n");
-        emitAttributeGlobals(out, attrs);
-        out.append('\n');
-        out.append("int _vg_si8(uint v) { return int(v << 24) >> 24; }\n\n");
-        out.append("void _vg_unpack(uint id) {\n");
-        out.append("    uint base = id * ").append(STRIDE_UINTS).append("u;\n");
-        emitAttributeAssignments(out, attrs);
-        out.append("}\n\n");
+        out.append("#define _VG_CHUNK_FETCH\n");
+        out.append("uniform ivec4 _vg_layout[").append(Math.max(1, chunkInputs.size())).append("];\n");
+        out.append(ShaderLoader.getShaderSource("angelica:include/vertex_replay_fetch.glsl")).append('\n');
     }
 
     private static void emitCompositeVshPrelude(StringBuilder out, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, Set<String> quadInputs) {
@@ -1135,22 +1073,7 @@ public final class RwImageStoreExtractor {
         out.append("#define gl_FragCoord _vg_gl_fragcoord_raw\n");
     }
 
-    private static void emitVertexDecode(StringBuilder out, List<AttributeSlot> attrs) {
-        final Set<String> present = new ObjectOpenHashSet<>();
-        for (AttributeSlot slot : attrs) present.add(slot.name());
-
-        if (present.contains("a_PosId")) out.append("    _vert_position = a_PosId;\n");
-        if (present.contains("a_TexCoord")) out.append("    _vert_tex_diffuse_coord = a_TexCoord;\n");
-        if (present.contains("a_Color")) out.append("    _vert_color = a_Color;\n");
-        if (present.contains("a_LightCoord")) {
-            out.append("    uint _vg_draw_params = a_LightCoord & 0xFFFFu;\n");
-            out.append("    _material_params = _vg_draw_params & 0xFFu;\n");
-            out.append("    _draw_id = (_vg_draw_params >> 8) & 0xFFu;\n");
-            out.append("    _vert_tex_light_coord = ivec2((uvec2((a_LightCoord >> 16) & 0xFFFFu) >> uvec2(0, 8)) & uvec2(0xFFu));\n");
-        }
-    }
-
-    private static void emitDispatchMain(StringBuilder out, RwExtractMode mode, List<AttributeSlot> attrs, List<VertexInput> inputs, Set<String> quadInputs) {
+    private static void emitDispatchMain(StringBuilder out, RwExtractMode mode, List<VertexInput> inputs, Set<String> quadInputs) {
         out.append("void main() {\n");
         switch (mode) {
             case CHUNK -> {
@@ -1164,8 +1087,7 @@ public final class RwImageStoreExtractor {
                 out.append("    }\n");
                 out.append("    int id = int(_vg_ranges.r[_vg_lo].x + (_vg_g - _vg_ranges.r[_vg_lo].y));\n");
                 out.append("    _vg_id_global = id;\n");
-                out.append("    _vg_unpack(uint(id));\n");
-                emitVertexDecode(out, attrs);
+                emitFetchInputs(out, inputs, "uint(id)", "0u");
                 out.append("    _vg_body();\n");
             }
             case COMPOSITE_VSH -> {
@@ -1196,11 +1118,7 @@ public final class RwImageStoreExtractor {
                 out.append("    }\n");
                 out.append("    _vg_vertex_id = int(_vg_vertex);\n");
                 out.append("    _vg_instance_id = int(_vg_i);\n");
-                for (int k = 0; k < inputs.size(); k++) {
-                    final VertexInput input = inputs.get(k);
-                    out.append("    ").append(input.name()).append(" = ").append(input.glslType()).append('(')
-                        .append(fetchFunctionFor(input.glslType())).append('(').append(k).append("u, _vg_vertex, _vg_i));\n");
-                }
+                emitFetchInputs(out, inputs, "_vg_vertex", "_vg_i");
                 out.append("    _vg_body();\n");
             }
         }
@@ -1213,166 +1131,12 @@ public final class RwImageStoreExtractor {
         return "_vg_float";
     }
 
-    private static List<AttributeSlot> collectVertexAttributes(Set<String> chunkAttrsUsed, Map<String, String> chunkAttrAstTypes) {
-        final List<AttributeSlot> out = new ObjectArrayList<>();
-        for (String name : chunkAttrsUsed) {
-            final Map<String, AttributeSlot> variants = CHUNK_VERTEX_ATTRS.get(name);
-            if (variants == null) continue;
-            final String astType = chunkAttrAstTypes.get(name);
-            if (astType != null) {
-                final AttributeSlot pinned = variants.get(astType);
-                if (pinned != null) {
-                    out.add(pinned);
-                    continue;
-                }
-            }
-            out.addAll(variants.values());
+    private static void emitFetchInputs(StringBuilder out, List<VertexInput> inputs, String vertex, String instance) {
+        for (int i = 0; i < inputs.size(); i++) {
+            VertexInput input = inputs.get(i);
+            out.append("    ").append(input.name()).append(" = ").append(input.glslType()).append('(')
+                .append(fetchFunctionFor(input.glslType())).append('(').append(i).append("u, ")
+                .append(vertex).append(", ").append(instance).append("));\n");
         }
-        return out;
-    }
-
-    private static Map<String, String> collectChunkAttrAstTypes(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
-        final Object2ObjectMap<String, String> out = new Object2ObjectLinkedOpenHashMap<>();
-        final var declsSize = decls.size();
-        final Object[] declsArray = decls.elements();
-        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
-            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
-            if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
-            final String name = decl.typeless_declaration().IDENTIFIER().getText();
-            if (!CHUNK_VERTEX_ATTRS.containsKey(name)) continue;
-            if (decl.fully_specified_type() == null || decl.fully_specified_type().type_specifier() == null) continue;
-            final String typeText = decl.fully_specified_type().type_specifier().getText();
-            out.putIfAbsent(name, typeText);
-        }
-        return out;
-    }
-
-    private static void emitAttributeGlobals(StringBuilder out, List<AttributeSlot> attrs) {
-        final Object2ObjectMap<String, List<AttributeSlot>> byName = groupByName(attrs);
-        var entries = FastutilIterators.fastIterator(byName);
-        while (entries.hasNext()) {
-            var e = entries.next();
-            final List<AttributeSlot> variants = e.getValue();
-            if (variants.size() == 1) {
-                final AttributeSlot v = variants.get(0);
-                out.append(v.glslType()).append(' ').append(v.name()).append(";\n");
-            } else {
-                final AttributeSlot live = pickLive(variants);
-                final AttributeSlot dead = pickDead(variants, live);
-                out.append("#ifdef USE_VERTEX_COMPRESSION\n");
-                out.append(dead.glslType()).append(' ').append(dead.name()).append(";\n");
-                out.append("#else\n");
-                out.append(live.glslType()).append(' ').append(live.name()).append(";\n");
-                out.append("#endif\n");
-            }
-        }
-    }
-
-    private static void emitAttributeAssignments(StringBuilder out, List<AttributeSlot> attrs) {
-        final Object2ObjectMap<String, List<AttributeSlot>> byName = groupByName(attrs);
-        var entries = FastutilIterators.fastIterator(byName);
-        while (entries.hasNext()) {
-            var e = entries.next();
-            final List<AttributeSlot> variants = e.getValue();
-            if (variants.size() == 1) {
-                final AttributeSlot v = variants.get(0);
-                out.append("    ").append(v.name()).append(" = ").append(v.unpackExpr()).append(";\n");
-            } else {
-                final AttributeSlot live = pickLive(variants);
-                final AttributeSlot dead = pickDead(variants, live);
-                out.append("#ifdef USE_VERTEX_COMPRESSION\n");
-                out.append("    ").append(dead.name()).append(" = ").append(dead.unpackExpr()).append(";\n");
-                out.append("#else\n");
-                out.append("    ").append(live.name()).append(" = ").append(live.unpackExpr()).append(";\n");
-                out.append("#endif\n");
-            }
-        }
-    }
-
-    private static Object2ObjectMap<String, List<AttributeSlot>> groupByName(List<AttributeSlot> attrs) {
-        final Object2ObjectMap<String, List<AttributeSlot>> out = new Object2ObjectLinkedOpenHashMap<>();
-        for (AttributeSlot a : attrs) out.computeIfAbsent(a.name(), k -> new ObjectArrayList<>()).add(a);
-        return out;
-    }
-
-    private static AttributeSlot pickLive(List<AttributeSlot> variants) {
-        for (AttributeSlot v : variants) if (v.liveBranch()) return v;
-        return variants.get(0);
-    }
-
-    private static AttributeSlot pickDead(List<AttributeSlot> variants, AttributeSlot live) {
-        for (AttributeSlot v : variants) if (v != live) return v;
-        return variants.get(0);
-    }
-
-    static final Map<String, Map<String, AttributeSlot>> CHUNK_VERTEX_ATTRS = buildAttrTable();
-
-    private static Map<String, Map<String, AttributeSlot>> buildAttrTable() {
-        final Object2ObjectMap<String, Object2ObjectMap<String, AttributeSlot>> m = new Object2ObjectLinkedOpenHashMap<>();
-
-        addAttr(m, new AttributeSlot("iris_Vertex", "vec4", 0,
-            "vec4(uintBitsToFloat(_vg_vbuf.data[base + 0u]), uintBitsToFloat(_vg_vbuf.data[base + 1u]), uintBitsToFloat(_vg_vbuf.data[base + 2u]), 1.0)"));
-        addAttr(m, new AttributeSlot("iris_Color", "vec4", 12,
-            "vec4(float(_vg_vbuf.data[base + 3u] & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 8) & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 16) & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 24) & 0xFFu)) * (1.0 / 255.0)"));
-        addAttr(m, new AttributeSlot("iris_MultiTexCoord0", "vec4", 16,
-            "vec4(uintBitsToFloat(_vg_vbuf.data[base + 4u]), uintBitsToFloat(_vg_vbuf.data[base + 5u]), 0.0, 1.0)"));
-        addAttr(m, new AttributeSlot("iris_MultiTexCoord1", "vec4", 24,
-            "vec4(float(_vg_vbuf.data[base + 6u] & 0xFFFFu) * (1.0/16.0), float((_vg_vbuf.data[base + 6u] >> 16) & 0xFFFFu) * (1.0/16.0), 0.0, 1.0)"));
-
-        addAttr(m, new AttributeSlot("mc_midTexCoord", "vec4", 28,
-            "vec4(float(_vg_vbuf.data[base + 7u] & 0xFFFFu), float((_vg_vbuf.data[base + 7u] >> 16) & 0xFFFFu), 0.0, 1.0)"));
-        addAttr(m, new AttributeSlot("mc_midTexCoord", "vec2", 28,
-            "vec2(float(_vg_vbuf.data[base + 7u] & 0xFFFFu), float((_vg_vbuf.data[base + 7u] >> 16) & 0xFFFFu))"));
-
-        addAttr(m, new AttributeSlot("at_tangent", "vec4", 32,
-            "vec4(float(_vg_si8(_vg_vbuf.data[base + 8u])) * (1.0/127.0), float(_vg_si8(_vg_vbuf.data[base + 8u] >> 8)) * (1.0/127.0), float(_vg_si8(_vg_vbuf.data[base + 8u] >> 16)) * (1.0/127.0), float(_vg_si8(_vg_vbuf.data[base + 8u] >> 24)) * (1.0/127.0))"));
-
-        addAttr(m, new AttributeSlot("iris_Normal", "vec3", 36,
-            "vec3(float(_vg_si8(_vg_vbuf.data[base + 9u])) * (1.0/127.0), float(_vg_si8(_vg_vbuf.data[base + 9u] >> 8)) * (1.0/127.0), float(_vg_si8(_vg_vbuf.data[base + 9u] >> 16)) * (1.0/127.0))"));
-
-        addAttr(m, new AttributeSlot("mc_Entity", "vec4", 40,
-            "vec4(float(_vg_vbuf.data[base + 10u]), 0.0, 0.0, 0.0)"));
-        addAttr(m, new AttributeSlot("mc_Entity", "uint", 40,
-            "_vg_vbuf.data[base + 10u]"));
-
-        addAttr(m, new AttributeSlot("at_midBlock", "vec4", 44,
-            "vec4(float(_vg_si8(_vg_vbuf.data[base + 11u])), float(_vg_si8(_vg_vbuf.data[base + 11u] >> 8)), float(_vg_si8(_vg_vbuf.data[base + 11u] >> 16)), float(_vg_si8(_vg_vbuf.data[base + 11u] >> 24)))"));
-
-        addAttr(m, new AttributeSlot("a_PosId", "vec3", 0,
-            "vec3(uintBitsToFloat(_vg_vbuf.data[base + 0u]), uintBitsToFloat(_vg_vbuf.data[base + 1u]), uintBitsToFloat(_vg_vbuf.data[base + 2u]))"));
-        addAttr(m, new AttributeSlot("a_Color", "vec4", 12,
-            "vec4(float(_vg_vbuf.data[base + 3u] & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 8) & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 16) & 0xFFu), float((_vg_vbuf.data[base + 3u] >> 24) & 0xFFu)) * (1.0 / 255.0)"));
-        addAttr(m, new AttributeSlot("a_TexCoord", "vec2", 16,
-            "vec2(uintBitsToFloat(_vg_vbuf.data[base + 4u]), uintBitsToFloat(_vg_vbuf.data[base + 5u]))"));
-        addAttr(m, new AttributeSlot("a_LightCoord", "uint", 24,
-            "_vg_vbuf.data[base + 6u]"));
-
-        final Object2ObjectMap<String, Map<String, AttributeSlot>> immutable = new Object2ObjectLinkedOpenHashMap<>();
-        var entries = FastutilIterators.fastIterator(m);
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            String name = entry.getKey();
-            Map<String, AttributeSlot> variants = entry.getValue();
-            immutable.put(name, Map.copyOf(variants));
-        }
-        return Map.copyOf(immutable);
-    }
-
-    private static void addAttr(Object2ObjectMap<String, Object2ObjectMap<String, AttributeSlot>> m, AttributeSlot slot) {
-        final String attribute = switch (slot.name()) {
-            case "iris_Vertex" -> "a_PosId";
-            case "iris_Color" -> "a_Color";
-            case "iris_MultiTexCoord0" -> "a_TexCoord";
-            case "iris_MultiTexCoord1" -> "a_LightCoord";
-            default -> slot.name();
-        };
-        final int pointer = CHUNK_VERTEX_FORMAT.getAttribute(attribute).getPointer();
-        final int oldWord = slot.byteOffset() / Integer.BYTES;
-        final int newWord = pointer / Integer.BYTES;
-        final Matcher access = Pattern.compile("base \\+ (\\d+)u").matcher(slot.unpackExpr());
-        final String expression = access.replaceAll(match -> "base + "
-            + (Integer.parseInt(match.group(1)) - oldWord + newWord) + "u");
-        final AttributeSlot actual = new AttributeSlot(slot.name(), slot.glslType(), pointer, expression, slot.liveBranch());
-        m.computeIfAbsent(actual.name(), ignored -> new Object2ObjectLinkedOpenHashMap<>()).put(actual.glslType(), actual);
     }
 }

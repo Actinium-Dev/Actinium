@@ -4,7 +4,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
-import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
@@ -18,7 +17,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -27,7 +25,6 @@ import org.lwjgl.opengl.GL20;
 
 /** Replays the same section face ranges the terrain renderer uses, before rasterization starts. */
 final class ShadowVoxelizerImpl implements ShadowVoxelizer {
-    private static final GlVertexFormat COMPUTE_VERTEX_FORMAT = new ExtendedChunkVertexType().getVertexFormat();
     private final ShadowVoxelizationSink sink = new SdlShadowVoxelizationSinkImpl();
 
     @Override
@@ -45,11 +42,10 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         if (compute == null) {
             return;
         }
-        requireComputeVertexFormat(format);
         int previousProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         try {
             compute.use();
-            pipeline.prepareShadowVoxelizationCompute(matrices.modelView());
+            pipeline.prepareShadowVoxelizationCompute(matrices.modelView(), format);
             walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink);
             this.sink.flush();
         } finally {
@@ -57,21 +53,6 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
             ProgramUniforms.clearActiveUniforms();
             ProgramSamplers.clearActiveSamplers();
             GLSMPrograms.glUseProgram(previousProgram);
-        }
-    }
-
-    static void requireComputeVertexFormat(GlVertexFormat format) {
-        if (format.getStride() != COMPUTE_VERTEX_FORMAT.getStride()) {
-            throw new IllegalStateException("Shadow voxelization requires the complete terrain vertex format: " + format);
-        }
-        for (GlVertexAttribute expected : COMPUTE_VERTEX_FORMAT.getAttributes()) {
-            GlVertexAttribute actual = format.getAttribute(expected.getName());
-            if (actual.getPointer() != expected.getPointer() || actual.getFormat() != expected.getFormat()
-                || actual.getCount() != expected.getCount() || actual.isNormalized() != expected.isNormalized()
-                || actual.isIntType() != expected.isIntType()) {
-                throw new IllegalStateException("Shadow voxelization vertex attribute differs from its compute layout: "
-                    + expected.getName());
-            }
         }
     }
 

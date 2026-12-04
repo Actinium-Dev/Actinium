@@ -4,7 +4,6 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -209,15 +208,16 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void chunkImageWritesUseTheCompleteLocalVertexFormat() {
+    void chunkImageWritesKeepTheVertexInputTypesAndSlots() {
         String source = """
             #version 460 core
             in vec3 a_PosId;
             in uint mc_Entity;
+            layout(location = 5) in vec3 at_midBlock;
             layout(r32ui) uniform uimage2D marks;
             vec3 _vert_position;
             void main() {
-                imageStore(marks, ivec2(a_PosId.xy), uvec4(mc_Entity));
+                imageStore(marks, ivec2((a_PosId + at_midBlock / 64).xy), uvec4(mc_Entity));
                 gl_Position = vec4(a_PosId, 1.0);
             }
             """;
@@ -228,10 +228,10 @@ class SdlShaderTransformsTest {
 
         String compute = stages.get(PatchShaderType.COMPUTE);
         assertEquals(RwImageStoreExtractor.RwExtractMode.CHUNK, RwImageStoreExtractor.parseSentinel(compute));
-        int entityOffset = new ExtendedChunkVertexType().getVertexFormat().getAttribute("mc_Entity").getPointer();
-        var assignments = GlslAstHelpers.collectAll(ShaderParser.parseShader(compute).full(), GLSLParser.Assignment_expressionContext.class);
-        String expected = "mc_Entity=_vg_vbuf.data[base+" + (entityOffset / Integer.BYTES) + "u]";
-        assertTrue(assignments.stream().anyMatch(assignment -> expected.equals(assignment.getText())));
+        assertEquals(List.of(new RwImageStoreExtractor.VertexInput("a_PosId", "vec3", -1),
+            new RwImageStoreExtractor.VertexInput("mc_Entity", "uint", -1),
+            new RwImageStoreExtractor.VertexInput("at_midBlock", "vec3", 5)),
+            RwImageStoreExtractor.parseVertexReplayInputs(compute));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
@@ -259,7 +259,6 @@ class SdlShaderTransformsTest {
         String compute = stages.get(PatchShaderType.COMPUTE);
         assertEquals(RwImageStoreExtractor.RwExtractMode.CHUNK, RwImageStoreExtractor.parseSentinel(compute));
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
-        assertFalse(calls(compute).stream().anyMatch(name -> name.equals("_vert_init")));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 

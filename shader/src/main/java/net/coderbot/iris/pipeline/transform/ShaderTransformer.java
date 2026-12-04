@@ -384,7 +384,11 @@ public class ShaderTransformer {
 
         final String vsh = result.get(PatchShaderType.VERTEX);
         final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.RwExtractMode vertexMode = patchType == Patch.COMPOSITE ? RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH : null;
+        final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
+            case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
+            case COMPOSITE -> RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH;
+            default -> null;
+        };
         final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtract(vsh, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
 

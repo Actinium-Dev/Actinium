@@ -1,15 +1,11 @@
 package com.dhj.actinium.render.terrain.voxelization;
 
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
-import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class VoxelRangeTableTest {
     private final VoxelRangeTable table = new VoxelRangeTable();
@@ -82,13 +78,5 @@ class VoxelRangeTableTest {
         assertEquals(8, this.table.entries().remaining());
         assertEquals(100, this.table.entries().getInt(0));
         assertEquals(0, this.table.entries().getInt(4));
-    }
-
-    @Test
-    void computeLayoutAcceptsCompleteVerticesAndRejectsPrunedVertices() {
-        assertDoesNotThrow(() -> ShadowVoxelizerImpl.requireComputeVertexFormat(
-            new ExtendedChunkVertexType().getVertexFormat()));
-        assertThrows(IllegalStateException.class, () -> ShadowVoxelizerImpl.requireComputeVertexFormat(
-            new ExtendedChunkVertexType(TerrainVertexFormatRequirements.of()).getVertexFormat()));
     }
 }

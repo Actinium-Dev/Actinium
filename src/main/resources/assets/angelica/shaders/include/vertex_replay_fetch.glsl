@@ -1,5 +1,12 @@
 // Taken mostly from mesa
 
+#ifdef _VG_CHUNK_FETCH
+uvec4 _vg_descriptor(uint a) { return uvec4(_vg_layout[a]); }
+vec4 _vg_default(uint a) { return vec4(0.0, 0.0, 0.0, 1.0); }
+uint _vg_word(uint slot, uint i) { return _vg_vbuf.data[i]; }
+#else
+uvec4 _vg_descriptor(uint a) { return _vg_attr[a]; }
+vec4 _vg_default(uint a) { return _vg_attrDefault[a]; }
 uint _vg_word(uint slot, uint i) {
     switch (slot) {
         case 0u: return _vg_vertices0.d[i];
@@ -9,6 +16,8 @@ uint _vg_word(uint slot, uint i) {
         default: return _vg_indices.d[i];
     }
 }
+
+#endif
 
 uint _vg_read(uint slot, uint at, uint size) {
     uint shift = (at & 3u) * 8u;
@@ -20,26 +29,26 @@ uint _vg_read(uint slot, uint at, uint size) {
 const uint _VG_COMPONENT_SIZE[12] = uint[12](4u, 2u, 1u, 1u, 2u, 2u, 4u, 4u, 4u, 4u, 4u, 4u);
 
 bool _vg_enabled(uint a) {
-    return (_vg_attr[a].x & 0x2000u) != 0u;
+    return (_vg_descriptor(a).x & 0x2000u) != 0u;
 }
 
 uint _vg_element(uint a, uint vertex, uint instance) {
-    uvec4 desc = _vg_attr[a];
+    uvec4 desc = _vg_descriptor(a);
     uint divisor = desc.x >> 16;
     uint element = divisor == 0u ? vertex : instance / divisor;
     return element > desc.w ? 0u : element;
 }
 
 uvec4 _vg_raw(uint a, uint element) {
-    uvec4 desc = _vg_attr[a];
+    uvec4 desc = _vg_descriptor(a);
     uint type = (desc.x >> 4) & 15u;
     uint at = desc.y + element * desc.z;
     bool none = (desc.x & 0x8000u) != 0u;
     if (type >= 9u) {
-        uint packed = none ? 0u : _vg_read(desc.x & 7u, at, 4u);
-        if (type == 9u) return uvec4(ivec4(int(packed << 22), int(packed << 12), int(packed << 2), int(packed)) >> ivec4(22, 22, 22, 30));
-        if (type == 10u) return (uvec4(packed) >> uvec4(0u, 10u, 20u, 30u)) & uvec4(1023u, 1023u, 1023u, 3u);
-        return uvec4(packed, 0u, 0u, 1u);
+        uint bits = none ? 0u : _vg_read(desc.x & 7u, at, 4u);
+        if (type == 9u) return uvec4(ivec4(int(bits << 22), int(bits << 12), int(bits << 2), int(bits)) >> ivec4(22, 22, 22, 30));
+        if (type == 10u) return (uvec4(bits) >> uvec4(0u, 10u, 20u, 30u)) & uvec4(1023u, 1023u, 1023u, 3u);
+        return uvec4(bits, 0u, 0u, 1u);
     }
     uint count = (desc.x >> 8) & 7u;
     uint size = _VG_COMPONENT_SIZE[type];
@@ -54,8 +63,8 @@ uvec4 _vg_raw(uint a, uint element) {
 }
 
 vec4 _vg_float(uint a, uint vertex, uint instance) {
-    if (!_vg_enabled(a)) return _vg_attrDefault[a];
-    uvec4 desc = _vg_attr[a];
+    if (!_vg_enabled(a)) return _vg_default(a);
+    uvec4 desc = _vg_descriptor(a);
     uint type = (desc.x >> 4) & 15u;
     uint count = (desc.x >> 8) & 7u;
     bool normalized = (desc.x & 0x800u) != 0u;
@@ -91,13 +100,13 @@ vec4 _vg_float(uint a, uint vertex, uint instance) {
 }
 
 ivec4 _vg_int(uint a, uint vertex, uint instance) {
-    if (!_vg_enabled(a)) return ivec4(_vg_attrDefault[a]);
-    if ((_vg_attr[a].x & 0x1000u) == 0u) return ivec4(_vg_float(a, vertex, instance));
+    if (!_vg_enabled(a)) return ivec4(_vg_default(a));
+    if ((_vg_descriptor(a).x & 0x1000u) == 0u) return ivec4(_vg_float(a, vertex, instance));
     return ivec4(_vg_raw(a, _vg_element(a, vertex, instance)));
 }
 
 uvec4 _vg_uint(uint a, uint vertex, uint instance) {
-    if (!_vg_enabled(a)) return uvec4(_vg_attrDefault[a]);
-    if ((_vg_attr[a].x & 0x1000u) == 0u) return uvec4(_vg_float(a, vertex, instance));
+    if (!_vg_enabled(a)) return uvec4(_vg_default(a));
+    if ((_vg_descriptor(a).x & 0x1000u) == 0u) return uvec4(_vg_float(a, vertex, instance));
     return _vg_raw(a, _vg_element(a, vertex, instance));
 }
