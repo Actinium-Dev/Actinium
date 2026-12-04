@@ -20,10 +20,12 @@ import org.taumc.glsl.grammar.GLSLParser;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class GlslVulkanPreprocess {
 
     private static final Logger LOGGER = LogManager.getLogger("GlslVulkanPreprocess");
+    private static final Pattern MATRIX_TYPE = Pattern.compile("d?mat[2-4](x[2-4])?");
 
     public static final String SAMPLER_RENAMED = "actinium_sampler_renamed";
 
@@ -259,6 +261,58 @@ public final class GlslVulkanPreprocess {
             rename(index, name, RESERVED_RENAMED_PREFIX + name, edits);
         }
         return edits.isEmpty() ? null : applyEdits(source, edits);
+    }
+
+    /** shaderc accepts constant matrix component access even when it rejects a constant transpose. */
+    static @Nullable String expandConstantTransposes(String source) {
+        final ShaderIndex index;
+        try {
+            index = new ShaderIndex(GlslTransformUtils.parseFullQuiet(source), source);
+        } catch (RuntimeException e) {
+            LOGGER.debug("Could not parse shader for constant transpose expansion", e);
+            return null;
+        }
+        var calls = index.callsTo("transpose");
+        if (calls.isEmpty() || index.directives().hasConditionalOrMacro()) return null;
+        var matrices = new Object2ObjectLinkedOpenHashMap<String, String>();
+        var edits = new ObjectArrayList<Edit>();
+        for (var declaration : index.globalDeclarations()) {
+            var list = declaration.init_declarator_list();
+            if (list == null || list.single_declaration() == null) continue;
+            var type = list.single_declaration().fully_specified_type();
+            if (type == null || !ShaderIndex.hasStorageQualifier(type.type_qualifier(), "const")) continue;
+            String typeName = type.type_specifier().getText();
+            boolean isMatrix = MATRIX_TYPE.matcher(typeName).matches();
+            for (var variable : ShaderIndex.declarators(list)) {
+                if (variable.IDENTIFIER() == null || variable.array_specifier() != null || variable.initializer() == null) continue;
+                var initializer = variable.initializer();
+                for (var call : calls) {
+                    if (startIdx(call) < startIdx(initializer) || stopIdx(call) > stopIdx(initializer)) continue;
+                    var args = call.function_call_parameters();
+                    if (args == null || args.assignment_expression().size() != 1) continue;
+                    String operand = args.assignment_expression(0).getText();
+                    String operandType = matrices.get(operand);
+                    if (operandType == null) continue;
+                    edits.add(new Edit(startIdx(call), stopIdx(call), transposedMatrix(operandType, operand)));
+                }
+                if (isMatrix) matrices.put(variable.IDENTIFIER().getText(), typeName);
+            }
+        }
+        return edits.isEmpty() ? null : applyEdits(source, edits);
+    }
+
+    private static String transposedMatrix(String type, String operand) {
+        int dimensionStart = type.indexOf('t') + 1;
+        int columns = type.charAt(dimensionStart) - '0';
+        int rows = type.charAt(type.length() - 1) - '0';
+        var result = new StringBuilder(type.substring(0, dimensionStart)).append(rows).append('x').append(columns).append('(');
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                if (row != 0 || column != 0) result.append(", ");
+                result.append(operand).append('[').append(column).append("][").append(row).append(']');
+            }
+        }
+        return result.append(')').toString();
     }
 
     private static void rewriteReadOnlyImageCalls(List<GLSLParser.Postfix_expressionContext> calls, String replacement, Set<String> readOnlyImages, List<Edit> edits) {

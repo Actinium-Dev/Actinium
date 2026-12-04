@@ -81,12 +81,10 @@ public final class SpirvCompiler {
 
         Result result = compileUncached(cleanSrc, shaderKind, debugName, opts);
         if (result.spirv() == null) {
-            final String renamed = GlslVulkanPreprocess.renameUserFunctions(cleanSrc);
-            final Result retry = renamed == null ? null : compileUncached(renamed, shaderKind, debugName, opts);
-            if (retry == null || retry.spirv() == null) {
+            final Result retry = retryCompilation(cleanSrc, shaderKind, debugName, opts, result);
+            if (retry.spirv() == null) {
                 return new Result(null, result.error(), writeFailureDump(debugName, shaderKind, result.error(), cleanSrc));
             }
-            LOGGER.info("'{}' compiled after renaming its functions; shaderc rejected the original: {}", debugName, result.error());
             result = retry;
         }
         final ByteBuffer spirv = result.spirv();
@@ -94,6 +92,36 @@ public final class SpirvCompiler {
             final byte[] heap = ShaderCacheIO.toHeap(spirv);
             ShaderCacheIO.lruPut(CACHE, key, heap, CACHE_MAX);
             if (diskKey != null) ShaderDiskCache.put(diskKey, heap);
+        }
+        return result;
+    }
+
+    private static Result retryCompilation(String source, int shaderKind, String debugName, Options opts, Result result) {
+        boolean triedTranspose = false;
+        boolean triedRename = false;
+        while (result.spirv() == null) {
+            if (!triedTranspose && result.error().contains("global const initializers must be constant")) {
+                triedTranspose = true;
+                final String preprocessed = preprocess(source, shaderKind, debugName, opts);
+                final String expanded = preprocessed == null || !preprocessed.contains("transpose") ? null
+                    : GlslVulkanPreprocess.expandConstantTransposes(preprocessed);
+                if (expanded != null) {
+                    source = expanded;
+                    result = compileUncached(source, shaderKind, debugName, opts);
+                    LOGGER.debug("Retried '{}' with constant matrix transposes expanded", debugName);
+                    continue;
+                }
+            }
+            if (triedRename) break;
+            triedRename = true;
+            final String renamed = GlslVulkanPreprocess.renameUserFunctions(source);
+            if (renamed == null) break;
+            source = renamed;
+            final String originalError = result.error();
+            result = compileUncached(source, shaderKind, debugName, opts);
+            if (result.spirv() != null) {
+                LOGGER.info("'{}' compiled after renaming its functions; shaderc rejected the original: {}", debugName, originalError);
+            }
         }
         return result;
     }
