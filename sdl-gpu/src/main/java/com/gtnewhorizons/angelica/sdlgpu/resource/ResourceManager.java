@@ -363,7 +363,7 @@ public final class ResourceManager {
                 sdlFormat = fallback;
             } else {
                 LOG.error("No supported format found for GL format 0x{} usage 0x{}", Integer.toHexString(glFormat), Integer.toHexString(usage));
-                if (glFormat == GL30.GL_RG16) return 0;
+                if (glFormat == GL30.GL_RGB16F || glFormat == GL30.GL_RG16) return 0;
             }
         }
 
@@ -390,12 +390,21 @@ public final class ResourceManager {
                 device.reportGpuFailure("createTexture " + width + "x" + height + " fmt=0x" + Integer.toHexString(glFormat) + " sdlFmt=0x" + Integer.toHexString(sdlFormat) + " usage=0x" + Integer.toHexString(usage));
                 return 0;
             }
+            final TextureMeta meta = new TextureMeta(glTarget, glFormat, sdlFormat, width, height, dCount, lCount, usage);
+            if (glFormat == GL30.GL_RGB16F) {
+                try {
+                    TextureTransfers.initializeRgb16f(device, handle, meta);
+                } catch (RuntimeException failure) {
+                    SDL_ReleaseGPUTexture(device.getDevice(), handle);
+                    throw failure;
+                }
+            }
             wLock.lock();
             try {
                 textureHandles.put(glId, handle);
                 textureTargets.put(glId, glTarget);
                 liveTextureHandles.add(handle);
-                textureMetas.put(glId, new TextureMeta(glTarget, glFormat, sdlFormat, width, height, dCount, lCount, usage));
+                textureMetas.put(glId, meta);
             } finally {
                 wLock.unlock();
             }
@@ -618,6 +627,7 @@ public final class ResourceManager {
                         fbo.colorTextures[i] = newHandle;
                         fbo.targetsDirty = true;
                         fbo.cachedFormatsDirty = true;
+                        fbo.colorGlFormats[i] = meta == null ? 0 : meta.glFormat();
                         if (meta != null) {
                             fbo.colorFormats[i] = meta.sdlFormat();
                             if (i == 0) {
@@ -2781,7 +2791,7 @@ public final class ResourceManager {
             case GL21.GL_SRGB8_ALPHA8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
             case GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
             case GL11.GL_RGBA16 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
-            case GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            case GL30.GL_RGB16F, GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
             case GL30.GL_RG16 -> SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
             case GL30.GL_R8 -> SDL_GPU_TEXTUREFORMAT_R8_UNORM;
             case GL30.GL_RG8 -> SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;

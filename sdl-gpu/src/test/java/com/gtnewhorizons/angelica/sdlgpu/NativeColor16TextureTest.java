@@ -13,8 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -169,4 +172,154 @@ class NativeColor16TextureTest {
         assertEquals(1f, sampled.getFloat(28));
     }
 
+    @Test
+    void rgb16fAttachmentKeepsSampledAlphaOneAfterClearAndPartialDraw() {
+        int id = texture(GL11.GL_TEXTURE_2D);
+        backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGB16F, 2, 1);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, id, 0);
+        assertEquals(GL11.GL_FLOAT, backend.getFramebufferAttachmentParameteri(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+            GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE));
+        assertEquals(0, backend.getFramebufferAttachmentParameteri(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+            GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE));
+        backend.clearColor(2, -0.5f, 4, 0.125f);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        drawProgram("void main() { color = vec4(5, 6, 7, 0.25); }");
+        backend.enable(GL11.GL_SCISSOR_TEST);
+        backend.scissor(1, 0, 1, 1);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        backend.disable(GL11.GL_SCISSOR_TEST);
+        ByteBuffer sampled = sample(id, GL11.GL_TEXTURE_2D, "sampler2D", "texelFetch(inputTex, ivec2(gl_FragCoord.xy), 0)");
+        float[] expected = {2, -0.5f, 4, 1, 5, 6, 7, 1};
+        for (int i = 0; i < expected.length; i++) assertEquals(expected[i], sampled.getFloat(i * 4));
+    }
+
+    @Test
+    void framebufferCopyDiscardsOnlyThePromotedTargetsAlpha() {
+        int src = texture(GL11.GL_TEXTURE_2D);
+        backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, 2, 1);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, src, 0);
+        backend.clearColor(-1, 2, 3, 0.25f);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        int rgb = texture(GL11.GL_TEXTURE_2D);
+        backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGB16F, 2, 1);
+        backend.copyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 1);
+        String fetch = "texelFetch(inputTex, ivec2(gl_FragCoord.xy), 0)";
+        ByteBuffer result = sample(rgb, GL11.GL_TEXTURE_2D, "sampler2D", fetch);
+        assertEquals(-1f, result.getFloat(0));
+        assertEquals(2f, result.getFloat(4));
+        assertEquals(3f, result.getFloat(8));
+        assertEquals(1f, result.getFloat(12));
+        assertEquals(0.25f, sample(src, GL11.GL_TEXTURE_2D, "sampler2D", fetch).getFloat(12));
+    }
+
+    @Test
+    void pixelBufferOffsetsAndPaddedRowsPreserveNeighboringBytes() {
+        int id = texture(GL11.GL_TEXTURE_2D);
+        backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGB16F, 1, 2);
+        int upload = backend.genBuffers();
+        int download = backend.genBuffers();
+        try {
+            ByteBuffer initial = BufferUtils.createByteBuffer(32);
+            initial.putShort(8, (short) 0x4001).putShort(20, (short) 0x4202);
+            backend.bindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, upload);
+            backend.bufferData(GL21.GL_PIXEL_UNPACK_BUFFER, initial, GL15.GL_STATIC_DRAW);
+            backend.pixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 2);
+            backend.pixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 1);
+            backend.texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 1, 2, GL11.GL_RGB, GL30.GL_HALF_FLOAT, 2L);
+            ByteBuffer expected = BufferUtils.createByteBuffer(32);
+            for (int i = 0; i < expected.capacity(); i++) expected.put(i, (byte) 51);
+            backend.bindBuffer(GL21.GL_PIXEL_PACK_BUFFER, download);
+            backend.bufferData(GL21.GL_PIXEL_PACK_BUFFER, expected, GL15.GL_DYNAMIC_READ);
+            backend.pixelStorei(GL11.GL_PACK_ROW_LENGTH, 2);
+            backend.pixelStorei(GL11.GL_PACK_SKIP_PIXELS, 1);
+            backend.getTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGB, GL30.GL_HALF_FLOAT, 2L);
+            for (int row = 0; row < 2; row++)
+                for (int i = 0; i < 6; i++) expected.put(8 + row * 12 + i, initial.get(8 + row * 12 + i));
+            ByteBuffer result = BufferUtils.createByteBuffer(32);
+            backend.getBufferSubData(GL21.GL_PIXEL_PACK_BUFFER, 0, result.duplicate());
+            assertEquals(expected, result);
+        } finally {
+            backend.pixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+            backend.pixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
+            backend.pixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            backend.pixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+            backend.bindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
+            backend.bindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            backend.deleteBuffers(download);
+            backend.deleteBuffers(upload);
+        }
+    }
+
+    @Test
+    void cubeFaceDefinitionsShareStorageAndIgnoreVolumeOnlyPixelStore() {
+        texture(GL13.GL_TEXTURE_CUBE_MAP);
+        backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 2);
+        backend.pixelStorei(GL12.GL_PACK_SKIP_IMAGES, 2);
+        try {
+            for (int face = 0; face < 6; face++) {
+                ByteBuffer input = BufferUtils.createByteBuffer(6);
+                input.putShort(0, (short) (0x4000 + face));
+                backend.texImage2D(GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL30.GL_RGB16F, 1, 1, 0,
+                    GL11.GL_RGB, GL30.GL_HALF_FLOAT, input);
+            }
+            for (int face = 0; face < 6; face++) {
+                ByteBuffer pixel = BufferUtils.createByteBuffer(8);
+                backend.getTexImage(GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL11.GL_RGBA, GL30.GL_HALF_FLOAT, pixel);
+                assertEquals(0x4000 + face, pixel.getShort(0));
+                assertEquals(0x3c00, pixel.getShort(6));
+            }
+        } finally {
+            backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
+            backend.pixelStorei(GL12.GL_PACK_SKIP_IMAGES, 0);
+        }
+    }
+
+    @Test
+    void volumeSubImageHonorsSkippedImagesAndRowsOnUploadAndDownload() {
+        int id = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 1, GL30.GL_RGB16F, 3, 2, 2);
+        backend.clearTexImage(id, 0, GL11.GL_RGB, GL30.GL_HALF_FLOAT);
+        ByteBuffer source = BufferUtils.createByteBuffer(134);
+        backend.pixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 3);
+        backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 1);
+        backend.pixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 3);
+        backend.pixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 1);
+        backend.pixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 1);
+        for (int z = 0; z < 2; z++) {
+            for (int c = 0; c < 3; c++)
+                source.putShort(66 + 60 * z + 2 * c, Short.reverseBytes((short)(0x4001 + 10 * z + c)));
+        }
+        try {
+            backend.texSubImage3D(GL12.GL_TEXTURE_3D, 0, 1, 1, 0, 1, 1, 2, GL11.GL_RGB, GL30.GL_HALF_FLOAT, source);
+        } finally {
+            backend.pixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 0);
+            backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
+            backend.pixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            backend.pixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+            backend.pixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 0);
+        }
+        ByteBuffer actual = BufferUtils.createByteBuffer(180);
+        for (int i = 0; i < actual.capacity(); i++) actual.put(i, (byte) 77);
+        backend.pixelStorei(GL12.GL_PACK_IMAGE_HEIGHT, 3);
+        backend.pixelStorei(GL12.GL_PACK_SKIP_IMAGES, 1);
+        try {
+            backend.getTexImage(GL12.GL_TEXTURE_3D, 0, GL11.GL_RGB, GL30.GL_HALF_FLOAT, actual);
+        } finally {
+            backend.pixelStorei(GL12.GL_PACK_IMAGE_HEIGHT, 0);
+            backend.pixelStorei(GL12.GL_PACK_SKIP_IMAGES, 0);
+        }
+        for (int z = 0; z < 2; z++) {
+            int slice = 60 + z * 60;
+            for (int c = 0; c < 3; c++) assertEquals(0x4001 + 10 * z + c, actual.getShort(slice + 26 + c * 2));
+            assertEquals(0, actual.getShort(slice));
+            assertEquals(77, actual.get(slice + 18));
+            assertEquals(77, actual.get(slice + 40));
+        }
+        assertEquals(77, actual.get(0));
+        ByteBuffer sampled = sample(id, GL12.GL_TEXTURE_3D, "sampler3D", "texelFetch(inputTex, ivec3(1,1,int(gl_FragCoord.x)), 0)");
+        for (int z = 0; z < 2; z++) {
+            for (int c = 0; c < 3; c++) assertEquals(Float.float16ToFloat((short)(0x4001 + 10 * z + c)), sampled.getFloat(z * 16 + c * 4));
+            assertEquals(1f, sampled.getFloat(z * 16 + 12));
+        }
+    }
 }

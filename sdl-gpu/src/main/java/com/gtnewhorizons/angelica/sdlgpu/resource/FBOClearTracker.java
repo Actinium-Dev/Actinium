@@ -384,6 +384,7 @@ public final class FBOClearTracker {
         if (fbo.cachedFormatsDirty || reshape) {
             if (reshape) fbo.cachedColorFormats = new int[fbo.drawBuffers.length];
             final int[] formats = fbo.cachedColorFormats;
+            fbo.opaqueDrawSlots = 0;
             for (int i = 0; i < formats.length; i++) {
                 final int db = fbo.drawBuffers[i];
                 if (db >= 0 && fbo.colorGlIds[db] != 0 && fbo.colorTextures[db] == 0L) {
@@ -391,10 +392,11 @@ public final class FBOClearTracker {
                         st.boundFboId, i, db, fbo.colorGlIds[db]);
                 }
                 formats[i] = db >= 0 && fbo.colorTextures[db] != 0L ? fbo.colorFormats[db] : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                if (fbo.hasImplicitAlpha(db)) fbo.opaqueDrawSlots |= 1 << i;
             }
             fbo.cachedFormatsDirty = false;
         }
-        st.pipeline.setColorTargetFormats(fbo.cachedColorFormats);
+        st.pipeline.setColorTargetFormats(fbo.cachedColorFormats, fbo.opaqueDrawSlots);
         st.pipeline.setDrawBuffers(fbo.drawBuffers);
         st.pipeline.setFboDebug(st.boundFboId);
     }

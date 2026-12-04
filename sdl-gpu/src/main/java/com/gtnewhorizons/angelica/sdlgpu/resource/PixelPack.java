@@ -257,7 +257,7 @@ public final class PixelPack {
         return Float.intBitsToFloat(sign | ((exp - 15 + 127) << 23) | (mant << 13));
     }
 
-    private static int floatToHalf(float f) {
+    static int floatToHalf(float f) {
         final int x = Float.floatToRawIntBits(f);
         final int sign = (x >>> 16) & 0x8000;
         final int exp = (x >>> 23) & 0xFF;
@@ -446,6 +446,8 @@ public final class PixelPack {
         if (ch == CH_L || ch == CH_L_RG) return encodeFloat(channelFloat(t, fmt, kind, ch, clamp), type);
         final int bits = PixelOps.colorChannelBits(fmt, ch);
         if (bits == 0) return encodeFloat((ch == CH_A || ch == CH_ONE) ? 1.0f : 0.0f, type);
+        if (!clamp && fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT && type == GL30.GL_HALF_FLOAT)
+            return MemoryUtil.memGetShort(t + (long) ch * Short.BYTES);
         if (direct) {
             return encodeDirect(rawChannel(t, fmt, ch), bits, kind == K_SNORM, type);
         }

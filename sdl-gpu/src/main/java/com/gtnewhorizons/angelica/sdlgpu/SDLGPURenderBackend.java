@@ -1362,7 +1362,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     present = i == 0;
                 }
                 if (!present) continue;
-                final int fm = PixelOps.colorComponentMask(formats[i]);
+                final int fm = PixelOps.colorWriteMask(PixelOps.colorComponentMask(formats[i]), target.opaqueDrawSlots, i);
                 final int m = colorWriteMask & fm;
                 if (m == 0) {
                     skipSlots |= 1 << i;
@@ -1422,11 +1422,12 @@ public class SDLGPURenderBackend extends RenderBackend {
                 if (db < 0 || db >= ContextState.MAX_COLOR_ATTACHMENTS) continue;
                 final long tex = fbo.colorTextures[db];
                 if (tex == 0) continue;
+                final float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
                 if (fbo.colorLevels[db] != 0) {
-                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, st.clearA);
+                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, alpha);
                     continue;
                 }
-                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, st.clearA);
+                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, alpha);
                 if (passActive && tex == activeColor) affectsActivePass = true;
             }
         }
@@ -2090,7 +2091,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
         if (meta == null) return;
         final ByteBuffer staging = resourceManager.getPboStaging(st.boundPixelUnpackBuffer);
-        if (meta.glFormat() != GL30.GL_RG16 && staging != null && staging.capacity() == capacity) {
+        if (meta.glFormat() != GL30.GL_RGB16F && meta.glFormat() != GL30.GL_RG16 && staging != null && staging.capacity() == capacity) {
             texSubImage2D(target, level, xoffset, yoffset, width, height, format, type,
                 staging.duplicate().clear().slice(Math.toIntExact(pboOffset), size));
             return;
@@ -2109,7 +2110,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(s(), GL11.GL_TEXTURE_2D);
         if (glId == 0) return null;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RG16) return null;
+        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) return null;
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return null;
         return resourceManager.beginTextureStaging(glId, texHandle, PixelOps.isBgraSdlFormat(meta.sdlFormat()), level, x, y, width, height);
@@ -2141,7 +2142,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void copyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ContextState cs = s();
-        textureOps.copyTexSubImageImpl(cs, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
     }
 
     @Override
@@ -2156,7 +2157,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
 
-        textureOps.copyTexSubImageImpl(cs, destGlId, level, 0, 0, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, destGlId, level, 0, 0, x, y, width, height);
     }
 
     @Override
@@ -2392,6 +2393,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             fbo.colorTextures[colorIdx] = handle;
             fbo.colorGlIds[colorIdx] = texture;
             fbo.colorLevels[colorIdx] = level;
+            fbo.colorGlFormats[colorIdx] = meta == null ? 0 : meta.glFormat();
             if (drawTarget) {
                 resourceManager.markFboAttachment(texture);
             } else {
@@ -2870,7 +2872,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL) {
             return colorPresent ? fbo.colorLevels[colorIdx] : depthPresent ? fbo.depthLevel : 0;
         }
-        if (colorPresent) return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+        if (colorPresent) {
+            if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE && fbo.hasImplicitAlpha(colorIdx)) return 0;
+            return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+        }
         if (depthPresent) return depthAttachmentSize(fbo.depthFormat, pname);
         return 0;
     }
@@ -4858,6 +4863,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ResourceManager.TextureMeta dstMeta = resourceManager.getTextureMeta(dstGlId);
         if (flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh)) {
             copyClipped(cs, srcTex, srcMeta, srcLevel, sx, sy, dstTex, dstMeta, dstLevel, dx, dy, sw, sh, true);
+            TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
             return;
         }
         final boolean flipH = (flipMode & SDL_FLIP_HORIZONTAL) != 0;
@@ -4877,6 +4883,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         resolveBlitClears(cs, srcTex, dstTex, dstMeta, dstLevel, r[4], r[5], r[6], r[7], true);
         textureOps.blitTexture(srcTex, srcLevel, r[0], r[1], r[2], r[3], dstTex, dstLevel, r[4], r[5], r[6], r[7], filter, flipMode);
+        TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
     }
 
     static boolean clipScaled(int[] r, int a, int limW, int limH, boolean flipH, boolean flipV) {
@@ -4955,7 +4962,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void copyTextureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
-        textureOps.copyTexSubImageImpl(s(), texture, level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(s(), attachmentClear, texture, level, xoffset, yoffset, x, y, width, height);
     }
 
 
@@ -5020,7 +5027,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 0);
             case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 1);
             case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 2);
-            case GL11.GL_TEXTURE_ALPHA_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 3);
+            case GL11.GL_TEXTURE_ALPHA_SIZE -> meta.glFormat() == GL30.GL_RGB16F ? 0 : PixelOps.colorChannelBits(meta.sdlFormat(), 3);
             case GL11.GL_TEXTURE_INTERNAL_FORMAT -> {
                 final int stored = meta.glFormat();
                 yield TextureInfoCache.isGenericCompressedInternalFormat(stored) ? GL11.GL_RGBA8 : stored;
@@ -5792,7 +5799,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int mipW = PixelOps.mipLevelSize(meta.width(), level);
         final int mipH = PixelOps.mipLevelSize(meta.height(), level);
         final int mipD = TextureTransfers.mipDepth(meta, level);
-        if (meta.glFormat() == GL30.GL_RG16) {
+        if (meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
             clearTexSubImage(texture, level, 0, 0, 0, mipW, TextureTransfers.mipHeight(meta, level), mipD, format, type, null);
             return;
         }

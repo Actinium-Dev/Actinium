@@ -156,6 +156,51 @@ public final class TextureTransfers {
         }
     }
 
+    /** Initializes the extra alpha even in untouched mip levels and slices of a promoted RGB texture. */
+    static void initializeRgb16f(Device device, long texture, ResourceManager.TextureMeta meta) {
+        final int rowBytes = Math.multiplyExact(meta.width(), 8);
+        final int rows = Math.max(1, Math.min(mipHeight(meta, 0), 65536 / rowBytes));
+        final int bytes = Math.multiplyExact(rows, rowBytes);
+        final long transfer = createTransfer(device, bytes, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final ByteBuffer stripe = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes);
+            if (stripe == null) throw failure("map RGB16F initialization buffer");
+            try {
+                MemoryUtil.memSet(stripe, 0);
+                for (int i = 6; i < bytes; i += 8) stripe.putShort(i, (short) 0x3c00);
+            } finally {
+                SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
+            }
+            final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
+            if (cb == 0L) throw failure("acquire RGB16F initialization command buffer");
+            final long pass = SDL_BeginGPUCopyPass(cb);
+            if (pass == 0L) {
+                SDL_CancelGPUCommandBuffer(cb);
+                throw failure("begin RGB16F initialization copy pass");
+            }
+            final SDL_GPUTextureTransferInfo src = SDL_GPUTextureTransferInfo.calloc(stack).transfer_buffer(transfer);
+            final SDL_GPUTextureRegion dst = SDL_GPUTextureRegion.calloc(stack).texture(texture).d(1);
+            final boolean array = layered(meta.glTarget());
+            for (int level = 0; level < meta.levels(); level++) {
+                final int height = mipHeight(meta, level);
+                final int width = PixelOps.mipLevelSize(meta.width(), level);
+                final int batchRows = Math.min(height, bytes / (width * 8));
+                dst.mip_level(level).w(width);
+                for (int z = 0; z < mipDepth(meta, level); z++) {
+                    dst.layer(array ? z : 0).z(array ? 0 : z);
+                    for (int y = 0; y < height; y += batchRows) {
+                        dst.y(y).h(Math.min(height - y, batchRows));
+                        SDL_UploadToGPUTexture(pass, src, dst, false);
+                    }
+                }
+            }
+            SDL_EndGPUCopyPass(pass);
+            if (!Submits.submit(cb)) throw failure("submit RGB16F initialization");
+        } finally {
+            SDL_ReleaseGPUTransferBuffer(device.getDevice(), transfer);
+        }
+    }
+
     private static long createTransfer(Device device, int bytes, int usage) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             final long transfer = SDL_CreateGPUTransferBuffer(device.getDevice(), SDL_GPUTransferBufferCreateInfo.calloc(stack)

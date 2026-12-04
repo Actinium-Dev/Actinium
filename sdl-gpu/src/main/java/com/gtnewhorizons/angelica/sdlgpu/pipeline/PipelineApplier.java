@@ -188,6 +188,10 @@ public final class PipelineApplier {
         }
 
         if (fbo.targetsDirty) fbo.recomputeTargets();
+        if (fbo.cachedFormatsDirty) {
+            fboClearTracker.updatePipelineCacheColorFormats(st, fbo);
+            st.pipeline.markOutputDirty();
+        }
         if (!fbo.hasAnyColor && fbo.depthTexture == 0) return;
 
         final long primaryTarget = fbo.primaryTarget;
@@ -280,7 +284,7 @@ public final class PipelineApplier {
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.R, st.clearR);
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.G, st.clearG);
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.B, st.clearB);
-                            MemoryAccess.putFloat(ccAddr + SDL_FColor.A, st.clearA);
+                            MemoryAccess.putFloat(ccAddr + SDL_FColor.A, fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA);
                         }
                     }
                 }

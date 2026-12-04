@@ -201,11 +201,17 @@ public final class PipelineCache {
     }
 
     private int[] colorTargetFormats;
+    private int opaqueDrawSlots;
     public int depthTargetFormat;
     public boolean hasDepthTarget;
 
     public void setColorTargetFormats(int[] formats) {
+        setColorTargetFormats(formats, 0);
+    }
+
+    public void setColorTargetFormats(int[] formats, int opaqueDrawSlots) {
         this.colorTargetFormats = formats;
+        this.opaqueDrawSlots = opaqueDrawSlots;
     }
 
     private int[] colorTargetFormats() {
@@ -456,6 +462,7 @@ public final class PipelineCache {
         h = Hashing.fmix64(h, Hashing.packHiLo(stencilCompareMask, stencilWriteMask));
         h = Hashing.fmix64(h, Hashing.packHiLo(getEffectiveCullMode(), effectiveFrontFace()));
         h = Hashing.fmix64(h, Hashing.packHiLo(fillMode, colorWriteMask));
+        h = Hashing.fmix64(h, opaqueDrawSlots);
         if (effectiveDepthBiasEnabled()) {
             h = Hashing.fmix64(h, Hashing.packHiLo(Float.floatToRawIntBits(depthBiasConstant), Float.floatToRawIntBits(depthBiasSlopeFactor)));
             h = Hashing.fmix64(h, Float.floatToRawIntBits(depthBiasClamp));
@@ -578,7 +585,7 @@ public final class PipelineCache {
                     .src_alpha_blendfactor(srcAlphaFactors[i])
                     .dst_alpha_blendfactor(dstAlphaFactors[i])
                     .alpha_blend_op(alphaBlendOp)
-                    .color_write_mask((byte) colorWriteMask)
+                    .color_write_mask((byte) PixelOps.colorWriteMask(colorWriteMask, opaqueDrawSlots, i))
                     .enable_color_write_mask(true);
             }
 

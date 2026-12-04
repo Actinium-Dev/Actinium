@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.function.IntFunction;
 
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
 
 /** Encodes client color components in the physical 16-bit texture layout. */
@@ -22,10 +23,10 @@ final class Color16Upload {
     private Color16Upload() {}
 
     static boolean supports(int storage) {
-        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     }
 
-    static ByteBuffer convert(int format, int type, ByteBuffer source,
+    static ByteBuffer convert(int format, int type, int storage, boolean opaque, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store, IntFunction<NumericBuffer> workspace) {
         PixelPack.validate(format, type);
         final int[] channels = switch (format) {
@@ -42,7 +43,8 @@ final class Color16Upload {
             case GL12.GL_BGRA -> BGRA;
             default -> throw new IllegalArgumentException("Invalid color upload format 0x" + Integer.toHexString(format));
         };
-        final int count = 2;
+        final boolean half = storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        final int count = half ? 4 : 2;
         final int pixelBytes = PixelOps.glPixelSize(format, type);
         final int alignment = store == null ? 4 : store.unpackAlignment;
         final int rowLength = store != null && store.unpackRowLength > 0 ? store.unpackRowLength : width;
@@ -57,7 +59,8 @@ final class Color16Upload {
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
-        final boolean sameComponents = format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+        final boolean sameComponents = half ? !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT
+            : format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
         if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
             && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
         final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
@@ -69,8 +72,8 @@ final class Color16Upload {
                 int pixel = Math.toIntExact(base + z * sliceBytes + (long) y * stride);
                 for (int x = 0; x < width; x++, pixel += pixelBytes) {
                     for (int c = 0; c < count; c++) {
-                        final int index = channels[c];
-                        output.putShort(destination, encode(input, pixel, type, index));
+                        final int index = opaque && c == 3 ? ONE : channels[c];
+                        output.putShort(destination, encode(input, pixel, type, index, half));
                         destination += Short.BYTES;
                     }
                 }
@@ -86,10 +89,10 @@ final class Color16Upload {
     private static final int[] RG = {0, 1, ZERO, ONE}, RGB = {0, 1, 2, ONE}, BGR = {2, 1, 0, ONE};
     private static final int[] RGBA = {0, 1, 2, 3}, BGRA = {2, 1, 0, 3};
 
-    private static short encode(ByteBuffer src, int pixel, int type, int index) {
+    private static short encode(ByteBuffer src, int pixel, int type, int index, boolean half) {
         if (index == ZERO) return 0;
-        if (index == ONE) return (short) 0xffff;
-        if (type == GL11.GL_UNSIGNED_SHORT)
+        if (index == ONE) return (short) (half ? 0x3c00 : 0xffff);
+        if (half && type == GL30.GL_HALF_FLOAT || !half && type == GL11.GL_UNSIGNED_SHORT)
             return src.getShort(pixel + index * 2);
 
         final double value = switch (type) {
@@ -120,6 +123,6 @@ final class Color16Upload {
                 yield ((word >>> PixelPack.packedShift(type, index)) & mask) / (double) mask;
             }
         };
-        return (short) Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0);
+        return (short) (half ? PixelPack.floatToHalf((float) value) : Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0));
     }
 }

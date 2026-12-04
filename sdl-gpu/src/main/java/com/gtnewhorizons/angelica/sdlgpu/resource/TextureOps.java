@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -49,7 +50,7 @@ public final class TextureOps {
     public boolean uploadTextureRegion(ContextState st, int glId, ResourceManager.TextureMeta meta, long texHandle, ByteBuffer src, int x, int y, int w, int h, int level, int srcFormat, int srcType) {
         if (meta == null || level >= meta.levels()) return false;
         if (src == null || texHandle == 0 || frameManager.getCommandBuffer() == 0) return false;
-        if (meta.glFormat() == GL30.GL_RG16)
+        if (meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL30.GL_RGB16F)
             fboClearTracker.materializePendingClearForTexture(st, texHandle);
         final boolean defer = resourceManager.shouldDeferTextureUpload(st, glId);
         final long cp = defer ? 0L : frameManager.ensureCopyPass();
@@ -119,13 +120,13 @@ public final class TextureOps {
         }
     }
 
-    public void copyTexSubImageImpl(ContextState st, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+    public void copyTexSubImageImpl(ContextState st, AttachmentClear clear, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         if (destGlId == 0) return;
         final long destTex = resourceManager.getTextureHandle(destGlId);
         if (destTex == 0) return;
 
         if (st.boundReadFboId == 0) {
-            copyFromDefaultFramebuffer(st, destGlId, destTex, level, xoffset, yoffset, x, y, width, height);
+            copyFromDefaultFramebuffer(st, clear, destGlId, destTex, level, xoffset, yoffset, x, y, width, height);
             return;
         }
 
@@ -157,6 +158,13 @@ public final class TextureOps {
         } else {
             blitTexture(srcTex, srcLevel, sx, sy, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST);
         }
+        restoreCopiedAlpha(st, clear, srcMeta, destMeta, destTex, level);
+    }
+
+    public static void restoreCopiedAlpha(ContextState st, AttachmentClear clear, ResourceManager.TextureMeta src,
+        ResourceManager.TextureMeta dst, long handle, int level) {
+        if (dst != null && dst.glFormat() == GL30.GL_RGB16F && (src == null || src.glFormat() != GL30.GL_RGB16F))
+            clear.restoreRgb16fAlpha(st, handle, level, levelWidth(dst, level), levelHeight(dst, level));
     }
 
     public static int levelWidth(ResourceManager.TextureMeta meta, int level) {
@@ -167,7 +175,7 @@ public final class TextureOps {
         return meta != null ? PixelOps.mipLevelSize(meta.height(), level) : 0;
     }
 
-    private void copyFromDefaultFramebuffer(ContextState st, int destGlId, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+    private void copyFromDefaultFramebuffer(ContextState st, AttachmentClear clear, int destGlId, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
         if (destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat())) return;
 
@@ -192,6 +200,7 @@ public final class TextureOps {
         fboClearTracker.resolveDestinationForWrite(st, destTex, destMeta, level, dx, dy, 0, w, h, true);
 
         blitTexture(srcTex, 0, sx, srcFullH - sy - h, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST, SDL_FLIP_VERTICAL);
+        restoreCopiedAlpha(st, clear, null, destMeta, destTex, level);
     }
 
     public static boolean canCopyInsteadOfBlit(ResourceManager.TextureMeta src, ResourceManager.TextureMeta dst, int srcW, int srcH, int dstW, int dstH) {
