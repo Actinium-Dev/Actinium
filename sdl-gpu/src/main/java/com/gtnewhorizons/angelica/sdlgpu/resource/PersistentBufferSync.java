@@ -4,16 +4,15 @@ import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
 public final class PersistentBufferSync {
-    /** Orders persistent-buffer snapshots with the render backend's other asynchronous uploads. */
+    /** Publishes flushed bytes using the command order of the current context. */
     public interface UploadSink {
-        /** Schedules a snapshot whose staging memory remains valid until its sequence retires. */
-        void enqueue(TransferThread.DeferredUpload upload);
-        /** Reserves the sequence used to track completion and free staging memory. */
-        long nextSeq();
+        /** Consumes the snapshot before returning so callers may release its storage. */
+        void write(int glId, long handle, long offset, ByteBuffer snapshot);
     }
 
     private final FrameManager frameManager;
@@ -28,9 +27,8 @@ public final class PersistentBufferSync {
         this.sink = sink;
     }
 
-    private int processDirtyPersistentRegions(boolean defer) {
+    private int processDirtyPersistentRegions() {
         if (!resourceManager.hasDirtyPersistentRegions()) return 0;
-        if (!defer && frameManager.getCommandBuffer() == 0) return 0;
         final Snapshot snap = snapshotTL.get();
         final IntArrayList keys = snap.keys;
         final ObjectArrayList<PersistentMapping> vals = snap.vals;
@@ -46,36 +44,37 @@ public final class PersistentBufferSync {
         for (int i = 0; i < n; i++) {
             final PersistentMapping pm = ((PersistentMapping) valsArray[i]);
             if (!pm.isDirty()) continue;
-            final int glId = keysArray[i];
-            long copyPass = 0L;
-            if (!defer) {
-                if (resourceManager.getBufferHandle(glId) == 0) continue;
-                copyPass = frameManager.ensureCopyPass();
-            }
-            resourceManager.beginPersistentDrain();
-            try {
-                if (resourceManager.getPersistentMapping(glId) != pm) continue;
-                final long gpuHandle = resourceManager.getBufferHandle(glId);
-                if (gpuHandle == 0) continue;
-                final long claimed = pm.claimDirty();
-                if (PersistentMapping.isClean(claimed)) continue;
-                resourceManager.clearPersistentDirty();
-                final long off = PersistentMapping.rangeOffset(claimed);
-                final long size = PersistentMapping.rangeSize(claimed);
-                if (Tracy.ENABLED) frameManager.notePersistentDrain();
-                if (defer) {
-                    final long seq = sink.nextSeq();
-                    pm.lastEnqueuedSeq = seq;
-                    sink.enqueue(TransferThread.StagingReadUpload.acquire(pm.staging, off, size, gpuHandle, pm.offset + off, seq, false));
-                    enqueued++;
-                } else {
-                    resourceManager.uploadRangeToBuffer(copyPass, pm.staging, off, size, gpuHandle, pm.offset + off, false);
-                }
-            } finally {
-                resourceManager.endPersistentDrain();
-            }
+            if (consumeDirtyRange(keysArray[i], pm)) enqueued++;
         }
         return enqueued;
+    }
+
+    public boolean consumeDirtyRange(int glId, PersistentMapping pm) {
+        final long handle;
+        final long offset;
+        final ByteBuffer bytes;
+        resourceManager.beginPersistentDrain();
+        try {
+            if (resourceManager.getPersistentMapping(glId) != pm) return false;
+            final long range = pm.claimDirty();
+            if (PersistentMapping.isClean(range)) return false;
+            resourceManager.clearPersistentDirty();
+            final int first = Math.toIntExact(PersistentMapping.rangeOffset(range));
+            final int size = Math.toIntExact(PersistentMapping.rangeSize(range));
+            offset = pm.offset + first;
+            handle = resourceManager.getBufferHandle(glId);
+            bytes = MemoryUtil.memAlloc(size);
+            MemoryUtil.memCopy(MemoryUtil.memAddress0(pm.staging) + first, MemoryUtil.memAddress(bytes), size);
+        } finally {
+            resourceManager.endPersistentDrain();
+        }
+        try {
+            if (Tracy.ENABLED) frameManager.notePersistentDrain();
+            sink.write(glId, handle, offset, bytes);
+        } finally {
+            MemoryUtil.memFree(bytes);
+        }
+        return true;
     }
 
     public boolean onPersistentBufferWrite(int glId, long offset, long size) {
@@ -85,15 +84,16 @@ public final class PersistentBufferSync {
         if (pm.markDirty(offset, size)) {
             resourceManager.trackPersistentDirty();
         }
+        consumeDirtyRange(glId, pm);
         return true;
     }
 
     public void uploadDirtyPersistentRegion() {
-        processDirtyPersistentRegions(false);
+        processDirtyPersistentRegions();
     }
 
     public int enqueueDirtyPersistentRegions() {
-        return processDirtyPersistentRegions(true);
+        return processDirtyPersistentRegions();
     }
 
     private static final class Snapshot {

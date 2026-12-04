@@ -158,7 +158,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
                 return;
             }
-            final long pass = beginBatchedComputeDispatch(st, true);
+            final long pass = beginBatchedComputeDispatch(st, false);
             if (pass == 0) return;
             if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
@@ -170,6 +170,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     private void executeInBatchScope(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
+        final long cb = frameManager.getCommandBuffer();
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
         if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) {
             frameManager.noteComputeBatchJoin();
@@ -181,16 +182,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
-            pushComputeUboData(st, frameManager.getCommandBuffer(), prog, map.uboGlSlots());
+            pushComputeUboData(st, cb, prog, map.uboGlSlots());
             if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
             return;
         }
 
         endBatchPassIfOpen(st);
-        final long pass = beginBatchedComputeDispatch(st, true);
+        final long pass = beginBatchedComputeDispatch(st, false);
         if (pass == 0) return;
         st.computeBatchPass = pass;
+        frameManager.onComputeBatchInterrupt(() -> endBatchPassIfOpen(st));
         st.computeBatchProgram = st.boundProgram;
         snapshotRwBindings(st, prog);
         if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
@@ -293,6 +295,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 return null;
             }
             buf.get(i).buffer(handle).cycle(cycle);
+            st.frameUses.add(handle);
         }
         buf.position(0);
         return buf;
@@ -446,7 +449,9 @@ public final class ComputeBinder implements ComputeDispatchSink {
             }
             final int pos = view.position();
             final int len = view.remaining();
+            view.position(0);
             final long hash = Hashing.hashBytes(view, pos, len);
+            view.position(pos);
             if (cache[i] == hash && hash != 0L) {
                 continue;
             }
@@ -492,6 +497,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 warnMissingBinding(st, 5, "RO storage buffer slot", slots[i], false);
             }
             ptrs.put(i, handle);
+            st.frameUses.add(handle);
         }
         SDL_BindGPUComputeStorageBuffers(pass, 0, ptrs);
         return true;
@@ -502,21 +508,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final int[] uboSlots = map.uboGlSlots();
         final int[] declaredSizes = map.uboSizes();
         if (i >= uboSlots.length) return null;
-        final int slot = uboSlots[i];
-        final int bufGlId = st.boundUboByIndex[slot];
-        if (bufGlId == 0) return null;
-        final ByteBuffer shadow = resourceManager.getUboShadow(bufGlId);
-        if (shadow == null) return null;
-        final int offset = st.uboRangeOffset[slot];
-        if (offset < 0 || offset >= shadow.capacity()) return null;
-        int size = (i < declaredSizes.length && declaredSizes[i] > 0) ? declaredSizes[i] : shadow.capacity() - offset;
-        final int rangeSize = st.uboRangeSize[slot];
-        if (rangeSize > 0) size = Math.min(size, rangeSize);
-        size = Math.min(size, shadow.capacity() - offset);
-        if (size <= 0) return null;
-        final ByteBuffer view = frameManager.getUboPushView(bufGlId, shadow);
-        view.position(offset).limit(offset + size);
-        return view;
+        return frameManager.uniformBlockView(st, uboSlots[i], i < declaredSizes.length ? declaredSizes[i] : 0);
     }
 
 }

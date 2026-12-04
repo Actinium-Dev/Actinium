@@ -37,7 +37,6 @@ public final class QuadConverter {
 
     /** Scratch EBO for converted quad-element draws (drawQuadElementsAsTriangles). */
     private static int scratchEboId;
-    private static int scratchEboCapacity; // in bytes
 
     private QuadConverter() {}
 
@@ -155,12 +154,10 @@ public final class QuadConverter {
      * @param dst            off-heap buffer with triangle index data (freed by this method)
      * @param triIndexCount  number of triangle indices
      * @param indexType       GL_UNSIGNED_INT or GL_UNSIGNED_SHORT
-     * @param bytesPerIndex  bytes per index element
      */
-    private static void uploadAndDraw(ByteBuffer dst, int triIndexCount, int indexType, int bytesPerIndex) {
+    private static void uploadAndDraw(ByteBuffer dst, int triIndexCount, int indexType) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_SCRATCH_UPLOAD_DRAW) : 0L;
-        final int needed = triIndexCount * bytesPerIndex;
         final int prevEbo = GLStateManager.getBoundEBO();
 
         if (scratchEboId == 0) {
@@ -169,14 +166,7 @@ public final class QuadConverter {
 
         GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, scratchEboId);
 
-        if (needed > scratchEboCapacity) {
-            // Power-of-2 growth — allocate full capacity, upload actual data
-            int newCap = Math.max(4096, scratchEboCapacity);
-            while (newCap < needed) newCap *= 2;
-            RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, newCap, GL15.GL_STREAM_DRAW);
-            scratchEboCapacity = newCap;
-        }
-        RENDER_BACKEND.bufferSubData(GL15.GL_ELEMENT_ARRAY_BUFFER, 0, dst);
+        RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, dst, GL15.GL_STREAM_DRAW);
 
         RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, triIndexCount, indexType, 0L);
 
@@ -248,7 +238,7 @@ public final class QuadConverter {
         }
 
         memFree(src);
-        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT, 4);
+        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT);
         if (perfDebugEnabled) {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ELEMENTS, perfStart);
         }
@@ -276,7 +266,7 @@ public final class QuadConverter {
             memPutInt(dstAddr + o + 12, b); memPutInt(dstAddr + o + 16, c); memPutInt(dstAddr + o + 20, d);
         }
 
-        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT, 4);
+        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT);
     }
 
     /**
@@ -301,7 +291,7 @@ public final class QuadConverter {
             memPutShort(dstAddr + o + 6, b); memPutShort(dstAddr + o + 8, c);  memPutShort(dstAddr + o + 10, d);
         }
 
-        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_SHORT, 2);
+        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_SHORT);
     }
 
     /**
@@ -341,7 +331,7 @@ public final class QuadConverter {
             memPutInt(dstAddr + o + 12, b); memPutInt(dstAddr + o + 16, c); memPutInt(dstAddr + o + 20, d);
         }
 
-        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT, 4);
+        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT);
     }
 
     /**
@@ -482,7 +472,6 @@ public final class QuadConverter {
         if (scratchEboId != 0) {
             GLSMBuffers.glDeleteBuffers(scratchEboId);
             scratchEboId = 0;
-            scratchEboCapacity = 0;
         }
     }
 }

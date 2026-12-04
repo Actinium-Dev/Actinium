@@ -1039,6 +1039,12 @@ public final class ResourceManager {
         try { return bufferHandles.get(glId); } finally { rLock.unlock(); }
     }
 
+    public int getBufferUsage(int glId) {
+        if (fastRead()) return bufferUsages.get(glId);
+        rLock.lock();
+        try { return bufferUsages.get(glId); } finally { rLock.unlock(); }
+    }
+
     public long getBufferSize(int glId) {
         if (fastRead()) return bufferSizes.get(glId);
         rLock.lock();
@@ -1717,7 +1723,7 @@ public final class ResourceManager {
         try (var stack = stackPush()) {
             final SDL_GPUTransferBufferCreateInfo ci = SDL_GPUTransferBufferCreateInfo.calloc(stack)
                 .usage(usage)
-                .size((int) size);
+                .size((int) Math.max(4L, size));
 
             final long handle = SDL_CreateGPUTransferBuffer(device.getDevice(), ci);
             if (handle == 0) {
@@ -1775,6 +1781,10 @@ public final class ResourceManager {
     public static final int COPY_CALLSITE_FILL_BUFFER = 5;
 
 
+    public boolean arenaUpload(ByteBuffer data, long dstHandle, long dstOffset) {
+        return arenaUpload(data, dstHandle, dstOffset, false);
+    }
+
     public boolean arenaUpload(ByteBuffer data, long dstHandle, long dstOffset, boolean cycle) {
         final int size = data.remaining();
         if (size == 0) return true;
@@ -1817,6 +1827,7 @@ public final class ResourceManager {
                 .offset((int) dstOffset)
                 .size(size);
             SDL_UploadToGPUBuffer(f.arenaCopyPass, src, dst, cycle);
+            f.arenaWrites.add(dstHandle);
         }
     }
 
@@ -1858,6 +1869,10 @@ public final class ResourceManager {
         f.arenaMapped = null;
     }
 
+    public boolean hasPendingArenaWrite(long handle) {
+        return frameManager.frame().arenaWrites.contains(handle);
+    }
+
     public void flushUploadArena() {
         flushUploadArena(frameManager.frame());
     }
@@ -1878,6 +1893,7 @@ public final class ResourceManager {
             f.arenaCommandBuffer = 0;
             if (Tracy.ENABLED) f.arenaSubmitsThisFrame++;
         }
+        f.arenaWrites.clear();
         f.arena.reset();
     }
 

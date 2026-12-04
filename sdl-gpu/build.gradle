@@ -26,7 +26,7 @@ dependencies {
     testImplementation "org.lwjgl:lwjgl-shaderc:${rootProject.ext.lwjglVersion}"
     testImplementation "org.lwjgl:lwjgl-spvc:${rootProject.ext.lwjglVersion}"
     if (rootProject.ext.lwjglNativesClassifier != null) {
-        ['lwjgl', 'lwjgl-sdl', 'lwjgl-shaderc', 'lwjgl-spvc'].each { module ->
+        ['lwjgl', 'lwjgl-opengl', 'lwjgl-sdl', 'lwjgl-shaderc', 'lwjgl-spvc'].each { module ->
             testRuntimeOnly "org.lwjgl:${module}:${rootProject.ext.lwjglVersion}:${rootProject.ext.lwjglNativesClassifier}"
         }
     }
@@ -47,6 +47,8 @@ tasks.register('gpuTest', Test) {
     classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
     useJUnitPlatform { includeTags 'sdl-gpu-device' }
     maxParallelForks = 1
+    // BackendManager selects its backend once per JVM.
+    forkEvery = 1
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     def requestedDriver = providers.gradleProperty('sdlGpuTestDriver')
     if (requestedDriver.isPresent()) {

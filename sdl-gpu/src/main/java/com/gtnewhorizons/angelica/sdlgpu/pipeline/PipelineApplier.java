@@ -13,7 +13,6 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.StateSyncVerifier;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentBufferSync;
-import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
@@ -404,7 +403,7 @@ public final class PipelineApplier {
         final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
         if (dummyVBO != 0 && deferredUploadSink != null) {
             st.ringChunkStaging.position(0).limit(st.ringChunkUsedBlocks * RING_BLOCK_BYTES);
-            deferredUploadSink.enqueuePreCopied(st.ringChunkStaging, dummyVBO, st.ringChunkBaseOffset, false);
+            deferredUploadSink.enqueuePreCopied(st.ringChunkStaging, dummyVBO, st.ringChunkBaseOffset);
             st.ringChunkStaging.clear();
         }
         st.ringChunkBaseOffset = 0;
@@ -627,7 +626,9 @@ public final class PipelineApplier {
                 while (resolved < resolvedBufferCount && st.resolvedVertexBufferIds[resolved] != buffer) resolved++;
                 if (resolved == resolvedBufferCount) {
                     st.resolvedVertexBufferIds[resolved] = buffer;
-                    st.resolvedVertexBufferHandles[resolved] = resourceManager.getBufferHandle(buffer);
+                    final long handle = resourceManager.getBufferHandle(buffer);
+                    st.resolvedVertexBufferHandles[resolved] = handle;
+                    if (handle != 0) st.frameUses.add(handle);
                     resolvedBufferCount++;
                 }
                 final long vboHandle = st.resolvedVertexBufferHandles[resolved];
@@ -758,20 +759,8 @@ public final class PipelineApplier {
     }
 
     private long uboRangeAddress(ContextState st, int binding, int size) {
-        final int glId = st.boundUboByIndex[binding];
-        if (glId == 0) return 0L;
-        final int offset = st.uboRangeOffset[binding];
-        final PersistentMapping pm = resourceManager.getPersistentMapping(glId);
-        if (pm != null) {
-            if (!pm.covers(offset, size)) return 0L;
-            return MemoryUtil.memAddress0(pm.staging) + pm.stagingIndex(offset);
-        }
-        final ByteBuffer shadow = resourceManager.getUboShadow(glId);
-        if (shadow != null) {
-            if (offset < 0 || offset + size > shadow.capacity()) return 0L;
-            return MemoryUtil.memAddress0(shadow) + offset;
-        }
-        return 0L;
+        final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
+        return view != null && view.remaining() == size ? MemoryUtil.memAddress(view) : 0L;
     }
 
     private final ObjectOpenHashSet<String> perFrameBlockDriftWarned = new ObjectOpenHashSet<>();
