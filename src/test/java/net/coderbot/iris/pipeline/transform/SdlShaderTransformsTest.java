@@ -318,7 +318,7 @@ class SdlShaderTransformsTest {
         return out.toString();
     }
 
-    private static void assertCompiles(String source, int stage) {
+    static void assertCompiles(String source, int stage) {
         String transformed = ShaderManager.applyPrewarmTransformsFull(source, stage, null, null).source();
         int kind = stage == GL43.GL_COMPUTE_SHADER ? Shaderc.shaderc_compute_shader
             : stage == GL20.GL_VERTEX_SHADER ? Shaderc.shaderc_vertex_shader : Shaderc.shaderc_fragment_shader;

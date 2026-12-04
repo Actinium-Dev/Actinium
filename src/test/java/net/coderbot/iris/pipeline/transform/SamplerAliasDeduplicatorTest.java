@@ -1,8 +1,11 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.lwjgl.opengl.GL20;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
@@ -15,6 +18,40 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SamplerAliasDeduplicatorTest {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "vec4 shade() { vec4 tex = texture(gtexture, vec2(0.5)); return tex; }",
+        "vec4 sampleColor(vec4 tex) { return tex + texture(gtexture, vec2(0.5)); } vec4 shade() { return sampleColor(vec4(1.0)); }"
+    })
+    void keepsOneBindableSamplerAcrossStagesWithShadowedCanonicalName(String body) {
+        Transformer vertex = parse("uniform sampler2D tex; void main() { gl_Position = texture(tex, vec2(0.5)); }");
+        Transformer fragment = parse("uniform sampler2D gtexture; out vec4 color; " + body + " void main() { color = shade(); }");
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.VERTEX, vertex, PatchShaderType.FRAGMENT, fragment), null);
+        assertEquals(GLSLLexer.SAMPLER2D, vertex.findType("gtexture"));
+        fragment.mutateTree(tree -> SdlShaderTransformsTest.assertCompiles(
+            GlslTransformUtils.getFormattedShader(tree, "#version 460 core\n"), GL20.GL_FRAGMENT_SHADER));
+    }
+
+    @Test
+    void preservesDifferentSamplerTypesInTheSameGroup() {
+        Transformer fragment = parse("uniform sampler2D tex; uniform usampler2D gtexture; out vec4 color;"
+            + "void main() { color = texture(tex, vec2(0.0)) + vec4(texture(gtexture, vec2(0.0))); }");
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), null);
+        assertEquals(GLSLLexer.USAMPLER2D, fragment.findType("gtexture"));
+        assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("tex"));
+    }
+
+    @Test
+    void keepsAParameterThatShadowsTheSourceUniform() {
+        Transformer fragment = parse("uniform sampler2D gtexture; out vec4 color;"
+            + "vec4 tint(vec4 gtexture) { return gtexture * 0.5; }"
+            + "void main() { color = tint(texture(gtexture, vec2(0.0))); }");
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), null);
+        assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("gtexture"));
+        fragment.mutateTree(tree -> SdlShaderTransformsTest.assertCompiles(
+            GlslTransformUtils.getFormattedShader(tree, "#version 460 core\n"), GL20.GL_FRAGMENT_SHADER));
+    }
+
     @ParameterizedTest
     @CsvSource({"tex,gtexture", "depthtex0,gdepthtex", "dhDepthTex0,dhDepthTex"})
     void mergesAliasesAcrossStagesAndPreservesIndependentSamplers(String canonical, String alias) {
