@@ -1,0 +1,38 @@
+# Angelica 上游增量台账（fbfcafc7 → 3a3f1dfc）
+
+2026-12-04 核对 Angelica 官方 `master`。上次记录到 `fbfcafc7b579b9054ddaca1e9888ba244bf4549d`，本次截至 `3a3f1dfc79e25e446b9a1bb1a22a62fae5dcf5ed`，GitHub Compare 与本地 Git 均列出 9 个新增提交。Actinium 对照版本为 `origin/main` 的 `2e75b085243d0a4d9491e795ca780f308fbe9fec`。下文记录源码对照与建议验证场景。[前次台账](sync-angelica-fbfcafc7.md) · [上游比较](https://github.com/GTNewHorizons/Angelica/compare/fbfcafc7...3a3f1dfc)
+
+| 上游提交 | 同步判断 | 对 Actinium 的影响 |
+| --- | --- | --- |
+| [`b3e9f02e`，#2382](https://github.com/GTNewHorizons/Angelica/pull/2382) | 优先同步 | SDL 转译顶点着色器时对 `gl_Position` 声明 `precise`，避免 Metal 对不同程序的位置计算采用不同的浮点收缩方式，导致等深重绘的共面覆盖层缺像素。 |
+| [`a849d627`，#2378](https://github.com/GTNewHorizons/Angelica/pull/2378) | 可选界面功能 | 在世界绘制结束、HUD 绘制前对半分辨率画面做两次模糊。Actinium 的 `PanoramaRenderer` 已有模糊 shader。若加入世界内菜单，需要适配屏幕尺寸变化、聊天和光影选择页排除规则，并处理与独立 Blur 模组共存。 |
+| [`e68bef87`，#2380](https://github.com/GTNewHorizons/Angelica/pull/2380) | 随深色模式功能评估 | 给 GTNH 版 NEI、GregTech NEI 和 ServerUtilities 增补文字着色目标与排除项。Actinium 旧台账中的 F06 尚缺 `DarkModeFontTransform`，移植时需按 1.12.2 实际界面重新选择目标。 |
+| [`392a813f`，#2387](https://github.com/GTNewHorizons/Angelica/pull/2387) | 拆分移植 | SDL 写入顺序、Iris 兼容和地形 vertex pulling 的改动各有独立的触发条件，见下节。 |
+| [`9d192792`，#2381](https://github.com/GTNewHorizons/Angelica/pull/2381) | 有调用方时适配 | 模组可注册方块别名，在下次加载光影包时继承目标方块的材质 ID 和渲染层。光影包显式配置的别名方块优先。 |
+| [`811ce644`，#2383](https://github.com/GTNewHorizons/Angelica/pull/2383) | 先测量 | 对不透明方块覆盖的满格流体表面，在同高度半径两格内查找相连开口，再决定是否省略该面。气体按相反方向判断。收益取决于本地渲染器原本生成哪些面，以及额外邻域查询的成本。 |
+| [`efdfc6c9`，#2388](https://github.com/GTNewHorizons/Angelica/pull/2388) | 随 vertex pulling 移植 | Angelica 只升级 Celeritas 至 `2.6.2-GTNH`。实际修复给 `PULLED_STORAGE` 声明 `GL_ARB_shader_image_load_store` 和 `GL_ARB_shading_language_420pack`，解决 Windows AMD 编译错误。[Celeritas 源码改动](https://github.com/GTNewHorizons/Celeritas/commit/0c333dc7de) |
+| [`963b815e`，#2389](https://github.com/GTNewHorizons/Angelica/pull/2389) | 出现同类 CI 故障时采用 | 上游对测试进程设置 `GALLIUM_OVERRIDE_CPU_CAPS=avx`，在 Linux CI 记录 `lscpu`。本地构建工作流执行 `build`，根 `check` 只依赖 GL 集成测试的编译任务。显式选择 llvmpipe 的 Windows JMH 属于单独的基准环境。 |
+| [`3a3f1dfc`，#2391](https://github.com/GTNewHorizons/Angelica/pull/2391) | 已覆盖 | 上游将自定义 uniform 裁剪推迟到各 pass 注册后，保留仅由 DH 等后期注册程序使用的 uniform。本地已经按此顺序初始化。[本地构造顺序](../shader/src/main/java/net/coderbot/iris/pipeline/DeferredWorldRenderingPipeline.java#L693) |
+
+## #2387 可独立同步的修复
+
+1. **SDL 同帧缓冲区写入顺序。** 本地 `SDLGPURenderBackend.bufferSubData` 可将写入交给上传 arena 或 transfer 线程，绘制和 compute 则记录在图形命令缓冲。同一 GPU buffer 先写 A、绘制、再写 B、再次绘制时，第一条命令可能读到 B。上游按底层 handle 跟踪 draw、dispatch 和复制已使用的存储，将后续有序写入排在使用者之后，并在切换上传路径或复制前处理映射脏区。前次 #2326 修的是 CPU 读回缓存，两者可独立触发。验收时将两次 draw 画在画面左右两侧，逐侧读回 A、B。另测 indirect 参数的局部覆盖、compute 读改写、persistent mapping 与 copy 交错。[本地写入](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L3820) · [本地已有读回验证](sync-angelica-fbfcafc7.md) · [上游代码与 GPU 测试](https://github.com/GTNewHorizons/Angelica/pull/2387/files)
+2. **缓冲区重分配与局部更新。** 本地按大小分配 UBO 时以 `putLong` 清零，末尾不足八字节也写八字节。`namedBufferSubData` 另走 GPU handle 写入，未复用绑定入口对 CPU 镜像的更新。上游补丁同时处理同一 GL 名称更换底层 store 后的重新绑定。可先验证 1、3、9 字节 UBO，比较 DSA 和绑定入口的局部写入结果，再在一个 pass 内重建已绑定 VBO 并绘制。[本地 UBO 分配](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L3675) · [本地 DSA 更新](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L4877)
+3. **地形 shader 的旧纹理坐标。** 本地普通属性路径已经识别对 `gl_MultiTexCoord3` 的引用，并处理已声明为不同向量类型的 `mc_midTexCoord`。地形路径却在 Celeritas 变换之后用 `hasVariable` 检查内建标识符，遗漏只使用它的光影包。地形变换应在处理顶点输入前识别该别名，保留本地类型转换。验证仅使用旧名、同时声明新名两种 shader 的编译和实际 UV。[地形变换](../shader/src/main/java/net/coderbot/iris/pipeline/transform/ShaderTransformer.java#L440) · [普通属性变换](../shader/src/main/java/net/coderbot/iris/pipeline/transform/AttributeTransformer.java#L171)
+4. **阴影实体引用。** 本地 `ShadowRenderer.renderEntities` 在下一次调用起点清理列表。切维度时，旧维度管线可留在缓存中，其中的实体列表会继续引用原世界。应在本次绘制结束时释放引用，先保存数量供调试使用。验收时检查最后一遍阴影结束后的列表及调试计数，再切换维度。[本地阴影列表](../shader/src/main/java/net/coderbot/iris/pipeline/ShadowRenderer.java#L500) · [维度管线缓存](../shader/src/main/java/net/coderbot/iris/pipeline/PipelineManager.java#L67)
+
+**可另行验证的差异。** 上游在生成阴影体素化 compute shader 前对地形源码做预处理，并输出 GLSL 430。本地直接处理 AST 并输出 GLSL 460，可用依赖宏的 `imageStore` 光影包验证编译结果。上游还为主视图与阴影视图选择独立的地形批次缓存键，本地使用同一个视图键并核对 section 列表，适合测量两种视图交替时的缓存复用率。[本地体素化转换](../shader/src/main/java/net/coderbot/iris/pipeline/transform/RwImageStoreExtractor.java#L148) · [地形批次缓存](../celeritas-common/src/main/java/dhj/embeddedt/embeddium/impl/render/chunk/DefaultChunkRenderer.java#L104)
+
+## Vertex pulling 与依赖
+
+建议将 #2387 的地形 vertex pulling 和 #2388 合为一个独立移植项目。Actinium 内置 `celeritas-common`，主线以 region VBO 的顶点属性供数。上游让 shader 按顶点 ID 从 SSBO 或 buffer texture 读取压缩四边形数据，同时改动 CPU 编码、Iris 变换与缓存键、sampler 分配、设备上限探测和超限 region 的分页。GPU 裁剪与阴影体素化也要按页选择几何。验证应包含非零 base vertex、跨两页的透明地形及其阴影、光影热切换、sampler 耗尽，以及 Windows AMD 的 storage shader 编译。显存收益应在同一世界、渲染距离和光影配置下测量。[本地顶点格式](../celeritas-common/src/main/java/dhj/embeddedt/embeddium/impl/render/chunk/vertex/format/ChunkMeshFormats.java) · [Celeritas 分页改动](https://github.com/GTNewHorizons/Celeritas/commit/d043ac4f4c) · [AMD 编译修复](https://github.com/GTNewHorizons/Celeritas/commit/0c333dc7de)
+
+Actinium 已使用 LWJGL 3.4.3，1.12.2 的窗口由 Outlands 提供。上游的 lwjgl3ify 版本升级与此处分开处理。字体方面，上游对已知不重叠的保留文字区间使用不同步映射，本地字体上传使用 `StreamingUploader`，需要按实际分配方式判断区间生命周期。[本地依赖](../build.gradle#L121) · [SDL 宿主说明](compat/sdl-gpu.md)
+
+## 共面覆盖层与材质映射
+
+**#2382 的实测对照。** 上游在 Apple M2 Pro、SDL GPU 的 Metal 后端、Complementary Reimagined 5.9.3 上复现矿石闪烁。使用同一光影包切换 OpenGL，或保留 SDL Metal 并关闭光影，画面都正常。本地 SDL 的 `ClipZRemap.collectEdits` 只在 `main` 末尾变换深度。移植时应在首个函数定义前加入位置精度声明，使辅助函数写位置也受约束。上游回归用两个程序绘制同一平面，先用 `LESS` 写深度，再用 `EQUAL` 覆盖，在四个距离读回像素检查底色残留。Actinium 可沿用这个判据，再用 1.12.2 的共面矿石覆盖层做 Metal 实测。[上游复现](https://github.com/GTNewHorizons/Angelica/issues/2345) · [本地深度转译](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/shader/ClipZRemap.java#L14)
+
+**#2381 的适配范围。** 上游用例是让 GregTech 仿水方块使用水的光影材质。本地已能消费材质 ID 和渲染层，可以在 `ShaderPacks` 增加注册入口，在重载光影包建表时分别应用两项继承。材质以整个方块为单位复制，保留缺省值 `-1`。光影包只要显式映射了别名方块的一个 metadata，就保留该方块的整张显式材质表。渲染层仍可独立继承。上游只复制普通材质和渲染层，NBT 条件与 snowy 方块集合各自处理。验收时应检查仿水方块顶点的 `mc_Entity`、实际渲染层，以及更换光影包后两者是否更新。[上游 API 与用途](https://github.com/GTNewHorizons/Angelica/pull/2381) · [本地建表](../shader/src/main/java/net/coderbot/iris/block_rendering/BlockMaterialMapping.java#L47)
+
+**#2383 的成本与边界。** 原版 1.12.2 的满格水在不透明盖板下仍可生成顶面。Forge 模型另有基于密度方向的表面判断，Fluidlogged 则从宿主旁存的 `FluidState` 取流体。移植时需分别适配这三个入口。构建快照已有两格邻域，区块更新仍需在选项开启时将 X/Z 重建范围从一格扩大到两格。用跨 section 的有盖水池验收，在相邻 section 距目标两格处开孔，检查对应液面是否随重建恢复。用浅水、透明盖板、向下的气体表面和含水宿主检查误剔除，再比较省下的 quad 数与区块构建耗时。[上游实现](https://github.com/GTNewHorizons/Angelica/pull/2383/files) · [本地快照](../src/main/java/com/dhj/actinium/world/WorldSlice.java#L212) · [Fluidlogged 绘制](../src/main/java/com/dhj/actinium/compat/fluidlogged/FluidloggedCompat.java#L25)
