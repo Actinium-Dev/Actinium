@@ -5835,9 +5835,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
         final ContextState cs = s();
         if (unit < 0 || unit >= ContextState.MAX_IMAGE_UNITS) return;
-        if (texture != 0) {
-            resourceManager.ensureTextureUsage(texture, imageUsageForAccess(access));
-        }
         cs.boundStorageTextureByUnit[unit] = texture;
         cs.boundStorageTextureLevel[unit] = level;
         cs.boundStorageTextureLayered[unit] = layered;
@@ -5847,14 +5844,20 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     public static int imageUsageForAccess(int access) {
-        return access == GL15.GL_READ_ONLY ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ : SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        return switch (access) {
+            case GL15.GL_READ_ONLY -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+            case GL15.GL_WRITE_ONLY -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+            case GL15.GL_READ_WRITE -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+            default -> throw new IllegalArgumentException("Unknown image access 0x" + Integer.toHexString(access));
+        };
     }
 
     @Override
     public void memoryBarrier(int barriers) {
-        // Graphics storage bindings are read-only on SDL_GPU; RW is compute-pass only
+        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0) {
+            computeBinder.endBatchPassIfOpen(s());
+        }
         frameManager.endCopyPassIfActive();
-        // Replayed vertex image writes land when the render pass ends, and a barrier promises them to the draws after it
         if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0 && vertexWriteReplayer.hasPending()) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         }

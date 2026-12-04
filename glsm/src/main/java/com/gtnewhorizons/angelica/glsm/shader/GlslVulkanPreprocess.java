@@ -291,7 +291,9 @@ public final class GlslVulkanPreprocess {
             default -> null;
         };
         if (dim == null) return null;
-        return typeText.charAt(0) == 'i' ? "itexture" + dim : typeText.charAt(0) == 'u' ? "utexture" + dim : "texture" + dim;
+        if (typeText.startsWith("iimage")) return "itexture" + dim;
+        if (typeText.startsWith("uimage")) return "utexture" + dim;
+        return "texture" + dim;
     }
 
     private static @Nullable String separateTextureType(String typeText) {

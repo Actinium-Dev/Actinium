@@ -9,7 +9,6 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
@@ -30,13 +29,12 @@ import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputeStorageTextures;
 import static org.lwjgl.sdl.SDLGPU.SDL_DispatchGPUCompute;
 import static org.lwjgl.sdl.SDLGPU.SDL_DispatchGPUComputeIndirect;
 import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUComputePass;
-import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUComputeUniformData;
 
 public final class ComputeBinder implements ComputeDispatchSink {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final Tracy.ZoneId Z_SDL_COMPUTE_PASS = Tracy.zoneId("sdlComputePass", Tracy.COLOR_TERRAIN);
-    private final IntOpenHashSet loggedRoWithoutReadUsage = new IntOpenHashSet();
+    private final ThreadLocal<ComputeImageBindings> activeImages = new ThreadLocal<>();
     private final LongOpenHashSet loggedMissingBindings = new LongOpenHashSet();
     private boolean droppedDispatchWarned;
     private ShaderManager.ProgramObject lastUniformProgram;
@@ -45,11 +43,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
 
-
-    private void warnRoWithoutReadUsage(ContextState st, int glId, int unit, int usage) {
-        if (!loggedRoWithoutReadUsage.add(glId)) return;
-        LOG.warn("[ComputeBinder] program {} binds texture {} at image unit {} as a readonly storage image, but its usage 0x{} lacks COMPUTE_STORAGE_READ; skipping the dispatch", st.boundProgram, glId, unit, Integer.toHexString(usage));
-    }
 
     private void warnMissingBinding(ContextState st, int kindId, String kind, int slotOrUnit, boolean dropped) {
         final long key = ((long) st.boundProgram << 32) | ((long) kindId << 9) | ((long) (dropped ? 1 : 0) << 8) | (slotOrUnit & 0xFFL);
@@ -82,13 +75,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         frameManager.endCopyPassIfActive();
-        final long cb = frameManager.getCommandBuffer();
-        if (cb == 0) {
-            FrameManager.warnDroppedOutsideFrame(droppedDispatchWarned, "compute dispatch");
-            droppedDispatchWarned = true;
-            return 0;
-        }
-
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
         final int[] samplerSlots = map.samplerGlSlots();
         final int[] rwTexSlots = map.rwStorageTextureGlSlots();
@@ -96,12 +82,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final int[] rwBufSlots = map.rwSsboGlSlots();
         final int[] uboSlots = map.uboGlSlots();
 
+        final ComputeImageBindings images = rwTexSlots.length == 0 && map.roStorageTextureGlSlots().length == 0
+            ? null : new ComputeImageBindings(frameManager, resourceManager, prog);
+        boolean opened = false;
+        long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            if (images != null) images.prepare(st, prog);
             final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
             if (rwTexSlots.length == 0) {
                 rwTex = null;
             } else {
-                rwTex = buildRwTextureBindings(st, prog, map, stack);
+                rwTex = buildRwTextureBindings(st, prog, map, images, stack);
                 if (rwTex == null) return 0;
             }
             final SDL_GPUStorageBufferReadWriteBinding.Buffer rwBuf;
@@ -112,7 +103,14 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 if (rwBuf == null) return 0;
             }
 
-            final long pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
+            frameManager.endCopyPassIfActive();
+            final long cb = frameManager.getCommandBuffer();
+            if (cb == 0) {
+                FrameManager.warnDroppedOutsideFrame(droppedDispatchWarned, "compute dispatch");
+                droppedDispatchWarned = true;
+                return 0;
+            }
+            pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
             if (pass == 0) return 0;
             frameManager.noteComputePassBegun();
             if (rwTex != null) {
@@ -122,17 +120,26 @@ public final class ComputeBinder implements ComputeDispatchSink {
             }
 
             final boolean ok = bindComputeSamplers(st, prog, pass, samplerSlots, map.samplerNames(), stack)
-                && bindRoStorageTextures(st, prog, pass, map, stack)
+                && bindRoStorageTextures(st, prog, pass, map, images, stack)
                 && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
-            if (!ok) {
-                SDL_EndGPUComputePass(pass);
-                frameManager.noteComputePassEnded();
-                return 0;
-            }
+            if (!ok) return 0;
             pushComputeUboData(st, cb, prog, uboSlots);
 
             SDL_BindGPUComputePipeline(pass, prog.sdlComputePipeline);
+            if (images != null) activeImages.set(images);
+            opened = true;
             return pass;
+        } catch (IllegalArgumentException failure) {
+            LOG.error("Compute program {}: {}", programId, failure.getMessage());
+            return 0;
+        } finally {
+            if (!opened) {
+                if (pass != 0) {
+                    SDL_EndGPUComputePass(pass);
+                    frameManager.noteComputePassEnded();
+                }
+                if (images != null) images.finish(false);
+            }
         }
     }
 
@@ -162,8 +169,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             if (pass == 0) return;
             if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
-            SDL_EndGPUComputePass(pass);
-            frameManager.noteComputePassEnded();
+            endBatchedComputeDispatch(pass);
         } finally {
             Tracy.endZone();
         }
@@ -178,7 +184,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
             final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 final boolean ok = bindComputeSamplers(st, prog, pass, map.samplerGlSlots(), map.samplerNames(), stack)
-                    && bindRoStorageTextures(st, prog, pass, map, stack)
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
@@ -201,12 +206,12 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public void endBatchPassIfOpen(ContextState st) {
         if (st.computeBatchPass != 0) {
-            SDL_EndGPUComputePass(st.computeBatchPass);
-            frameManager.noteComputePassEnded();
+            final long pass = st.computeBatchPass;
             st.computeBatchPass = 0;
             st.computeBatchProgram = 0;
             st.computeBatchRwBufCount = -1;
             st.computeBatchRwTexCount = -1;
+            endBatchedComputeDispatch(pass);
         }
     }
 
@@ -217,32 +222,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
             st.computeBatchRwBufs[i] = resolveStorageBufHandle(st, bufSlots[i]);
         }
         st.computeBatchRwBufCount = bufSlots.length;
-        final int[] texSlots = map.rwStorageTextureGlSlots();
-        for (int i = 0; i < texSlots.length; i++) {
-            final int unit = resolveUnit(prog.imageTextureUnits, map.rwStorageTextureNames(), i, texSlots[i]);
-            final long real = resolveStorageTexHandle(st, unit);
-            st.computeBatchRwTexs[i] = real != 0 ? real : standInStorageTex(st, map, i, unit, true);
-            st.computeBatchRwTexLevels[i] = real != 0 ? st.boundStorageTextureLevel[unit] : 0;
-        }
-        st.computeBatchRwTexCount = texSlots.length;
     }
 
     private boolean canJoinBatch(ContextState st, ShaderManager.ProgramObject prog) {
         if (prog == null || !prog.linked || prog.sdlComputePipeline == 0) return false;
         if (st.boundProgram != st.computeBatchProgram) return false;
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
+        if (map.rwStorageTextureGlSlots().length != 0 || map.roStorageTextureGlSlots().length != 0) return false;
         final int[] bufSlots = map.rwSsboGlSlots();
         if (st.computeBatchRwBufCount != bufSlots.length) return false;
         for (int i = 0; i < bufSlots.length; i++) {
             if (resolveStorageBufHandle(st, bufSlots[i]) != st.computeBatchRwBufs[i]) return false;
-        }
-        final int[] texSlots = map.rwStorageTextureGlSlots();
-        if (st.computeBatchRwTexCount != texSlots.length) return false;
-        for (int i = 0; i < texSlots.length; i++) {
-            final int unit = resolveUnit(prog.imageTextureUnits, map.rwStorageTextureNames(), i, texSlots[i]);
-            final long real = resolveStorageTexHandle(st, unit);
-            if ((real != 0 ? real : standInStorageTex(st, map, i, unit, true)) != st.computeBatchRwTexs[i]) return false;
-            if ((real != 0 ? st.boundStorageTextureLevel[unit] : 0) != st.computeBatchRwTexLevels[i]) return false;
         }
         return true;
     }
@@ -322,6 +312,11 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (pass == 0) return;
         SDL_EndGPUComputePass(pass);
         frameManager.noteComputePassEnded();
+        final var images = activeImages.get();
+        if (images != null) {
+            activeImages.remove();
+            images.finish(true);
+        }
     }
 
     @Override
@@ -335,11 +330,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final int[] uboSlots = prog.computeBindingMap.uboGlSlots();
         if (uboSlots.length == 0) return;
         pushComputeUboData(st, cb, prog, uboSlots);
-    }
-
-    private long resolveStorageTexHandle(ContextState st, int unit) {
-        final int glId = st.boundStorageTextureByUnit[unit];
-        return glId != 0 ? resourceManager.getTextureHandle(glId) : 0;
     }
 
     private long standInStorageTex(ContextState st, ShaderManager.ComputeBindingMap map, int i, int unit, boolean readWrite) {
@@ -365,23 +355,21 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return glId != 0 ? resourceManager.getBufferHandle(glId) : 0;
     }
 
-    private SDL_GPUStorageTextureReadWriteBinding.Buffer buildRwTextureBindings(ContextState st, ShaderManager.ProgramObject prog, ShaderManager.ComputeBindingMap map, MemoryStack stack) {
+    private SDL_GPUStorageTextureReadWriteBinding.Buffer buildRwTextureBindings(ContextState st, ShaderManager.ProgramObject prog, ShaderManager.ComputeBindingMap map, ComputeImageBindings images, MemoryStack stack) {
         final int[] units = map.rwStorageTextureGlSlots();
         final SDL_GPUStorageTextureReadWriteBinding.Buffer buf = SDL_GPUStorageTextureReadWriteBinding.calloc(units.length, stack);
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.imageTextureUnits, map.rwStorageTextureNames(), i, units[i]);
-            long handle = resolveStorageTexHandle(st, unit);
-            int level = st.boundStorageTextureLevel[unit];
+            long handle = images.writeHandles[i];
             if (handle == 0) {
                 handle = standInStorageTex(st, map, i, unit, true);
-                level = 0;
                 if (handle == 0) {
                     warnMissingBinding(st, 0, "RW storage image unit", unit, true);
                     return null;
                 }
                 warnMissingBinding(st, 0, "RW storage image unit", unit, false);
             }
-            buf.get(i).texture(handle).mip_level(level).layer(0).cycle(false);
+            buf.get(i).texture(handle).mip_level(images.writeMips[i]).layer(images.writeLayers[i]).cycle(false);
         }
         buf.position(0);
         return buf;
@@ -392,6 +380,10 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.samplerTextureUnits, names, i, units[i]);
+            if (unit < 0 || unit >= st.boundTextures.length) {
+                LOG.error("Compute program {}: sampler {} selects invalid unit {}", st.boundProgram, names[i], unit);
+                return false;
+            }
             final int texGlId = st.boundTextures[unit];
             long texHandle = texGlId != 0 ? resourceManager.getTextureHandle(texGlId) : 0;
             if (texHandle == 0) {
@@ -460,25 +452,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
     }
 
-    private boolean bindRoStorageTextures(ContextState st, ShaderManager.ProgramObject prog, long pass, ShaderManager.ComputeBindingMap map, MemoryStack stack) {
+    private boolean bindRoStorageTextures(ContextState st, ShaderManager.ProgramObject prog, long pass, ShaderManager.ComputeBindingMap map, ComputeImageBindings images, MemoryStack stack) {
         final int[] units = map.roStorageTextureGlSlots();
         if (units.length == 0) return true;
         final PointerBuffer ptrs = stack.mallocPointer(units.length);
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.imageTextureUnits, map.roStorageTextureNames(), i, units[i]);
-            long handle = resolveStorageTexHandle(st, unit);
+            long handle = images.readHandles[i];
             if (handle == 0) {
                 handle = standInStorageTex(st, map, i, unit, false);
                 if (handle == 0) { warnMissingBinding(st, 4, "RO storage image unit", unit, true); return false; }
                 warnMissingBinding(st, 4, "RO storage image unit", unit, false);
-                ptrs.put(i, handle);
-                continue;
-            }
-            final int glId = st.boundStorageTextureByUnit[unit];
-            final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-            if (meta != null && (meta.usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ) == 0) {
-                warnRoWithoutReadUsage(st, glId, unit, meta.usage());
-                return false;
             }
             ptrs.put(i, handle);
         }

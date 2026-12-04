@@ -708,6 +708,13 @@ public final class ResourceManager {
 
         final int newUsage = reconcileUsageAndWarn(glId, meta.usage | requiredUsage);
         if ((meta.usage & newUsage) == newUsage) return oldHandle;
+        final int computeUsage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+            | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+        if ((requiredUsage & computeUsage) != 0
+            && !SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, mapTextureType(meta.glTarget), newUsage)) {
+            LOG.error("Texture {} format 0x{} does not support compute usage 0x{}", glId, Integer.toHexString(meta.sdlFormat), Integer.toHexString(newUsage));
+            return oldHandle;
+        }
 
         final long newHandle = createTextureWithSdlFormat(glId, meta.glTarget, meta.sdlFormat, meta.glFormat, meta.width, meta.height, meta.depth, meta.levels, newUsage);
         if (newHandle == 0) return oldHandle;
@@ -2396,6 +2403,21 @@ public final class ResourceManager {
                 SDL_GPU_TEXTUREUSAGE_SAMPLER, new byte[] { 0, 0, 0, (byte) 0xFF });
         }
         return fallbackTexture;
+    }
+
+    public long createComputeImageView(int target, int format, int width, int height, int depth, int usage) {
+        final int type = mapTextureType(target);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), format, type, usage)) {
+            throw new IllegalArgumentException("Unsupported SDL compute image format " + format + " with usage 0x" + Integer.toHexString(usage));
+        }
+        try (var stack = stackPush()) {
+            final var info = SDL_GPUTextureCreateInfo.calloc(stack).type(type).format(format).width(width).height(height)
+                .layer_count_or_depth(depth).num_levels(1).usage(usage);
+            final long texture = SDL_CreateGPUTexture(device.getDevice(), info);
+            if (texture == 0) throw new IllegalStateException("Failed to allocate compute image view: " + SDLError.SDL_GetError());
+            trackTextureHandle(texture);
+            return texture;
+        }
     }
 
     public long createStorageReadTexture(TextureMeta meta, int sdlFormat, int extraUsage) {

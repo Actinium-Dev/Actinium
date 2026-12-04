@@ -896,6 +896,7 @@ public final class ShaderManager {
         for (final String name : prog.allImageNames) ensureLocation(prog, name);
         prog.buildUniformSlotArrays();
 
+        prog.computeImageAccess = new ComputeImageAccess(prog.computeSpirv, bindings.rwStorageTextureNames().length);
         final int[] localSize = CrossCompileUtil.parseLocalSize(prog.computeSpirv);
         final CrossCompiled cc = crossCompile(prog.computeSpirv, GL43.GL_COMPUTE_SHADER);
 
@@ -2219,6 +2220,7 @@ public final class ShaderManager {
         public ByteBuffer geometrySpirv;
         public ByteBuffer vertexSpirv;
         public ComputeBindingMap computeBindingMap = ComputeBindingMap.EMPTY;
+        public ComputeImageAccess computeImageAccess;
         public GraphicsBindingMap vertexGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public GraphicsBindingMap fragmentGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public List<String> fragmentSamplerNames = List.of();
