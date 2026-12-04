@@ -31,6 +31,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.OffscreenTarget;
 import com.gtnewhorizons.angelica.sdlgpu.frame.Presenter;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthStencilReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FFPTrace;
@@ -151,7 +152,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
-import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_MapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
@@ -213,6 +213,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
     private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
+    private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
 
@@ -334,6 +335,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
         }
         frameManager.setResourceManager(resourceManager);
+        textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
         frameManager.setBeforeSubmitCallback(() -> {
@@ -622,6 +624,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
+        depthMipmaps.shutdown();
         fullscreenPass.shutdown();
         textureOps.shutdown();
         pipelineStore.shutdown();
@@ -833,6 +836,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void beginFrameInit() {
         if (!frameManager.isFrameActive()) return;
+        textureOps.drainPendingMipGen();
         final ContextState st = s();
         if (st.needsSeed) {
             st.needsSeed = false;
@@ -1432,7 +1436,17 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
         }
         final boolean clearStencilAspect = wantStencil && fbo.depthTexture != 0 && PixelOps.isDepthStencilFormat(fbo.depthFormat);
-        if (fbo.depthTexture != 0 && fbo.depthLevel != 0) {
+        final ResourceManager.TextureMeta depthMeta = clearStencilAspect ? resourceManager.getTextureMeta(fbo.depthGlId) : null;
+        if (depthMeta != null && depthMeta.levels() > 1 && resourceManager.copiesStencilMipPlane()) {
+            fboClearTracker.materializePendingClearForTexture(st, fbo.depthTexture);
+            frameManager.endCopyPassIfActive();
+            frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
+            depthMipmaps.clearStencilLevel(frameManager.getCommandBuffer(), fbo.depthTexture, depthMeta, fbo.depthLevel, wantDepth,
+                st.depthClearValue, st.stencilClearValue);
+            resourceManager.markTextureContentDefined(fbo.depthTexture);
+            resourceManager.markTextureWritten(fbo.depthTexture);
+        } else if (fbo.depthTexture != 0 && fbo.depthLevel != 0) {
+            fboClearTracker.materializePendingClearForTexture(st, fbo.depthTexture);
             fboClearTracker.clearDepthStencilLevel(fbo.depthTexture, fbo.depthLevel, wantDepth, st.depthClearValue, clearStencilAspect, st.stencilClearValue);
         } else {
             if (wantDepth && fbo.depthTexture != 0) {
@@ -1792,6 +1806,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void deleteTextures(int texture) {
+        textureOps.clearPendingMipGen(texture);
         fboClearTracker.scrubPendingClearsForTexture(s(), texture);
         resourceManager.deleteTexture(texture);
     }
@@ -1889,7 +1904,8 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private int fullMipLevels(int glId, int width, int height) {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        final int full = PixelOps.defaultMipLevels(width, meta != null && meta.glTarget() == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height);
+        final int depth = meta != null && meta.glTarget() == GL12.GL_TEXTURE_3D ? meta.depth() : 1;
+        final int full = PixelOps.defaultMipLevels(Math.max(depth, width), meta != null && meta.glTarget() == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height);
         final int maxLevel = resourceManager.getOrCreateTexSamplerState(glId).maxLevel;
         return maxLevel >= 0 ? Math.min(full, maxLevel + 1) : full;
     }
@@ -1902,12 +1918,37 @@ public class SDLGPURenderBackend extends RenderBackend {
         return resourceManager.ensureTextureLevels(glId, wanted);
     }
 
+    private boolean defineMipImage(ContextState st, int texture, int target, int level, int internalFormat,
+                                   int width, int height, int depth, int format, boolean mipmapped) {
+        if (level < 0 || level >= Integer.SIZE - 1) return false;
+        textureOps.finishPendingMipGen(texture);
+        boolean face = isCubeFace(target);
+        int storageTarget = face ? GL13.GL_TEXTURE_CUBE_MAP : target;
+        long previous = resourceManager.getTextureHandle(texture);
+        if (level == 0 || previous == 0) {
+            int w = levelZeroEquivalentSize(width, level);
+            int h = target == GL11.GL_TEXTURE_1D || target == GL30.GL_TEXTURE_1D_ARRAY ? height : levelZeroEquivalentSize(height, level);
+            int d = target == GL12.GL_TEXTURE_3D ? levelZeroEquivalentSize(depth, level) : face ? 6 : depth;
+            if (w == 0 || h == 0 || d == 0) return false;
+            ensureLevel0Storage(st, texture, storageTarget, internalFormat, w, h, d, format, mipmapped);
+        }
+        TextureSamplerState state = resourceManager.getOrCreateTexSamplerState(texture);
+        if (previous != resourceManager.getTextureHandle(texture)) state.definedImageLevels = 0;
+        if (level > 0 && !growForLevel(texture, level)) return false;
+        state.definedImageLevels |= 1 << level;
+        return resourceManager.getTextureHandle(texture) != 0;
+    }
+
     private void ensureLevel0Storage(ContextState st, int glId, int target, int internalFormat, int width, int height, int depth, int format, boolean mipmapped) {
-        final int numLevels = mipmapped ? requestedMipLevels(glId, width, target == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height) : 1;
         final boolean bgraSwizzle = format == GL12.GL_BGRA && (internalFormat == GL11.GL_RGBA || internalFormat == GL11.GL_RGBA8);
         final int targetSdlFormat = bgraSwizzle
             ? SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
             : resourceManager.mapTextureFormat(internalFormat);
+        int mipHeight = target == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height;
+        int numLevels = mipmapped ? requestedMipLevels(glId, width, mipHeight) : 1;
+        if (PixelOps.isDepthStencilFormat(targetSdlFormat) && !resourceManager.copiesStencilMipPlane()) {
+            numLevels = PixelOps.defaultMipLevels(width, mipHeight);
+        }
         if (canReuseTexture(resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId),
             target, internalFormat, targetSdlFormat, width, height, depth, numLevels)) {
             return;
@@ -1952,12 +1993,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            final boolean face = isCubeFace(target);
-            ensureLevel0Storage(st, glId, face ? GL13.GL_TEXTURE_CUBE_MAP : target, internalFormat, width, height, face ? 6 : 1, format, true);
-        } else if (!growForLevel(glId, level)) {
-            return;
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, 1, format, true)) return;
 
         texSubImage2D(target, level, 0, 0, width, height, format, type, pixels);
     }
@@ -1987,9 +2023,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, depth)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, height, depth, GL11.GL_NONE, false);
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, depth, format, false)) return;
         if (pixels == null) return;
         if (target == GL30.GL_TEXTURE_2D_ARRAY) {
             textureSubImage3D(glId, level, 0, 0, 0, width, height, depth, format, type, pixels);
@@ -2024,9 +2058,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, 1, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, 1, 1, GL11.GL_NONE, false);
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, 1, 1, format, false)) return;
         if (pixels == null) return;
         textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId),
             pixels, 0, 0, width, 1, level, format, type);
@@ -2042,12 +2074,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            final boolean face = isCubeFace(target);
-            ensureLevel0Storage(st, glId, face ? GL13.GL_TEXTURE_CUBE_MAP : target, internalFormat, width, height, face ? 6 : 1, format, true);
-        } else if (!growForLevel(glId, level)) {
-            return;
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, 1, format, true)) return;
 
         texSubImage2D(target, level, 0, 0, width, height, format, type, pixelBufferOffset);
     }
@@ -2151,11 +2178,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int destGlId = boundTextureFor(cs, target);
         if (destGlId == 0 || dropStorageIfEmpty(cs, destGlId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(cs, destGlId, target, internalFormat, width, height, 1, GL11.GL_NONE, true);
-        } else if (!growForLevel(destGlId, level)) {
-            return;
-        }
+        if (!defineMipImage(cs, destGlId, target, level, internalFormat, width, height, 1, GL11.GL_NONE, true)) return;
 
         textureOps.copyTexSubImageImpl(cs, attachmentClear, destGlId, level, 0, 0, x, y, width, height);
     }
@@ -2441,6 +2464,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             fbo.targetsDirty = true;
             if (meta != null) {
                 fbo.depthFormat = meta.sdlFormat();
+                if (fbo.colorAttachmentCount == 0) {
+                    fbo.width = PixelOps.mipLevelSize(meta.width(), level);
+                    fbo.height = TextureTransfers.mipHeight(meta, level);
+                }
             }
             if (drawTarget) {
                 cs.pipeline.hasDepthTarget = true;
@@ -2683,12 +2710,12 @@ public class SDLGPURenderBackend extends RenderBackend {
                 srcWidth = meta != null ? PixelOps.mipLevelSize(meta.width(), srcLevel) : fbo.width;
                 srcHeight = meta != null ? PixelOps.mipLevelSize(meta.height(), srcLevel) : fbo.height;
             } else {
-                if (fbo.depthLevel != 0)
-                    throw new UnsupportedOperationException("glReadPixels of a depth/stencil attachment at level " + fbo.depthLevel + " is not supported on SDL-GPU");
+                final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(fbo.depthGlId);
+                srcLevel = fbo.depthLevel;
                 depthTex = fbo.depthTexture;
                 depthFormat = fbo.depthFormat;
-                srcWidth = fbo.width;
-                srcHeight = fbo.height;
+                srcWidth = meta != null ? PixelOps.mipLevelSize(meta.width(), srcLevel) : fbo.width;
+                srcHeight = meta != null ? TextureTransfers.mipHeight(meta, srcLevel) : fbo.height;
             }
         }
         if (srcWidth <= 0 || srcHeight <= 0) return;
@@ -2731,6 +2758,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
             return;
         }
+        if (PixelOps.isDepthFormat(meta.sdlFormat()) && TextureTransfers.layered(meta.glTarget())) {
+            readDepthLayers(glId, meta, target, level, format, type, dst, capacity, pbo, pboOffset);
+            return;
+        }
         if (readbackKind(format) == READBACK_COLOR && !PixelOps.isDepthFormat(meta.sdlFormat())
             && (meta.glTarget() == GL12.GL_TEXTURE_3D || TextureTransfers.layered(meta.glTarget()))) {
             readColorVolume(glId, meta, target, level, format, type, dst, capacity, pbo, pboOffset);
@@ -2744,8 +2775,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long texHandle = resourceManager.getTextureHandle(glId);
         final int sdlFormat = meta.sdlFormat();
         if ((kind == READBACK_COLOR) == PixelOps.isDepthFormat(sdlFormat)) return;
-        if (kind != READBACK_COLOR && level != 0)
-            throw new UnsupportedOperationException("glGetTexImage of depth/stencil level " + level + " is not supported on SDL-GPU");
         readback(cs, false, kind, kind == READBACK_COLOR ? texHandle : 0L, sdlFormat, PixelPack.glBaseFormat(meta.glFormat()), kind == READBACK_COLOR ? 0L : texHandle, sdlFormat, level, width, height,
             0, 0, width, height, false, width, 0, 0, format, type, dst, pbo, pboOffset);
     }
@@ -2786,20 +2815,20 @@ public class SDLGPURenderBackend extends RenderBackend {
                 PixelPack.packColor(base, colorFormat, colorBase, w * texelBytes, w, h, flipRows, readPixels, format, type, ps, packDst);
             }
             case READBACK_DEPTH -> {
-                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, depthFormat, srcWidth, srcHeight), "depth");
+                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, level, srcWidth, srcHeight), "depth");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(depth, sx, sy, w, h, 0, 0, primaryBytes);
                 PixelPack.packDepth(base, w * 4, w, h, flipRows, type, ps, packDst);
             }
             case READBACK_STENCIL -> {
-                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, srcWidth, srcHeight), "stencil");
+                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, level, srcWidth, srcHeight), "stencil");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(stencil, sx, sy, w, h, 0, 0, primaryBytes);
                 PixelPack.packStencil(base, w, w, h, flipRows, type, ps, packDst);
             }
             default -> {
-                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, depthFormat, srcWidth, srcHeight), "depth");
-                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, srcWidth, srcHeight), "stencil");
+                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, level, srcWidth, srcHeight), "depth");
+                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, level, srcWidth, srcHeight), "stencil");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(depth, sx, sy, w, h, 0, 0, primaryBytes);
                 textureOps.readbackTextureToStaging(stencil, sx, sy, w, h, 0, stencilOffset, w * h);
@@ -4672,30 +4701,47 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (glId == 0) return;
         textureOps.releaseTextureForRealloc(st, glId);
         resourceManager.createTexture(glId, target, internalFormat, w, h, d, levels);
+        final TextureSamplerState params = resourceManager.getOrCreateTexSamplerState(glId);
+        params.immutableLevels = levels;
+        params.definedImageLevels = -1;
         resourceManager.refreshTextureReferences(glId);
     }
 
     @Override
     public void generateTextureMipmap(int texture) {
-        if (resourceManager.getTextureHandle(texture) == 0 || frameManager.getCommandBuffer() == 0) return;
+        textureOps.clearPendingMipGen(texture);
         ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
         if (meta == null) return;
-        // The texture was created with only the levels GL had defined, so grow it to the chain glGenerateMipmap fills.
-        final int wanted = fullMipLevels(texture, meta.width(), meta.height());
-        if (wanted > meta.levels()) {
-            if (!resourceManager.ensureTextureLevels(texture, wanted)) return;
-            meta = resourceManager.getTextureMeta(texture);
-            if (meta == null) return;
+        final TextureSamplerState params = resourceManager.getOrCreateTexSamplerState(texture);
+        final int base = params.immutableLevels == 0 ? params.baseLevel : Math.min(params.baseLevel, params.immutableLevels - 1);
+        int levels = fullMipLevels(texture, meta.width(), meta.height());
+        if (params.immutableLevels > 0) levels = Math.min(levels, params.immutableLevels);
+        if (base < 0 || base >= meta.levels() || levels - 1 <= base || frameManager.getCommandBuffer() == 0) return;
+        if ((params.definedImageLevels & (1 << base)) == 0) return;
+        if (PixelOps.isDepthStencilFormat(meta.sdlFormat()) && !resourceManager.copiesStencilMipPlane()
+            && TextureTransfers.mipDepth(meta, base) > 255) {
+            LOG.error("Cannot generate stencil mipmaps for texture {}: SDL limits depth attachments to 255 layers and the driver copies only the depth plane", texture);
+            return;
         }
-        if (meta.levels() <= 1) return;
-        // SDL asserts if any pass (render or copy) is active when generating mipmaps.
+        final ContextState st = s();
+        awaitUploadFlush();
+        fboClearTracker.materializePendingClearForTexture(st, resourceManager.getTextureHandle(texture));
+        if (levels > meta.levels()) {
+            if (!resourceManager.ensureTextureLevels(texture, levels)) return;
+            meta = resourceManager.getTextureMeta(texture);
+            st.samplerBindGen++;
+        }
         frameManager.endCopyPassIfActive();
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+        final long handle = resourceManager.getTextureHandle(texture);
+        if (PixelOps.isDepthFormat(meta.sdlFormat())) {
+            depthMipmaps.generate(st, frameManager.getCommandBuffer(), handle, meta, base, levels - 1);
+        } else if (!resourceManager.generateColorMips(handle, meta, base, levels - 1)) {
+            return;
+        }
+        resourceManager.markTextureWritten(handle);
+        params.definedImageLevels |= ((1 << levels) - 1) & (-1 << base);
         frameManager.noteMipGen();
-        textureOps.clearPendingMipGen(texture);
-        final long texHandle = resourceManager.getTextureHandle(texture);
-        SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), texHandle);
-        resourceManager.markTextureWritten(texHandle);
     }
 
     @Override
@@ -4703,11 +4749,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (texture == 0) return;
         final ContextState st = s();
         if (dropStorageIfEmpty(st, texture, level, width, height, 1)) return;
-        if (level == 0) {
-            ensureLevel0Storage(st, texture, target, internalformat, width, height, 1, format, true);
-        } else if (!growForLevel(texture, level)) {
-            return;
-        }
+        if (!defineMipImage(st, texture, target, level, internalformat, width, height, 1, format, true)) return;
         textureOps.uploadTextureRegion(st, texture, resourceManager.getTextureMeta(texture), resourceManager.getTextureHandle(texture), pixels, 0, 0, width, height, level, format, type);
     }
 
@@ -4985,6 +5027,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_TEXTURE_WRAP_T -> ss.wrapT;
             case GL12.GL_TEXTURE_WRAP_R -> ss.wrapR;
             case GL12.GL_TEXTURE_MAX_LEVEL -> ss.maxLevel < 0 ? 1000 : ss.maxLevel;
+            case GL12.GL_TEXTURE_BASE_LEVEL -> ss.baseLevel;
+            case GL14.GL_GENERATE_MIPMAP -> ss.generateMipmap ? GL11.GL_TRUE : GL11.GL_FALSE;
             default -> 0;
         };
     }
@@ -5013,7 +5057,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getTextureLevelParameteri(int texture, int level, int pname) {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
-        if (meta == null) return 0;
+        if (meta == null || level < 0 || level >= meta.levels()) return 0;
+        final TextureSamplerState params = resourceManager.getTexSamplerState(texture);
+        if (params != null && (params.definedImageLevels & (1 << level)) == 0) return 0;
         return switch (pname) {
             case GL11.GL_TEXTURE_WIDTH -> PixelOps.mipLevelSize(meta.width(), level);
             case GL11.GL_TEXTURE_HEIGHT ->
@@ -5377,6 +5423,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private void uploadTextureSlices(int texture, int level, int x, int y, int z, int width, int height, int depth,
         int format, int type, ByteBuffer pixels, boolean volume) {
         if (pixels == null || width == 0 || height == 0 || depth == 0) return;
+        textureOps.finishPendingMipGen(texture);
         final ResourceManager.TextureMeta meta = requireTextureRegion(texture, level, x, y, z, width, height, depth);
         final ContextState state = s();
         final ByteBuffer converted = state.pixelUploads.prepare(format, type, meta, pixels, width, height, depth,
@@ -5387,6 +5434,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } finally {
             state.pixelUploads.release(converted, pixels);
         }
+        textureOps.trackMipUploadForTexture(texture, level, meta.levels());
     }
 
     @Override
@@ -5544,24 +5592,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             readColorVolume(texture, meta, meta.glTarget(), level, format, type, MemoryUtil.memAddress(pixels), pixels.remaining(), 0, 0);
             return;
         }
-        if (depth > 1) {
-            final int width = PixelOps.mipLevelSize(meta.width(), level);
-            final int height = TextureTransfers.mipHeight(meta, level);
-            final int rows = Math.multiplyExact(height, depth);
-            final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
-            PixelPack.validate(format, type);
-            final PackState pack = loadPackState(s());
-            checkReadbackCapacity(format, type, width, rows, pack, pixels.remaining());
-            final ByteBuffer nativeBytes = MemoryUtil.memAlloc(Math.multiplyExact(Math.multiplyExact(width, rows), bpp));
-            try {
-                fboClearTracker.materializePendingClearForRead(s(), frameManager.frame(), resourceManager.getTextureHandle(texture));
-                flushAndSubmitMidFrame();
-                TextureTransfers.download(device, resourceManager, texture, level, 0, width, height, depth, nativeBytes);
-                PixelPack.packColor(MemoryUtil.memAddress(nativeBytes), meta.sdlFormat(), PixelPack.glBaseFormat(meta.glFormat()), width * bpp,
-                    width, rows, false, false, format, type, pack, MemoryUtil.memAddress(pixels));
-            } finally {
-                MemoryUtil.memFree(nativeBytes);
-            }
+        if (PixelOps.isDepthFormat(meta.sdlFormat()) && TextureTransfers.layered(meta.glTarget())) {
+            readDepthLayers(texture, meta, meta.glTarget(), level, format, type, MemoryUtil.memAddress(pixels), pixels.remaining(), 0, 0);
             return;
         }
         final ContextState state = s();
@@ -5572,6 +5604,45 @@ public class SDLGPURenderBackend extends RenderBackend {
             getTexImage(resourceManager.textureTarget(texture), level, format, type, pixels);
         } finally {
             state.boundTextures[unit] = previous;
+        }
+    }
+
+    private void readDepthLayers(int texture, ResourceManager.TextureMeta meta, int target, int level, int format, int type,
+                                 long dst, long capacity, int pbo, long pboOffset) {
+        PixelPack.validate(format, type);
+        int kind = readbackKind(format);
+        if (kind == READBACK_COLOR) return;
+        ContextState state = s();
+        int width = PixelOps.mipLevelSize(meta.width(), level);
+        int height = TextureTransfers.mipHeight(meta, level);
+        boolean face = isCubeFace(target);
+        int first = face ? target - GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X : 0;
+        int layers = face ? 1 : TextureTransfers.mipDepth(meta, level);
+        PackState pack = loadPackState(state);
+        if (face || target == GL30.GL_TEXTURE_1D_ARRAY) {
+            pack.imageHeight = 0;
+            pack.skipImages = 0;
+        }
+        if (PixelPack.volumeSize(format, type, width, height, layers, pack) > capacity)
+            throw new IllegalArgumentException("Depth texture readback exceeds destination capacity");
+        long sliceBytes = Math.multiplyExact((long) PixelPack.rowStride(format, type, width, pack),
+            pack.imageHeight > 0 ? pack.imageHeight : height);
+        long offset = pack.skipImages * sliceBytes;
+        long handle = resourceManager.getTextureHandle(texture);
+        awaitUploadFlush();
+        fboClearTracker.materializePendingClearForTexture(state, handle);
+        long scratch = resourceManager.createScratchTexture(meta.sdlFormat(), width, height,
+            SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        try {
+            for (int i = 0; i < layers; i++, offset += sliceBytes) {
+                frameManager.endCopyPassIfActive();
+                frameManager.endRenderPassIfActive(FrameManager.PASS_END_READBACK);
+                DepthMipmapPass.copyLevel(frameManager.getCommandBuffer(), handle, level, first + i, scratch, width, height);
+                readback(state, false, kind, 0, 0, 0, scratch, meta.sdlFormat(), 0, width, height,
+                    0, 0, width, height, false, width, 0, 0, format, type, dst + offset, pbo, pboOffset + offset);
+            }
+        } finally {
+            resourceManager.releaseTextureHandle(scratch);
         }
     }
 

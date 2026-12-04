@@ -12,6 +12,10 @@ public final class TextureSamplerState {
     public int wrapT = GL11.GL_REPEAT;
     public int wrapR = GL11.GL_REPEAT;
     public int maxLevel = -1;
+    public int baseLevel;
+    public int immutableLevels;
+    public int definedImageLevels = -1;
+    public boolean generateMipmap;
     public float minLod = -1000.0f;
     public float maxLod = 1000.0f;
     public float lodBias = 0.0f;
@@ -35,6 +39,8 @@ public final class TextureSamplerState {
             case GL12.GL_TEXTURE_WRAP_R -> { if (wrapR == param) return false; wrapR = param; }
             // 1000 must map to unset, or every rescued texture allocates a full mip chain.
             case GL12.GL_TEXTURE_MAX_LEVEL -> { maxLevel = param >= 1000 ? -1 : param; return false; }
+            case GL12.GL_TEXTURE_BASE_LEVEL -> { baseLevel = param; return false; }
+            case GL14.GL_GENERATE_MIPMAP -> { generateMipmap = param != 0; return false; }
             case GL14.GL_TEXTURE_COMPARE_MODE -> { if (compareMode == param) return false; compareMode = param; }
             case GL14.GL_TEXTURE_COMPARE_FUNC -> { if (compareFunc == param) return false; compareFunc = param; }
             case GL12.GL_TEXTURE_MIN_LOD, GL12.GL_TEXTURE_MAX_LOD, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT -> { return setf(pname, (float) param); }

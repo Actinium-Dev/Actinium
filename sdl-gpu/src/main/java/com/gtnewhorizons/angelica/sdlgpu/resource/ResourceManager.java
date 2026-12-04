@@ -72,6 +72,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPUTextureSupportsFormat;
+import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
@@ -725,7 +726,6 @@ public final class ResourceManager {
             return oldHandle;
         }
 
-        frameManager.frame().pendingMipGen.remove(glId);
         releaseTextureDeferred(oldHandle);
         refreshTextureReferences(glId);
         LOG.debug("Recreated texture {} with usage 0x{} -> 0x{} ({}x{})", glId,
@@ -772,6 +772,14 @@ public final class ResourceManager {
         final long cp = frameManager.ensureCopyPass();
         if (cp == 0) return false;
         flushBatchedUploads(cp);
+        copyMipRange(cp, srcTex, 0, dstTex, 0, glTarget, width, height, depth, levels);
+        if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
+        markTextureWritten(dstTex);
+        return true;
+    }
+
+    private static void copyMipRange(long cp, long srcTex, int srcBase, long dstTex, int dstBase,
+                                     int glTarget, int width, int height, int depth, int levels) {
         final boolean volume = glTarget == GL12.GL_TEXTURE_3D;
         final boolean array1D = glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         final int layers = volume ? 1 : Math.max(1, array1D ? height : depth);
@@ -783,15 +791,49 @@ public final class ResourceManager {
                 final int h = array1D ? 1 : Math.max(1, height >> level);
                 final int d = volume ? Math.max(1, depth >> level) : 1;
                 for (int layer = 0; layer < layers; layer++) {
-                    src.texture(srcTex).mip_level(level).layer(layer).x(0).y(0).z(0);
-                    dst.texture(dstTex).mip_level(level).layer(layer).x(0).y(0).z(0);
+                    src.texture(srcTex).mip_level(srcBase + level).layer(layer);
+                    dst.texture(dstTex).mip_level(dstBase + level).layer(layer);
                     SDL_CopyGPUTextureToTexture(cp, src, dst, w, h, d, false);
                 }
             }
         }
-        if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
-        markTextureWritten(dstTex);
+    }
+
+    public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
+        final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        if (base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
+            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), texture);
+            return true;
+        }
+        final int type = mapTextureType(meta.glTarget);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, type, usage)) {
+            LOG.error("Cannot generate color mipmaps for GL format 0x{} with SDL sampler and color target usage", Integer.toHexString(meta.glFormat));
+            return false;
+        }
+        final int width = PixelOps.mipLevelSize(meta.width, base);
+        final int height = TextureTransfers.mipHeight(meta, base);
+        final int layers = TextureTransfers.mipDepth(meta, base);
+        final int levels = last - base + 1;
+        final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
+        final long scratch = createMipScratch(type, meta.sdlFormat, width, height, layers, levels, usage);
+        try {
+            copyMipRange(frameManager.ensureCopyPass(), texture, base, scratch, 0, meta.glTarget,
+                width, array1D ? layers : height, layers, 1);
+            frameManager.endCopyPassIfActive();
+            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), scratch);
+            copyMipRange(frameManager.ensureCopyPass(), scratch, 1, texture, base + 1, meta.glTarget,
+                Math.max(1, width / 2), array1D ? layers : Math.max(1, height / 2),
+                meta.glTarget == GL12.GL_TEXTURE_3D ? Math.max(1, layers / 2) : layers, levels - 1);
+            frameManager.endCopyPassIfActive();
+        } finally {
+            releaseTextureHandle(scratch);
+        }
         return true;
+    }
+
+    /** SDL's D3D12 texture copy addresses plane zero of packed depth/stencil resources. */
+    public boolean copiesStencilMipPlane() {
+        return !"direct3d12".equals(device.getDriverName());
     }
 
     private void restoreTextureHandle(int glId, long handle, TextureMeta meta) {
@@ -2661,13 +2703,17 @@ public final class ResourceManager {
     }
 
     public long createScratchTexture(int sdlFormat, int width, int height, int usage) {
+        return createMipScratch(SDL_GPU_TEXTURETYPE_2D, sdlFormat, width, height, 1, 1, usage);
+    }
+
+    private long createMipScratch(int type, int sdlFormat, int width, int height, int layers, int levels, int usage) {
         final long handle;
         try (var stack = stackPush()) {
             final SDL_GPUTextureCreateInfo ci = SDL_GPUTextureCreateInfo.calloc(stack)
-                .type(SDL_GPU_TEXTURETYPE_2D)
+                .type(type)
                 .format(sdlFormat)
                 .usage(usage)
-                .width(width).height(height).layer_count_or_depth(1).num_levels(1);
+                .width(width).height(height).layer_count_or_depth(layers).num_levels(levels);
             handle = SDL_CreateGPUTexture(device.getDevice(), ci);
         }
         if (handle == 0) {
