@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
@@ -48,10 +49,12 @@ public final class TextureOps {
     public boolean uploadTextureRegion(ContextState st, int glId, ResourceManager.TextureMeta meta, long texHandle, ByteBuffer src, int x, int y, int w, int h, int level, int srcFormat, int srcType) {
         if (meta == null || level >= meta.levels()) return false;
         if (src == null || texHandle == 0 || frameManager.getCommandBuffer() == 0) return false;
+        if (meta.glFormat() == GL30.GL_RG16)
+            fboClearTracker.materializePendingClearForTexture(st, texHandle);
         final boolean defer = resourceManager.shouldDeferTextureUpload(st, glId);
         final long cp = defer ? 0L : frameManager.ensureCopyPass();
         if (!defer && cp == 0) return false;
-        final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta.sdlFormat(), src, w, h, st.pixelStore);
+        final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta, src, w, h, 1, false, st.pixelStore);
         try {
             final boolean handled = defer && resourceManager.enqueueDeferredTextureUpload(st, prepped, texHandle, x, y, w, h, level);
             if (!handled) {

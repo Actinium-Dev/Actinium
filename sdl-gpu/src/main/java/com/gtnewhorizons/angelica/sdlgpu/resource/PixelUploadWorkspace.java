@@ -24,6 +24,13 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
             pixelStore, inputView, this);
     }
 
+    public ByteBuffer prepare(int format, int type, ResourceManager.TextureMeta meta, ByteBuffer source,
+        int width, int height, int depth, boolean volume, ContextState.PixelStoreState store) {
+        if (source != null && Color16Upload.supports(meta.sdlFormat()))
+            return Color16Upload.convert(format, type, source, width, height, depth, volume, store, this);
+        return prepare(format, type, meta.sdlFormat(), source, width, Math.multiplyExact(height, depth), store);
+    }
+
     /** Supplies reusable destination memory after the pixel converter determines its exact output size. */
     @Override
     public NumericBuffer apply(int bytes) {

@@ -5,5 +5,7 @@ public final class PackState {
     public int rowLength;
     public int skipPixels;
     public int skipRows;
+    public int imageHeight;
+    public int skipImages;
     public boolean swapBytes;
 }

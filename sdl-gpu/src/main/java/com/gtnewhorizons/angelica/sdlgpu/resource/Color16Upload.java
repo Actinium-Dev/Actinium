@@ -1,0 +1,125 @@
+package com.gtnewhorizons.angelica.sdlgpu.resource;
+
+import com.gtnewhorizons.angelica.glsm.GLTypes;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.function.IntFunction;
+
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+
+/** Encodes client color components in the physical 16-bit texture layout. */
+final class Color16Upload {
+    private static final ByteOrder NATIVE = ByteOrder.nativeOrder();
+    private static final ByteOrder SWAPPED = NATIVE == ByteOrder.LITTLE_ENDIAN ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN;
+
+    private Color16Upload() {}
+
+    static boolean supports(int storage) {
+        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+    }
+
+    static ByteBuffer convert(int format, int type, ByteBuffer source,
+        int width, int height, int depth, boolean volume, ContextState.PixelStoreState store, IntFunction<NumericBuffer> workspace) {
+        PixelPack.validate(format, type);
+        final int[] channels = switch (format) {
+            case GL11.GL_RED -> RED;
+            case GL11.GL_GREEN -> GREEN;
+            case GL11.GL_BLUE -> BLUE;
+            case GL11.GL_ALPHA -> ALPHA;
+            case GL11.GL_LUMINANCE -> LUMINANCE;
+            case GL11.GL_LUMINANCE_ALPHA -> LUMINANCE_ALPHA;
+            case GL30.GL_RG -> RG;
+            case GL11.GL_RGB -> RGB;
+            case GL12.GL_BGR -> BGR;
+            case GL11.GL_RGBA -> RGBA;
+            case GL12.GL_BGRA -> BGRA;
+            default -> throw new IllegalArgumentException("Invalid color upload format 0x" + Integer.toHexString(format));
+        };
+        final int count = 2;
+        final int pixelBytes = PixelOps.glPixelSize(format, type);
+        final int alignment = store == null ? 4 : store.unpackAlignment;
+        final int rowLength = store != null && store.unpackRowLength > 0 ? store.unpackRowLength : width;
+        final int stride = PixelOps.alignedRowStride(rowLength, pixelBytes, alignment);
+        final int imageHeight = volume && store != null && store.unpackImageHeight > 0 ? store.unpackImageHeight : height;
+        final long sliceBytes = (long) stride * imageHeight;
+        final long rowOffset = store == null ? 0L : (long) store.unpackSkipRows * stride + (long) store.unpackSkipPixels * pixelBytes;
+        final long imageOffset = volume && store != null ? Math.multiplyExact((long) store.unpackSkipImages, sliceBytes) : 0L;
+        final long base = Math.addExact(source.position() + rowOffset, imageOffset);
+        final int bytes = Math.multiplyExact(Math.multiplyExact(width, height), Math.multiplyExact(depth, count * 2));
+        if (bytes > 0 && Math.addExact(base, Math.addExact(Math.multiplyExact(depth - 1L, sliceBytes),
+            (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
+            throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
+        final boolean swapped = store != null && store.unpackSwapBytes;
+        final boolean sameComponents = format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+        if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
+            && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
+        final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
+        final ByteBuffer output = workspace == null ? MemoryUtil.memAlloc(bytes) : workspace.apply(bytes).buffer();
+        output.position(0).limit(bytes);
+        int destination = 0;
+        for (int z = 0; z < depth; z++) {
+            for (int y = 0; y < height; y++) {
+                int pixel = Math.toIntExact(base + z * sliceBytes + (long) y * stride);
+                for (int x = 0; x < width; x++, pixel += pixelBytes) {
+                    for (int c = 0; c < count; c++) {
+                        final int index = channels[c];
+                        output.putShort(destination, encode(input, pixel, type, index));
+                        destination += Short.BYTES;
+                    }
+                }
+            }
+        }
+        return output;
+    }
+
+    private static final int ZERO = -1;
+    private static final int ONE = -2;
+    private static final int[] RED = {0, ZERO, ZERO, ONE}, GREEN = {ZERO, 0, ZERO, ONE}, BLUE = {ZERO, ZERO, 0, ONE};
+    private static final int[] ALPHA = {ZERO, ZERO, ZERO, 0}, LUMINANCE = {0, 0, 0, ONE}, LUMINANCE_ALPHA = {0, 0, 0, 1};
+    private static final int[] RG = {0, 1, ZERO, ONE}, RGB = {0, 1, 2, ONE}, BGR = {2, 1, 0, ONE};
+    private static final int[] RGBA = {0, 1, 2, 3}, BGRA = {2, 1, 0, 3};
+
+    private static short encode(ByteBuffer src, int pixel, int type, int index) {
+        if (index == ZERO) return 0;
+        if (index == ONE) return (short) 0xffff;
+        if (type == GL11.GL_UNSIGNED_SHORT)
+            return src.getShort(pixel + index * 2);
+
+        final double value = switch (type) {
+            case GL11.GL_BYTE -> Math.max(-1.0, src.get(pixel + index) / 127.0);
+            case GL11.GL_UNSIGNED_BYTE -> Byte.toUnsignedInt(src.get(pixel + index)) / 255.0;
+            case GL11.GL_SHORT -> Math.max(-1.0, src.getShort(pixel + index * 2) / 32767.0);
+            case GL11.GL_UNSIGNED_SHORT -> Short.toUnsignedInt(src.getShort(pixel + index * 2)) / 65535.0;
+            case GL11.GL_INT -> Math.max(-1.0, src.getInt(pixel + index * 4) / 2147483647.0);
+            case GL11.GL_UNSIGNED_INT -> Integer.toUnsignedLong(src.getInt(pixel + index * 4)) / 4294967295.0;
+            case GL11.GL_FLOAT -> src.getFloat(pixel + index * 4);
+            case GL30.GL_HALF_FLOAT -> PixelPack.halfToFloat(Short.toUnsignedInt(src.getShort(pixel + index * 2)));
+            case GL30.GL_UNSIGNED_INT_10F_11F_11F_REV -> {
+                final int bits = src.getInt(pixel);
+                yield index == 2 ? PixelPack.uf10ToFloat(bits >>> 22) : PixelPack.uf11ToFloat((bits >>> (11 * index)) & 2047);
+            }
+            case GL30.GL_UNSIGNED_INT_5_9_9_9_REV -> {
+                final int bits = src.getInt(pixel);
+                yield Math.scalb((double) ((bits >>> (9 * index)) & 511), (bits >>> 27) - 24);
+            }
+            default -> {
+                final int word = switch (GLTypes.packedTexelBytes(type)) {
+                    case 1 -> Byte.toUnsignedInt(src.get(pixel));
+                    case 2 -> Short.toUnsignedInt(src.getShort(pixel));
+                    case 4 -> src.getInt(pixel);
+                    default -> throw new IllegalArgumentException("Invalid color upload type 0x" + Integer.toHexString(type));
+                };
+                final int mask = (1 << PixelPack.packedBits(type, index)) - 1;
+                yield ((word >>> PixelPack.packedShift(type, index)) & mask) / (double) mask;
+            }
+        };
+        return (short) Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0);
+    }
+}

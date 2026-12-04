@@ -66,6 +66,7 @@ public final class TextureTransfers {
                 destination.z(z).d(depth);
                 SDL_UploadToGPUTexture(copyPass, source, destination, false);
             }
+            resources.markTextureContentDefined(handle);
             resources.markTextureWritten(handle);
         } finally {
             SDL_ReleaseGPUTransferBuffer(device.getDevice(), transfer);
@@ -100,6 +101,7 @@ public final class TextureTransfers {
                     SDL_UploadToGPUTexture(copyPass, source, destination, false);
                 }
             }
+            resources.markTextureContentDefined(handle);
             resources.markTextureWritten(handle);
         } finally {
             SDL_ReleaseGPUTransferBuffer(device.getDevice(), transfer);

@@ -148,9 +148,9 @@ public final class PixelOps {
     }
 
     public static int alignedRowStride(int rowPixels, int pixelBytes, int alignment) {
-        final int unaligned = rowPixels * pixelBytes;
+        final long unaligned = (long) rowPixels * pixelBytes;
         final int align = Math.max(1, alignment);
-        return ((unaligned + align - 1) / align) * align;
+        return Math.toIntExact(((unaligned + align - 1) / align) * align);
     }
 
     public static int sdlFormatTexelBytes(int sdlFormat) {
@@ -311,6 +311,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src, int width, int height) {
         if (src == null) return null;
+        if (Color16Upload.supports(dstSdlFormat))
+            return Color16Upload.convert(format, type, src, width, height, 1, false, null, null);
         if (dstSdlFormat == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) return prepareRgb10A2Upload(format, type, src, width, height);
         final boolean storageBgra = isBgraSdlFormat(dstSdlFormat);
         final ByteBuffer expanded = expandToRGBA(format, src, width, height);
@@ -324,6 +326,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src,
         int width, int height, ContextState.PixelStoreState ps) {
+        if (src != null && Color16Upload.supports(dstSdlFormat))
+            return Color16Upload.convert(format, type, src, width, height, 1, false, ps, null);
         if (src == null || ps == null || ps.isDefault()) {
             return prepareUploadBuffer(format, type, dstSdlFormat, src, width, height);
         }
@@ -353,6 +357,8 @@ public final class PixelOps {
         int width, int height, ContextState.PixelStoreState ps, NumericBuffer inputView,
         IntFunction<NumericBuffer> destination) {
         if (src == null) return null;
+        if (Color16Upload.supports(dstSdlFormat))
+            return Color16Upload.convert(format, type, src, width, height, 1, false, ps, destination);
         final boolean unpack = ps != null && !ps.isDefault();
         final int channels;
         final boolean alphaOnly;

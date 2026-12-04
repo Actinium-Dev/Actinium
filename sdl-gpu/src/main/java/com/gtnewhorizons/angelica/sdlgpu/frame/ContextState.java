@@ -57,10 +57,15 @@ public final class ContextState {
         public int unpackRowLength = 0;
         public int unpackSkipPixels = 0;
         public int unpackSkipRows = 0;
+        public int unpackImageHeight;
+        public int unpackSkipImages;
+        public boolean unpackSwapBytes;
         public int packAlignment = 4;
         public int packRowLength = 0;
         public int packSkipPixels = 0;
         public int packSkipRows = 0;
+        public int packImageHeight;
+        public int packSkipImages;
         public boolean packSwapBytes;
         public boolean isDefault() {
             return unpackAlignment == 4 && unpackRowLength == 0 && unpackSkipPixels == 0 && unpackSkipRows == 0 && packAlignment == 4;
