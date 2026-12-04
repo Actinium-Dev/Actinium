@@ -38,6 +38,24 @@ public final class SamplerBinder {
         this.shaderManager = shaderManager;
     }
 
+    private SampledTextureViews views;
+
+    public void setSampledViews(SampledTextureViews views) {
+        this.views = views;
+    }
+
+    public void prepareGraphics(ContextState st) {
+        if (views != null) views.prepareGraphics(st, st.boundProgramObj);
+    }
+
+    public void prepareTexture(ContextState st, int id) {
+        if (views != null) views.prepare(st, id);
+    }
+
+    public long textureHandle(int id) {
+        return views == null ? resourceManager.getTextureHandle(id) : views.handle(id);
+    }
+
     public long getSamplerForTexture(int glTexId) {
         final TextureSamplerState ss = resourceManager.getTexSamplerState(glTexId);
         if (ss == null) return resourceManager.getOrCreateDefaultSampler();
@@ -152,7 +170,7 @@ public final class SamplerBinder {
             }
             final int glUnit = samplerUnits[i];
             final int glTexId = st.boundTexture(glUnit);
-            long texHandle = (glTexId != 0) ? resourceManager.getTextureHandle(glTexId) : 0;
+            long texHandle = (glTexId != 0) ? textureHandle(glTexId) : 0;
             if (texHandle == 0) {
                 texHandle = fallbackTexture;
                 if (loggedFallbackSubs.add(((long) st.boundProgram << 32) | (glUnit & 0xFFFFFFFFL))) {

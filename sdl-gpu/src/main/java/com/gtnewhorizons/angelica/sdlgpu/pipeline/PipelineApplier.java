@@ -156,6 +156,7 @@ public final class PipelineApplier {
         if (!f.frameActive) return;
 
         fboClearTracker.flushPendingClearsForBoundSamplers(st);
+        if (draw) samplerBinder.prepareGraphics(st);
 
         if (!st.deferUploads) {
             persistentSync.uploadDirtyPersistentRegion();

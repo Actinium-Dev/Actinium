@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
@@ -28,6 +29,18 @@ public final class TextureOps {
     private final ResourceManager resourceManager;
     private final FBOClearTracker fboClearTracker;
     private IntConsumer mipmapGenerator;
+    private IntConsumer sampledRangeChanged;
+
+    public void setSampledRangeChanged(IntConsumer changed) {
+        sampledRangeChanged = changed;
+    }
+
+    private void updateSampledRange(ContextState st, int glId, int pname) {
+        if (pname == GL12.GL_TEXTURE_MAX_LEVEL || pname == GL12.GL_TEXTURE_BASE_LEVEL) {
+            st.samplerBindGen++;
+            sampledRangeChanged.accept(glId);
+        }
+    }
     private ByteBuffer readbackStaging;
     private long readbackStagingAddress;
 
@@ -77,6 +90,7 @@ public final class TextureOps {
         finishPendingMipGen(glId);
         final TextureSamplerState ss = resourceManager.getOrCreateTexSamplerState(glId);
         if (ss.invalidate(ss.seti(pname, param))) st.samplerBindGen++;
+        updateSampledRange(st, glId, pname);
     }
 
     public void texParameterf(ContextState st, int pname, float param, int glId) {
@@ -84,6 +98,7 @@ public final class TextureOps {
         finishPendingMipGen(glId);
         final TextureSamplerState ss = resourceManager.getOrCreateTexSamplerState(glId);
         if (ss.invalidate(ss.setf(pname, param))) st.samplerBindGen++;
+        updateSampledRange(st, glId, pname);
     }
 
     /// requires a flush + submit to not read stale data

@@ -74,6 +74,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TransferThread;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
@@ -201,9 +202,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final FenceTracker fenceTracker = new FenceTracker(device, frameManager);
     private final LongArrayFIFOQueue frameSyncs = new LongArrayFIFOQueue();
     private final FBOClearTracker fboClearTracker = new FBOClearTracker(frameManager, resourceManager, shaderManager);
+    private final SampledTextureViews sampledViews = new SampledTextureViews(resourceManager, frameManager, fboClearTracker);
     private final SamplerBinder samplerBinder = new SamplerBinder(device, resourceManager, shaderManager);
     private final MovedSamplerConversion movedSamplerConversion = new MovedSamplerConversion(frameManager, pipelineStore, fullscreenPass);
-    private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion);
+    private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion, sampledViews);
     private final StorageTextureBinder storageTextureBinder = new StorageTextureBinder(resourceManager, shaderManager, movedSamplerCopies);
     private final StorageBufferBinder storageBufferBinder = new StorageBufferBinder(resourceManager, shaderManager);
     private final ComputeBinder computeBinder = new ComputeBinder(frameManager, resourceManager, shaderManager, samplerBinder);
@@ -339,6 +341,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
         }
         frameManager.setResourceManager(resourceManager);
+        samplerBinder.setSampledViews(sampledViews);
+        textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
         geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
         geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
@@ -372,7 +376,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineApplier.setDeferredUploadSink(this::enqueuePreCopied);
         frameManager.setRenderPassEndHook(vertexWriteReplayer::flush);
         resourceManager.setTextureReplaceHook(this::flushVertexWritesBeforeTextureChange);
-        resourceManager.setTextureReleaseListener(movedSamplerCopies::releaseCopyOf);
+        resourceManager.setTextureReleaseListener(source -> {
+            sampledViews.release(source);
+            movedSamplerCopies.releaseCopyOf(source);
+        });
         frameManager.setPreRenderPassHook(() -> {
             final ContextState st = s();
             pipelineApplier.flushUniformBlocks(st);
@@ -636,6 +643,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         fullscreenPass.shutdown();
         textureOps.shutdown();
         pipelineStore.shutdown();
+        sampledViews.shutdown();
         movedSamplerCopies.releaseAll();
         shaderManager.shutdown();
         resourceManager.shutdown();
@@ -1943,6 +1951,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         textureOps.clearPendingMipGen(texture);
         fboClearTracker.scrubPendingClearsForTexture(s(), texture);
         resourceManager.deleteTexture(texture);
+        sampledViews.parametersChanged(texture);
     }
 
     /**

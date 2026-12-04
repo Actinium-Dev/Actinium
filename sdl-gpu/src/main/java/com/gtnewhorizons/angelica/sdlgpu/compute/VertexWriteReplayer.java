@@ -129,6 +129,9 @@ public final class VertexWriteReplayer {
                 st.boundStorageTextureLevel[i] = 0;
                 st.boundStorageTextureAccess[i] = imageAccess(i, written);
             }
+            for (int i = start; i < end; i++) {
+                for (int id : captures.get(i).samplerTextures) computeBinder.prepareTexture(st, id);
+            }
             applySamplerTextures(st, replay, captures.get(start));
 
             st.boundProgram = replay.replayProgram;

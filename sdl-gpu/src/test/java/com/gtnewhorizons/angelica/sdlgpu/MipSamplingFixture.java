@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestInstance;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
@@ -189,4 +190,24 @@ abstract class MipSamplingFixture {
         return id;
     }
 
+    void assertMipRange(Stage stage, String samplerType, float base, float last, float physicalZero) {
+        int sampler = backend.genSamplers();
+        try {
+            backend.samplerParameteri(sampler, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_NEAREST);
+            backend.samplerParameteri(sampler, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            backend.bindSampler(0, sampler);
+            backend.texParameteri(TARGET, GL12.GL_TEXTURE_BASE_LEVEL, 1);
+            backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 2);
+            int program = sampledProgram(stage, "uniform " + samplerType + " src;",
+                "vec4(textureLod(src,vec2(.5),0).r,textureLod(src,vec2(.5),6).r,texelFetch(src,ivec2(0),1).r,textureSize(src,0).x)");
+            backend.uniform1i(backend.getUniformLocation(program, "src"), 0);
+            assertSample(stage, base, last, last, 4);
+            backend.texParameterf(TARGET, GL12.GL_TEXTURE_BASE_LEVEL, 0);
+            backend.texParameterf(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 1);
+            assertSample(stage, physicalZero, base, base, 8);
+        } finally {
+            backend.bindSampler(0, 0);
+            backend.deleteSamplers(sampler);
+        }
+    }
 }

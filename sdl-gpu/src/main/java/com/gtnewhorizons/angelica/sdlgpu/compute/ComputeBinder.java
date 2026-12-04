@@ -95,6 +95,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (images != null) images.prepare(st, prog);
+            prepareSamplers(st, prog);
             final long pipeline = images == null || storage != null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
             if (pipeline == 0) return 0;
             final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
@@ -188,6 +189,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private void executeInBatchScope(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         final long cb = frameManager.getCommandBuffer();
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        if (st.computeBatchPass != 0 && prog != null && prog.computeBindingMap != null) prepareSamplers(st, prog);
         if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) {
             frameManager.noteComputeBatchJoin();
             final long pass = st.computeBatchPass;
@@ -393,6 +395,19 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return buf;
     }
 
+    void prepareTexture(ContextState st, int texture) {
+        samplerBinder.prepareTexture(st, texture);
+    }
+
+    private void prepareSamplers(ContextState st, ShaderManager.ProgramObject prog) {
+        var map = prog.computeBindingMap;
+        int[] slots = map.samplerGlSlots();
+        for (int i = 0; i < slots.length; i++) {
+            int unit = resolveUnit(prog.samplerTextureUnits, map.samplerNames(), i, slots[i]);
+            prepareTexture(st, st.boundTexture(unit));
+        }
+    }
+
     private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, int[] units, String[] names, MemoryStack stack) {
         if (units.length == 0) return true;
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
@@ -403,7 +418,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 return false;
             }
             final int texGlId = st.boundTextures[unit];
-            long texHandle = texGlId != 0 ? resourceManager.getTextureHandle(texGlId) : 0;
+            long texHandle = texGlId != 0 ? samplerBinder.textureHandle(texGlId) : 0;
             if (texHandle == 0) {
                 texHandle = resourceManager.getOrCreateFallbackTexture();
                 if (texHandle == 0) { warnMissingBinding(st, 2, "sampler texture unit", unit, true); return false; }

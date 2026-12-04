@@ -17,6 +17,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -507,6 +508,8 @@ public final class ResourceManager {
     private volatile Long2ObjectOpenHashMap<AtomicLong> textureWriteVersions = new Long2ObjectOpenHashMap<>();
     private final AtomicLong textureWriteGeneration = new AtomicLong();
 
+    private final Long2IntOpenHashMap writeObservers = new Long2IntOpenHashMap();
+
     public void trackTextureWrites(long handle) {
         if (handle != 0) setWriteTracking(handle, true);
     }
@@ -518,7 +521,12 @@ public final class ResourceManager {
     private void setWriteTracking(long handle, boolean track) {
         wLock.lock();
         try {
-            if (textureWriteVersions.containsKey(handle) == track) return;
+            if (track) {
+                if (writeObservers.addTo(handle, 1) != 0) return;
+            } else {
+                if (writeObservers.addTo(handle, -1) > 1) return;
+                writeObservers.remove(handle);
+            }
             final Long2ObjectOpenHashMap<AtomicLong> versions = new Long2ObjectOpenHashMap<>(textureWriteVersions);
             if (track) versions.put(handle, new AtomicLong());
             else versions.remove(handle);
@@ -779,7 +787,7 @@ public final class ResourceManager {
         return true;
     }
 
-    private static void copyMipRange(long cp, long srcTex, int srcBase, long dstTex, int dstBase,
+    public static void copyMipRange(long cp, long srcTex, int srcBase, long dstTex, int dstBase,
                                      int glTarget, int width, int height, int depth, int levels) {
         final boolean volume = glTarget == GL12.GL_TEXTURE_3D;
         final boolean array1D = glTarget == GL30.GL_TEXTURE_1D_ARRAY;
@@ -798,6 +806,16 @@ public final class ResourceManager {
                 }
             }
         }
+    }
+
+    public long createSampledMipRange(TextureMeta meta) {
+        final int type = mapTextureType(meta.glTarget);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, type, meta.usage)) {
+            throw new IllegalArgumentException("SDL " + device.getDriverName() + " cannot sample GL format 0x"
+                + Integer.toHexString(meta.glFormat) + " with texture type " + type + " and SDL usage " + meta.usage);
+        }
+        return createMipScratch(type, meta.sdlFormat, meta.width, TextureTransfers.mipHeight(meta, 0),
+            TextureTransfers.mipDepth(meta, 0), meta.levels, meta.usage);
     }
 
     public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
