@@ -1,6 +1,6 @@
 # Eclipse 体积云远平面截断问题
 
-最后更新：2026-08-03
+最后更新：2026-12-04
 
 ## 背景
 
@@ -64,3 +64,11 @@ float lViewPosM = length(viewPos) >= far - 1.0 ? 100000000.0
 - `gradlew :test --no-daemon` 通过。
 - 客户端实测中，补丁前 `colortex10` 中心 alpha 约为 `0.98`；补丁后约为 `0`，中心空洞消失。
 - Celeritas 的 vertex/geometry 地形修复及测试保留。
+
+## 发布包中的准心圆盘
+
+2026-12-04，crl_t 实例使用 SDL GPU（Vulkan）加载 `Eclipse-Shader-Unstable-2026-10-10.zip` 时，准心附近再次出现跟随视角移动的圆盘。实例缓存中的两份云片元着色器都保留了原始截断公式。
+
+`patchVolumetricCloudReferenceDistance` 先用 `Matcher.find()` 读取位置变量名。发布包的 Java 字节码降级工具将后续的 `replaceAll(Function)` 改写为从当前位置继续搜索，跳过了已经找到的唯一一处公式。改用 `replaceAll(String)` 并通过 `Matcher.quoteReplacement` 原样写入 GLSL 后，天空查找表和场景深度两个片元程序均应用了对应的远平面修正。
+
+用实例的两份预处理源码对照发布包，旧包应用修正 0 处，新包两份均命中。用户在同一实例使用 `b45e4107a-sdl-cosmic-cloud-test` 测试包确认，准心圆盘消失。
