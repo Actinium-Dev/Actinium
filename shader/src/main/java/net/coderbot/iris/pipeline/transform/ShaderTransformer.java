@@ -15,6 +15,7 @@ import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
+import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
@@ -223,6 +224,9 @@ public class ShaderTransformer {
         computeTypes.put(PatchShaderType.COMPUTE, transformer);
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(computeTypes, parameters);
+        }
+        if (parameters instanceof ComputeParameters computeParameters) {
+            SdlComputeImageFormats.transform(transformer, computeParameters.getColorImageFormats());
         }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);

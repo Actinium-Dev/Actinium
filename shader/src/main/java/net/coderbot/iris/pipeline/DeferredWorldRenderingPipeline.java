@@ -2474,7 +2474,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 ProgramBuilder builder;
 
                 try {
-                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null), TextureStage.GBUFFERS_AND_SHADOW, getTextureMap());
+                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+                        TextureStage.GBUFFERS_AND_SHADOW, getTextureMap(), renderTargets);
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
                 } catch (RuntimeException e) {
@@ -2535,7 +2536,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 ProgramBuilder builder;
 
                 try {
-                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null), TextureStage.SETUP, getTextureMap());
+                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+                        TextureStage.SETUP, getTextureMap(), renderTargets);
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
                 } catch (RuntimeException e) {

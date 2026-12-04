@@ -475,7 +475,7 @@ public final class RwImageStoreExtractor {
 
     private static void applyComputeMutations(Transformer tc, Set<String> writtenImages, Map<String, ImageDecl> declared, Set<String> chunkAttrsUsed, RwExtractMode mode, Set<String> nonWriteonlyImages) {
         hoistNonConstGlobalInitializers(tc);
-        renameMainToVgBody(tc);
+        prepareComputeBody(tc, mode);
         if (mode != RwExtractMode.VERTEX_REPLAY) rewriteImageAtomicsToNonAtomic(tc, declared, writtenImages, nonWriteonlyImages);
         for (String name : writtenImages) tc.removeVariable(name);
         if (mode == RwExtractMode.CHUNK || mode == RwExtractMode.VERTEX_REPLAY) {
@@ -844,18 +844,22 @@ public final class RwImageStoreExtractor {
         for (int i = 0; i < node.getChildCount(); i++) blankAllTerminals(node.getChild(i));
     }
 
-    private static void renameMainToVgBody(Transformer t) {
+    private static void prepareComputeBody(Transformer t, RwExtractMode mode) {
         t.mutateTree(tree -> {
-            final var fdefNodes11 = GlslAstHelpers.collectAll(tree, GLSLParser.Function_definitionContext.class);
-            final var fdefNodes11Size = fdefNodes11.size();
-            final Object[] fdefNodes11Array = fdefNodes11.elements();
-            for (int fdefIndex = 0; fdefIndex < fdefNodes11Size; fdefIndex++) {
-                GLSLParser.Function_definitionContext fdef = (GLSLParser.Function_definitionContext) fdefNodes11Array[fdefIndex];
-                final var id = fdef.function_prototype().IDENTIFIER();
+            for (var function : GlslAstHelpers.collectAll(tree, GLSLParser.Function_definitionContext.class)) {
+                final var id = function.function_prototype().IDENTIFIER();
                 if (id == null) continue;
                 if (!"main".equals(id.getText())) continue;
                 if (id.getSymbol() instanceof CommonToken ct) {
                     ct.setText("_vg_body");
+                }
+                if (mode == RwExtractMode.COMPOSITE_FSH) {
+                    // The dispatch entry point returns immediately after the fragment body.
+                    for (var jump : GlslAstHelpers.collectAll(function, GLSLParser.Jump_statementContext.class)) {
+                        if (jump.DISCARD() != null) {
+                            GlslAstHelpers.replaceNode(jump, ShaderParser.parseSnippet("return;", GLSLParser::jump_statement));
+                        }
+                    }
                 }
                 return;
             }

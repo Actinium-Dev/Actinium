@@ -1,0 +1,130 @@
+package net.coderbot.iris.pipeline.transform;
+
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.shaderpack.texture.TextureStage;
+import org.junit.jupiter.api.Test;
+import org.taumc.glsl.ShaderParser;
+import org.taumc.glsl.Transformer;
+import org.taumc.glsl.grammar.GLSLParser;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static net.coderbot.iris.gl.texture.InternalTextureFormat.RGBA16F;
+import static net.coderbot.iris.gl.texture.InternalTextureFormat.RGBA32F;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+class SdlComputeImageFormatsTest {
+    @Test
+    void addsRenderTargetFormatsToRevelationImageDeclarations() {
+        String source = """
+            #version 430
+            layout(local_size_x = 1) in;
+            uniform sampler2D colortex0;
+            writeonly uniform image2D colorimg0;
+            restrict writeonly uniform image2D colorimg3;
+            void main() {
+                vec4 value = texelFetch(colortex0, ivec2(0), 0);
+                imageStore(colorimg0, ivec2(0), value);
+                imageStore(colorimg3, ivec2(0), value);
+            }
+            """;
+        var parsed = ShaderParser.parseShader(source);
+        var transformer = new Transformer(parsed.full());
+        SdlComputeImageFormats.transform(transformer, Map.of("colorimg0", RGBA16F, "colorimg3", RGBA16F));
+
+        var declarations = imageDeclarations(GlslTransformUtils.getFormattedShader(parsed.full(), "#version 430"));
+        assertEquals(Map.of(
+            "colorimg0", List.of("rgba16f", "writeonly", "uniform"),
+            "colorimg3", List.of("rgba16f", "restrict", "writeonly", "uniform")
+        ), declarations);
+    }
+
+    @Test
+    void appliesFormatsPerDeclaratorAndPreservesExplicitLayoutsAndBindings() {
+        String source = """
+            #version 430
+            layout(local_size_x = 1) in;
+            layout(binding = 2) writeonly uniform image2D colorimg0, colorimg1, customImage, colorimg9;
+            layout(binding = 3, rgba32f) writeonly uniform image2D colorimg2;
+            layout(binding = 4) layout(rgba8) writeonly uniform image2D colorimg4;
+            layout(binding = 5) writeonly uniform uimage2D colorimg5;
+            writeonly uniform uimage2D colorimg6;
+            void main() {}
+            """;
+        String transformed = patchCompute(source, Map.of(
+            "colorimg0", RGBA16F, "colorimg1", InternalTextureFormat.R32F, "colorimg2", RGBA16F,
+            "colorimg4", RGBA16F, "colorimg5", InternalTextureFormat.R32UI, "colorimg6", RGBA16F,
+            "colorimg9", InternalTextureFormat.RGB9_E5
+        ));
+
+        assertEquals(Map.of(
+            "colorimg0", List.of("rgba16f", "binding=2", "writeonly", "uniform"),
+            "colorimg1", List.of("r32f", "binding=2", "writeonly", "uniform"),
+            "customImage", List.of("binding=2", "writeonly", "uniform"),
+            "colorimg9", List.of("binding=2", "writeonly", "uniform"),
+            "colorimg2", List.of("binding=3", "rgba32f", "writeonly", "uniform"),
+            "colorimg4", List.of("binding=4", "rgba8", "writeonly", "uniform"),
+            "colorimg5", List.of("r32ui", "binding=5", "writeonly", "uniform"),
+            "colorimg6", List.of("writeonly", "uniform")
+        ), imageDeclarations(transformed));
+    }
+
+    @Test
+    void cachesComputeSourcesByRenderTargetFormat() {
+        String source = """
+            #version 430
+            layout(local_size_x = 1) in;
+            writeonly uniform image2D colorimg0;
+            void main() { imageStore(colorimg0, ivec2(0), vec4(1.0)); }
+            """;
+        String first = patchCompute(source, Map.of("colorimg0", RGBA16F));
+        String second = patchCompute(source, Map.of("colorimg0", RGBA32F));
+        String withoutFormats = TransformPatcher.patchCompute("image_formats", source, TextureStage.COMPOSITE_AND_FINAL, null);
+
+        assertEquals(List.of("rgba16f", "writeonly", "uniform"), imageDeclarations(first).get("colorimg0"));
+        assertEquals(List.of("rgba32f", "writeonly", "uniform"), imageDeclarations(second).get("colorimg0"));
+        assertEquals(List.of("writeonly", "uniform"), imageDeclarations(withoutFormats).get("colorimg0"));
+        assertSame(first, patchCompute(source, Map.of("colorimg0", RGBA16F)));
+    }
+
+    private static String patchCompute(String source, Map<String, InternalTextureFormat> formats) {
+        RenderSystem.initializeGlslCapabilityForTesting(460);
+        return TransformPatcher.patchCompute("image_formats", source, TextureStage.COMPOSITE_AND_FINAL, null, formats);
+    }
+
+    private static Map<String, List<String>> imageDeclarations(String source) {
+        final Map<String, List<String>> result = new LinkedHashMap<>();
+        final var root = ShaderParser.parseShader(source).full();
+        for (var external : root.external_declaration()) {
+            final var declaration = external.declaration();
+            if (declaration == null || declaration.init_declarator_list() == null) continue;
+            final var list = declaration.init_declarator_list();
+            final var single = list.single_declaration();
+            final var type = single.fully_specified_type();
+            if (!type.type_specifier().getText().endsWith("image2D")) continue;
+
+            final List<String> qualifiers = new ArrayList<>();
+            for (var qualifier : type.type_qualifier().single_type_qualifier()) {
+                final var layout = qualifier.layout_qualifier();
+                if (layout == null) {
+                    qualifiers.add(qualifier.getText());
+                } else {
+                    for (GLSLParser.Layout_qualifier_idContext id : layout.layout_qualifier_id_list().layout_qualifier_id()) {
+                        qualifiers.add(id.getText());
+                    }
+                }
+            }
+            result.put(single.typeless_declaration().IDENTIFIER().getText(), qualifiers);
+            for (var declarator : list.typeless_declaration()) {
+                result.put(declarator.IDENTIFIER().getText(), qualifiers);
+            }
+        }
+        return result;
+    }
+}

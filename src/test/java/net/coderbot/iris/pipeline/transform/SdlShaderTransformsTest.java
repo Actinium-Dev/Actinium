@@ -221,6 +221,29 @@ class SdlShaderTransformsTest {
     }
 
     @Test
+    void fragmentDiscardSkipsTheComputeImageWrite() {
+        String fragment = """
+            #version 460 core
+            layout(rgba16f) writeonly uniform image2D marks;
+            void main() {
+                if (gl_FragCoord.x < 2.0) discard;
+                imageStore(marks, ivec2(gl_FragCoord.xy), vec4(1.0));
+            }
+            """;
+        var result = RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, "composite");
+        var raster = ShaderParser.parseShader(result.strippedSource()).full();
+        var compute = ShaderParser.parseShader(result.computeSource()).full();
+        var body = GlslAstHelpers.collectAll(compute, GLSLParser.Function_definitionContext.class).stream()
+            .filter(function -> function.function_prototype().IDENTIFIER().getText().equals("_vg_body"))
+            .findFirst().orElseThrow();
+        var branch = GlslAstHelpers.collectAll(body, GLSLParser.Selection_statementContext.class).getFirst();
+        assertNotNull(GlslAstHelpers.collectAll(branch, GLSLParser.Jump_statementContext.class).getFirst().RETURN());
+        assertNotNull(GlslAstHelpers.collectAll(raster, GLSLParser.Jump_statementContext.class).getFirst().DISCARD());
+        assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+        assertCompiles(result.strippedSource(), GL20.GL_FRAGMENT_SHADER);
+    }
+
+    @Test
     void namedFragmentOutputFeedsImageStoreInTheComputePrepass() {
         String fragment = """
             #version 460 core
