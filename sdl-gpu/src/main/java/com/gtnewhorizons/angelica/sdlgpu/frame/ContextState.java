@@ -136,6 +136,7 @@ public final class ContextState {
     public boolean rasterizerDiscard;
     public int activeTextureUnit;
     public int boundProgram;
+    public int programUseError;
     public int autoPushedProgram;
 
     public final PipelineCache pipeline = new PipelineCache();

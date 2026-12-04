@@ -1434,9 +1434,40 @@ public final class ShaderManager {
         if (prog.computeShader  != 0) body.accept(prog.computeShader);
     }
 
-    public void markProgramForDeletion(int program) {
+    public synchronized void deleteProgram(int program) {
         final ProgramObject prog = programObjects.get(program);
-        if (prog != null) prog.deletePending = true;
+        if (prog == null) return;
+        if (prog.nameBindings == 0) releaseProgramFinal(program);
+        else prog.deletePending = true;
+    }
+
+    /** Updates the GL context binding. Each installed executable lives until its last context releases it. */
+    public synchronized boolean changeCurrentProgram(ContextState state, int program) {
+        ProgramObject next = programObjects.get(program);
+        if (program != 0 && (next == null || !next.linked)) {
+            if (state.programUseError == GL11.GL_NO_ERROR)
+                state.programUseError = next == null && !isShader(program) ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION;
+            return false;
+        }
+        ProgramObject previous = state.boundProgramObj;
+        if (previous == next && state.boundProgram == program) return false;
+        if (next != null) {
+            next.nameBindings++;
+            next.executableBindings++;
+        }
+        if (previous != null) {
+            int previousId = state.boundProgram;
+            ProgramObject owner = programObjects.get(previousId);
+            owner.nameBindings--;
+            previous.executableBindings--;
+            if (previous != owner && previous.executableBindings == 0) releaseProgramGpuResources(previous);
+            if (owner.nameBindings == 0 && owner.deletePending) releaseProgramFinal(previousId);
+            else if (previous == owner && previous.executableBindings == 0 && !previous.linked)
+                releaseProgramGpuResources(previous);
+        }
+        state.boundProgram = program;
+        state.boundProgramObj = next;
+        return true;
     }
 
     public boolean isLinked(int program) {
@@ -2031,10 +2062,40 @@ public final class ShaderManager {
             (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, isVertex, explicitInputs));
     }
 
-    public void linkProgram(int program) {
+    public synchronized void linkProgram(int program) {
         final ProgramObject prog = programObjects.get(program);
         if (prog == null) return;
+        if (prog.executableBindings == 0 || (prog.geometry == null && prog.geometryShader == 0)) {
+            linkProgram(program, prog);
+            return;
+        }
 
+        // Link separately so failures after any of the three internal links preserve the installed uniforms and handles.
+        ProgramObject candidate = new ProgramObject();
+        candidate.vertexShader = prog.vertexShader;
+        candidate.geometryShader = prog.geometryShader;
+        candidate.fragmentShader = prog.fragmentShader;
+        candidate.computeShader = prog.computeShader;
+        candidate.attribLocationBindings.putAll(prog.attribLocationBindings);
+        boolean published = false;
+        try {
+            linkProgram(program, candidate);
+            if (!candidate.linked) {
+                prog.infoLog = candidate.infoLog;
+                prog.linked = false;
+                return;
+            }
+            candidate.deletePending = prog.deletePending;
+            candidate.nameBindings = prog.nameBindings;
+            candidate.vertexWriteReplay = prog.vertexWriteReplay;
+            programObjects.put(program, candidate);
+            published = true;
+        } finally {
+            if (!published) releaseProgramGpuResources(candidate);
+        }
+    }
+
+    private void linkProgram(int program, ProgramObject prog) {
         if (prog.computeShader != 0 && prog.geometryShader != 0) {
             releaseProgramGpuResources(prog);
             prog.linked = false;
@@ -2367,6 +2428,9 @@ public final class ShaderManager {
     }
 
     public static final class ProgramObject {
+        /** Total context bindings for this GL name, including contexts still using a previous executable. */
+        private int nameBindings;
+        private int executableBindings;
         public GeometryProgram geometry;
         public ByteBuffer computeSpirv;
         public ByteBuffer fragmentSpirv;

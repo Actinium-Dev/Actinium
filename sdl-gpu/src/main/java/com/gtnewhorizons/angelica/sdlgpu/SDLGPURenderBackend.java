@@ -222,7 +222,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
     private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
 
-    private final IntOpenHashSet missingProgramWarned = new IntOpenHashSet();
     private final LongOpenHashSet warnedBufferOps = new LongOpenHashSet();
 
     private boolean droppedCopyWarned;
@@ -588,6 +587,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         frameManager.releaseAllRegisteredFrames();
         resourceManager.shutdownTexSamplerStates();
         for (ContextState st : registeredStates.snapshot()) {
+            shaderManager.changeCurrentProgram(st, 0);
             st.pixelUploads.close();
             if (st.fanIndexBuffer != 0) {
                 resourceManager.releaseBufferHandle(st.fanIndexBuffer);
@@ -738,6 +738,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         frameManager.releaseThreadState();
         if (st != null) {
+            shaderManager.changeCurrentProgram(st, 0);
             st.pixelUploads.close();
             tlState.remove();
             registeredStates.remove(st);
@@ -3115,11 +3116,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void deleteProgram(int program) {
         debugLabels.onProgramDeleted(program);
         uniformEntriesCache.remove(program);
-        if (s().boundProgram == program) {
-            shaderManager.markProgramForDeletion(program);
-            return;
-        }
-        shaderManager.releaseProgramFinal(program);
+        shaderManager.deleteProgram(program);
     }
 
     @Override
@@ -3138,13 +3135,14 @@ public class SDLGPURenderBackend extends RenderBackend {
         shaderManager.linkProgram(program);
         final ContextState st = s();
         if (st.boundProgram == program) {
+            if (shaderManager.isLinked(program)) shaderManager.changeCurrentProgram(st, program);
             refreshBoundProgramShaderHandles(program);
         }
     }
 
     private void refreshBoundProgramShaderHandles(int program) {
         final ContextState cs = s();
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
+        final ShaderManager.ProgramObject prog = cs.boundProgramObj;
         if (prog == null) {
             cs.pipeline.invalidateShaderHandles();
             cs.appliedLogicOpKey = 0;
@@ -3172,53 +3170,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void useProgram(int program) {
         final ContextState cs = s();
-        final int prevBoundProgram = cs.boundProgram;
-        if (prevBoundProgram == program) return;
+        if (!shaderManager.changeCurrentProgram(cs, program)) return;
         debugLabels.updateAutoDebugGroup(cs, program);
-
-        if (prevBoundProgram != 0) {
-            final ShaderManager.ProgramObject prevProg = shaderManager.getProgram(prevBoundProgram);
-            if (prevProg != null && prevProg.deletePending) {
-                shaderManager.releaseProgramFinal(prevBoundProgram);
-            }
-        }
-        cs.boundProgram = program;
-        cs.appliedLogicOpKey = 0;
-        cs.activeLogicOpVariant = null;
-        if (program == 0) {
-            cs.boundProgramObj = null;
-            cs.pipeline.vertexShader = 0;
-            cs.pipeline.fragmentShader = 0;
-            cs.pipeline.programId = 0;
-            cs.pipeline.markShaderDirty();
-            return;
-        }
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog == null) {
-            cs.boundProgramObj = null;
-            if (missingProgramWarned.add(program)) {
-                LOG.warn("useProgram({}): program object missing from shaderManager (was it deleted?); zeroing pipeline shaders, draws will silently skip", program);
-            }
-            cs.pipeline.vertexShader = 0;
-            cs.pipeline.fragmentShader = 0;
-            cs.pipeline.programId = 0;
-            cs.pipeline.markShaderDirty();
-            return;
-        }
-        cs.boundProgramObj = prog;
-        if (prog.sdlVertexShader == 0 && prog.vertexSpirv != null) {
-            final var vr = prog.vertexResources;
-            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
-        }
-        if (prog.sdlFragmentShader == 0 && prog.fragmentSpirv != null) {
-            final var fr = prog.fragmentResources;
-            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
-        }
-        cs.pipeline.vertexShader = prog.sdlVertexShader;
-        cs.pipeline.fragmentShader = prog.sdlFragmentShader;
-        cs.pipeline.programId = program;
-        cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
-        cs.pipeline.markShaderDirty();
+        refreshBoundProgramShaderHandles(program);
     }
 
     @Override
@@ -5408,7 +5362,10 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getError() {
-        return 0;
+        final ContextState state = s();
+        final int error = state.programUseError;
+        state.programUseError = GL11.GL_NO_ERROR;
+        return error;
     }
 
     @Override
