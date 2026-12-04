@@ -78,11 +78,12 @@ final class ShaderStageSerializer {
         }
     }
 
-    static byte[] encodeTransform(String source, Set<String> boolUniforms) {
-        final ByteArrayOutputStream bytes = new ByteArrayOutputStream(source.length() + 256);
+    static byte[] encodeTransform(PrewarmTransformResult transform) {
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream(transform.source().length() + 256);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            writeStr(out, source);
-            writeSortedStrs(out, boolUniforms);
+            writeStr(out, transform.source());
+            writeSortedStrs(out, transform.boolUniforms());
+            writeSortedStrs(out, transform.explicitVsInputs());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -94,7 +95,7 @@ final class ShaderStageSerializer {
             final ByteBuffer in = ByteBuffer.wrap(data);
             final String source = readStr(in);
             final Set<String> bools = readStrSet(in);
-            return new PrewarmTransformResult(source, bools);
+            return new PrewarmTransformResult(source, bools, readStrSet(in));
         } catch (RuntimeException e) {
             LOG.warn("Invalid cached SDL GPU shader transformation; transforming the source again", e);
             return null;
@@ -118,6 +119,8 @@ final class ShaderStageSerializer {
             o.writeInt(v.originalLocation());
             o.writeInt(v.vecSize());
             o.writeInt(v.baseType());
+            o.writeInt(v.slots());
+            o.writeBoolean(v.explicit());
         });
         writeList(out, r.vsOutputs(), (o, v) -> {
             writeStr(o, v.name());
@@ -150,7 +153,7 @@ final class ShaderStageSerializer {
         final List<String> storageImageNames = readStrList(in);
         final int uboSize = in.getInt();
         final List<UboMember> uboMembers = readList(in, ShaderStageSerializer::readMember);
-        final List<VsInput> vsInputs = readList(in, i -> new VsInput(readStr(i), i.getInt(), i.getInt(), i.getInt(), i.getInt()));
+        final List<VsInput> vsInputs = readList(in, i -> new VsInput(readStr(i), i.getInt(), i.getInt(), i.getInt(), i.getInt(), i.getInt(), i.get() != 0));
         final List<VsOutput> vsOutputs = readList(in, i -> new VsOutput(readStr(i), i.getInt()));
         final List<FsInput> fsInputs = readList(in, i -> new FsInput(readStr(i), i.getInt(), i.getInt()));
         final int maxOutputLocation = in.getInt();

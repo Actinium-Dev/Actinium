@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.glsm.shader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -49,8 +48,6 @@ public final class GlslVulkanPreprocess {
     }
 
     public static final String SAMPLERLESS_EXTENSION = "#extension GL_EXT_samplerless_texture_functions : require";
-
-    private static final int MAX_VS_INPUT_LOCATIONS = 16;
 
     private static final int CACHE_MAX = 256;
     private static final Object2ObjectLinkedOpenHashMap<CacheKey, Result> CACHE = new Object2ObjectLinkedOpenHashMap<>();
@@ -132,9 +129,6 @@ public final class GlslVulkanPreprocess {
         final Set<String> readOnlyImages = new ObjectOpenHashSet<>();
         boolean needsSamplerless = false;
 
-        int maxExplicitLoc = -1;
-        final IntArrayList unlocatedVsInputStarts = new IntArrayList();
-
         final var declarations = index.globalDeclarations();
         final var declarations1Size = declarations.size();
         final Object[] declarations1Array = ((ObjectArrayList<GLSLParser.DeclarationContext>) declarations).elements();
@@ -150,13 +144,12 @@ public final class GlslVulkanPreprocess {
             if (tq == null) continue;
 
             boolean hasUniform = false, hasIn = false, hasLocation = false, hasReadonly = false;
-            int locValue = -1;
             int bindingValue = -1;
             for (GLSLParser.Single_type_qualifierContext stq : tq.single_type_qualifier()) {
                 if (stq.storage_qualifier() != null) {
                     final String s = stq.storage_qualifier().getText();
                     if ("uniform".equals(s)) hasUniform = true;
-                    else if ("in".equals(s)) hasIn = true;
+                    else if ("in".equals(s) || "attribute".equals(s)) hasIn = true;
                     else if ("readonly".equals(s)) hasReadonly = true;
                 } else if (stq.layout_qualifier() != null) {
                     for (GLSLParser.Layout_qualifier_idContext id : stq.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
@@ -164,9 +157,6 @@ public final class GlslVulkanPreprocess {
                         final String qualifier = id.IDENTIFIER().getText();
                         if ("location".equals(qualifier)) {
                             hasLocation = true;
-                            if (id.constant_expression() != null) {
-                                try { locValue = Integer.parseInt(id.constant_expression().getText()); } catch (NumberFormatException ignored) {}
-                            }
                         } else if ("binding".equals(qualifier) && id.constant_expression() != null) {
                             try { bindingValue = Integer.parseInt(id.constant_expression().getText()); } catch (NumberFormatException ignored) {}
                         }
@@ -175,6 +165,7 @@ public final class GlslVulkanPreprocess {
             }
 
             final boolean boolDecl = hasUniform && isBool(fst);
+            // Name bindings and active array sizes are known at link time. Preserve the pack's explicit locations.
             final boolean explicitInputDecl = isVertex && hasIn && hasLocation;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
             for (GLSLParser.Typeless_declarationContext td : declarators) {
@@ -197,14 +188,6 @@ public final class GlslVulkanPreprocess {
                     }
                 }
             }
-
-            if (isVertex && hasIn) {
-                if (hasLocation && locValue >= 0) {
-                    if (locValue > maxExplicitLoc) maxExplicitLoc = locValue;
-                } else if (!hasLocation) {
-                    unlocatedVsInputStarts.add(list.getStart().getStartIndex());
-                }
-            }
         }
 
         if (!readOnlyImages.isEmpty()) {
@@ -218,22 +201,6 @@ public final class GlslVulkanPreprocess {
         for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
             final var rename = it.next();
             rename(index, rename.getKey(), rename.getValue(), edits);
-        }
-
-        if (maxExplicitLoc >= 0 && !unlocatedVsInputStarts.isEmpty()) {
-            int next = maxExplicitLoc + 1;
-            int dropped = 0;
-            final var inputCount = unlocatedVsInputStarts.size();
-            final var inputArray = unlocatedVsInputStarts.elements();
-            for (int i = 0; i < inputCount; i++) {
-                int start = inputArray[i];
-                if (next >= MAX_VS_INPUT_LOCATIONS) { dropped++; continue; }
-                edits.add(new Edit(start, start - 1, "layout(location = " + next + ") "));
-                next++;
-            }
-            if (dropped > 0) {
-                LOGGER.warn("'{}': dropped {} VS input location-conflict fixes (would exceed {} attribute slots)", debugName, dropped, MAX_VS_INPUT_LOCATIONS);
-            }
         }
 
         return new Metadata(bools, explicitInputs, needsSamplerless);
@@ -340,7 +307,7 @@ public final class GlslVulkanPreprocess {
         if (td.IDENTIFIER() == null) return;
         final String name = td.IDENTIFIER().getText();
         if (asBool) bools.add(name);
-        if (asInput) inputs.add(name);
+        if (asInput) inputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
         if (hasUniform && td.EQUAL() != null && td.initializer() != null) {
             edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), td.initializer().getStop().getStopIndex(), ""));
         }
