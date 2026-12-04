@@ -209,7 +209,7 @@ class NativeComputeImagesTest {
                 ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
                 if (pixel.x < imageSize(dst).x) {
                     float previous = textureLod(history, vec2(0.5), 0.0).r;
-                    imageStore(dst, pixel, vec4(previous + float(pixel.x)));
+                    imageStore(dst, pixel, vec4(previous + 2.0 + float(pixel.x)));
                 }
             }
             """);
@@ -222,7 +222,65 @@ class NativeComputeImagesTest {
         state.boundTextures[0] = 51;
         bind(0, 51, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
-        expect(51, 0, 3f, 4f);
+        expect(51, 0, 5f, 6f);
+    }
+
+    @Test
+    void multipleGroupsCanSampleInALoopBeforeCallingFinalStoreHelpers() {
+        var p = program("""
+            uniform sampler2D history;
+            layout(r32f) writeonly uniform image2D dst;
+            void storePixel(int x, float value) { imageStore(dst, ivec2(x, 0), vec4(value)); }
+            void storeRight(float value) { storePixel(1, value + 4.0); }
+            void main() {
+                float sum = 0.0;
+                for (uint i = 0u; i < gl_NumWorkGroups.x; ++i)
+                    sum += textureLod(history, vec2(0.5), 0.0).r;
+                if (gl_GlobalInvocationID.x == 0u) storePixel(0, sum);
+                else storeRight(sum);
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(51, 2f);
+        var params = resources.getOrCreateTexSamplerState(51);
+        params.minFilter = GL11.GL_LINEAR;
+        params.magFilter = GL11.GL_LINEAR;
+        sampledViews.parametersChanged(51);
+        state.boundTextures[0] = 51;
+        bind(0, 51, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(51, 0, 6f, 10f);
+    }
+
+    @Test
+    void filteredReadAfterOneHelperCallExcludesAliasedDispatch() {
+        var p = program("""
+            uniform sampler2D history;
+            layout(r32f) writeonly uniform image2D dst;
+            void storePixel(int x, float value) { imageStore(dst, ivec2(x, 0), vec4(value)); }
+            void updateRight() {
+                storePixel(1, 11.0);
+                storePixel(1, textureLod(history, vec2(0.5), 0.0).r + 6.0);
+            }
+            void main() {
+                if (gl_GlobalInvocationID.x == 0u) storePixel(0, 7.0);
+                else updateRight();
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(51, 2f);
+        texture(52, 17f);
+        var params = resources.getOrCreateTexSamplerState(51);
+        params.minFilter = GL11.GL_LINEAR;
+        params.magFilter = GL11.GL_LINEAR;
+        sampledViews.parametersChanged(51);
+        state.boundTextures[0] = 51;
+        bind(0, 51, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(51, 0, 2f, 4f);
+        bind(0, 52, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(52, 0, 7f, 9f);
     }
 
     @Test

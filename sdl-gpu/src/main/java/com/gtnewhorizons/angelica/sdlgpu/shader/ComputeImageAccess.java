@@ -19,6 +19,8 @@ public final class ComputeImageAccess {
     public static final int WRITE = 2;
     private static final int READ_AFTER_WRITE = 4;
     private static final int GROUP_BARRIER = 8;
+    private static final int IMAGE_STORE = 16;
+    private static final int NON_FINAL_STORE = 32;
 
     /** A texel fetch and a storage descriptor currently refer to the same GL texture. */
     public record Alias(int readBinding, int writeBinding, int writeMip) {}
@@ -54,9 +56,7 @@ public final class ComputeImageAccess {
         final Int2IntOpenHashMap functions = new Int2IntOpenHashMap();
         final Int2IntOpenHashMap labels = new Int2IntOpenHashMap();
         int entry = 0;
-        int function = 0;
         boolean unorderedStores = true;
-        final IntArrayList finalStores = new IntArrayList();
         boolean oneLocalInvocation = false;
         boolean extended = false;
         for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
@@ -80,10 +80,7 @@ public final class ComputeImageAccess {
                         oneLocalInvocation = words.get(o + 3) == 1 && words.get(o + 4) == 1 && words.get(o + 5) == 1;
                 }
                 case Spv.SpvOpExtension -> extended = true;
-                case Spv.SpvOpFunction -> {
-                    function = words.get(o + 2);
-                    functions.put(function, o);
-                }
+                case Spv.SpvOpFunction -> functions.put(words.get(o + 2), o);
                 case Spv.SpvOpMemoryBarrier, Spv.SpvOpControlBarrier, Spv.SpvOpImageTexelPointer -> {
                     unorderedStores = false;
                     if (op == Spv.SpvOpImageTexelPointer) note(writable, words.get(o + 3), READ | WRITE);
@@ -120,8 +117,7 @@ public final class ComputeImageAccess {
                 case Spv.SpvOpImageRead -> note(writable, words.get(o + 3), READ);
                 case Spv.SpvOpImageWrite -> {
                     note(writable, words.get(o + 1), WRITE);
-                    if (function == entry && n == 4) finalStores.add(o + n);
-                    else unorderedStores = false;
+                    if (n != 4) unorderedStores = false;
                 }
                 case Spv.SpvOpFunctionCall -> {
                     for (int i = 4; i < n; i++) {
@@ -133,12 +129,11 @@ public final class ComputeImageAccess {
             }
         }
         dynamicFetch |= extended;
-        samplesBeforeFinalStores = !extended && unorderedStores && !finalStores.isEmpty()
-            && finalStores.intStream().allMatch(offset -> returnsAfterStore(words, offset, labels));
-        int effects = readers == 0 || writers == 0 || extended ? READ_AFTER_WRITE
+        int effects = writers == 0 || extended ? READ_AFTER_WRITE
             : functionEffects(words, entry, functions, labels, new Int2IntOpenHashMap());
-        readsDispatchInputInOneGroup = (effects & GROUP_BARRIER) != 0
-            || oneLocalInvocation && (effects & READ_AFTER_WRITE) == 0;
+        samplesBeforeFinalStores = unorderedStores && (effects & (IMAGE_STORE | NON_FINAL_STORE)) == IMAGE_STORE;
+        readsDispatchInputInOneGroup = readers != 0 && ((effects & GROUP_BARRIER) != 0
+            || oneLocalInvocation && (effects & READ_AFTER_WRITE) == 0);
     }
 
     /** Unordered final stores can publish to a separate image after all invocations sample the dispatch input. */
@@ -146,11 +141,11 @@ public final class ComputeImageAccess {
         return samplesBeforeFinalStores || oneGroup && readsDispatchInputInOneGroup;
     }
 
-    private static boolean returnsAfterStore(IntBuffer words, int offset, Int2IntOpenHashMap labels) {
+    private static boolean returnsImmediately(IntBuffer words, int offset, Int2IntOpenHashMap labels) {
         while (offset < words.limit()) {
             int header = words.get(offset);
             switch (header & 0xffff) {
-                case Spv.SpvOpReturn -> { return true; }
+                case Spv.SpvOpReturn, Spv.SpvOpReturnValue -> { return true; }
                 case Spv.SpvOpLabel, Spv.SpvOpLine, Spv.SpvOpNoLine, Spv.SpvOpNop -> offset += header >>> 16;
                 case Spv.SpvOpBranch -> {
                     int target = labels.get(words.get(offset + 1));
@@ -214,11 +209,16 @@ public final class ComputeImageAccess {
                 effect = GROUP_BARRIER;
             } else if (readsTexels(op)) {
                 effect = READ;
-            } else if (op == Spv.SpvOpImageWrite || op == Spv.SpvOpImageTexelPointer
+            } else if (op == Spv.SpvOpImageWrite) {
+                effect = WRITE | IMAGE_STORE;
+            } else if (op == Spv.SpvOpImageTexelPointer
                 || op >= Spv.SpvOpAtomicLoad && op <= Spv.SpvOpAtomicXor
                 || op == Spv.SpvOpAtomicFlagTestAndSet || op == Spv.SpvOpAtomicFlagClear) {
                 effect = WRITE;
             }
+            // A store is final only if every caller also returns immediately after the call.
+            if ((effect & IMAGE_STORE) != 0 && !returnsImmediately(words, o + (words.get(o) >>> 16), labelOffsets))
+                effect |= NON_FINAL_STORE;
             if (labels <= 1) prefix = appendEffects(prefix, effect);
             else tail = appendEffects(tail, effect & ~GROUP_BARRIER);
             if (op != Spv.SpvOpLine && op != Spv.SpvOpNoLine)
