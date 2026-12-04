@@ -2184,9 +2184,8 @@ public final class ShaderManager {
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();
             if (!prog.allImageNames.isEmpty() || !prog.allSamplerNames.isEmpty()) {
-                prog.geometry.setInitialUnits(preprocessed(vertexSource, vs.type));
-                prog.geometry.setInitialUnits(preprocessed(geometrySource, gs.type));
-                prog.geometry.setInitialUnits(fragmentSource);
+                prog.geometry.linkOpaqueUniforms(preprocessed(vertexSource, vs.type),
+                    preprocessed(geometrySource, gs.type), fragmentSource);
             }
             prog.linked = true;
             prog.infoLog = "";

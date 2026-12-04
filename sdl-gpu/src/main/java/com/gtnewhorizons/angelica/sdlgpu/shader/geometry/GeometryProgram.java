@@ -16,7 +16,9 @@ import org.lwjgl.sdl.SDLError;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
@@ -147,8 +149,13 @@ public final class GeometryProgram implements AutoCloseable {
         }
     }
 
-    /** A binding qualifier in one source stage sets the initial unit for the linked GL uniform. */
-    public void setInitialUnits(String source) {
+    /** Links sampler and image declarations using their original GL types and explicit bindings. */
+    public void linkOpaqueUniforms(String... stageSources) {
+        Map<String, String> types = new HashMap<>();
+        for (String source : stageSources) linkOpaqueDeclarations(source, types);
+    }
+
+    private void linkOpaqueDeclarations(String source, Map<String, String> types) {
         var constants = new GeometryConstants();
         var tree = GlslTransformUtils.parseFullQuiet(source);
         for (var external : tree.external_declaration()) {
@@ -165,11 +172,15 @@ public final class GeometryProgram implements AutoCloseable {
                 }
             } else if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
                 int unit = initialBinding(type.type_qualifier(), constants);
-                if (unit < 0) continue;
+                String declaredType = type.type_specifier().type_specifier_nonarray().getText();
                 for (var variable : variables) {
                     String name = variable.IDENTIFIER().getText();
-                    if (owner.allSamplerNames.contains(name)) setInitialUnit(owner.samplerTextureUnits, name, unit);
-                    if (owner.allImageNames.contains(name)) setInitialUnit(owner.imageTextureUnits, name, unit);
+                    boolean sampler = owner.allSamplerNames.contains(name);
+                    if (!sampler && !owner.allImageNames.contains(name)) continue;
+                    String previous = types.putIfAbsent(name, declaredType);
+                    if (previous != null && !previous.equals(declaredType))
+                        throw new IllegalArgumentException("Conflicting uniform " + name + ": " + previous + " and " + declaredType);
+                    if (unit >= 0) setInitialUnit(sampler ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
                 }
             }
         }
