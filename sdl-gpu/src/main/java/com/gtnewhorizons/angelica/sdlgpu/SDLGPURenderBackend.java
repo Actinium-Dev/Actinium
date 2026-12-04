@@ -5690,7 +5690,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
         if (mipW <= 0 || mipH <= 0 || bpp <= 0) return;
 
-        if (mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
+        if (level == 0 && mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
             && image3DClear.clear(texture, mipW, mipH, mipD)) {
             return;
         }
