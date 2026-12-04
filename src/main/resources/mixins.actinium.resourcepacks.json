@@ -8,6 +8,7 @@
   "client": [
     "MixinBuiltinResourcePacks",
     "MixinCtmModelLoader",
+    "MixinCtmModelDeserializer",
     "MixinCtmParticleTexture",
     "MixinPackQuadBrightness",
     "MixinStainedPaneCulling",
@@ -41,7 +42,6 @@
     "entity.MixinLegacyMooshroomOverlay",
     "entity.MixinLegacySnowmanOverlay",
     "entity.RenderManagerResourceTexturesMixin",
-    "entity.RenderLivingCemMixin",
     "entity.RenderCemTextureMixin",
     "entity.CemEnderCrystalTextureMixin",
     "entity.CemEyesMixin",
@@ -71,7 +71,6 @@
     "item.MixinResourcePackItemAtlas",
     "item.MixinResourcePackItemOverrideList",
     "item.MixinResourcePackRenderItem",
-    "sky.MixinPackFireworks",
     "sky.MixinResourcePackSky"
   ]
 }

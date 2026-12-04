@@ -3,10 +3,11 @@ package com.dhj.actinium.world.cloned;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayDeque;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -28,7 +29,7 @@ public class ClonedChunkSectionCache {
 
     private final Long2ReferenceLinkedOpenHashMap<ClonedChunkSection> positionToEntry = new Long2ReferenceLinkedOpenHashMap<>();
 
-    private final ArrayDeque<ClonedChunkSection> free = new ArrayDeque<>();
+    private final ObjectList<ClonedChunkSection> free = new ObjectArrayList<>();
 
     private long time; // updated once per frame to be the elapsed time since application start
 
@@ -72,7 +73,7 @@ public class ClonedChunkSectionCache {
 
     @NotNull
     private ClonedChunkSection createSection(long key, int x, int y, int z) {
-        ClonedChunkSection section = this.free.pollLast();
+        ClonedChunkSection section = this.free.isEmpty() ? null : this.free.remove(this.free.size() - 1);
 
         if (section == null) {
             section = new ClonedChunkSection(this.world);
@@ -124,7 +125,7 @@ public class ClonedChunkSectionCache {
     private void recycleIfIdle(ClonedChunkSection section) {
         if (!section.cached && section.refs == 0 && this.free.size() < MAX_FREE) {
             section.reset();
-            this.free.addLast(section);
+            this.free.add(section);
         }
     }
 

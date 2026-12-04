@@ -1,5 +1,6 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -245,6 +246,7 @@ public class CapturedRenderingState {
 			return;
 		}
 
+		ModelDrawInputs.invalidateCurrent();
 		this.currentRenderedBlockEntity = entity;
 
 		if (this.blockEntityIdListener != null) {
@@ -304,6 +306,10 @@ public class CapturedRenderingState {
 		final boolean entityChanged = this.currentRenderedEntity != entity;
 		final boolean itemChanged = this.currentRenderedItem != item;
 
+		if (entityChanged || itemChanged) {
+			ModelDrawInputs.invalidateCurrent();
+		}
+
 		if (entityChanged) {
 			this.currentRenderedEntity = entity;
 
@@ -361,6 +367,7 @@ public class CapturedRenderingState {
 			return;
 		}
 
+		ModelDrawInputs.invalidateCurrent();
 		this.currentEntityColor.set(r, g, b, a);
 
 		if (this.entityColorListener != null) {
@@ -446,6 +453,7 @@ public class CapturedRenderingState {
 			return;
 		}
 
+		ModelDrawInputs.invalidateCurrent();
 		this.currentRenderedItem = item;
 
 		if (this.itemIdListener != null) {

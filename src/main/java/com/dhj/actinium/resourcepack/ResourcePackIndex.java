@@ -2,10 +2,14 @@ package com.dhj.actinium.resourcepack;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.AbstractResourcePack;
+import net.minecraft.client.resources.FileResourcePack;
+import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.LegacyV2Adapter;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fml.client.FMLFileResourcePack;
+import net.minecraftforge.fml.client.FMLFolderResourcePack;
 import net.minecraftforge.fml.common.Loader;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -18,6 +22,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.ZipFile;
@@ -36,11 +42,13 @@ public final class ResourcePackIndex {
 
     private final IResourceManager manager;
     private final List<IResourcePack> packs;
+    private final Map<String, List<Integer>> packsByDomain = new HashMap<>();
+    private final Set<String> probeDomains = new HashSet<>();
     private final Map<ResourceLocation, Path> external;
-    private final Map<ResourceLocation, Integer> priorities;
-    private final List<ResourceLocation> locations;
+    private final Map<ResourceLocation, Integer> discovered;
+    private final Map<ResourceLocation, Integer> priorities = new ConcurrentHashMap<>();
 
-    static ResourcePackIndex load(IResourceManager manager, List<IResourcePack> packs) {
+    static ResourcePackIndex load(IResourceManager manager, List<IResourcePack> packs, Map<IResourcePack, Set<String>> domains) {
         var external = new ArrayList<Path>(2);
         var client = Minecraft.getMinecraft();
         boolean resourceLoader = Loader.isModLoaded("resourceloader");
@@ -50,17 +58,32 @@ public final class ResourcePackIndex {
         if (resourceLoader) {
             external.add(client.gameDir.toPath().resolve("oresources"));
         }
-        return new ResourcePackIndex(manager, packs, external);
+        return new ResourcePackIndex(manager, packs, external, domains);
     }
 
     ResourcePackIndex(IResourceManager manager, List<IResourcePack> packs, List<Path> externalRoots) {
+        this(manager, packs, externalRoots, Map.of());
+    }
+
+    ResourcePackIndex(IResourceManager manager, List<IResourcePack> packs, List<Path> externalRoots,
+                      Map<IResourcePack, Set<String>> registeredDomains) {
         this.manager = manager;
         this.packs = List.copyOf(packs);
-        var priorities = new HashMap<ResourceLocation, Integer>();
+        var discovered = new HashMap<ResourceLocation, Integer>();
         var external = new HashMap<ResourceLocation, Path>();
         var paths = new HashSet<Path>();
         for (int i = 0; i < packs.size(); i++) {
             IResourcePack source = packs.get(i);
+            Set<String> registered = registeredDomains.get(source);
+            Set<String> domains = registered != null ? registered : source.getResourceDomains();
+            for (String domain : domains) {
+                packsByDomain.computeIfAbsent(domain, key -> new ArrayList<>()).add(i);
+            }
+            Class<?> type = source.getClass();
+            if (type != FolderResourcePack.class && type != FileResourcePack.class
+                    && type != FMLFolderResourcePack.class && type != FMLFileResourcePack.class) {
+                probeDomains.addAll(domains);
+            }
             IResourcePack unwrapped = source instanceof LegacyV2Adapter adapter ? adapter.getUnadaptedPack() : source;
             if (!(unwrapped instanceof AbstractResourcePack filePack)) {
                 continue;
@@ -73,8 +96,8 @@ public final class ResourcePackIndex {
             Path path = file.toPath().toAbsolutePath().normalize();
             paths.add(path);
             scanPack(source, path).forEach(id -> {
-                if (source.resourceExists(id)) {
-                    priorities.put(id, priority);
+                if (domains.contains(id.getNamespace()) && source.resourceExists(id)) {
+                    discovered.put(id, priority);
                 }
             });
         }
@@ -84,18 +107,16 @@ public final class ResourcePackIndex {
                 scanDirectory(path, (id, file) -> {
                     if (id.getPath().endsWith(".png.mcmeta") || id.getPath().startsWith("ctm_logic/")
                             || id.getPath().startsWith("models/") && id.getPath().endsWith(".json")
-                            || id.getPath().equals("ctm.json")) {
+                            || id.getPath().equals("ctm.json") || id.getPath().equals("optifine/dynamic_lights.properties")
+                            || id.getPath().startsWith("dynamiclights/item/") && id.getPath().endsWith(".json")) {
                         external.put(id, file);
-                        priorities.putIfAbsent(id, -1);
+                        discovered.putIfAbsent(id, -1);
                     }
                 });
             }
         }
-        this.priorities = Map.copyOf(priorities);
+        this.discovered = discovered;
         this.external = Map.copyOf(external);
-        this.locations = priorities.keySet().stream()
-                .sorted(Comparator.comparingInt(this::priority).reversed().thenComparing(ResourceLocation::toString))
-                .toList();
     }
 
     /** The active Forge resource manager, including metadata serializers and bundled assets. */
@@ -105,15 +126,42 @@ public final class ResourcePackIndex {
 
     /** Finds unique paths ordered by descending active pack priority and ascending resource name. */
     public List<ResourceLocation> find(Predicate<ResourceLocation> include) {
-        return locations.stream().filter(include).toList();
+        return orderByPriority(discovered.keySet().stream().filter(include).toList(), Comparator.reverseOrder());
+    }
+
+    /** Finds an indexed path across namespaces, including packs that generate files on demand. */
+    public Set<ResourceLocation> findPackFiles(String path) {
+        var matches = new HashSet<ResourceLocation>();
+        for (ResourceLocation id : external.keySet()) {
+            if (id.getPath().equals(path)) matches.add(id);
+        }
+        for (String domain : packsByDomain.keySet()) {
+            var id = new ResourceLocation(domain, path);
+            if (discovered.containsKey(id)) matches.add(id);
+        }
+        for (String domain : manager.getResourceDomains()) {
+            var id = new ResourceLocation(domain, path);
+            if (!packsByDomain.containsKey(domain) || probeDomains.contains(domain) && exists(id)) {
+                matches.add(id);
+            }
+        }
+        return matches;
+    }
+
+    /** Resolves pack priorities before sorting, with resource names breaking ties. */
+    public List<ResourceLocation> orderByPriority(Collection<ResourceLocation> files, Comparator<Integer> order) {
+        return files.stream().map(id -> Map.entry(id, priority(id)))
+                .sorted(Map.Entry.<ResourceLocation, Integer>comparingByValue(order)
+                        .thenComparing(entry -> entry.getKey().toString()))
+                .map(Map.Entry::getKey).toList();
     }
 
     /** Lists pack-local copies of a file from highest to lowest priority. */
     public List<PackResource> copies(ResourceLocation id) {
         var copies = new ArrayList<PackResource>();
-        for (int i = packs.size() - 1; i >= 0; i--) {
-            IResourcePack pack = packs.get(i);
-            if (pack.resourceExists(id)) copies.add(new PackResource(id, i, pack));
+        for (int priority : packsByDomain.getOrDefault(id.getNamespace(), List.of()).reversed()) {
+            IResourcePack pack = packs.get(priority);
+            if (pack.resourceExists(id)) copies.add(new PackResource(id, priority, pack));
         }
         return copies;
     }
@@ -182,11 +230,14 @@ public final class ResourcePackIndex {
 
     /** Returns the pack's Forge order, with the last loaded pack having the highest value. */
     public int priority(ResourceLocation id) {
-        Integer indexed = priorities.get(id);
-        int minimum = indexed == null ? -1 : indexed;
-        for (int i = packs.size() - 1; i > minimum; i--) {
-            if (packs.get(i).resourceExists(id)) {
-                return i;
+        return priorities.computeIfAbsent(id, key -> resolveAbove(key, discovered.getOrDefault(key, -1)));
+    }
+
+    private int resolveAbove(ResourceLocation id, int minimum) {
+        for (int priority : packsByDomain.getOrDefault(id.getNamespace(), List.of()).reversed()) {
+            if (priority <= minimum) break;
+            if (packs.get(priority).resourceExists(id)) {
+                return priority;
             }
         }
         return minimum;

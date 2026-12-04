@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import org.joml.Matrix4fc;
+
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
 
 public record CubeParams(float minX, float minY, float minZ, float spanX, float spanY, float spanZ, float u0, float v0, float uScaleX, float vScaleY, float uScaleZ, float vScaleZ) {
@@ -42,6 +44,23 @@ public record CubeParams(float minX, float minY, float minZ, float spanX, float 
             memPutFloat(row + 8, c2 * sz);
             memPutFloat(row + 12, mv[off + 12 + r] + c0 * tx + c1 * ty + c2 * tz);
         }
+    }
+
+    /** Writes a submitted pose without copying it through an intermediate matrix array. */
+    public void writeRows(long ptr, Matrix4fc pose, float scale) {
+        final float tx = minX * scale, ty = minY * scale, tz = minZ * scale;
+        final float sx = spanX * scale, sy = spanY * scale, sz = spanZ * scale;
+        writeRow(ptr, pose.m00(), pose.m10(), pose.m20(), pose.m30(), tx, ty, tz, sx, sy, sz);
+        writeRow(ptr + 16, pose.m01(), pose.m11(), pose.m21(), pose.m31(), tx, ty, tz, sx, sy, sz);
+        writeRow(ptr + 32, pose.m02(), pose.m12(), pose.m22(), pose.m32(), tx, ty, tz, sx, sy, sz);
+    }
+
+    private static void writeRow(long ptr, float c0, float c1, float c2, float c3,
+                                 float tx, float ty, float tz, float sx, float sy, float sz) {
+        memPutFloat(ptr, c0 * sx);
+        memPutFloat(ptr + 4, c1 * sy);
+        memPutFloat(ptr + 8, c2 * sz);
+        memPutFloat(ptr + 12, c3 + c0 * tx + c1 * ty + c2 * tz);
     }
 
     public boolean uvInsideTexture() {

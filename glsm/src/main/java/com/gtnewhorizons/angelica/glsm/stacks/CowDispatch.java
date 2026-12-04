@@ -127,6 +127,7 @@ public final class CowDispatch {
     }
 
     public static void restoreSlot(byte kind, CowStateStack<?> stack, int slot) {
+        invalidateModelDrawInputs(stack, slot);
         switch (kind) {
             case BLEND -> ((BlendStateStack) stack).restoreSlot(slot);
             case BOOLEAN -> ((BooleanStateStack) stack).restoreSlot(slot);
@@ -155,5 +156,21 @@ public final class CowDispatch {
             case SCISSOR -> ((ScissorStateStack) stack).restoreSlot(slot);
             default -> throw new IllegalStateException("Unknown kind: " + kind);
         }
+    }
+
+    /** Invalidates only state restored into inputs shared by consecutive model parts. */
+    public static void invalidateModelDrawInputs(CowStateStack<?> stack, int slot) {
+        final var owner = stack.cowDepths().owner;
+        if (owner == null || owner.modelDrawInputsInvalidator == null) return;
+        final byte kind = kindOf(stack);
+        final boolean relevant = switch (kind) {
+            case BLEND, BOOLEAN, CLIP_PLANE_BOOLEAN, TEXTURE_UNIT_BOOLEAN, COLOR_MASK, ALPHA, DEPTH,
+                 POLYGON, TEXTURE_BINDING, TEX_ENV -> true;
+            case COLOR4 -> stack == owner.color || stack == owner.secondaryColor;
+            case INTEGER -> stack == owner.activeTextureUnit || stack == owner.shadeModelState
+                || stack == owner.colorMaterialFace || stack == owner.colorMaterialParameter || stack == owner.programStack;
+            default -> false;
+        };
+        if (relevant && stack.modelInputsChanged(slot)) owner.invalidateModelDrawInputs();
     }
 }

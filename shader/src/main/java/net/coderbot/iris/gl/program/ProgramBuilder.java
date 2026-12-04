@@ -1,11 +1,12 @@
 package net.coderbot.iris.gl.program;
 
-import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
@@ -17,8 +18,6 @@ import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.IntSupplier;
 
 public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHolder, ImageHolder {
@@ -27,7 +26,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 	private final ProgramSamplers.Builder samplers;
 	private final ProgramImages.Builder images;
 
-	private ProgramBuilder(String name, int program, ImmutableSet<Integer> reservedTextureUnits) {
+    private ProgramBuilder(String name, int program, IntSet reservedTextureUnits) {
 		super(name, program);
 
 		this.program = program;
@@ -40,13 +39,13 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 	}
 
 	public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
-									   @Nullable String fragmentSource, ImmutableSet<Integer> reservedTextureUnits) {
+                                       @Nullable String fragmentSource, IntSet reservedTextureUnits) {
 		return begin(name, vertexSource, geometrySource, null, null, fragmentSource, reservedTextureUnits);
 	}
 
 	public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
 									   @Nullable String tessControlSource, @Nullable String tessEvalSource,
-									   @Nullable String fragmentSource, ImmutableSet<Integer> reservedTextureUnits) {
+                                       @Nullable String fragmentSource, IntSet reservedTextureUnits) {
 		final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, null);
 		final int retained = RetainedPrograms.take(sources);
 		final ProgramBinaryCache.Key cacheKey = retained != 0 && !ProgramBinaryCache.isFullCompileRunning() ? null : ProgramCreator.cacheKey();
@@ -79,7 +78,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		GlShader tessEval = tessEvalSource != null ? buildShader(ShaderType.TESSELATION_EVAL, name + ".tes", tessEvalSource) : null;
 		GlShader fragment = buildShader(ShaderType.FRAGMENT, name + ".fsh", fragmentSource);
 
-		List<GlShader> shaders = new ArrayList<>();
+        ObjectArrayList<GlShader> shaders = new ObjectArrayList<>();
 		shaders.add(vertex);
 		if (geometry != null) shaders.add(geometry);
 		if (tessControl != null) shaders.add(tessControl);
@@ -88,15 +87,17 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 
 		int programId = ProgramCreator.create(name, cacheKey, shaders.toArray(new GlShader[0]));
 		initializeFallbackUniforms(programId);
-
-		for (GlShader shader : shaders) {
+        final var shadersSize = shaders.size();
+        final Object[] shadersArray = shaders.elements();
+        for (int shaderIndex = 0; shaderIndex < shadersSize; shaderIndex++) {
+            GlShader shader = (GlShader) shadersArray[shaderIndex];
 			shader.destroy();
 		}
 
 		return new ProgramBuilder(name, programId, reservedTextureUnits).retainAs(sources);
 	}
 
-	public static ProgramBuilder beginCompute(String name, @Nullable String source, ImmutableSet<Integer> reservedTextureUnits) {
+    public static ProgramBuilder beginCompute(String name, @Nullable String source, IntSet reservedTextureUnits) {
 		if (!RenderSystem.supportsCompute()) {
 			throw new IllegalStateException("This PC does not support compute shaders, but it's attempting to be used???");
 		}

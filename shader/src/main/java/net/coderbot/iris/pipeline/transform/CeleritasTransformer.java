@@ -1,10 +1,9 @@
 package net.coderbot.iris.pipeline.transform;
 
-import net.coderbot.iris.gl.shader.ShaderType;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.Transformer;
 
-import java.util.HashMap;
 import java.util.Map;
 
 class CeleritasTransformer {
@@ -49,7 +48,7 @@ class CeleritasTransformer {
             "iris_ProjectionMatrix * gbufferModelView * vec4(worldpos, 1.0)"
         );
 
-        final Map<String, String> vertexReplacements = new HashMap<>();
+        final Map<String, String> vertexReplacements = new Object2ObjectOpenHashMap<>();
         vertexReplacements.put("gl_Vertex", "_celeritas_getVertexPosition()");
         vertexReplacements.put("gl_MultiTexCoord0", "vec4(_vert_tex_diffuse_coord, 0.0, 1.0)");
         vertexReplacements.put("gl_MultiTexCoord1", "iris_LightTexCoord");
@@ -60,7 +59,7 @@ class CeleritasTransformer {
             transformer.removeVariable("chunkOffset");
         }
 
-        final Map<String, String> vertexRenames = new HashMap<>();
+        final Map<String, String> vertexRenames = new Object2ObjectOpenHashMap<>();
         vertexRenames.put("gl_Color", "_vert_color");
         vertexRenames.put("ftransform", "iris_ftransform");
         vertexRenames.put("gl_Normal", "iris_Normal");

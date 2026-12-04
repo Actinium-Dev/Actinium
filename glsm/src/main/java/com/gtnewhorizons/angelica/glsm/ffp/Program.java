@@ -1,9 +1,10 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
-import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.DepthPeel;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -40,6 +41,8 @@ public class Program {
 
     // Current state defaults
     public int locCurrentNormal = -1;
+    private int locCubePartBase = -1;
+    private int cubePartBase = Integer.MIN_VALUE;
     int locWeatherParams0 = -1;
     int locWeatherParams1 = -1;
     int locWeatherParams2 = -1;
@@ -145,7 +148,16 @@ public class Program {
         coverMode = mode;
     }
 
+    void syncCubePartBase() {
+        if (locCubePartBase == -1) return;
+        final int partBase = GpuModelDrawState.partBase();
+        if (cubePartBase == partBase) return;
+        RENDER_BACKEND.uniform1i(locCubePartBase, partBase);
+        cubePartBase = partBase;
+    }
+
     private void resolveLocations() {
+        locCubePartBase = loc("actinium_CubePartBase");
         locModelViewMatrix = loc("u_ModelViewMatrix");
         locProjectionMatrix = loc("u_ProjectionMatrix");
         locMVPMatrix = loc("u_MVPMatrix");
@@ -274,7 +286,6 @@ public class Program {
             final String debugName = "FFP(v=0x" + vkHex + ",f=" + id + ")";
             GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, debugName);
 
-            // Detach and delete individual shaders — they're linked into the program
             for (int i = 0; i < shaderCount; i++) {
                 backend.detachShader(program, shaders[i]);
                 backend.deleteShader(shaders[i]);
@@ -283,17 +294,21 @@ public class Program {
 
             final Program ffpProgram = new Program(program, vk, fk);
 
-            final int previousProgram = GLStateManager.getActiveProgram();
-            backend.useProgram(program);
-            for (int i = 0; i < 4; i++) {
-                if (ffpProgram.locSampler[i] != -1) backend.uniform1i(ffpProgram.locSampler[i], i);
+            final int previousProgram = backend.getInteger(GL20.GL_CURRENT_PROGRAM);
+            try {
+                backend.useProgram(program);
+                for (int i = 0; i < 4; i++) {
+                    if (ffpProgram.locSampler[i] != -1) backend.uniform1i(ffpProgram.locSampler[i], i);
+                }
+                if (ffpProgram.locPeelDepth != -1) backend.uniform1i(ffpProgram.locPeelDepth, DepthPeel.TEXTURE_UNIT);
+                if (ffpProgram.locPeelScene != -1)
+                    backend.uniform1i(ffpProgram.locPeelScene, DepthPeel.SCENE_TEXTURE_UNIT);
+            } finally {
+                backend.useProgram(previousProgram);
             }
-            if (ffpProgram.locPeelDepth != -1) backend.uniform1i(ffpProgram.locPeelDepth, DepthPeel.TEXTURE_UNIT);
-            if (ffpProgram.locPeelScene != -1) backend.uniform1i(ffpProgram.locPeelScene, DepthPeel.SCENE_TEXTURE_UNIT);
-            backend.useProgram(previousProgram);
 
             return ffpProgram;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (program != 0) backend.deleteProgram(program);
             for (int i = 0; i < shaderCount; i++) backend.deleteShader(shaders[i]);
             throw e;

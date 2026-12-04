@@ -1,11 +1,13 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.Map;
 
 /**
@@ -47,7 +49,7 @@ public final class LegacyBlockTags {
 			case "flowers" -> List.of(
 				block("yellow_flower"),
 				block("red_flower"),
-				block("double_plant", Set.of(0, 1, 4, 5, 8, 9, 12, 13))
+                block("double_plant", ReadOnlyIntSets.view(IntSet.of(0, 1, 4, 5, 8, 9, 12, 13)))
 			);
 			case "saplings" -> List.of(block("sapling"));
 			case "leaves" -> List.of(block("leaves"), block("leaves2"));
@@ -60,13 +62,13 @@ public final class LegacyBlockTags {
 	}
 
 	private static List<BlockEntry> modernEntries(List<String> names, Map<String, String> predicates) {
-		List<BlockEntry> result = new ArrayList<>();
+        List<BlockEntry> result = new ObjectArrayList<>();
 		for (String name : names) {
 			List<BlockEntry> legacy = FlatteningMap.toLegacy(name, predicates);
 			if (legacy != null && !legacy.isEmpty()) {
 				result.addAll(legacy);
 			} else {
-				result.add(new BlockEntry(new NamespacedId("minecraft", name), Collections.emptySet(), predicates, Collections.emptyMap()));
+                result.add(new BlockEntry(new NamespacedId("minecraft", name), IntSets.emptySet(), predicates, Collections.emptyMap()));
 			}
 		}
 		return result;
@@ -78,10 +80,10 @@ public final class LegacyBlockTags {
 	}
 
 	private static BlockEntry block(String name) {
-		return new BlockEntry(new NamespacedId("minecraft", name), Collections.emptySet());
+        return new BlockEntry(new NamespacedId("minecraft", name), IntSets.emptySet());
 	}
 
-	private static BlockEntry block(String name, Set<Integer> metas) {
+    private static BlockEntry block(String name, IntSet metas) {
 		return new BlockEntry(new NamespacedId("minecraft", name), metas);
 	}
 }

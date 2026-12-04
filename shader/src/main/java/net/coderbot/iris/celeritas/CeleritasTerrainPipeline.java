@@ -1,34 +1,34 @@
 package net.coderbot.iris.celeritas;
 
-import com.google.common.collect.ImmutableSet;
 import com.google.common.primitives.Ints;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.gl.blending.AlphaTest;
 import net.coderbot.iris.gl.blending.AlphaTestFunction;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
-import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
+import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.rendertarget.RenderTargets;
-import net.coderbot.iris.gl.state.FogMode;
+import net.coderbot.iris.shaderpack.ProgramSource;
+import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.builtin.BuiltinReplacementUniforms;
-import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -92,8 +92,8 @@ public class CeleritasTerrainPipeline {
             CompletableFuture<Map<PatchShaderType, String>> shadowFuture,
             CompletableFuture<Map<PatchShaderType, String>> shadowTranslucentFuture,
             RenderTargets renderTargets,
-            ImmutableSet<Integer> flippedAfterPrepare,
-            ImmutableSet<Integer> flippedAfterTranslucent,
+            IntSet flippedAfterPrepare,
+            IntSet flippedAfterTranslucent,
             @Nullable GlFramebuffer shadowFramebuffer
     ) {
         this.customUniforms = customUniforms;
@@ -133,14 +133,14 @@ public class CeleritasTerrainPipeline {
                 passInfo.blendModeOverride = programId.getBlendModeOverride();
                 passInfo.bufferBlendOverrides = Collections.emptyList();
             } else if (renderTargets != null) {
-                ImmutableSet<Integer> flipped = pass == IrisTerrainPass.GBUFFER_TRANSLUCENT ? flippedAfterTranslucent : flippedAfterPrepare;
+                IntSet flipped = pass == IrisTerrainPass.GBUFFER_TRANSLUCENT ? flippedAfterTranslucent : flippedAfterPrepare;
 
                 Optional<ProgramSource> programSource = gbufferProgramSource.get(pass);
                 programSource.ifPresentOrElse(source -> {
                     passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, source.getDirectives().getDrawBuffers());
                     passInfo.blendModeOverride = source.getDirectives().getBlendModeOverride().orElse(programId.getBlendModeOverride());
 
-                    passInfo.bufferBlendOverrides = new ArrayList<>();
+                    passInfo.bufferBlendOverrides = new ObjectArrayList<>();
                     source.getDirectives().getBufferBlendOverrides().forEach(information -> {
                         int index = Ints.indexOf(source.getDirectives().getDrawBuffers(), information.getIndex());
                         if (index > -1) {
@@ -170,7 +170,7 @@ public class CeleritasTerrainPipeline {
         }
 
         // Process and apply shader sources
-        List<String> transformedVertexSources = new ArrayList<>();
+        List<String> transformedVertexSources = new ObjectArrayList<>();
         processShaderFuture(terrainFuture, terrainSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.GBUFFER_SOLID), passInfoMap.get(IrisTerrainPass.GBUFFER_CUTOUT));
         processShaderFuture(translucentFuture, translucentSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.GBUFFER_TRANSLUCENT));
         processShaderFuture(shadowFuture, shadowSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.SHADOW), passInfoMap.get(IrisTerrainPass.SHADOW_CUTOUT));

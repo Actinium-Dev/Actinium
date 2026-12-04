@@ -57,8 +57,9 @@ public final class SamplerCache {
                 return;
             }
             final int n = allHandles.size();
+            final var allHandlesArray = allHandles.elements();
             for (int i = 0; i < n; i++) {
-                final long h = allHandles.getLong(i);
+                final long h = allHandlesArray[i];
                 if (h != 0L) SDL_ReleaseGPUSampler(dev, h);
             }
             LOG.info("SamplerCache: released {} cached SDL samplers", n);

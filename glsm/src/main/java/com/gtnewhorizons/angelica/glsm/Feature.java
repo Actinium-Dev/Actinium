@@ -2,14 +2,16 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.client.renderer.stacks.IStateStack;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.stacks.CowStateStack;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectSet;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
-import java.util.HashSet;
 import java.util.Set;
 
 public class Feature {
@@ -110,7 +112,7 @@ public class Feature {
             // GL_DEPTH_WRITEMASK enable bit
         ));
 
-        final HashSet<IStateStack<?>> enableBits = new HashSet<>(ImmutableSet.of(
+        final ObjectSet<IStateStack<?>> enableBits = new ObjectOpenHashSet<>(ImmutableSet.of(
               GLStateManager.getAlphaTest() // GL_ALPHA_TEST flag
             , GLStateManager.getAutoNormalState() // GL_AUTO_NORMAL flag
             , GLStateManager.getBlendMode() // GL_BLEND flag
@@ -303,7 +305,7 @@ public class Feature {
               GLStateManager.getStencilTest() // GL_STENCIL_TEST enable bit
             , GLStateManager.getStencilState() // Stencil function, ref, mask, ops, writemask, clear value
         ));
-        final Set<IStateStack<?>> textureAttribs = new HashSet<>(ImmutableSet.of(
+        final Set<IStateStack<?>> textureAttribs = new ObjectOpenHashSet<>(ImmutableSet.of(
             GLStateManager.getActiveTextureUnitStack() // Active texture unit
                 // GL_TEXTURE_ENV_MODE + GL_TEXTURE_ENV_COLOR — now per-unit in TexEnvState (added below)
                 // Enable bits for the four texture coordinates
@@ -330,7 +332,7 @@ public class Feature {
 
         attribToFeatures.put(GL11.GL_TEXTURE_BIT, textureAttribs);
 
-        final Set<IStateStack<?>> transformAttribs = new HashSet<>(ImmutableSet.of(
+        final Set<IStateStack<?>> transformAttribs = new ObjectOpenHashSet<>(ImmutableSet.of(
               GLStateManager.getMatrixMode()
             , GLStateManager.getNormalizeState()
             , GLStateManager.getRescaleNormalState()
@@ -342,7 +344,8 @@ public class Feature {
         attribToFeatures.put(GL11.GL_TRANSFORM_BIT, transformAttribs);
         attribToFeatures.put(GL11.GL_VIEWPORT_BIT, ImmutableSet.of(GLStateManager.getViewportState()));
 
-        for (Int2ObjectMap.Entry<Set<IStateStack<?>>> entry : attribToFeatures.int2ObjectEntrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(attribToFeatures); iterator.hasNext(); ) {
+            Int2ObjectMap.Entry<Set<IStateStack<?>>> entry = iterator.next();
             attribToMembers.put(entry.getIntKey(), toMembers(entry.getValue()));
         }
     }

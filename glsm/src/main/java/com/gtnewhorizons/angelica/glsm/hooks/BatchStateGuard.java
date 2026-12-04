@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.hooks;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
@@ -30,6 +31,14 @@ public final class BatchStateGuard {
 
     /** Lets the host submit deferred geometry before an immediate draw. */
     public static void beforeDraw() {
+        beforePhysicalDraw();
+        DeferredTextureBinding.consume();
+    }
+
+    /**
+     * Orders deferred geometry before vertex-input preparation; FFP consumes the texture binding.
+     */
+    public static void beforePhysicalDraw() {
         run(drawFlush);
     }
 

@@ -5,9 +5,12 @@ import com.dhj.actinium.render.ProjectiveTexCoordBuffer;
 import com.dhj.actinium.render.ProjectiveTexCoordWriter;
 import com.dhj.actinium.render.vertex.DirectBufferAddress;
 import com.dhj.actinium.render.vertex.FastVertexLayout;
-import com.dhj.actinium.render.vertex.VertexWriters;
+import com.dhj.actinium.render.vertex.VertexWriter;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.celeritas.buffer.ShaderMaterialOverrideState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -19,17 +22,14 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.gen.Invoker;
-import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
-import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 @Mixin(BufferBuilder.class)
@@ -83,6 +83,9 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     private long actinium$bufferAddress;
 
     @Unique
+    private VertexWriter actinium$currentWriter;
+
+    @Unique
     private List<VanillaQuadContext> actinium$quadContexts;
 
     @Unique
@@ -90,7 +93,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void actinium$init(int bufferSizeIn, CallbackInfo ci) {
-        this.actinium$quadContexts = new ArrayList<>();
+        this.actinium$quadContexts = new ObjectArrayList<>();
         this.actinium$refreshBufferAddress();
     }
 
@@ -133,6 +136,11 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
         this.actinium$activeQuadContext = null;
     }
 
+    @Inject(method = "begin", at = @At("TAIL"))
+    private void actinium$selectFirstWriter(int glMode, VertexFormat format, CallbackInfo ci) {
+        this.actinium$currentWriter = ((FastVertexLayout) (Object) format).actinium$writers()[this.vertexFormatIndex];
+    }
+
     @Inject(method = "addVertexData", at = @At("TAIL"))
     private void actinium$addVertexData(int[] vertexData, CallbackInfo ci) {
         if (this.actinium$activeQuadContext != null) {
@@ -155,76 +163,54 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
                 : this.actinium$activeQuadContext;
     }
 
-    /** Reproduces the original offset arithmetic and translation handling. */
     @Overwrite
     public BufferBuilder pos(double x, double y, double z) {
-        VertexWriters.forType(this.vertexFormatElement.getType()).writePosition(
+        this.actinium$currentWriter.writePosition(
             this.actinium$bufferAddress + this.actinium$writeOffset(3),
             x, y, z, this.xOffset, this.yOffset, this.zOffset);
         this.actinium$nextVertexFormatIndex();
         return (BufferBuilder) (Object) this;
     }
 
-    /**
-     * Returns without writing or advancing the cursor when noColor is set, like the
-     * original; the byte-wise layout (platform-dependent byte order) lives in the writer.
-     */
     @Overwrite
     public BufferBuilder color(int red, int green, int blue, int alpha) {
         if (this.noColor) {
             return (BufferBuilder) (Object) this;
         }
-        VertexWriters.forType(this.vertexFormatElement.getType()).writeColor(
+        this.actinium$currentWriter.writeColor(
             this.actinium$bufferAddress + this.actinium$writeOffset(4), red, green, blue, alpha);
         this.actinium$nextVertexFormatIndex();
         return (BufferBuilder) (Object) this;
     }
 
-    /**
-     * Writes the texture coordinate element through the pre-selected raw writer,
-     * preserving the original per-type component order.
-     */
     @Overwrite
     public BufferBuilder tex(double u, double v) {
-        VertexWriters.forType(this.vertexFormatElement.getType()).writeTexCoord(
+        this.actinium$currentWriter.writeTexCoord(
             this.actinium$bufferAddress + this.actinium$writeOffset(2), u, v);
         this.actinium$nextVertexFormatIndex();
         return (BufferBuilder) (Object) this;
     }
 
-    /**
-     * Writes the normal element through the pre-selected raw writer. No translation is
-     * applied, matching the original method.
-     */
     @Overwrite
     public BufferBuilder normal(float x, float y, float z) {
-        VertexWriters.forType(this.vertexFormatElement.getType()).writeNormal(
+        this.actinium$currentWriter.writeNormal(
             this.actinium$bufferAddress + this.actinium$writeOffset(3), x, y, z);
         this.actinium$nextVertexFormatIndex();
         return (BufferBuilder) (Object) this;
     }
 
-    /**
-     * Writes the lightmap element through the pre-selected raw writer, preserving the
-     * original per-type component order: the block light component comes first for the
-     * integer-width types.
-     */
     @Overwrite
     public BufferBuilder lightmap(int skyLight, int blockLight) {
-        VertexWriters.forType(this.vertexFormatElement.getType()).writeLightmap(
+        this.actinium$currentWriter.writeLightmap(
             this.actinium$bufferAddress + this.actinium$writeOffset(2), skyLight, blockLight);
         this.actinium$nextVertexFormatIndex();
         return (BufferBuilder) (Object) this;
     }
 
-    /**
-     * The ring encodes the original advance (one step forward with wraparound past
-     * PADDING). The original silently kept drawing through a wrong element on cursor
-     * desync; the mismatch is reported instead.
-     */
     @Overwrite
     public void nextVertexFormatIndex() {
-        int[] nextIndices = ((FastVertexLayout) (Object) this.vertexFormat).actinium$nextIndices();
+        FastVertexLayout layout = (FastVertexLayout) (Object) this.vertexFormat;
+        int[] nextIndices = layout.actinium$nextIndices();
         int index = this.vertexFormatIndex;
         if (index < 0 || index >= nextIndices.length) {
             throw new IllegalStateException(
@@ -233,6 +219,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
         int nextIndex = nextIndices[index];
         this.vertexFormatIndex = nextIndex;
         this.vertexFormatElement = this.vertexFormat.getElement(nextIndex);
+        this.actinium$currentWriter = layout.actinium$writers()[nextIndex];
     }
 
     @Override
@@ -242,7 +229,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public List<VanillaQuadContext> actinium$consumeQuadContexts() {
-        List<VanillaQuadContext> copy = new ArrayList<>(this.actinium$quadContexts);
+        List<VanillaQuadContext> copy = new ObjectArrayList<>(this.actinium$quadContexts);
         this.actinium$quadContexts.clear();
         this.actinium$activeQuadContext = null;
         return copy;
@@ -250,7 +237,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public List<VanillaQuadContext> actinium$copyQuadContexts() {
-        return new ArrayList<>(this.actinium$quadContexts);
+        return new ObjectArrayList<>(this.actinium$quadContexts);
     }
 
     @Override
@@ -287,7 +274,8 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
         this.vertexCount = firstVertex;
         this.vertexFormatIndex = 0;
         this.vertexFormatElement = this.vertexFormat.getElement(0);
-        this.actinium$packedVertexCount = -1;
+        this.actinium$currentWriter = ((FastVertexLayout) (Object) this.vertexFormat).actinium$writers()[0];
+        this.actinium$packedVertices.invalidate();
     }
 
     @Override
@@ -314,24 +302,14 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
         this.actinium$nextVertexFormatIndex();
     }
 
-    /**
-     * Packed vertices in the shared eight-int layout the batched TESR and entity draws read.
-     *
-     * <p>Vanilla stores vertices in the element order and stride of the active format, which is
-     * usually not the shared layout. The array is therefore repacked: the attributes the format
-     * carries are copied into their fixed slots and the rest stay zero until
-     * {@code TessellatorStreamingDrawer.fillMissingAttributes} fills them from GL state. Copying the
-     * bytes as if they were already eight-int vertices would shift every attribute.</p>
-     */
+    /** Shared packing storage separates retained snapshots from temporary draw capacity. */
     @Unique
-    private int[] actinium$packedVertices = EMPTY_VERTICES;
+    private final SharedVertexLayout.PackedVertices actinium$packedVertices = new SharedVertexLayout.PackedVertices();
 
-    @Unique
-    private int actinium$packedVertexCount = -1;
-
-    @Unique
-    private static final int[] EMPTY_VERTICES = new int[0];
-
+    @Inject(method = "reset", at = @At("TAIL"))
+    private void actinium$resetPackedVertices(CallbackInfo ci) {
+        this.actinium$packedVertices.reset();
+    }
 
     @Override
     public boolean isDrawing() {
@@ -350,10 +328,12 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public int[] getRawBuffer() {
-        if (this.actinium$packedVertexCount != this.vertexCount) {
-            this.actinium$packVertices();
-        }
-        return this.actinium$packedVertices;
+        return this.actinium$packedVertices.owned(this.byteBuffer, this.vertexFormat, this.vertexCount);
+    }
+
+    @Override
+    public int[] getBorrowedRawBuffer() {
+        return this.actinium$packedVertices.borrowed(this.byteBuffer, this.vertexFormat, this.vertexCount);
     }
 
     @Override
@@ -363,7 +343,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public int getRawBufferSize() {
-        return this.actinium$packedVertices.length;
+        return this.actinium$packedVertices.ownedSize();
     }
 
     @Override
@@ -373,10 +353,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public void setRawBuffer(int[] buffer) {
-        // The supplied array comes from the caller's own sizing, so it is not a packed view of the
-        // current vertices; the next read repacks into it.
-        this.actinium$packedVertices = buffer;
-        this.actinium$packedVertexCount = -1;
+        this.actinium$packedVertices.setOwned(buffer);
     }
 
     @Override
@@ -407,31 +384,10 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Override
     public void angelica$reset() {
         this.reset();
-        this.actinium$packedVertices = EMPTY_VERTICES;
-        this.actinium$packedVertexCount = -1;
     }
 
     @Unique
     private boolean actinium$hasElement(VertexFormatElement.EnumUsage usage, int index) {
         return SharedVertexLayout.has(this.vertexFormat, usage, index);
-    }
-
-    @Unique
-    private void actinium$packVertices() {
-        final int count = this.vertexCount;
-        if (count <= 0) {
-            this.actinium$packedVertices = EMPTY_VERTICES;
-            this.actinium$packedVertexCount = count;
-            return;
-        }
-        final VertexFormat format = this.vertexFormat;
-        if (format == null) {
-            throw new IllegalStateException("Packing " + count + " vertices without a vertex format");
-        }
-
-        final int[] packed = new int[count * SharedVertexLayout.VERTEX_INTS];
-        SharedVertexLayout.pack(this.byteBuffer, format, count, packed);
-        this.actinium$packedVertices = packed;
-        this.actinium$packedVertexCount = count;
     }
 }

@@ -1,22 +1,23 @@
 package net.coderbot.iris.gl;
 
-import com.google.common.collect.Queues;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
-import java.util.Deque;
+import java.util.List;
+
 
 public class MatrixStack {
-    private final Deque<Entry> matrixStack;
+    private final List<Entry> matrixStack;
 
     public MatrixStack() {
-        this.matrixStack = Queues.newArrayDeque();
+        this.matrixStack = new ObjectArrayList<>();
         this.matrixStack.add(new Entry(new Matrix4f().identity(), new Matrix3f().identity()));
     }
 
     public MatrixStack(Matrix4f initial) {
-        this.matrixStack = Queues.newArrayDeque();
+        this.matrixStack = new ObjectArrayList<>();
         Matrix3f normal = new Matrix3f();
         this.matrixStack.add(new Entry(initial, initial.normal(normal)));
     }

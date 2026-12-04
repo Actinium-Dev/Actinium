@@ -6,7 +6,6 @@
   "mixins": [
     "core.terrain.BufferBuilderMixin",
     "core.vertex.MixinVertexFormat",
-    "features.iris.TileEntityRendererDispatcherIrisMixin",
     "features.tesr.MixinTileEntityRendererDispatcherTesr",
     "features.tesr.MixinTileEntitySpecialRendererBatchEligibility",
     "vintage.core.MixinTileEntityRendererDispatcherBatch"

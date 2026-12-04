@@ -1,18 +1,24 @@
 package com.dhj.actinium.test.font;
 
+import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.client.font.FontProviderUnicode;
+import com.dhj.actinium.test.font.mixinterface.FontTextureBinding;
+import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
+import com.gtnewhorizons.angelica.client.font.FontProvider;
+import com.gtnewhorizons.angelica.client.font.FontProviderMC;
+import com.gtnewhorizons.angelica.client.font.FontStrategist;
 import com.gtnewhorizons.angelica.config.FontConfig;
+import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
 import com.mojang.authlib.properties.PropertyMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.main.GameConfiguration;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.FolderResourcePack;
-import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.SimpleResource;
@@ -20,6 +26,7 @@ import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Session;
+import org.lwjgl.opengl.GL11;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -33,6 +40,9 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercises transformed FontRenderer entry points and captures geometry before device submission. */
@@ -42,6 +52,7 @@ public final class HdFontProbe {
     private static final List<Float> textureCoordinates = new ArrayList<>();
     private static final List<ResourceLocation> bindings = new ArrayList<>();
     private static final SimpleReloadableResourceManager resources = new SimpleReloadableResourceManager(new MetadataSerializer());
+    private static final SimpleReloadableResourceManager splashResources = new SimpleReloadableResourceManager(new MetadataSerializer());
     private static float u;
     private static boolean batchDrawing;
 
@@ -81,18 +92,27 @@ public final class HdFontProbe {
         ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB), "png", hd.resolve("unicode_page_04.png").toFile());
         Files.writeString(hd.resolve("ascii.properties"), "width.65=2.75\nwidth.66=12.75\nwidth.90=0\noffsetBold=0.25\nblend=off\n");
         List<IResourcePack> packs = List.of(new FolderResourcePack(Path.of("base").toFile()), new FolderResourcePack(Path.of("hd").toFile()));
-        var splashResources = new SimpleReloadableResourceManager(new MetadataSerializer());
-        splashResources.reloadResources(List.of(packs.getFirst()));
-        new FontRenderer(client.gameSettings, FONT, client.renderEngine, false) {
-            @Override
-            protected IResource getResource(ResourceLocation location) throws IOException {
-                return splashResources.getResource(location);
-            }
-        };
-        assertEquals(5.5F, FontProviderUnicode.get().getXAdvance('Ж'));
+        Path splashFont = Path.of("splash/assets/minecraft/font");
+        Files.createDirectories(splashFont);
+        byte[] splashWidths = unicode.clone();
+        splashWidths['Ж'] = 0x04;
+        Files.write(splashFont.resolve("glyph_sizes.bin"), splashWidths);
+        splashResources.reloadResources(List.of(packs.getFirst(), new FolderResourcePack(Path.of("splash").toFile())));
+        var splash = new SplashProbeFont(client);
+        assertEquals(3.5F, unicodeProvider(splash).getXAdvance('Ж'));
         resources.reloadResources(packs);
         var font = new ProbeFont(client);
         reload(packs, font);
+        if (Boolean.getBoolean("fontTest.emojicord")) {
+            draw(font, "AAAA");
+            assertEquals(12, font.position());
+            assertEquals(font.position(), font.getStringWidth("AAAA"));
+            assertEquals("AAA", font.trimStringToWidth("AAAA", 11));
+            draw(font, "§lAAAA");
+            assertEquals(font.position(), font.getStringWidth("§lAAAA"));
+            Files.writeString(Path.of("hd-font.ok"), "passed");
+            return;
+        }
         assertEquals(3, font.getCharWidth('A'));
         assertEquals(11, font.getStringWidth("AAAA"));
         assertEquals(12, font.getStringWidth("§lAAAA"));
@@ -103,6 +123,23 @@ public final class HdFontProbe {
         assertEquals(List.of("AA", "AA"), font.listFormattedStringToWidth("AAAA", 6));
         assertEquals(List.of("AAAA"), font.listFormattedStringToWidth("AAAA", 11));
         assertEquals(List.of("§lAAAA", "§lA"), font.listFormattedStringToWidth("§lAAAAA", 12));
+
+        splash.onResourceManagerReload(splashResources);
+        assertNotSame(unicodeProvider(font), unicodeProvider(splash));
+        assertEquals(5.5F, unicodeProvider(font).getXAdvance('Ж'));
+        assertEquals(3.5F, unicodeProvider(splash).getXAdvance('Ж'));
+        assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), unicodeProvider(splash).getTexture('Ж'));
+        assertEquals(6, splash.getCharWidth('A'));
+        assertEquals(12, splash.getStringWidth("AA"));
+        draw(splash, "AA");
+        assertEquals(12, splash.position());
+        assertEquals(3, font.getCharWidth('A'));
+        draw(splash, "A A");
+        assertEquals(16, splash.position());
+        draw(splash, "§lAA");
+        assertEquals(14, splash.position());
+        verifySplashTextureBinding(splash, font);
+        verifySgaProviderSelection(font, client.renderEngine);
 
         draw(font, "AAAA");
         assertEquals(!Boolean.getBoolean("actinium.disableFontBatcher"), batchDrawing);
@@ -122,8 +159,8 @@ public final class HdFontProbe {
         draw(font, "§lAЖЖA");
         assertEquals(18, font.position());
         assertEquals(18, font.getStringWidth("§lAЖЖA"));
-        assertEquals(new ResourceLocation("mcpatcher/font/unicode_page_04.png"), FontProviderUnicode.get().getTexture('Ж'));
-        assertEquals(5.5F, FontProviderUnicode.get().getXAdvance('Ж'));
+        assertEquals(new ResourceLocation("mcpatcher/font/unicode_page_04.png"), unicodeProvider(font).getTexture('Ж'));
+        assertEquals(5.5F, unicodeProvider(font).getXAdvance('Ж'));
 
         for (String text : List.of("A A", "A\u00a0A", "§lA A", "§lA\u00a0A", "ZA", "§lZA")) {
             draw(font, text);
@@ -146,7 +183,8 @@ public final class HdFontProbe {
         unicode['Ж'] = 0x0a;
         Files.write(base.resolve("font/glyph_sizes.bin"), unicode);
         reload(packs, font);
-        assertEquals(6.5F, FontProviderUnicode.get().getXAdvance('Ж'));
+        assertEquals(6.5F, unicodeProvider(font).getXAdvance('Ж'));
+        assertEquals(3.5F, unicodeProvider(splash).getXAdvance('Ж'));
         Files.writeString(hd.resolve("ascii.properties"), "width.65=0\nblend=off\n");
         reload(packs, font);
         int reloads = font.reloads;
@@ -155,30 +193,97 @@ public final class HdFontProbe {
         assertEquals(0, font.getStringWidth("AA"));
         assertEquals(0, font.getCharWidth('A'));
         assertEquals(reloads, font.reloads);
+        ActiniumRuntime.options().resourcePacks.extendedTextures = false;
+        reload(packs, font);
+        assertFalse(ResourcePackHd.hasFont(FONT));
+        ActiniumRuntime.options().resourcePacks.extendedTextures = true;
         reload(List.of(packs.getFirst()), font);
         assertFalse(ResourcePackHd.hasFont(FONT));
-        assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), FontProviderUnicode.get().getTexture('Ж'));
+        assertEquals(new ResourceLocation("textures/font/unicode_page_04.png"), unicodeProvider(font).getTexture('Ж'));
         assertEquals(1, font.getCharWidth('A'));
         assertTrue(bindings.contains(new ResourceLocation("mcpatcher/font/ascii.png")) || !Boolean.getBoolean("actinium.disableFontBatcher"));
         Files.writeString(Path.of("hd-font.ok"), "passed");
     }
 
+    private static FontProvider unicodeProvider(FontRenderer font) {
+        return FontStrategist.getFontProvider(((FontRendererAccessor) font).angelica$getBatcher(), 'Ж', false, true);
+    }
+
+    private static void verifySgaProviderSelection(FontRenderer font, TextureManager textures) {
+        var texture = new ResourceLocation("textures/font/ascii_sga.png");
+        int[] widths = new int[256];
+        widths[FontProviderMC.lookupMcFontPosition('A')] = 7;
+        byte[] unicodeWidths = new byte[65536];
+        unicodeWidths['Ж'] = 0x04;
+        var renderer = new BatchingFontRenderer(font, widths, unicodeWidths, new int[32], texture, textures);
+        FontProvider primary = FontStrategist.getFontProvider(renderer, 'A', false, false);
+        FontProvider unicode = FontStrategist.getFontProvider(renderer, 'Ж', false, false);
+        assertNotSame(primary, unicode);
+        assertNotSame(unicodeProvider(font), unicode);
+        for (boolean bookMode : new boolean[] {false, true}) {
+            renderer.setBookMode(bookMode);
+            for (boolean forceUnicode : new boolean[] {false, true}) {
+                FontProvider selected = FontStrategist.getFontProvider(renderer, 'A', false, forceUnicode);
+                assertSame(primary, selected);
+                assertSame(texture, selected.getTexture('A'));
+                assertEquals(7F, selected.getXAdvance('A'));
+                assertSame(unicode, FontStrategist.getFontProvider(renderer, 'Ж', false, forceUnicode));
+                assertEquals(3.5F, unicode.getXAdvance('Ж'));
+            }
+        }
+        assertEquals(2.75F, FontStrategist.getFontProvider(
+                ((FontRendererAccessor) font).angelica$getBatcher(), 'A', false, false).getXAdvance('A'));
+        assertEquals(5.5F, unicodeProvider(font).getXAdvance('Ж'));
+    }
+
     private static void reload(List<IResourcePack> packs, FontRenderer font) {
+        var listenerIndex = new ResourcePackIndex[1];
         ResourcePackReload.reload(resources, packs, () -> {
             resources.reloadResources(packs);
             ResourcePackReload.beforeListeners(resources);
+            listenerIndex[0] = ResourcePackReload.indexFor(resources);
             font.onResourceManagerReload(resources);
         });
+        assertSame(listenerIndex[0], ResourcePackReload.indexFor(resources));
     }
 
     private static void draw(FontRenderer font, String text) {
         positions.clear();
         textureCoordinates.clear();
         batchDrawing = false;
+        bindings.clear();
         font.drawString(text, 0, 0, -1, false);
+        if (font instanceof SplashProbeFont) {
+            assertFalse(bindings.isEmpty());
+            bindings.forEach(texture -> assertSame(SplashProbeFont.TEXTURE, texture));
+        }
+    }
+
+    private static void verifySplashTextureBinding(FontRenderer splash, FontRenderer clientFont) {
+        FontTextureBinding binder = (FontTextureBinding) ((FontRendererAccessor) splash).angelica$getBatcher();
+        clientFont.getCharWidth('A');
+        bindings.clear();
+        int textureId = binder.actinium$bindFontTexture(SplashProbeFont.TEXTURE);
+        assertSame(SplashProbeFont.TEXTURE, bindings.getLast());
+        assertEquals(System.identityHashCode(SplashProbeFont.TEXTURE), textureId);
+
+        ResourceLocation equalPath = new ResourceLocation(SplashProbeFont.TEXTURE.toString());
+        assertEquals(SplashProbeFont.TEXTURE, equalPath);
+        assertThrows(IllegalArgumentException.class, () -> binder.actinium$bindFontTexture(equalPath));
+        ResourceLocation unicodePage = new ResourceLocation("textures/font/unicode_page_04.png");
+        assertThrows(IllegalArgumentException.class, () -> binder.actinium$bindFontTexture(unicodePage));
+        assertSame(SplashProbeFont.TEXTURE, bindings.getLast());
+    }
+
+    /** Models the driver query after the owning renderer has accepted its texture. */
+    public static int boundTexture(int name) {
+        if (name != GL11.GL_TEXTURE_BINDING_2D) throw new AssertionError("Unexpected driver query: " + name);
+        return System.identityHashCode(bindings.getLast());
     }
 
     public static void texture(float nextU, float nextV) { u = nextU; }
+
+    public static void batchTexture(ResourceLocation texture) { bindings.add(texture); }
 
     public static void vertex(float x, float y) {
         positions.add(x);
@@ -189,6 +294,34 @@ public final class HdFontProbe {
         batchDrawing = true;
         positions.addAll(List.of(x, x, x + width, x + width));
         textureCoordinates.addAll(List.of(startU, startU, startU + uSize, startU + uSize));
+    }
+
+    private static final class SplashProbeFont extends FontRenderer {
+        private static final ResourceLocation TEXTURE = new ResourceLocation("textures/font/ascii.png");
+
+        SplashProbeFont(Minecraft client) {
+            super(client.gameSettings, TEXTURE, null, false);
+            charWidth[FontProviderMC.lookupMcFontPosition('A')] = 6;
+        }
+
+        float position() { return posX; }
+
+        @Override
+        public void onResourceManagerReload(IResourceManager manager) {
+            super.onResourceManagerReload(manager);
+            charWidth[FontProviderMC.lookupMcFontPosition('A')] = 6;
+        }
+
+        @Override
+        protected IResource getResource(ResourceLocation location) throws IOException {
+            return splashResources.getResource(location);
+        }
+
+        @Override
+        protected void bindTexture(ResourceLocation location) {
+            if (location != TEXTURE) throw new IllegalArgumentException("Splash font accepts only its own texture object");
+            bindings.add(location);
+        }
     }
 
     private static final class ProbeFont extends FontRenderer {

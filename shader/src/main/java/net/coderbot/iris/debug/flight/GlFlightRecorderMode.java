@@ -9,6 +9,11 @@ public enum GlFlightRecorderMode {
     /** Retains lifecycle, frame, render-stage, pipeline, and presentation breadcrumbs. */
     CRASH(1);
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final GlFlightRecorderMode[] VALUES = values();
+
     private final int code;
 
     GlFlightRecorderMode(int code) {
@@ -20,7 +25,7 @@ public enum GlFlightRecorderMode {
     }
 
     static GlFlightRecorderMode fromCode(int code) {
-        for (GlFlightRecorderMode mode : values()) {
+        for (GlFlightRecorderMode mode : VALUES) {
             if (mode.code == code) {
                 return mode;
             }

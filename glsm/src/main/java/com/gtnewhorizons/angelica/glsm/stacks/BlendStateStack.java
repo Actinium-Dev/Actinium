@@ -12,6 +12,8 @@ public final class BlendStateStack extends BlendState implements CowStateStack<B
     private boolean funcUnknown;
 
     @Setter private VanillaStateLayer<BlendState> vanillaLayer;
+    /** Reuses storage when a restore compares the deferred vanilla blend input. */
+    private final BlendState modelInputsScratch = new BlendState();
 
     public BlendStateStack(int id) {
         cow.id = id;
@@ -29,6 +31,11 @@ public final class BlendStateStack extends BlendState implements CowStateStack<B
     @Override
     public boolean slotChanged(int slot) {
         return funcUnknown || VanillaStateLayer.isHeld(vanillaLayer) || !sameAs(stack[slot]);
+    }
+
+    @Override
+    public boolean modelInputsChanged(int slot) {
+        return funcUnknown || !readEffective(modelInputsScratch).sameAs(stack[slot]);
     }
 
     @Override

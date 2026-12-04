@@ -4,12 +4,14 @@ import com.gtnewhorizons.angelica.glsm.hooks.GpuCheckpointType;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -37,7 +39,7 @@ class GpuCheckpointTrackerTest {
             ),
             recorder.lifecycleEvents()
         );
-        assertEquals(List.of(1L), syncOperations.deletedSyncs);
+        assertEquals(LongList.of(1L), syncOperations.deletedSyncs);
     }
 
     @Test
@@ -232,7 +234,7 @@ class GpuCheckpointTrackerTest {
 
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_2D.code(), context, syncOperations);
 
-        assertEquals(List.of(1L), syncOperations.polledSyncs);
+        assertEquals(LongList.of(1L), syncOperations.polledSyncs);
         assertEquals(List.of(), recorder.eventsOfType(GpuCheckpointType.COMPLETED));
     }
 
@@ -252,8 +254,8 @@ class GpuCheckpointTrackerTest {
 
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_3D.code(), context, syncOperations);
 
-        assertEquals(List.of(1L, 2L, 3L), syncOperations.polledSyncs);
-        assertEquals(List.of(1L, 2L), syncOperations.deletedSyncs);
+        assertEquals(LongList.of(1L, 2L, 3L), syncOperations.polledSyncs);
+        assertEquals(LongList.of(1L, 2L), syncOperations.deletedSyncs);
         assertEquals(
             List.of(
                 new CheckpointEvent(GpuCheckpointType.COMPLETED, 0L, GpuCommandType.CLEAR.code()),
@@ -294,7 +296,7 @@ class GpuCheckpointTrackerTest {
         state.checkpoint(recorder, GpuCommandType.GENERATE_MIPMAP.code(), context, syncOperations);
 
         assertEquals(GpuCheckpointTracker.CHECKPOINT_CAPACITY + 1, syncOperations.fenceCount);
-        assertEquals(List.of(1L, 2L), syncOperations.polledSyncs);
+        assertEquals(LongList.of(1L, 2L), syncOperations.polledSyncs);
         assertEquals(
             GpuCheckpointTracker.CHECKPOINT_CAPACITY,
             recorder.eventsOfType(GpuCheckpointType.ISSUED).getLast().checkpointId()
@@ -302,15 +304,15 @@ class GpuCheckpointTrackerTest {
 
         syncOperations.polledSyncs.clear();
         state.checkpoint(recorder, GpuCommandType.BLIT_FRAMEBUFFER.code(), context, syncOperations);
-        assertEquals(List.of(2L), syncOperations.polledSyncs);
+        assertEquals(LongList.of(2L), syncOperations.polledSyncs);
         assertEquals(2, recorder.eventsOfType(GpuCheckpointType.OVERFLOW).size());
 
         syncOperations.statuses.put(2L, GpuCheckpointTracker.GpuSyncStatus.COMPLETED);
         syncOperations.polledSyncs.clear();
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_3D.code(), context, syncOperations);
-        assertEquals(List.of(2L, 3L), syncOperations.polledSyncs);
+        assertEquals(LongList.of(2L, 3L), syncOperations.polledSyncs);
         assertEquals(GpuCheckpointTracker.CHECKPOINT_CAPACITY + 2, syncOperations.fenceCount);
-        assertEquals(List.of(1L, 2L), syncOperations.deletedSyncs);
+        assertEquals(LongList.of(1L, 2L), syncOperations.deletedSyncs);
     }
 
     @Test
@@ -384,9 +386,9 @@ class GpuCheckpointTrackerTest {
     }
 
     private static final class FakeGpuSyncOperations implements GpuCheckpointTracker.GpuSyncOperations {
-        private final Map<Long, GpuCheckpointTracker.GpuSyncStatus> statuses = new HashMap<>();
-        private final List<Long> polledSyncs = new ArrayList<>();
-        private final List<Long> deletedSyncs = new ArrayList<>();
+        private final Long2ObjectMap<GpuCheckpointTracker.GpuSyncStatus> statuses = new Long2ObjectOpenHashMap<>();
+        private final LongList polledSyncs = new LongArrayList();
+        private final LongList deletedSyncs = new LongArrayList();
         private final List<String> trace;
         private RuntimeException fenceFailure;
         private RuntimeException pollFailure;

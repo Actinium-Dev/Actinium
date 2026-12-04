@@ -1,24 +1,26 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
-import java.util.HashMap;
-import java.util.Map;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 public final class VanillaBufferBuilderRenderer {
-    private static final Map<VertexFormat, Integer> VAOS = new HashMap<>();
-    private static final Map<VertexFormat, Integer> VBOS = new HashMap<>();
-    private static final Map<VertexFormat, Integer> VERTEX_FLAGS = new HashMap<>();
+    private static final Object2IntMap<VertexFormat> VAOS = new Object2IntOpenHashMap<>();
+    private static final Object2IntMap<VertexFormat> VBOS = new Object2IntOpenHashMap<>();
+    private static final Object2IntMap<VertexFormat> VERTEX_FLAGS = new Object2IntOpenHashMap<>();
 
     private VanillaBufferBuilderRenderer() {
     }
@@ -36,6 +38,14 @@ public final class VanillaBufferBuilderRenderer {
     }
 
     public static void draw(BufferBuilder bufferBuilder, String debugSource) {
+        PulsarBatchCompatibility.prepareVertices(bufferBuilder);
+        drawPrepared(bufferBuilder, debugSource);
+    }
+
+    /**
+     * Uploads producer vertices after their dynamic lighting has been resolved.
+     */
+    public static void drawPrepared(BufferBuilder bufferBuilder, String debugSource) {
         if (BufferBuilderStreamingDrawer.isEnabled()) {
             BufferBuilderStreamingDrawer.draw(bufferBuilder, debugSource);
             return;
@@ -69,10 +79,11 @@ public final class VanillaBufferBuilderRenderer {
             return;
         }
 
+        BatchStateGuard.beforeDraw();
         ensureDrawState(format);
-        int vao = VAOS.get(format);
-        int vbo = VBOS.get(format);
-        int vertexFlags = VERTEX_FLAGS.get(format);
+        int vao = VAOS.getInt(format);
+        int vbo = VBOS.getInt(format);
+        int vertexFlags = VERTEX_FLAGS.getInt(format);
         int stride = format.getSize();
         int byteCount = vertexCount * stride;
         ByteBuffer upload = buffer.duplicate();
@@ -96,7 +107,7 @@ public final class VanillaBufferBuilderRenderer {
         if (checkDrawErrors) {
             RenderDebugHooksHolder.checkDrawError("bufferbuilder:after-predraw", debugSource, drawMode, vertexFlags, stride, vertexCount, formatDescription, vao, vbo);
         }
-        VanillaVertexBufferRenderer.drawArrays(drawMode, vertexCount);
+        VanillaVertexBufferRenderer.drawPreparedArrays(drawMode, 0, vertexCount);
         if (checkDrawErrors) {
             RenderDebugHooksHolder.checkDrawError("bufferbuilder:after-draw", debugSource, drawMode, vertexFlags, stride, vertexCount, formatDescription, vao, vbo);
         }

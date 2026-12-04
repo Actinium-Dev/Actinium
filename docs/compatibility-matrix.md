@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-11-27。
+最后更新：2026-12-03。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -8,6 +8,22 @@
 
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
+
+> 2026-12-03 追加：OpenGL + `Revelation-dev.zip` 开启实体阴影重放时，朝日出方向观察会在天空中看到
+> 缩小的世界实体，手持普通物品也可触发。`MixinShadowRendererEntities` 原先在安装阴影矩阵前调用
+> `ModelPartBatcher.begin`，使 `EntityShadowReplay.beginPass` 保存了主视图逆矩阵。实体模型随后按
+> 阴影矩阵记录，主视图重放时无法正确还原世界位置。修复将批处理开始移至
+> `setupEntityShadowState` 之后，并在 `teardownEntityShadowState` 前提交，提交抛出异常时也会恢复
+> 原矩阵和相机状态。验证包基于 Actinium `8fdbabb55`，同时包含本修复与无尽贪婪修复 `2720116a3`，
+> 产物为 `Actinium-beta-0.1.1-8fdbabb55-shadow-entities-test.jar`。用户在 Windows `crl_t` 生产实例、
+> OpenGL、`Revelation-dev.zip`、`enable_entity_shadow_replay=true` 下确认问题修复。独立修复与综合
+> 测试包均通过 `./gradlew check build --no-daemon --no-parallel --max-workers=1`。
+
+> 2026-12-03：应用使用默认 `colortex0` 雾色的光影包时，清屏分组键在哈希探测中对空颜色调用
+> `equals`，导致管线创建失败。修复后，按颜色、宽和高比较并计算哈希，绘制时仍读取当帧雾色。
+> 在 Windows、Java 25 和 fastutil 7.1.0 下，用 `fe97f37c` 的分组键复现了异常。
+> 修复后的同一用例连续运行 256 次，每次都将 16 个同尺寸缓冲分成雾色、白色和透明黑色三组。
+> [客户端日志](https://mclo.gs/3R9ud8K)
 
 > 2026-11-22 追加：LibrarianLib Continuous（CurseForge `1058274:6617935`）的方块发光回调在
 > Actinium 快速区块构建后仍尝试回写原版 `BufferBuilder`。快速路径将顶点写入区块网格缓冲区，
@@ -382,7 +398,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 |------------------|------|------------------------------------|------------------|
 | Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | 当前目标运行环境         |
 | Modular Machinery CE | 已验证（基因构造器） | 条件 Mixin（成型模型批次与透明组状态） | GreedyCraft2-T 使用 MMCE 2.3.2、GeckoLib 3.0.31 与 Complementary Shaders v4.7.2，实机确认机器本体和玻璃罩恢复显示。见 [兼容说明](compat/modular-machinery-ce.md) |
-| Forge SplashProgress | 已验证（dev 启动） | GLSM 对 reset / VAO bind 生命周期操作串行化，reset 后保留当前 VAO 的空跟踪状态 | issue #216：Cleanroom 0.6.13-alpha、CleanMix 0.7.2、MixinBooter 11.8、Java 25.0.1；用户确认修复后 dev 可正常启动，详见 [docs/compat/forge-splash-progress.md](compat/forge-splash-progress.md)，commit `7a5b9361` |
+| Forge SplashProgress | 已验证（dev 与整合包启动） | GLSM 串行化 reset / VAO bind；字体 provider 按实例隔离，启动字体保留原始纹理和字宽 | issue #216 的 VAO 状态崩溃由 `7a5b9361` 修复；2026-12-02 修复 Cleanroom 0.6.13-alpha 下启动字体纹理对象不匹配引发的 `IllegalArgumentException`，用户确认元素之诗整合包正常启动且兼容龙核，详见 [兼容说明](compat/forge-splash-progress.md) |
 | Immersive Engineering | 部分（Solas V3.7b 场景已验证） | 无 Mixin（Iris `BlockTrans` 默认 blend 状态修正） | 0.12-98：Garden Cloche 玻璃不透明（issue #197）已由用户在 Solas V3.7b 下确认修复；ITT 3.2 与 Photon v1.3b 因各自 1.12.2 shader fallback 仍呈现泛白/发黑，详见 [docs/compat/immersiveengineering.md](compat/immersiveengineering.md) |
 | AE2 Unofficial Extended Life | 已验证 | 无 Mixin（`CUTOUT` 材质改为非 mipped + 地形着色器消费 `useMip` 位） | 0.56.6（CurseForge 570458:5411078，issue #191）：已供电 ME 控制器的彩色光效随距离变淡/消失已修复并经用户实机确认（`Render Pass 合并` 开/关、mipmap 等级 0 与 4 均通过），详见 [docs/compat/ae2.md](compat/ae2.md) |
 | LittleTiles      | 部分（Photon v1.3b 实测通过） | 条件 Mixin（shader quad context + 独立 AO 顶点通道） | 1.5.87 + CreativeCore 1.10.71（issue #193）：放置的微型方块在光影下比相邻原版方块暗；已修复并经用户确认，Solas 与其他 shader pack 待回归，详见 [docs/compat/littletiles.md](compat/littletiles.md) |
@@ -426,7 +442,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | Xaero's Minimap / World Map / XaeroLib | 部分 | 无 Mixin（glsm UV 属性槽映射、字体 alpha test 状态及 PBO 偏移回读修复） | 26.5.1 / 1.46.0 / 1.7.3（issue #175）：两张地图地形的 64×64 纯色方块与世界地图图标按钮白底已修复并实机确认。26.6.0 / 1.47.0 / 1.7.3（issue #237，无光影）：世界地图缩小到 0.5x 附近后原生崩溃已修复并由用户实机确认；分支纹理回读使用 PBO 偏移 `0L`，`glGetTexImage(long)` 原先错误解绑 pack PBO，使偏移变成空 CPU 指针，现保留调用者绑定；客户端内存重载行为不变。其余已知缺口及验证记录见 [docs/compat/xaero.md](compat/xaero.md) |
 | Component Model Hider | 代码支持（实机待验） | 兼容门控（`compat/componentmodelhider`：网格构建期置位模组的 `isBuildingChunk`，隐藏位置跳过模型渲染，快速路径自行补上"邻格隐藏则仍绘制该面"规则） | 1.0（CurseForge 940949:4885858，modid `component_model_hider`）：其隐藏机制挂在 `RenderChunk.rebuildChunk` 上，Actinium 的 mesher 从不走该路径，导致 `isBuildingChunk` 永不置位、隐藏方块照旧渲染且仍剔除邻面；详见 [docs/compat/component-model-hider.md](compat/component-model-hider.md) |
 | LagGoggles（TickCentral） | 部分 | 无侵入（实体上下文 hook 的锚点由 `renderEntity` 内调用点改为方法入口，`@WrapMethod`） | 5.9（CurseForge 283525）+ TickCentral 3.2（issue #166）：共存启动必崩——`com.github.terminatornl.laggoggles.tickcentral.RenderManagerTransformer` 把 `RenderManager.renderEntity` 方法体搬进 `laggoggles_trueRender`、原方法只剩转发桩，Actinium 原有 `@Redirect` 在方法内找不到 `Render.doRender` 调用点，`require = 1` 失败使 `RenderManager` 类变换整体失败（下游 ContentTweaker `NoClassDefFoundError`）；修复后入口方法在两种布局下都命中，`RenderManagerIrisAnchorTest` 复刻该搬迁变换锁定锚点（含变异校验），`./gradlew check` 通过，**实机验证待用户确认**，详见 [docs/compat/laggoggles.md](compat/laggoggles.md) |
-| DragonCore 自定义字体 | 部分 | 无侵入（字体批处理器按渲染器类名让位，`Mods.DRAGONCORE` 门控） | 2.0.1（元素之诗整合包）：服务器 FontConfig 下发的自定义字体无法渲染已修复——DragonCore 用 `bt`（extends `FontRenderer`）替换 `fontRendererObj` 并在覆写的 `renderStringAtPos` 中绘制自字形，而 Actinium 批处理路径绕过该方法；检测 `eos.moe.dragoncore.` 包前缀后 batcher 让位（同 NeoFontRender 逻辑），详见 [docs/compat/dragoncore.md](compat/dragoncore.md) |
+| DragonCore 字体、GUI 预览与盔甲光效 | 已验证（整合包兼容） | `Mods.DRAGONCORE` 门控；保留原生文本解析和度量，条件 Mixin 按原绘制顺序批处理字形并标记 GUI 实体预览；世界盔甲光效注入用 `@WrapOperation` 与龙核 `@Redirect` 共存 | 源码核对版本 `1.12.2-2.6.2.8`；原生文本识别覆盖龙核渲染器及其子类，几何批处理绑定 `bt`、`gw`、`io`，实体预览绑定 `xn`。2026-12-02 用户确认字体与 GUI 预览兼容龙核；2026-12-03 修复 `MixinLayerArmorBaseGlint` 原生 `@Redirect` 与龙核 `MixinLayerArmorBase` 的注入冲突（`RenderSkeleton$1` 加载失败），用户确认整合包正常启动且盔甲光效正常，详见 [兼容说明](compat/dragoncore.md) |
 | Mobends / DragonCore | 已验证 | 无侵入（glsm 纹理绑定回调 + 根项目回写 vanilla `GlStateManager.TEXTURES[].textureName` 镜像） | 1.0 / 2.0.1（元素之诗整合包，无光影）：所有玩家皮肤纯白已修复——Mobends `ModelPart` 皮肤覆盖层反射读 vanilla 纹理镜像做恢复绑定，而 GLSMRedirector 使 vanilla `bindTexture` 方法体从不执行、镜像恒 0，恢复时 `bindTexture(0)` 解绑 unit0 导致后续 display list 回放无纹理；修复在每次 GL_TEXTURE_2D 绑定后（含缓存命中）同步镜像，详见 [docs/compat/mobends.md](compat/mobends.md) |
 | GalaxySpace（AsmodeusCore 天空） | 已验证 | 无（glsm 核心颜色语义修复，非模组接入） | `dev_1.12.2` 分支 + AsmodeusCore 1.0.4（issue #164）：夜晚 Overworld 自定义 skybox 发白、银河贴图呈灰块已修复——`SkyProviderBase#render` 以 `glColor3f(skyColor - playerY/400)` 画天球，夜晚为负值，GLSM `changeColor` 未按 GL 规范钳到 [0,1]，FFP `sanitizeUniformColor` 把负色误判为 dirty sentinel 洗成白色；修复为入口 `Color4.clamp01`，`./gradlew check` 通过，用户实机确认夜晚天空恢复正常、白天与 JourneyMap 网格/GUI 字体颜色无回归，详见 [docs/compat/galaxyspace.md](compat/galaxyspace.md) |
 | Goslingcord（Emojicord fork） | 已验证 | 无侵入（检测到 `emojicord` 时字体批处理器整体让位，`Mods.EMOJICORD` 门控） | 2.1.1（CurseForge 1207865:7269343，issue #204）：emoji 选择面板文字全部乱码已修复——Goslingcord 用 ASM 把 emoji 替换织入 vanilla `FontRenderer` 本体的 `renderStringAtPos`/`renderChar`/`getCharWidth`（`\u0000` 占位符 + 每字符绑定 emoji 纹理），而 `MixinFontRenderer` 在 `drawString`/`renderString` HEAD 改走 `BatchingFontRenderer` 绕过这些方法，占位符被当普通字符从字体图集随机取格；渲染器类名不变故无法按类名让位，改为按模组存在性整体让位（同 NeoFontRender）；实机确认面板/聊天 emoji 与文字正常，开/关光影无回归，详见 [docs/compat/goslingcord.md](compat/goslingcord.md) |

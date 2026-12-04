@@ -2,8 +2,8 @@ package dhj.embeddedt.embeddium.impl.gui.frame;
 
 import dhj.embeddedt.embeddium.impl.gui.widgets.AbstractWidget;
 import dhj.embeddedt.embeddium.impl.util.Dim2i;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -28,13 +28,18 @@ public class BasicFrame extends AbstractFrame {
         this.drawable.clear();
         this.controlElements.clear();
 
-        this.functions.forEach(function -> this.children.add(function.apply(dim)));
+        final var functionSize = this.functions.size();
+        final Object[] functionArray = this.functions instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int functionIndex = 0; functionIndex < functionSize; functionIndex++) {
+            Function<Dim2i, AbstractWidget> function = functionArray == null ? this.functions.get(functionIndex) : (Function<Dim2i, AbstractWidget>) functionArray[functionIndex];
+            this.children.add(function.apply(dim));
+        }
 
         super.buildFrame();
     }
 
     public static class Builder {
-        private final List<Function<Dim2i, AbstractWidget>> functions = new ArrayList<>();
+        private final List<Function<Dim2i, AbstractWidget>> functions = new ObjectArrayList<>();
         private Dim2i dim;
         private boolean renderOutline;
 

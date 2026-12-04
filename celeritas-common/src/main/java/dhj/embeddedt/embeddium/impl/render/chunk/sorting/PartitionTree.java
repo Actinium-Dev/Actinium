@@ -1,10 +1,10 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.sorting;
 
+import dhj.embeddedt.embeddium.impl.util.sorting.MergeSort;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.floats.FloatArrays;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrays;
-import dhj.embeddedt.embeddium.impl.util.sorting.MergeSort;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
@@ -180,8 +180,10 @@ public final class PartitionTree implements SortState.Resortable {
     private static boolean allParallel(QuadSet quads, IntArrayList[] slabs) {
         int reference = -1;
         for (IntArrayList slab : slabs) {
-            for (int i = 0; i < slab.size(); i++) {
-                int quad = slab.getInt(i);
+            final var size = slab.size();
+            final var array = slab.elements();
+            for (int i = 0; i < size; i++) {
+                int quad = array[i];
                 if (reference < 0) {
                     reference = quad;
                 } else if (Math.abs(quads.normalDot(quad, reference)) < 1 - QuadSet.EPSILON) {

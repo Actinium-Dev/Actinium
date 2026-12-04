@@ -1,5 +1,6 @@
 package net.coderbot.iris.gl.program;
 
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.GlResource;
@@ -10,12 +11,10 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2f;
 import org.joml.Vector3i;
 import org.lwjgl.BufferUtils;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.IntBuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
 public final class ComputeProgram extends GlResource {
 	private final ProgramUniforms uniforms;
@@ -80,7 +79,8 @@ public final class ComputeProgram extends GlResource {
     }
 
 	public void dispatch(float width, float height) {
-		if (!Iris.getPipelineManager().getPipeline().map(WorldRenderingPipeline::allowConcurrentCompute).orElse(false)) {
+        WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        if (pipeline == null || !pipeline.allowConcurrentCompute()) {
 			RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 		}
 

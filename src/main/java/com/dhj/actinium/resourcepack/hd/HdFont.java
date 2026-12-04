@@ -13,10 +13,12 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /** Keeps a selected font texture together with its adjacent properties and fractional advances. */
 record HdFont(ResourceLocation texture, Map<Integer, Float> widths, boolean blend, float boldOffset) {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/ExtendedHD");
+    private static final Pattern FONT_FILE = Pattern.compile("(?:optifine|mcpatcher|textures)/font/.+\\.(?:png|properties)");
 
     static Map<ResourceLocation, HdFont> load(ResourcePackIndex index) {
         Map<ResourceLocation, HdFont> fonts = new HashMap<>();
@@ -24,7 +26,7 @@ record HdFont(ResourceLocation texture, Map<Integer, Float> widths, boolean blen
                 .thenComparing(id -> !id.getPath().startsWith("textures/"))
                 .thenComparing(id -> id.getPath().startsWith("optifine/"))
                 .thenComparing(ResourceLocation::toString);
-        for (ResourceLocation file : index.find(id -> id.getPath().matches("(?:optifine|mcpatcher|textures)/font/.+\\.(?:png|properties)"))) {
+        for (ResourceLocation file : index.find(id -> FONT_FILE.matcher(id.getPath()).matches())) {
             String name = file.getPath().substring(file.getPath().indexOf('/') + 1).replaceFirst("\\.[^.]+$", "");
             ResourceLocation vanilla = new ResourceLocation(file.getNamespace(), "textures/" + name + ".png");
             if (fonts.containsKey(vanilla)) continue;

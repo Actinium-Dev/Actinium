@@ -1,30 +1,37 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.device.GpuDeviceLostException;
+import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
-import org.lwjgl.sdl.SDLError;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongSupplier;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
-import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
-import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
-import com.gtnewhorizons.angelica.sdlgpu.device.GpuDeviceLostException;
-import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
-import org.lwjgl.system.MemoryUtil;
-
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_MapGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUTexture;
 
 public final class TransferThread {
     private static final long P_TRANSFER_BUSY_PCT = Tracy.plotHandle("sdl.transferBusyPct");
@@ -46,7 +53,7 @@ public final class TransferThread {
     private final Device device;
     private final ResourceManager resourceManager;
     private final Thread thread;
-    private final ArrayDeque<DeferredUpload> queue = new ArrayDeque<>();
+    private final ObjectArrayFIFOQueue<DeferredUpload> queue = new ObjectArrayFIFOQueue<>();
     private volatile long submittedSeq;
     private volatile long flushRequestedSeq;
     private volatile boolean shutdown;
@@ -90,8 +97,8 @@ public final class TransferThread {
     private final SDL_GPUTextureTransferInfo texXferInfo = SDL_GPUTextureTransferInfo.calloc();
     private final SDL_GPUTextureRegion texRegion = SDL_GPUTextureRegion.calloc();
 
-    private final ArrayDeque<PendingFree> freePool = new ArrayDeque<>();
-    private final ArrayDeque<PendingFree> pendingFrees = new ArrayDeque<>();
+    private final ObjectArrayList<PendingFree> freePool = new ObjectArrayList<>();
+    private final ObjectArrayFIFOQueue<PendingFree> pendingFrees = new ObjectArrayFIFOQueue<>();
 
     public TransferThread(Device device, ResourceManager resourceManager) {
         this.device = device;
@@ -106,12 +113,16 @@ public final class TransferThread {
     public long getSubmittedSeq() { return submittedSeq; }
 
     public void enqueue(DeferredUpload upload) {
-        synchronized (queue) { queue.addLast(upload); }
+        synchronized (queue) {
+            queue.enqueue(Objects.requireNonNull(upload));
+        }
         if (shouldWakeOnEnqueue(upload.seq())) wake();
     }
 
     private DeferredUpload pollUpload() {
-        synchronized (queue) { return queue.pollFirst(); }
+        synchronized (queue) {
+            return queue.isEmpty() ? null : queue.dequeue();
+        }
     }
 
     private boolean queueEmpty() {
@@ -135,11 +146,11 @@ public final class TransferThread {
         if (buf == null) return;
         if (seq <= submittedSeq) { MemoryUtil.memFree(buf); return; }
         synchronized (pendingFrees) {
-            PendingFree pf = freePool.pollLast();
+            PendingFree pf = freePool.isEmpty() ? null : freePool.remove(freePool.size() - 1);
             if (pf == null) pf = new PendingFree();
             pf.seq = seq;
             pf.buf = buf;
-            pendingFrees.addLast(pf);
+            pendingFrees.enqueue(pf);
         }
         wake();
     }
@@ -147,24 +158,25 @@ public final class TransferThread {
     private void drainDuePendingFrees() {
         final long sub = submittedSeq;
         synchronized (pendingFrees) {
-            PendingFree head = pendingFrees.peekFirst();
+            PendingFree head = pendingFrees.isEmpty() ? null : pendingFrees.first();
             while (head != null && head.seq <= sub) {
-                pendingFrees.pollFirst();
                 MemoryUtil.memFree(head.buf);
+                pendingFrees.dequeue();
                 head.buf = null;
-                freePool.addLast(head);
-                head = pendingFrees.peekFirst();
+                freePool.add(head);
+                head = pendingFrees.isEmpty() ? null : pendingFrees.first();
             }
         }
     }
 
     private void drainAllPendingFreesOnShutdown() {
         synchronized (pendingFrees) {
-            PendingFree pf;
-            while ((pf = pendingFrees.pollFirst()) != null) {
+            while (!pendingFrees.isEmpty()) {
+                PendingFree pf = pendingFrees.first();
                 MemoryUtil.memFree(pf.buf);
+                pendingFrees.dequeue();
                 pf.buf = null;
-                freePool.addLast(pf);
+                freePool.add(pf);
             }
         }
     }
@@ -453,8 +465,11 @@ public final class TransferThread {
 
         publishSubmittedSeq();
 
-        for (int i = 0, n = pendingReturnHandles.size(); i < n; i++) {
-            resourceManager.returnTransferBufferThreadSafe(pendingReturnHandles.getLong(i), pendingReturnSizes.getLong(i));
+        final var pendingReturnHandlesSize = pendingReturnHandles.size();
+        final var pendingReturnHandlesArray = pendingReturnHandles.elements();
+        final var pendingReturnSizesArray = pendingReturnSizes.elements();
+        for (int i = 0, n = pendingReturnHandlesSize; i < n; i++) {
+            resourceManager.returnTransferBufferThreadSafe(pendingReturnHandlesArray[i], pendingReturnSizesArray[i]);
         }
         pendingReturnHandles.clear();
         pendingReturnSizes.clear();
@@ -503,7 +518,7 @@ public final class TransferThread {
     }
 
     public static final class StagingReadUpload implements DeferredUpload {
-        private static final ArrayDeque<StagingReadUpload> POOL = new ArrayDeque<>();
+        private static final ObjectArrayList<StagingReadUpload> POOL = new ObjectArrayList<>();
 
         public ByteBuffer stagingBuffer;
         public long srcOffset;
@@ -516,7 +531,7 @@ public final class TransferThread {
         private StagingReadUpload() {}
 
         public static synchronized StagingReadUpload acquire(ByteBuffer stagingBuffer, long srcOffset, long size, long dstGpuBuffer, long dstOffset, long seq, boolean cycle) {
-            StagingReadUpload obj = POOL.pollLast();
+            StagingReadUpload obj = POOL.isEmpty() ? null : POOL.remove(POOL.size() - 1);
             if (obj == null) obj = new StagingReadUpload();
             obj.stagingBuffer = stagingBuffer;
             obj.srcOffset = srcOffset;
@@ -530,14 +545,14 @@ public final class TransferThread {
 
         public static synchronized void release(StagingReadUpload obj) {
             obj.stagingBuffer = null;
-            POOL.addLast(obj);
+            POOL.add(obj);
         }
 
         @Override public long seq() { return seq; }
     }
 
     public static final class PreCopiedUpload implements DeferredUpload {
-        private static final ArrayDeque<PreCopiedUpload> POOL = new ArrayDeque<>();
+        private static final ObjectArrayList<PreCopiedUpload> POOL = new ObjectArrayList<>();
 
         public long transferBuffer;
         public long size;
@@ -549,7 +564,7 @@ public final class TransferThread {
         private PreCopiedUpload() {}
 
         public static synchronized PreCopiedUpload acquire(long transferBuffer, long size, long dstGpuBuffer, long dstOffset, long seq, boolean cycle) {
-            PreCopiedUpload obj = POOL.pollLast();
+            PreCopiedUpload obj = POOL.isEmpty() ? null : POOL.remove(POOL.size() - 1);
             if (obj == null) obj = new PreCopiedUpload();
             obj.transferBuffer = transferBuffer;
             obj.size = size;
@@ -561,14 +576,14 @@ public final class TransferThread {
         }
 
         public static synchronized void release(PreCopiedUpload obj) {
-            POOL.addLast(obj);
+            POOL.add(Objects.requireNonNull(obj));
         }
 
         @Override public long seq() { return seq; }
     }
 
     public static final class GpuCopyUpload implements DeferredUpload {
-        private static final ArrayDeque<GpuCopyUpload> POOL = new ArrayDeque<>();
+        private static final ObjectArrayList<GpuCopyUpload> POOL = new ObjectArrayList<>();
 
         public long srcHandle;
         public long dstHandle;
@@ -581,7 +596,7 @@ public final class TransferThread {
 
         public static synchronized GpuCopyUpload acquire(long srcHandle, long dstHandle, long readOffset,
                                      long writeOffset, long size, long seq) {
-            GpuCopyUpload obj = POOL.pollLast();
+            GpuCopyUpload obj = POOL.isEmpty() ? null : POOL.remove(POOL.size() - 1);
             if (obj == null) obj = new GpuCopyUpload();
             obj.srcHandle = srcHandle;
             obj.dstHandle = dstHandle;
@@ -593,14 +608,14 @@ public final class TransferThread {
         }
 
         public static synchronized void release(GpuCopyUpload obj) {
-            POOL.addLast(obj);
+            POOL.add(Objects.requireNonNull(obj));
         }
 
         @Override public long seq() { return seq; }
     }
 
     public static final class TextureRegionUpload implements DeferredUpload {
-        private static final ArrayDeque<TextureRegionUpload> POOL = new ArrayDeque<>();
+        private static final ObjectArrayList<TextureRegionUpload> POOL = new ObjectArrayList<>();
 
         public long transferBuffer;
         public long texHandle;
@@ -615,7 +630,7 @@ public final class TransferThread {
         private TextureRegionUpload() {}
 
         public static synchronized TextureRegionUpload acquire(long transferBuffer, long texHandle, int x, int y, int w, int h, int level, long size, long seq) {
-            TextureRegionUpload obj = POOL.pollLast();
+            TextureRegionUpload obj = POOL.isEmpty() ? null : POOL.remove(POOL.size() - 1);
             if (obj == null) obj = new TextureRegionUpload();
             obj.transferBuffer = transferBuffer;
             obj.texHandle = texHandle;
@@ -630,7 +645,7 @@ public final class TransferThread {
         }
 
         public static synchronized void release(TextureRegionUpload obj) {
-            POOL.addLast(obj);
+            POOL.add(Objects.requireNonNull(obj));
         }
 
         @Override public long seq() { return seq; }

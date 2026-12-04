@@ -1,5 +1,8 @@
 package net.coderbot.iris.gui.screen;
 
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.PrecompileQueue;
 import net.minecraft.client.gui.GuiButton;
@@ -10,10 +13,7 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Mouse;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -41,8 +41,8 @@ public class PrecompileScreen extends GuiScreen {
 	private static final int ID_START = 1;
 
 	private final GuiScreen parent;
-	private final List<PackNode> packs = new ArrayList<>();
-	private final List<Row> visibleRows = new ArrayList<>();
+    private final ObjectArrayList<PackNode> packs = new ObjectArrayList<>();
+    private final ObjectArrayList<Row> visibleRows = new ObjectArrayList<>();
 
 	private boolean rootExpanded = true;
 	private int scroll;
@@ -54,57 +54,29 @@ public class PrecompileScreen extends GuiScreen {
 	private GuiButton backButton;
 	private GuiButton startButton;
 
-	private static final class PackNode {
-		private static String key(@Nullable String folder) {
-			return folder == null ? "" : folder;
+    private void startRun() {
+        final List<PrecompileQueue.Job> jobs = new ObjectArrayList<>();
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
+            if (pack.folders == null && pack.isWholePackSelected()) loadFolders(pack);
+            if (pack.folders == null) continue;
+            for (Iris.PrecompileEntry entry : pack.folders) {
+                if (pack.isSelected(entry.folder())) {
+                    jobs.add(new PrecompileQueue.Job(pack.packName, entry.folder(), entry.displayName()));
+                }
+            }
+        }
+        if (jobs.isEmpty()) {
+            Iris.logger.warn("Nothing to precompile: no folder is selected out of {} packs", this.packs.size());
+            return;
 		}
-
-		private final String packName;
-		private boolean expanded;
-		private boolean failed;
-		private boolean defaultSelected = true;
-		private final Map<String, Boolean> overrides = new HashMap<>();
-		private @Nullable List<Iris.PrecompileEntry> folders;
-
-		private PackNode(String packName) {
-			this.packName = packName;
-		}
-
-		private boolean isSelected(@Nullable String folder) {
-			final Boolean override = this.overrides.get(key(folder));
-			return override != null ? override : this.defaultSelected;
-		}
-
-		private void setSelected(@Nullable String folder, boolean value) {
-			this.overrides.put(key(folder), value);
-		}
-
-		private void setAll(boolean value) {
-			this.defaultSelected = value;
-			this.overrides.clear();
-		}
-
-		private boolean isWholePackSelected() {
-			return this.defaultSelected && this.overrides.isEmpty();
-		}
-
-		private boolean isPackSelected() {
-			if (this.folders == null || this.folders.isEmpty()) return isWholePackSelected();
-			int selected = 0;
-			for (Iris.PrecompileEntry entry : this.folders) {
-				if (isSelected(entry.folder())) selected++;
-			}
-			return selected == this.folders.size();
-		}
-
-		private int compiledCount() {
-			if (this.folders == null) return 0;
-			int count = 0;
-			for (Iris.PrecompileEntry entry : this.folders) {
-				if (entry.compiled()) count++;
-			}
-			return count;
-		}
+        PrecompileQueue.start(jobs);
+        this.wasRunning = true;
+        this.observedDone = 0;
+        this.activeJob = null;
+        updateButtonState();
 	}
 
 	private sealed interface Row permits RootRow, PackRow, FolderRow {}
@@ -148,7 +120,10 @@ public class PrecompileScreen extends GuiScreen {
 		this.visibleRows.clear();
 		this.visibleRows.add(new RootRow());
 		if (!this.rootExpanded) return;
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			this.visibleRows.add(new PackRow(pack));
 			if (!pack.expanded || pack.folders == null) continue;
 			for (Iris.PrecompileEntry entry : pack.folders) {
@@ -159,7 +134,10 @@ public class PrecompileScreen extends GuiScreen {
 
 	@Nullable
 	private PackNode findPack(String packName) {
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			if (pack.packName.equals(packName)) return pack;
 		}
 		return null;
@@ -176,7 +154,10 @@ public class PrecompileScreen extends GuiScreen {
 	}
 
 	private void refreshCompiledState() {
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			if (pack.folders == null) continue;
 			final List<Iris.PrecompileEntry> entries = Iris.packEntries(pack.packName);
 			if (entries != null) pack.folders = entries;
@@ -185,7 +166,10 @@ public class PrecompileScreen extends GuiScreen {
 	}
 
 	private boolean allSelected() {
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			if (!pack.defaultSelected) return false;
 			if (!pack.overrides.isEmpty()) return false;
 		}
@@ -193,14 +177,20 @@ public class PrecompileScreen extends GuiScreen {
 	}
 
 	private void setAllSelected(boolean value) {
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			pack.setAll(value);
 		}
 		updateButtonState();
 	}
 
 	private boolean hasAnySelection() {
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			if (pack.isWholePackSelected()) return true;
 			if (pack.folders == null) continue;
 			for (Iris.PrecompileEntry entry : pack.folders) {
@@ -238,26 +228,22 @@ public class PrecompileScreen extends GuiScreen {
 		}
 	}
 
-	private void startRun() {
-		final List<PrecompileQueue.Job> jobs = new ArrayList<>();
-		for (PackNode pack : this.packs) {
-			if (pack.folders == null && pack.isWholePackSelected()) loadFolders(pack);
-			if (pack.folders == null) continue;
-			for (Iris.PrecompileEntry entry : pack.folders) {
-				if (pack.isSelected(entry.folder())) {
-					jobs.add(new PrecompileQueue.Job(pack.packName, entry.folder(), entry.displayName()));
-				}
-			}
-		}
-		if (jobs.isEmpty()) {
-			Iris.logger.warn("Nothing to precompile: no folder is selected out of {} packs", this.packs.size());
-			return;
-		}
-		PrecompileQueue.start(jobs);
-		this.wasRunning = true;
-		this.observedDone = 0;
-		this.activeJob = null;
-		updateButtonState();
+    private void scrollTo(PrecompileQueue.Job job) {
+        int packRow = -1;
+        final var visibleRowsSize = this.visibleRows.size();
+        final Object[] visibleRowsArray = this.visibleRows.elements();
+        for (int i = 0; i < visibleRowsSize; i++) {
+            final Row visible = ((Row) visibleRowsArray[i]);
+            if (visible instanceof PackRow row && row.pack().packName.equals(job.packName())) {
+                packRow = i;
+            } else if (visible instanceof FolderRow row
+                && row.pack().packName.equals(job.packName())
+                && Objects.equals(row.entry().folder(), job.folder())) {
+                scrollToRow(i);
+                return;
+            }
+        }
+        if (packRow >= 0) scrollToRow(packRow);
 	}
 
 	/** Mirrors completed folders and the active job onto the tree. */
@@ -307,31 +293,6 @@ public class PrecompileScreen extends GuiScreen {
 		scrollTo(job);
 	}
 
-	private void scrollTo(PrecompileQueue.Job job) {
-		int packRow = -1;
-		for (int i = 0; i < this.visibleRows.size(); i++) {
-			final Row visible = this.visibleRows.get(i);
-			if (visible instanceof PackRow row && row.pack().packName.equals(job.packName())) {
-				packRow = i;
-			} else if (visible instanceof FolderRow row
-				&& row.pack().packName.equals(job.packName())
-				&& Objects.equals(row.entry().folder(), job.folder())) {
-				scrollToRow(i);
-				return;
-			}
-		}
-		if (packRow >= 0) scrollToRow(packRow);
-	}
-
-	private void scrollToRow(int row) {
-		final int visibleCount = Math.max(1, listRowArea() / ROW_HEIGHT);
-		if (row < this.scroll) {
-			this.scroll = row;
-		} else if (row >= this.scroll + visibleCount) {
-			this.scroll = row - visibleCount + 1;
-		}
-	}
-
 	@Override
 	public void drawScreen(int mouseX, int mouseY, float partialTicks) {
 		drawDefaultBackground();
@@ -353,13 +314,15 @@ public class PrecompileScreen extends GuiScreen {
 		final int left = 30;
 		final int right = this.width - 30;
 
+        final var visibleRowsSize = this.visibleRows.size();
+        final Object[] visibleRowsArray = this.visibleRows.elements();
 		GlStateManager.enableBlend();
 		for (int i = 0; i < visibleCount; i++) {
 			final int rowIndex = this.scroll + i;
-			if (rowIndex >= this.visibleRows.size()) break;
+            if (rowIndex >= visibleRowsSize) break;
 			final int y = listTop + i * ROW_HEIGHT;
 			final boolean hovered = mouseX >= left && mouseX <= right && mouseY >= y && mouseY < y + ROW_HEIGHT;
-			switch (this.visibleRows.get(rowIndex)) {
+            switch ((Row) visibleRowsArray[rowIndex]) {
 				case RootRow ignored -> drawRootRow(left, y, right, hovered);
 				case PackRow row -> drawPackRow(row.pack(), left, y, right, hovered);
 				case FolderRow row -> drawFolderRow(row, left, y, right, hovered);
@@ -373,6 +336,15 @@ public class PrecompileScreen extends GuiScreen {
 
 		super.drawScreen(mouseX, mouseY, partialTicks);
 	}
+
+    private void scrollToRow(int row) {
+        final int visibleCount = Math.max(1, listRowArea() / ROW_HEIGHT);
+        if (row < this.scroll) {
+            this.scroll = row;
+        } else if (row >= this.scroll + visibleCount) {
+            this.scroll = row - visibleCount + 1;
+        }
+    }
 
 	private void drawRootRow(int left, int y, int right, boolean hovered) {
 		if (hovered) {
@@ -392,7 +364,10 @@ public class PrecompileScreen extends GuiScreen {
 
 		int compiled = 0;
 		int total = 0;
-		for (PackNode pack : this.packs) {
+        final var packsSize = this.packs.size();
+        final Object[] packsArray = this.packs.elements();
+        for (int packIndex = 0; packIndex < packsSize; packIndex++) {
+            PackNode pack = (PackNode) packsArray[packIndex];
 			compiled += pack.compiledCount();
 			total += pack.folders == null ? 0 : pack.folders.size();
 		}
@@ -400,6 +375,59 @@ public class PrecompileScreen extends GuiScreen {
 		this.fontRenderer.drawString(summary, right - 8 - this.fontRenderer.getStringWidth(summary), y + 5,
 			compiled == total && total > 0 ? COLOR_DONE : COLOR_PENDING);
 	}
+
+    private static final class PackNode {
+        private final String packName;
+        private final Object2BooleanMap<String> overrides = new Object2BooleanOpenHashMap<>();
+        private boolean expanded;
+        private boolean failed;
+        private boolean defaultSelected = true;
+        private @Nullable List<Iris.PrecompileEntry> folders;
+
+        private PackNode(String packName) {
+            this.packName = packName;
+        }
+
+        private static String key(@Nullable String folder) {
+            return folder == null ? "" : folder;
+        }
+
+        private boolean isSelected(@Nullable String folder) {
+            final String folderKey = key(folder);
+            return this.overrides.containsKey(folderKey) ? this.overrides.getBoolean(folderKey) : this.defaultSelected;
+        }
+
+        private void setSelected(@Nullable String folder, boolean value) {
+            this.overrides.put(key(folder), value);
+        }
+
+        private void setAll(boolean value) {
+            this.defaultSelected = value;
+            this.overrides.clear();
+        }
+
+        private boolean isWholePackSelected() {
+            return this.defaultSelected && this.overrides.isEmpty();
+        }
+
+        private boolean isPackSelected() {
+            if (this.folders == null || this.folders.isEmpty()) return isWholePackSelected();
+            int selected = 0;
+            for (Iris.PrecompileEntry entry : this.folders) {
+                if (isSelected(entry.folder())) selected++;
+            }
+            return selected == this.folders.size();
+        }
+
+        private int compiledCount() {
+            if (this.folders == null) return 0;
+            int count = 0;
+            for (Iris.PrecompileEntry entry : this.folders) {
+                if (entry.compiled()) count++;
+            }
+            return count;
+        }
+    }
 
 	private void drawPackRow(PackNode pack, int left, int y, int right, boolean hovered) {
 		final int base = left + INDENT;

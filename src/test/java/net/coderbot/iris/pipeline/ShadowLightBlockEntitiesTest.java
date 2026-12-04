@@ -25,10 +25,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers {@code shadowLightBlockEntities}: a pack that switched the full block entity set off can still
- * keep the ones whose block emits light in the shadow map.
- */
 class ShadowLightBlockEntitiesTest {
 
     @TempDir
@@ -36,28 +32,18 @@ class ShadowLightBlockEntitiesTest {
 
     @BeforeAll
     static void bootstrapMinecraft() {
-        // ShaderProperties reads the launch environment, and the block states need the registry.
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         Bootstrap.register();
     }
 
     @Test
-    void lightsOnlyPassIsOffByDefault() throws IOException {
-        assertFalse(new PackShadowDirectives(properties("")).shouldRenderLightBlockEntities(),
-            "a pack that says nothing keeps the full set only");
-    }
-
-    @Test
-    void packDirectiveEnablesTheLightsOnlyPass() throws IOException {
-        assertTrue(new PackShadowDirectives(properties("shadowLightBlockEntities=true")).shouldRenderLightBlockEntities());
-    }
-
-    @Test
-    void copiesKeepTheLightsOnlyDirective() throws IOException {
+    void packDirectiveAndItsCopiesControlTheLightsOnlyPass() throws IOException {
         final PackShadowDirectives enabled = new PackShadowDirectives(properties("shadowLightBlockEntities=true"));
         final PackShadowDirectives disabled = new PackShadowDirectives(properties(""));
 
+        assertTrue(enabled.shouldRenderLightBlockEntities());
+        assertFalse(disabled.shouldRenderLightBlockEntities());
         assertTrue(new PackShadowDirectives(enabled).shouldRenderLightBlockEntities());
         assertFalse(new PackShadowDirectives(disabled).shouldRenderLightBlockEntities());
     }

@@ -75,16 +75,18 @@ final class EntityRenderCommands {
 
     ModelGlint modelGlint(int start, int end, DrawInputs inputs) {
         if (EntityShadowReplay.isOverlayOnlyRecording()) return null;
+        final Object[] commandsArray = commands.elements();
         for (int i = start; i < end; i++) {
-            if (!(commands.get(i) instanceof Model model) || model.cannotAddGlint()) return null;
+            if (!(commandsArray[i] instanceof Model model) || model.cannotAddGlint()) return null;
         }
         final ModelGlint glint = modelGlints.acquire();
         commands.add(glint);
         glint.inputs.copyFrom(inputs);
         glint.base = (Model) commands.get(start);
         Model previous = null;
+        final Object[] commandsArray2 = commands.elements();
         for (int i = start; i < end; i++) {
-            final Model model = (Model) commands.get(i);
+            final Model model = (Model) commandsArray2[i];
             addGlint(model, glint, true);
             if (previous != null) previous.nextGlintBase = model;
             previous = model;
@@ -128,16 +130,18 @@ final class EntityRenderCommands {
     }
 
     Rejection validate(int start, int end) {
+        final Object[] commandsArray = commands.elements();
         for (int i = start; i < end; i++) {
-            final Rejection reason = commands.get(i).validate();
+            final Rejection reason = ((Command) commandsArray[i]).validate();
             if (reason != null) return reason;
         }
         return null;
     }
 
     void replay(int start, int end) {
+        final Object[] commandsArray = commands.elements();
         for (int i = start; i < end; i++) {
-            final Command command = commands.get(i);
+            final Command command = (Command) commandsArray[i];
             command.replay();
             if (Tracy.ENABLED) {
                 if (command instanceof Model model && model.source != null) {

@@ -1,5 +1,9 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.antlr.v4.runtime.BailErrorStrategy;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonToken;
@@ -71,15 +75,19 @@ public class GlslTransformUtils {
      */
     private static final int RESERVED_FROM_VERSION = 400;
 
-    private static final Map<Integer, List<ReservedWordRename>> VERSIONED_RESERVED_WORDS = Map.of(
-        0, List.of(
+    private static final Int2ObjectMap<List<ReservedWordRename>> VERSIONED_RESERVED_WORDS;
+
+    static {
+        Int2ObjectMap<List<ReservedWordRename>> renames = new Int2ObjectOpenHashMap<>();
+        renames.put(0, List.of(
             new ReservedWordRename(Pattern.compile("sample(?<=\\bsample)\\b"), RENAMED_PREFIX + "sample"),
             new ReservedWordRename(Pattern.compile("new(?<=\\bnew)\\b"), RENAMED_PREFIX + "new")
-        ),
-        400, List.of(
+        ));
+        renames.put(400, List.of(
             new ReservedWordRename(Pattern.compile("sampler(?<=\\bsampler)\\b(?!\\d)"), RENAMED_PREFIX + "sampler")
-        )
-    );
+        ));
+        VERSIONED_RESERVED_WORDS = Int2ObjectMaps.unmodifiable(renames);
+    }
 
     /**
      * Initialises the ANTLR grammar classes during early startup, so their static tables are built
@@ -122,9 +130,9 @@ public class GlslTransformUtils {
             && (targetVersion < 400 || !containsWholeWord(source, "sampler"))) {
             return source;
         }
-        for (var entry : VERSIONED_RESERVED_WORDS.entrySet()) {
-            // Rename identifiers that become reserved words at or above this GLSL version
-            if (targetVersion >= entry.getKey()) {
+        for (var iterator = FastutilIterators.fastIterator(VERSIONED_RESERVED_WORDS); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            if (targetVersion >= entry.getIntKey()) {
                 for (var rename : entry.getValue()) {
                     source = rename.pattern().matcher(source).replaceAll(rename.replacement());
                 }

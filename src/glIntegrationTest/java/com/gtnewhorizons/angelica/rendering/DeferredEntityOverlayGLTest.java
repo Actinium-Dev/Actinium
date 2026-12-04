@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
+import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.model.ModelBase;
@@ -29,8 +30,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -144,11 +147,9 @@ class DeferredEntityOverlayGLTest extends GLStateManagerIntegrationFixture {
      * inline when it says so, and close the suppression window the shadow-pass case opened.
      */
     private boolean runLayer(LayerRenderer<?> target, boolean outlineActive) {
+        renderer.outlineActive = outlineActive;
         final DeferredEntityOverlay.LayerAction action = DeferredEntityOverlay.beginLayer(
-            renderer.model(), outlineActive,
-            () -> renderer.setBrightness(null, PARTIAL_TICKS, target.shouldCombineTextures()),
-            renderer::unsetBrightness,
-            target, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE);
+            renderer, target, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE);
         if (action == DeferredEntityOverlay.LayerAction.SKIP) {
             return false;
         }
@@ -217,6 +218,34 @@ class DeferredEntityOverlayGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void typedEntryRunsAnUnregisteredLayerWithoutPreparingBrightness() {
+        final NeverLayer never = new NeverLayer();
+        EntityRenderCalls.renderLayer(renderer, never, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS,
+            AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE);
+        assertEquals(1, never.calls);
+        assertFalse(renderer.brightnessSet);
+        assertFalse(renderer.brightnessUnset);
+        DeferredEntityOverlay.renderAll();
+        assertEquals(1, never.calls);
+    }
+
+    @Test
+    void typedEntryReplaysTheCapturedPrimitiveArgumentsAndRendererBrightness() {
+        layer.combining = true;
+        EntityRenderCalls.renderLayer(renderer, layer, null, LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS,
+            AGE_IN_TICKS, NET_HEAD_YAW, HEAD_PITCH, SCALE);
+        assertTrue(layer.calls.isEmpty());
+        assertFalse(renderer.brightnessSet);
+        DeferredEntityOverlay.renderAll();
+        assertEquals(1, layer.calls.size());
+        assertArrayEquals(new float[] {LIMB_SWING, LIMB_SWING_AMOUNT, PARTIAL_TICKS, AGE_IN_TICKS,
+            NET_HEAD_YAW, HEAD_PITCH, SCALE}, layer.calls.getFirst(), EPSILON);
+        assertTrue(renderer.brightnessSet);
+        assertTrue(renderer.brightnessUnset);
+        assertTrue(renderer.lastCombineTextures);
+    }
+
+    @Test
     void keepsTheLayerInlineDuringTheOutlinePass() {
         assertFalse(DeferredEntityOverlay.canDefer(layer, null, true));
         assertTrue(runLayer(layer, true));
@@ -252,10 +281,7 @@ class DeferredEntityOverlayGLTest extends GLStateManagerIntegrationFixture {
         layer.combining = true;
 
         assertEquals(DeferredEntityOverlay.LayerAction.SKIP, DeferredEntityOverlay.beginLayer(
-            renderer.model(), false,
-            () -> renderer.setBrightness(null, 13.0F, layer.shouldCombineTextures()),
-            renderer::unsetBrightness,
-            layer, null, 11.0F, 12.0F, 13.0F, 14.0F, 15.0F, 16.0F, 0.0625F));
+            renderer, layer, null, 11.0F, 12.0F, 13.0F, 14.0F, 15.0F, 16.0F, 0.0625F));
         assertEquals(0, layer.calls.size());
 
         GLSMMatrices.glLoadIdentity();
@@ -334,6 +360,47 @@ class DeferredEntityOverlayGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void preservesDisabledCullingAndDepthWritesAfterTheReplay() {
+        GLSMEnable.glDisable(GL11.GL_CULL_FACE);
+        GLSMDepthStencilAlpha.glDepthMask(false);
+
+        assertFalse(runLayer(layer, false));
+        DeferredEntityOverlay.renderAll();
+
+        assertFalse(layer.cullEnabledDuringCall);
+        assertFalse(layer.depthMaskDuringCall);
+        assertFalse(GLSMEnable.glIsEnabled(GL11.GL_CULL_FACE));
+        assertFalse(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+        assertFalse(GLSMConfig.forceDepthMaskOff);
+    }
+
+    @Test
+    void restoresDrawStateAndReleasesTheDepthLockWhenTheLayerThrows() {
+        final int entryDepth = GLStateManager.getAttribDepth();
+        final IllegalStateException failure = new IllegalStateException("overlay layer failed");
+        final RecordingLayer throwing = new RecordingLayer() {
+            @Override
+            public void doRenderLayer(EntityLivingBase entity, float limbSwing, float limbSwingAmount,
+                                      float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
+                                      float scale) {
+                GLSMEnable.glEnable(GL11.GL_CULL_FACE);
+                GLSMDepthStencilAlpha.glDepthMask(true);
+                assertFalse(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+                throw failure;
+            }
+        };
+
+        assertFalse(runLayer(throwing, false));
+        assertSame(failure, assertThrows(IllegalStateException.class, DeferredEntityOverlay::renderAll));
+
+        assertEquals(entryDepth, GLStateManager.getAttribDepth());
+        assertTrue(GLSMEnable.glIsEnabled(GL11.GL_CULL_FACE));
+        assertTrue(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+        assertFalse(GLSMConfig.forceDepthMaskOff);
+        assertFalse(DeferredEntityOverlay.isReplaying());
+    }
+
+    @Test
     void restoresTheCurrentColourAfterTheReplay() {
         GLSMCurrentAttribs.glColor4f(0.25F, 0.5F, 0.75F, 1.0F);
         final RecordingLayer recolouring = new RecordingLayer() {
@@ -388,10 +455,7 @@ class DeferredEntityOverlayGLTest extends GLStateManagerIntegrationFixture {
                 super.doRenderLayer(entity, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw,
                     headPitch, scale);
                 nested[0] = DeferredEntityOverlay.beginLayer(
-                    renderer.model(), false,
-                    () -> renderer.setBrightness(null, partialTicks, shouldCombineTextures()),
-                    renderer::unsetBrightness,
-                    this, null, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
+                    renderer, this, null, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
                 if (nested[0] == DeferredEntityOverlay.LayerAction.RUN_SUPPRESSED) {
                     DeferredEntityOverlay.endLayer();
                 }

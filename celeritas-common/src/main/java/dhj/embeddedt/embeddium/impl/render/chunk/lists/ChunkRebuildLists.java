@@ -2,8 +2,10 @@ package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkUpdateType;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 
-import java.util.ArrayDeque;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -12,9 +14,16 @@ import java.util.Map;
  * @param byUpdateType a map from update type to the appropriate list of sections
  * @param hasAdditionalUpdates whether there were additional updates not queued for efficiency reasons
  */
-public record ChunkRebuildLists(Map<ChunkUpdateType, ArrayDeque<RenderSection>> byUpdateType, boolean hasAdditionalUpdates, Map<ChunkUpdateType, Integer> queueOverflowCounts) {
-    public int getUpdateCount(ChunkUpdateType type) {
-        return byUpdateType.get(type).size() + queueOverflowCounts.getOrDefault(type, 0);
+public record ChunkRebuildLists(Map<ChunkUpdateType, ObjectArrayFIFOQueue<RenderSection>> byUpdateType,
+                                boolean hasAdditionalUpdates, Object2IntMap<ChunkUpdateType> queueOverflowCounts) {
+    public static ChunkRebuildLists empty() {
+        Map<ChunkUpdateType, ObjectArrayFIFOQueue<RenderSection>> rebuildLists = new EnumMap<>(ChunkUpdateType.class);
+
+        for (var type : ChunkUpdateType.VALUES) {
+            rebuildLists.put(type, new ObjectArrayFIFOQueue<>());
+        }
+
+        return new ChunkRebuildLists(rebuildLists, false, new Object2IntLinkedOpenHashMap<>());
     }
 
     public boolean isEmpty() {
@@ -29,13 +38,7 @@ public record ChunkRebuildLists(Map<ChunkUpdateType, ArrayDeque<RenderSection>> 
         return true;
     }
 
-    public static ChunkRebuildLists empty() {
-        Map<ChunkUpdateType, ArrayDeque<RenderSection>> rebuildLists = new EnumMap<>(ChunkUpdateType.class);
-
-        for (var type : ChunkUpdateType.values()) {
-            rebuildLists.put(type, new ArrayDeque<>());
-        }
-
-        return new ChunkRebuildLists(rebuildLists, false, new EnumMap<>(ChunkUpdateType.class));
+    public int getUpdateCount(ChunkUpdateType type) {
+        return byUpdateType.get(type).size() + queueOverflowCounts.getInt(type);
     }
 }

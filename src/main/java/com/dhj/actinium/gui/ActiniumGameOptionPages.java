@@ -1,33 +1,25 @@
 package com.dhj.actinium.gui;
 
-import com.google.common.collect.ImmutableList;
-import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
 import com.dhj.actinium.compat.scalingguis.ScalingGuiCompat;
+import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.render.fps.FpsReducer;
+import com.dhj.actinium.render.frame.FramePacer;
+import com.dhj.actinium.render.terrain.GpuCullingSettings;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
+import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.I18n;
-import net.minecraft.client.settings.GameSettings;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
-import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
-import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
-import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
-import com.dhj.actinium.render.frame.FramePacer;
-import com.dhj.actinium.render.fps.FpsReducer;
-import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
-import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
-import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
-import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
-import com.dhj.actinium.render.terrain.GpuCullingSettings;
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionImpact;
@@ -35,14 +27,23 @@ import dhj.embeddedt.embeddium.api.options.structure.OptionImpl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
-import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
-import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.TranslucencyMode;
+import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
+import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
+import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.client.settings.GameSettings;
 
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
-
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 public class ActiniumGameOptionPages {
     private static final SodiumGameOptions sodiumOpts = ActiniumRuntime.options();
@@ -191,7 +192,7 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage general() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(GraphicsOptionPage.link(sodiumOpts));
         groups.add(OptionGroup.createBuilder()
@@ -297,7 +298,7 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage quality() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.DETAILS)
@@ -565,7 +566,7 @@ public class ActiniumGameOptionPages {
 
     static OptionPage advanced(SodiumGameOptions sodiumOpts, BooleanSupplier supportsIndirect,
                                BooleanSupplier cullingAvailable, BooleanSupplier supportsCulling) {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.CPU_SAVING)
@@ -787,15 +788,46 @@ public class ActiniumGameOptionPages {
                         .setDefaultValue(true)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "gpu_cube_data", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.gpu_cube_data.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.gpu_cube_data.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.HIGH)
+                        .setBinding((opts, value) -> opts.performance.enableGpuCubeData = value, opts -> opts.performance.enableGpuCubeData)
+                               .setEnabledPredicate(() -> AngelicaConfig.enableEntityBatching() && RENDER_BACKEND.supportsGpuModelData())
+                               .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                               .setDefaultValue(false)
+                               .build())
+                              .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                                             .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "gpu_shadow_projection", boolean.class))
+                                             .setName(TextComponent.translatable("sodium.options.actinium.gpu_shadow_projection.name"))
+                                             .setTooltip(TextComponent.translatable("sodium.options.actinium.gpu_shadow_projection.tooltip"))
+                                             .setControl(TickBoxControl::new)
+                                             .setImpact(OptionImpact.HIGH)
+                                             .setBinding((opts, value) -> opts.performance.enableGpuShadowProjection = value, opts -> opts.performance.enableGpuShadowProjection)
+                        .setEnabledPredicate(() -> AngelicaConfig.enableEntityBatching() && RENDER_BACKEND.supportsGpuModelData())
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(false)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "entity_texture_atlas", boolean.class))
                         .setName(TextComponent.translatable("sodium.options.actinium.entity_texture_atlas.name"))
                         .setTooltip(TextComponent.translatable("sodium.options.actinium.entity_texture_atlas.tooltip"))
                         .setControl(TickBoxControl::new)
                         .setImpact(OptionImpact.MEDIUM)
                         .setBinding((opts, value) -> opts.performance.enableEntityTextureAtlas = value, opts -> opts.performance.enableEntityTextureAtlas)
-                        .setEnabledPredicate(AngelicaConfig::cubeInstancingEnabled)
+                        .setEnabledPredicate(AngelicaConfig::enableEntityBatching)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .setDefaultValue(true)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "model_face_culling", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.model_face_culling.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.model_face_culling.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.performance.enableModelFaceCulling = value, opts -> opts.performance.enableModelFaceCulling)
+                        .setEnabledPredicate(AngelicaConfig::enableEntityBatching)
+                        .setDefaultValue(false)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "entity_shadow_replay", boolean.class))
@@ -824,10 +856,40 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage debug() {
-        List<OptionGroup> groups = new ArrayList<>();
+        List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.ACTINIUM_DEBUG)
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "auto_enter_recent_world", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.auto_enter_recent_world.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.auto_enter_recent_world.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.debug.autoEnterRecentWorld = value, opts -> opts.debug.autoEnterRecentWorld)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(false)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "benchmark_warmup_seconds", int.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.benchmark_warmup_seconds.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.benchmark_warmup_seconds.tooltip"))
+                        .setControl(option -> new SliderControl(option, 0, 300, 5, ControlValueFormatter.number()))
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.debug.benchmarkWarmupSeconds = value, opts -> opts.debug.benchmarkWarmupSeconds)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(30)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "benchmark_duration_seconds", int.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.benchmark_duration_seconds.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.benchmark_duration_seconds.tooltip"))
+                        .setControl(option -> new SliderControl(option, 0, 3600, 10, ControlValueFormatter.number()))
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.debug.benchmarkDurationSeconds = value, opts -> opts.debug.benchmarkDurationSeconds)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(0)
+                        .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.ACTINIUM_PRODUCTION_DIAGNOSTICS.cast())
                         .setName(TextComponent.translatable("sodium.options.actinium.production_diagnostics.name"))
@@ -981,7 +1043,7 @@ public class ActiniumGameOptionPages {
 
     private static MultiDrawMode[] allowedMultiDrawModes(boolean supportsIndirect) {
         return supportsIndirect
-                ? MultiDrawMode.values()
+            ? MultiDrawMode.VALUES
                 : new MultiDrawMode[] { MultiDrawMode.DIRECT, MultiDrawMode.INDIVIDUAL };
     }
 

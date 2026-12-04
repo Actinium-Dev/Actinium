@@ -2,6 +2,7 @@ package com.dhj.actinium.loading.fml.transformers;
 
 import com.gtnewhorizons.angelica.loading.fml.transformers.AngelicaRedirectorTransformer;
 import com.gtnewhorizons.angelica.loading.fml.transformers.EarlyRedirectorTransformer;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.launchwrapper.IClassTransformer;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
@@ -10,7 +11,6 @@ import org.apache.logging.log4j.Logger;
 import top.outlands.foundation.TransformerDelegate;
 
 import java.lang.reflect.Field;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Installs the full GL redirector through the active loader's transformer registry. */
@@ -40,7 +40,7 @@ public final class LateRedirectorInstaller {
             tweaks = (List<String>) value;
         }
         if (tweaks == null) {
-            tweaks = new ArrayList<>();
+            tweaks = new ObjectArrayList<>();
             Launch.blackboard.put("TweakClasses", tweaks);
         }
         if (!tweaks.contains(LATE_TWEAKER_CLASS)) {

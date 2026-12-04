@@ -4,24 +4,19 @@ import net.minecraft.client.renderer.vertex.VertexFormatElement;
 
 import java.util.List;
 
-/**
- * Computes the offset and element-advance arrays installed on a {@code VertexFormat}. The
- * original write path recomputes the element offset through a boxed list lookup on every
- * attribute write and advances the element cursor with a modulo plus a recursion that skips
- * PADDING elements; both results are pure functions of the element sequence, so they are
- * derived once per format change and consumed as plain arrays.
- */
+/** Preselects offsets, element advances and attribute encoders when a format changes. */
 public final class FastVertexLayoutCalculator {
     private FastVertexLayoutCalculator() {
     }
 
     /**
-     * Immutable pair of arrays describing a format layout.
+     * Arrays indexed by element position for immediate vertex writes.
      *
      * @param offsets byte offset of each element inside a vertex
      * @param nextIndices element-advance ring skipping PADDING elements
+     * @param writers encoders selected from each element's storage type
      */
-    public record Layout(int[] offsets, int[] nextIndices) {
+    public record Layout(int[] offsets, int[] nextIndices, VertexWriter[] writers) {
     }
 
     /**
@@ -36,11 +31,14 @@ public final class FastVertexLayoutCalculator {
         int count = elements.size();
         int[] offsets = new int[count];
         int[] nextIndices = new int[count];
+        VertexWriter[] writers = new VertexWriter[count];
 
         int size = 0;
         for (int i = 0; i < count; i++) {
             offsets[i] = size;
-            size += elements.get(i).getSize();
+            VertexFormatElement element = elements.get(i);
+            size += element.getSize();
+            writers[i] = VertexWriters.forType(element.getType());
         }
 
         for (int i = 0; i < count; i++) {
@@ -55,6 +53,6 @@ public final class FastVertexLayoutCalculator {
             nextIndices[i] = next;
         }
 
-        return new Layout(offsets, nextIndices);
+        return new Layout(offsets, nextIndices, writers);
     }
 }

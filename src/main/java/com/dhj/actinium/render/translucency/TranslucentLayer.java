@@ -5,5 +5,10 @@ public enum TranslucentLayer {
     BLOCK_ENTITIES,
     PARTICLES,
     WEATHER,
-    CLOUDS
+    CLOUDS;
+
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final TranslucentLayer[] VALUES = values();
 }

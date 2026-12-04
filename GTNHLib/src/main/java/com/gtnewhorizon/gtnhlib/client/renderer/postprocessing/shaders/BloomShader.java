@@ -1,23 +1,24 @@
 package com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.shaders;
 
-import static com.gtnewhorizon.gtnhlib.ClientProxy.mc;
-import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.HDR_COLORS;
-import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.NO_ALPHA_CHANNEL;
-import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.TEXTURE_LINEAR;
-
-import java.awt.*;
-import java.util.ArrayList;
-import java.util.List;
-
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL20;
-
 import com.gtnewhorizon.gtnhlib.GTNHLib;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.SharedDepthFramebuffer;
 import com.gtnewhorizon.gtnhlib.client.renderer.shader.ShaderProgram;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL20;
+
+import java.awt.DisplayMode;
+import java.awt.GraphicsDevice;
+import java.awt.GraphicsEnvironment;
+import java.util.List;
+
+import static com.gtnewhorizon.gtnhlib.ClientProxy.mc;
+import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.HDR_COLORS;
+import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.NO_ALPHA_CHANNEL;
+import static com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.CustomFramebuffer.TEXTURE_LINEAR;
 
 public class BloomShader extends PostProcessingRenderer {
 
@@ -53,7 +54,7 @@ public class BloomShader extends PostProcessingRenderer {
     private void createFramebuffers() {
         float width = mc.displayWidth;
         float height = mc.displayHeight;
-        List<CustomFramebuffer> framebufferList = new ArrayList<>();
+        List<CustomFramebuffer> framebufferList = new ObjectArrayList<>();
 
         setupMultiplier(width, height);
 

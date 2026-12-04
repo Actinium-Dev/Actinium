@@ -1,28 +1,29 @@
 package net.coderbot.iris.pipeline;
 
-import net.coderbot.iris.debug.flight.GlFlightRecording;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.function.Function;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class PipelineManager {
 
@@ -30,8 +31,8 @@ public class PipelineManager {
 	private static final long EVICTION_SCAN_INTERVAL_NS = 1_000_000_000L;
 
 	private final Function<String, WorldRenderingPipeline> pipelineFactory;
-	private final Map<String, WorldRenderingPipeline> pipelinesPerDimension = new HashMap<>();
-	private final Map<String, Long> pipelineLastUsedNs = new HashMap<>();
+    private final Object2ObjectMap<String, WorldRenderingPipeline> pipelinesPerDimension = new Object2ObjectOpenHashMap<>();
+    private final Object2LongMap<String> pipelineLastUsedNs = new Object2LongOpenHashMap<>();
 	private long lastEvictionScanNs;
 	private WorldRenderingPipeline pipeline = new FixedFunctionWorldRenderingPipeline();
 	private String lastPreparedDimension = null;
@@ -111,15 +112,14 @@ public class PipelineManager {
 		}
 		lastEvictionScanNs = nowNs;
 
-		Iterator<Entry<String, WorldRenderingPipeline>> iterator = pipelinesPerDimension.entrySet().iterator();
-		while (iterator.hasNext()) {
-			Entry<String, WorldRenderingPipeline> entry = iterator.next();
+        for (var iterator = FastutilIterators.fastIterator(pipelinesPerDimension); iterator.hasNext(); ) {
+            var entry = iterator.next();
 			String dimensionName = entry.getKey();
 			if (dimensionName.equals(activeDimension)) {
 				continue;
 			}
-			Long lastUsedNs = pipelineLastUsedNs.get(dimensionName);
-			if (lastUsedNs != null && nowNs - lastUsedNs <= IDLE_PIPELINE_TIMEOUT_NS) {
+            if (pipelineLastUsedNs.containsKey(dimensionName)
+                && nowNs - pipelineLastUsedNs.getLong(dimensionName) <= IDLE_PIPELINE_TIMEOUT_NS) {
 				continue;
 			}
 
@@ -130,7 +130,7 @@ public class PipelineManager {
 			MinecraftFramebufferHelper.restoreMainFramebuffer(true);
 			GlFlightRecording.endPipelineDestroy(dimensionName);
 			iterator.remove();
-			pipelineLastUsedNs.remove(dimensionName);
+            pipelineLastUsedNs.removeLong(dimensionName);
 		}
 	}
 
@@ -171,7 +171,8 @@ public class PipelineManager {
 	 * @see <a href="https://github.com/IrisShaders/Iris/issues/1330">this GitHub issue</a>
 	 */
 	public void destroyPipeline() {
-		for (Entry<String, WorldRenderingPipeline> entry : pipelinesPerDimension.entrySet()) {
+        for (var iterator = FastutilIterators.fastIterator(pipelinesPerDimension); iterator.hasNext(); ) {
+            var entry = iterator.next();
 			String dimensionName = entry.getKey();
 			WorldRenderingPipeline pipeline = entry.getValue();
 			GlFlightRecording.beginPipelineDestroy(dimensionName);

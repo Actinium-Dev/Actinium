@@ -2,13 +2,13 @@ package net.coderbot.iris.shaderpack;
 
 import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import it.unimi.dsi.fastutil.floats.FloatConsumer;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.IrisLogging;
 import org.joml.Vector2f;
 import org.joml.Vector3i;
 import org.joml.Vector4f;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -23,13 +23,13 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	private final Map<String, Consumer<Vector4f>> vec4ConstVariables;
 
 	public DispatchingDirectiveHolder() {
-		booleanConstVariables = new HashMap<>();
-		stringConstVariables = new HashMap<>();
-		intConstVariables = new HashMap<>();
-		floatConstVariables = new HashMap<>();
-		vec2ConstVariables = new HashMap<>();
-		ivec3ConstVariables = new HashMap<>();
-		vec4ConstVariables = new HashMap<>();
+        booleanConstVariables = new Object2ObjectOpenHashMap<>();
+        stringConstVariables = new Object2ObjectOpenHashMap<>();
+        intConstVariables = new Object2ObjectOpenHashMap<>();
+        floatConstVariables = new Object2ObjectOpenHashMap<>();
+        vec2ConstVariables = new Object2ObjectOpenHashMap<>();
+        ivec3ConstVariables = new Object2ObjectOpenHashMap<>();
+        vec4ConstVariables = new Object2ObjectOpenHashMap<>();
 	}
 
 	public void processDirective(ConstDirectiveParser.ConstDirective directive) {

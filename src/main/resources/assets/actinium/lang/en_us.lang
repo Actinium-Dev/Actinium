@@ -1,5 +1,11 @@
 sodium.options.actinium.production_diagnostics.name=Production Diagnostics
 sodium.options.actinium.production_diagnostics.tooltip=Logs Actinium environment, configuration, and key mixin application facts. Useful for comparing development and production behavior.
+sodium.options.actinium.auto_enter_recent_world.name=Auto-Enter Recent Local World
+sodium.options.actinium.auto_enter_recent_world.tooltip=After startup, enter the local world with the latest LastPlayed time once. When benchmark duration is above zero, save a screenshot after warmup and shut down when sampling ends. Disabled by default.
+sodium.options.actinium.benchmark_warmup_seconds.name=Benchmark Warmup (Seconds)
+sodium.options.actinium.benchmark_warmup_seconds.tooltip=Render this many seconds after the world and player are ready before saving the benchmark screenshot and starting the timed sample.
+sodium.options.actinium.benchmark_duration_seconds.name=Benchmark Duration (Seconds)
+sodium.options.actinium.benchmark_duration_seconds.tooltip=Run a wall-clock render sample for this many seconds, then shut Minecraft down. Zero enters the world and keeps the client running.
 sodium.options.actinium.entity_render_diagnostics.name=Entity Rendering Diagnostics
 sodium.options.actinium.entity_render_diagnostics.tooltip=Logs entity batching rejections, dropped-item immediate draws, and fire batching rejection reasons. Increases log output and is disabled by default. To log renderers that have already been excluded from batching, enable this option and restart the client.
 sodium.options.actinium.render_inventory.name=World Render Inventory
@@ -33,9 +39,11 @@ sodium.options.actinium.model_renderer_batching.tooltip=Batches the quads of eve
 sodium.options.actinium.entity_batching.name=Entity Batching
 sodium.options.actinium.entity_batching.tooltip=Batches tile entity renderers and entity model parts through the instanced batching path, so model parts, held items and shadows with the same texture and state are submitted together instead of one draw per part. It takes model parts over from Model Renderer Batching and works under shader packs as well. Cube instancing and entity shadow replay build on this switch. Requires restarting the game to take effect.
 sodium.options.actinium.cube_instancing.name=Cube Instancing
+sodium.options.actinium.gpu_cube_data.name=GPU Model Data
+sodium.options.actinium.gpu_cube_data.tooltip=Shares model geometry and poses on the GPU and processes compatible vertex calculations. Uses additional GPU buffers and enables paths supported by the active backend and program. Disabled by default. Requires a game restart.
 sodium.options.actinium.cube_instancing.tooltip=Draws cuboid model parts from one shared unit cube and per-part transforms instead of building rotated geometry per part. Requires entity batching and a restart of the game.
 sodium.options.actinium.entity_texture_atlas.name=Entity Texture Atlas
-sodium.options.actinium.entity_texture_atlas.tooltip=Stitches entity and block entity model textures into one atlas so models with different textures draw together. Requires cube instancing and a restart of the game.
+sodium.options.actinium.entity_texture_atlas.tooltip=Stitches entity and block entity model textures into one atlas so models with different textures draw together. Requires entity batching and a restart of the game. Compatible cube and template instances share the atlas.
 sodium.options.actinium.entity_shadow_replay.name=Entity Shadow Replay
 sodium.options.actinium.entity_shadow_replay.tooltip=Replays entity draws recorded during the shader shadow pass in the main view instead of running each entity renderer again. Experimental; entities whose renderer depends on view state are excluded by class name. Requires entity batching and a restart of the game.
 sodium.options.actinium.entity_shadow_replay_excluded_classes.name=Shadow Replay Excluded Classes
@@ -232,3 +240,12 @@ actinium.dynamic_lights.blocks=%s blocks
 actinium.dynamic_lights.ticks=%s ticks
 options.actinium.fpsReducer.guiWorldLimit=World FPS behind menus
 options.actinium.fpsReducer.guiWorldLimit.tooltip=Limits background world rendering while an in-game screen is open. The interface follows the display frame limit. Set to 0 to disable.
+
+sodium.options.actinium.model_face_culling.name=Static Model Transparent Faces
+sodium.options.actinium.model_face_culling.tooltip=Cache texture-dependent geometry for standard static cutout models and remove fully transparent faces. Uses additional cache memory. Requires eligible static sampling without a shader pack. Disabled by default.
+
+sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
+sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.
+
+sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
+sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.

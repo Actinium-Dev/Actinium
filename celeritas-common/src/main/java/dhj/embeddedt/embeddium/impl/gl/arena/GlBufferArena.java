@@ -5,10 +5,9 @@ import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -60,8 +59,8 @@ public class GlBufferArena {
 
         int tail = newCapacity - this.used;
 
-        List<GlBufferSegment> usedSegments = this.getUsedSegments();
-        List<PendingBufferCopyCommand> pendingCopies = this.buildTransferList(usedSegments, tail);
+        ObjectArrayList<GlBufferSegment> usedSegments = this.getUsedSegments();
+        ObjectArrayList<PendingBufferCopyCommand> pendingCopies = this.buildTransferList(usedSegments, tail);
 
         this.transferSegments(commandList, pendingCopies, newCapacity);
 
@@ -87,14 +86,16 @@ public class GlBufferArena {
         this.checkAssertions();
     }
 
-    private List<PendingBufferCopyCommand> buildTransferList(List<GlBufferSegment> usedSegments, int base) {
-        List<PendingBufferCopyCommand> pendingCopies = new ArrayList<>();
+    private ObjectArrayList<PendingBufferCopyCommand> buildTransferList(ObjectArrayList<GlBufferSegment> usedSegments, int base) {
+        ObjectArrayList<PendingBufferCopyCommand> pendingCopies = new ObjectArrayList<>();
         PendingBufferCopyCommand currentCopyCommand = null;
 
         int writeOffset = base;
 
-        for (int i = 0; i < usedSegments.size(); i++) {
-            GlBufferSegment s = usedSegments.get(i);
+        final var size = usedSegments.size();
+        final Object[] array = usedSegments.elements();
+        for (int i = 0; i < size; i++) {
+            GlBufferSegment s = (GlBufferSegment) array[i];
 
             if (currentCopyCommand == null || currentCopyCommand.readOffset + currentCopyCommand.length != s.getOffset()) {
                 if (currentCopyCommand != null) {
@@ -108,8 +109,8 @@ public class GlBufferArena {
 
             s.setOffset(writeOffset);
 
-            if (i + 1 < usedSegments.size()) {
-                s.setNext(usedSegments.get(i + 1));
+            if (i + 1 < size) {
+                s.setNext((GlBufferSegment) array[i + 1]);
             } else {
                 s.setNext(null);
             }
@@ -117,7 +118,7 @@ public class GlBufferArena {
             if (i - 1 < 0) {
                 s.setPrev(null);
             } else {
-                s.setPrev(usedSegments.get(i - 1));
+                s.setPrev((GlBufferSegment) array[i - 1]);
             }
 
             writeOffset += s.getLength();
@@ -130,13 +131,16 @@ public class GlBufferArena {
         return pendingCopies;
     }
 
-    private void transferSegments(CommandList commandList, Collection<PendingBufferCopyCommand> list, int capacity) {
+    private void transferSegments(CommandList commandList, ObjectArrayList<PendingBufferCopyCommand> list, int capacity) {
         GlMutableBuffer srcBufferObj = this.arenaBuffer;
         GlMutableBuffer dstBufferObj = commandList.createMutableBuffer();
 
         commandList.allocateStorage(dstBufferObj, (long)capacity * this.stride, BUFFER_USAGE);
 
-        for (PendingBufferCopyCommand cmd : list) {
+        final var cmdCount = list.size();
+        final Object[] cmdArray = list.elements();
+        for (int i = 0; i < cmdCount; i++) {
+            PendingBufferCopyCommand cmd = (PendingBufferCopyCommand) cmdArray[i];
             commandList.copyBufferSubData(srcBufferObj, dstBufferObj,
                     (long)cmd.readOffset * this.stride,
                     (long)cmd.writeOffset * this.stride,
@@ -149,8 +153,8 @@ public class GlBufferArena {
         this.capacity = capacity;
     }
 
-    private ArrayList<GlBufferSegment> getUsedSegments() {
-        ArrayList<GlBufferSegment> used = new ArrayList<>();
+    private ObjectArrayList<GlBufferSegment> getUsedSegments() {
+        ObjectArrayList<GlBufferSegment> used = new ObjectArrayList<>();
         GlBufferSegment seg = this.head;
 
         while (seg != null) {

@@ -1,7 +1,8 @@
 package me.flashyreese.mods.reeses_sodium_options.client.search;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.text.Normalizer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -44,7 +45,7 @@ public final class NgramGenerator {
 
         if (norm.isEmpty()) return List.of();
 
-        List<String> out = new ArrayList<>(Math.max(8, norm.length() * 2));
+        List<String> out = new ObjectArrayList<>(Math.max(8, norm.length() * 2));
 
         if (!this.tokenizeOnLetterDigit) {
             addTokenGrams(norm, out);

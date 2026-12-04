@@ -9,24 +9,28 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUGraphicsPipelineCreateInfo;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
-import org.lwjgl.sdl.SDLError;
+
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPURenderPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
@@ -43,6 +47,10 @@ import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
 import static org.lwjgl.sdl.SDLInit.SDL_INIT_VIDEO;
 import static org.lwjgl.sdl.SDLInit.SDL_InitSubSystem;
 import static org.lwjgl.sdl.SDLInit.SDL_QuitSubSystem;
+import static org.lwjgl.sdl.SDLVideo.SDL_CreateWindow;
+import static org.lwjgl.sdl.SDLVideo.SDL_DestroyWindow;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_HIDDEN;
+import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_VULKAN;
 
 @Tag("sdl-gpu-device")
 class DeviceClipDistanceTest {
@@ -65,6 +73,31 @@ class DeviceClipDistanceTest {
     void deviceCreatedWithoutNativeClipDistancesReportsThemUnavailable() {
         assertFalse(device.hasClipDistance());
         assertEquals(0, new SDLGPURenderBackend().getInteger(GL30.GL_MAX_CLIP_DISTANCES));
+    }
+
+    @Test
+    void claimedWindowRetainsItsActualHandleAndClearsOwnershipOnShutdown() {
+        final long first = SDL_CreateWindow("Actinium claimed window", 32, 32, SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN);
+        assertNotEquals(0, first, SDLError::SDL_GetError);
+        long second = 0;
+        try {
+            second = SDL_CreateWindow("Actinium other window", 32, 32, SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN);
+            assertNotEquals(0, second, SDLError::SDL_GetError);
+            device.claimWindow(first);
+            assertEquals(first, device.getClaimedWindow());
+            device.claimWindow(first);
+            final long replacement = second;
+            assertThrows(IllegalStateException.class, () -> device.claimWindow(replacement));
+            assertEquals(first, device.getClaimedWindow());
+            assertTrue(device.getWindowSizeInPixels() != 0);
+            device.shutdown();
+            assertEquals(0, device.getClaimedWindow());
+            assertNull(device.getWindowThread());
+        } finally {
+            device.shutdown();
+            if (second != 0) SDL_DestroyWindow(second);
+            SDL_DestroyWindow(first);
+        }
     }
 
     @Test

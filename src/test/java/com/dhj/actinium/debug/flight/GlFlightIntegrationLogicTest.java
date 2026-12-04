@@ -8,6 +8,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.GpuCheckpointType;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,8 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -59,6 +61,17 @@ class GlFlightIntegrationLogicTest {
         assertEquals(0xCEC64E155111225DL, GlFlightHash.stableHash("abc"));
         session.endFrame();
         session.close();
+    }
+
+    private static void assertPipelinePair(
+        List<CapturedEvent> events,
+        GlFlightPipelineAction action,
+        String dimension
+    ) {
+        assertEquals(List.of(GlFlightEventPhase.BEGIN, GlFlightEventPhase.END), events.stream().map(CapturedEvent::phase).toList());
+        assertEquals(LongList.of(action.code(), action.code()), LongList.of(events.stream().mapToLong(CapturedEvent::argument0).toArray()));
+        long dimensionHash = GlFlightHash.stableHash(dimension);
+        assertEquals(LongList.of(dimensionHash, dimensionHash), LongList.of(events.stream().mapToLong(CapturedEvent::argument1).toArray()));
     }
 
     @Test
@@ -99,32 +112,11 @@ class GlFlightIntegrationLogicTest {
                 (long) GlFlightStreamingSource.BUFFER_BUILDER.code(),
                 (long) GlFlightStreamingSource.BUFFER_BUILDER.code()
             ),
-            boundaries.stream().map(CapturedEvent::argument0).toList()
+            LongList.of(boundaries.stream().mapToLong(CapturedEvent::argument0).toArray())
         );
-        assertEquals(List.of(0L, 0L, 0L, 0L), boundaries.stream().map(CapturedEvent::frame).toList());
+        assertEquals(LongList.of(0L, 0L, 0L, 0L), LongList.of(boundaries.stream().mapToLong(CapturedEvent::frame).toArray()));
         session.endFrame();
         session.close();
-    }
-
-    @Test
-    void gpuDiagnosticEnumsRoundTripStableCodes() {
-        assertEquals(
-            List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21),
-            List.of(GpuCommandType.values()).stream().map(GpuCommandType::code).toList()
-        );
-        assertEquals(
-            List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
-            List.of(GpuCheckpointType.values()).stream().map(GpuCheckpointType::code).toList()
-        );
-        for (GpuCommandType type : GpuCommandType.values()) {
-            assertSame(type, GpuCommandType.fromCode(type.code()));
-        }
-        for (GpuCheckpointType type : GpuCheckpointType.values()) {
-            assertSame(type, GpuCheckpointType.fromCode(type.code()));
-        }
-
-        assertThrows(IllegalArgumentException.class, () -> GpuCommandType.fromCode(0L));
-        assertThrows(IllegalArgumentException.class, () -> GpuCheckpointType.fromCode(0L));
     }
 
     @Test
@@ -139,46 +131,24 @@ class GlFlightIntegrationLogicTest {
     }
 
     @Test
-    void encodesGpuCommandsAndCheckpointsWithTheCurrentStageContext() throws IOException {
-        CapturingRecorder recorder = new CapturingRecorder();
-        GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
-        String stageLabel = "composite:draw";
-        session.markStage(stageLabel);
-
-        session.gpuCommand(GpuCommandType.DRAW_ELEMENTS, GpuCommandPhase.ISSUED, -2, 17, 4, 65_537);
-        session.gpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.BEGIN, 21, 34, 0x4100, 0);
-        session.gpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.END, 21, 34, 0x4100, 0);
-        session.gpuCheckpoint(GpuCheckpointType.ISSUED, 0x1_0000_0001L, GpuCommandType.CLEAR.code());
-
-        List<CapturedEvent> commands = recorder.eventsOfKind(GlFlightEventKind.GPU_COMMAND);
+    void gpuDiagnosticEnumsRoundTripStableCodes() {
         assertEquals(
-            List.of(GlFlightEventPhase.INSTANT, GlFlightEventPhase.BEGIN, GlFlightEventPhase.END),
-            commands.stream().map(CapturedEvent::phase).toList()
+            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21),
+            IntList.of(List.of(GpuCommandType.values()).stream().mapToInt(GpuCommandType::code).toArray())
         );
-        assertEquals(List.of(GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE),
-            commands.stream().map(CapturedEvent::stage).toList());
-        assertEquals(List.of(0L, 0L, 0L), commands.stream().map(CapturedEvent::frame).toList());
+        assertEquals(
+            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+            IntList.of(List.of(GpuCheckpointType.values()).stream().mapToInt(GpuCheckpointType::code).toArray())
+        );
+        for (GpuCommandType type : GpuCommandType.values()) {
+            assertSame(type, GpuCommandType.fromCode(type.code()));
+        }
+        for (GpuCheckpointType type : GpuCheckpointType.values()) {
+            assertSame(type, GpuCheckpointType.fromCode(type.code()));
+        }
 
-        CapturedEvent draw = commands.getFirst();
-        assertEquals(GpuCommandType.DRAW_ELEMENTS.code(), draw.argument0());
-        assertEquals(GlFlightHash.stableHash(stageLabel), draw.argument1());
-        assertEquals(GlFlightRecordingSession.packInts(-2, 17), draw.argument2());
-        assertEquals(GlFlightRecordingSession.packInts(4, 65_537), draw.argument3());
-        assertEquals(0xFFFFFFFE00000011L, draw.argument2());
-        assertEquals(0x0000000400010001L, draw.argument3());
-
-        CapturedEvent checkpoint = recorder.eventsOfKind(GlFlightEventKind.GPU_CHECKPOINT).getFirst();
-        assertEquals(GlFlightEventPhase.INSTANT, checkpoint.phase());
-        assertEquals(GlFlightStage.COMPOSITE, checkpoint.stage());
-        assertEquals(0L, checkpoint.frame());
-        assertEquals(GpuCheckpointType.ISSUED.code(), checkpoint.argument0());
-        assertEquals(0x1_0000_0001L, checkpoint.argument1());
-        assertEquals(GpuCommandType.CLEAR.code(), checkpoint.argument2());
-        assertEquals(GlFlightHash.stableHash(stageLabel), checkpoint.argument3());
-
-        session.endFrame();
-        session.close();
+        assertThrows(IllegalArgumentException.class, () -> GpuCommandType.fromCode(0L));
+        assertThrows(IllegalArgumentException.class, () -> GpuCheckpointType.fromCode(0L));
     }
 
     @Test
@@ -209,45 +179,46 @@ class GlFlightIntegrationLogicTest {
     }
 
     @Test
-    void recordsPairedFrameSwapAndProcessLifecycle() throws IOException {
+    void encodesGpuCommandsAndCheckpointsWithTheCurrentStageContext() throws IOException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
+        session.beginFrame();
+        String stageLabel = "composite:draw";
+        session.markStage(stageLabel);
 
-        assertEquals(0L, session.beginFrame());
-        session.beginSwap();
-        session.endSwap();
+        session.gpuCommand(GpuCommandType.DRAW_ELEMENTS, GpuCommandPhase.ISSUED, -2, 17, 4, 65_537);
+        session.gpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.BEGIN, 21, 34, 0x4100, 0);
+        session.gpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.END, 21, 34, 0x4100, 0);
+        session.gpuCheckpoint(GpuCheckpointType.ISSUED, 0x1_0000_0001L, GpuCommandType.CLEAR.code());
+
+        List<CapturedEvent> commands = recorder.eventsOfKind(GlFlightEventKind.GPU_COMMAND);
+        assertEquals(
+            List.of(GlFlightEventPhase.INSTANT, GlFlightEventPhase.BEGIN, GlFlightEventPhase.END),
+            commands.stream().map(CapturedEvent::phase).toList()
+        );
+        assertEquals(List.of(GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE),
+            commands.stream().map(CapturedEvent::stage).toList());
+        assertEquals(LongList.of(0L, 0L, 0L), LongList.of(commands.stream().mapToLong(CapturedEvent::frame).toArray()));
+
+        CapturedEvent draw = commands.getFirst();
+        assertEquals(GpuCommandType.DRAW_ELEMENTS.code(), draw.argument0());
+        assertEquals(GlFlightHash.stableHash(stageLabel), draw.argument1());
+        assertEquals(GlFlightRecordingSession.packInts(-2, 17), draw.argument2());
+        assertEquals(GlFlightRecordingSession.packInts(4, 65_537), draw.argument3());
+        assertEquals(0xFFFFFFFE00000011L, draw.argument2());
+        assertEquals(0x0000000400010001L, draw.argument3());
+
+        CapturedEvent checkpoint = recorder.eventsOfKind(GlFlightEventKind.GPU_CHECKPOINT).getFirst();
+        assertEquals(GlFlightEventPhase.INSTANT, checkpoint.phase());
+        assertEquals(GlFlightStage.COMPOSITE, checkpoint.stage());
+        assertEquals(0L, checkpoint.frame());
+        assertEquals(GpuCheckpointType.ISSUED.code(), checkpoint.argument0());
+        assertEquals(0x1_0000_0001L, checkpoint.argument1());
+        assertEquals(GpuCommandType.CLEAR.code(), checkpoint.argument2());
+        assertEquals(GlFlightHash.stableHash(stageLabel), checkpoint.argument3());
+
         session.endFrame();
         session.close();
-        session.close();
-
-        assertEquals(
-            List.of(
-                GlFlightEventKind.LIFECYCLE,
-                GlFlightEventKind.FRAME,
-                GlFlightEventKind.SWAP,
-                GlFlightEventKind.SWAP,
-                GlFlightEventKind.FRAME,
-                GlFlightEventKind.LIFECYCLE
-            ),
-            recorder.events.stream().map(CapturedEvent::kind).toList()
-        );
-        assertEquals(
-            List.of(
-                GlFlightEventPhase.BEGIN,
-                GlFlightEventPhase.BEGIN,
-                GlFlightEventPhase.BEGIN,
-                GlFlightEventPhase.END,
-                GlFlightEventPhase.END,
-                GlFlightEventPhase.END
-            ),
-            recorder.events.stream().map(CapturedEvent::phase).toList()
-        );
-        assertEquals(List.of(-1L, 0L, 0L, 0L, 0L, -1L), recorder.events.stream().map(CapturedEvent::frame).toList());
-        assertEquals(1, recorder.closeCount);
-        assertEquals(1L, recorder.events.stream()
-            .filter(event -> event.kind() == GlFlightEventKind.LIFECYCLE)
-            .filter(event -> event.phase() == GlFlightEventPhase.END)
-            .count());
     }
 
     @Test
@@ -377,15 +348,46 @@ class GlFlightIntegrationLogicTest {
         assertEquals(expected, Long.parseLong(object.get(field).getAsString()));
     }
 
-    private static void assertPipelinePair(
-        List<CapturedEvent> events,
-        GlFlightPipelineAction action,
-        String dimension
-    ) {
-        assertEquals(List.of(GlFlightEventPhase.BEGIN, GlFlightEventPhase.END), events.stream().map(CapturedEvent::phase).toList());
-        assertEquals(List.of((long) action.code(), (long) action.code()), events.stream().map(CapturedEvent::argument0).toList());
-        long dimensionHash = GlFlightHash.stableHash(dimension);
-        assertEquals(List.of(dimensionHash, dimensionHash), events.stream().map(CapturedEvent::argument1).toList());
+    @Test
+    void recordsPairedFrameSwapAndProcessLifecycle() throws IOException {
+        CapturingRecorder recorder = new CapturingRecorder();
+        GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
+
+        assertEquals(0L, session.beginFrame());
+        session.beginSwap();
+        session.endSwap();
+        session.endFrame();
+        session.close();
+        session.close();
+
+        assertEquals(
+            List.of(
+                GlFlightEventKind.LIFECYCLE,
+                GlFlightEventKind.FRAME,
+                GlFlightEventKind.SWAP,
+                GlFlightEventKind.SWAP,
+                GlFlightEventKind.FRAME,
+                GlFlightEventKind.LIFECYCLE
+            ),
+            recorder.events.stream().map(CapturedEvent::kind).toList()
+        );
+        assertEquals(
+            List.of(
+                GlFlightEventPhase.BEGIN,
+                GlFlightEventPhase.BEGIN,
+                GlFlightEventPhase.BEGIN,
+                GlFlightEventPhase.END,
+                GlFlightEventPhase.END,
+                GlFlightEventPhase.END
+            ),
+            recorder.events.stream().map(CapturedEvent::phase).toList()
+        );
+        assertEquals(LongList.of(-1L, 0L, 0L, 0L, 0L, -1L), LongList.of(recorder.events.stream().mapToLong(CapturedEvent::frame).toArray()));
+        assertEquals(1, recorder.closeCount);
+        assertEquals(1L, recorder.events.stream()
+            .filter(event -> event.kind() == GlFlightEventKind.LIFECYCLE)
+            .filter(event -> event.phase() == GlFlightEventPhase.END)
+            .count());
     }
 
     private static final class CapturingRecorder implements GlFlightRecorder {

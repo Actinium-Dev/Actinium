@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,17 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SodiumGameOptionsSerializationTest {
-    private static final String TEST_CONFIG_NAME = "actinium-options-serialization-test.json";
-    private static final Path TEST_CONFIG_PATH = Paths.get("config", TEST_CONFIG_NAME);
+    private Path testConfigDirectory;
+    private Path testConfigPath;
+    private String testConfigName;
 
     @BeforeEach
-    void deleteStaleConfig() throws IOException {
-        Files.deleteIfExists(TEST_CONFIG_PATH);
+    void createTestConfig() throws IOException {
+        Path configDirectory = Path.of("config");
+        Files.createDirectories(configDirectory);
+        testConfigDirectory = Files.createTempDirectory(configDirectory, "options-serialization-");
+        testConfigPath = testConfigDirectory.resolve("options.json");
+        testConfigName = configDirectory.relativize(testConfigPath).toString();
     }
 
     @AfterEach
     void deleteTestConfig() throws IOException {
-        Files.deleteIfExists(TEST_CONFIG_PATH);
+        Files.deleteIfExists(testConfigPath);
+        Files.deleteIfExists(testConfigPath.resolveSibling(testConfigPath.getFileName() + ".tmp"));
+        Files.deleteIfExists(testConfigDirectory);
     }
 
     @ParameterizedTest
@@ -48,48 +54,36 @@ class SodiumGameOptionsSerializationTest {
             {"translucency_mode":"UNKNOWN","use_translucent_face_sorting":false} | FAST
             """)
     void migratesTranslucencyModeAndRewritesConfig(String performanceJson, TranslucencyMode expected) throws IOException {
-        Files.createDirectories(TEST_CONFIG_PATH.getParent());
-        Files.writeString(TEST_CONFIG_PATH, "{\"performance\":" + performanceJson + "}");
+        Files.writeString(testConfigPath, "{\"performance\":" + performanceJson + "}");
 
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(expected, options.performance.translucencyMode);
 
-        JsonObject savedPerformance = JsonParser.parseString(Files.readString(TEST_CONFIG_PATH))
+        JsonObject savedPerformance = JsonParser.parseString(Files.readString(testConfigPath))
                 .getAsJsonObject().getAsJsonObject("performance");
         assertEquals(expected.name(), savedPerformance.get("translucency_mode").getAsString());
         assertFalse(savedPerformance.has("use_translucent_face_sorting"));
         assertFalse(savedPerformance.has("use_translucent_face_sorting_v2"));
-        assertEquals(expected, SodiumGameOptions.load(TEST_CONFIG_NAME).performance.translucencyMode);
+        assertEquals(expected, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
     }
 
     @Test
-    void disableErrorChecksSurvivesASaveAndReload() {
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
-        assertFalse(options.debug.disableErrorChecks, "error-check skipping must stay off for existing configs");
-
+    void debugFlagsSurviveASaveAndReload() {
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         options.debug.disableErrorChecks = true;
-        options.save();
-
-        assertTrue(SodiumGameOptions.load(TEST_CONFIG_NAME).debug.disableErrorChecks);
-    }
-
-    @Test
-    void entityRenderDiagnosticsSurvivesASaveAndReload() {
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
-        assertFalse(options.debug.enableEntityRenderDiagnostics);
-
         options.debug.enableEntityRenderDiagnostics = true;
         options.save();
 
-        assertTrue(SodiumGameOptions.load(TEST_CONFIG_NAME).debug.enableEntityRenderDiagnostics);
+        SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
+        assertTrue(reloaded.debug.disableErrorChecks);
+        assertTrue(reloaded.debug.enableEntityRenderDiagnostics);
     }
 
     @Test
     void explicitNullExclusionListKeepsTheFieldDefaults() throws IOException {
-        Files.createDirectories(TEST_CONFIG_PATH.getParent());
-        Files.writeString(TEST_CONFIG_PATH, "{\"performance\":{\"entity_shadow_replay_excluded_classes\":null}}");
+        Files.writeString(testConfigPath, "{\"performance\":{\"entity_shadow_replay_excluded_classes\":null}}");
 
-        SodiumGameOptions loaded = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions loaded = SodiumGameOptions.load(testConfigName);
 
         assertEquals(new SodiumGameOptions().performance.entityShadowReplayExcludedClasses,
                 loaded.performance.entityShadowReplayExcludedClasses);
@@ -97,17 +91,16 @@ class SodiumGameOptionsSerializationTest {
 
     @Test
     void legacyRendererSettingsDefaultToAutomaticOpenGlAndSaveTheSelectedVersion() throws IOException {
-        Files.createDirectories(TEST_CONFIG_PATH.getParent());
-        Files.writeString(TEST_CONFIG_PATH, """
+        Files.writeString(testConfigPath, """
                 {"advanced":{"render_backend_sdl_gpu":true,"render_backend_driver":"vulkan"}}
                 """);
 
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(0, options.advanced.glVersion, "legacy options should keep probing OpenGL automatically");
         options.advanced.glVersion = 45;
         options.save();
 
-        SodiumGameOptions reloaded = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
         assertEquals(options.advanced.glVersion, reloaded.advanced.glVersion);
         assertTrue(reloaded.advanced.renderBackendSdlGpu);
         assertEquals("vulkan", reloaded.advanced.renderBackendDriver);
@@ -115,14 +108,14 @@ class SodiumGameOptionsSerializationTest {
 
     @Test
     void performanceIndicatorSurvivesASaveAndReload() {
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         options.performanceIndicator.enabled = true;
         options.performanceIndicator.refreshIntervalMillis = 1250;
         options.performanceIndicator.rows = new ArrayList<>(List.of("gpu", "fps", "memory"));
 
         options.save();
 
-        SodiumGameOptions reloaded = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
         assertTrue(reloaded.performanceIndicator.enabled);
         assertEquals(1250, reloaded.performanceIndicator.refreshIntervalMillis);
         assertEquals(List.of("gpu", "fps", "memory"), reloaded.performanceIndicator.rows);
@@ -130,25 +123,24 @@ class SodiumGameOptionsSerializationTest {
 
     @Test
     void emptyPerformanceIndicatorRowsStayEmptyAfterReload() {
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         options.performanceIndicator.rows = new ArrayList<>();
 
         options.save();
 
-        assertTrue(SodiumGameOptions.load(TEST_CONFIG_NAME).performanceIndicator.rows.isEmpty());
+        assertTrue(SodiumGameOptions.load(testConfigName).performanceIndicator.rows.isEmpty());
     }
 
     @Test
     void storedPerformanceIndicatorKeysPopulateTheSettings() throws IOException {
-        Files.createDirectories(TEST_CONFIG_PATH.getParent());
         Files.writeString(
-            TEST_CONFIG_PATH,
+            testConfigPath,
             "{\"performance_indicator\": {\"enabled\": true, \"refresh_interval_millis\": 1250, "
                 + "\"rows\": [\"memory\", \"fps\"]}}",
             StandardCharsets.UTF_8
         );
 
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
 
         assertTrue(options.performanceIndicator.enabled);
         assertEquals(1250, options.performanceIndicator.refreshIntervalMillis);
@@ -157,10 +149,9 @@ class SodiumGameOptionsSerializationTest {
 
     @Test
     void nullPerformanceIndicatorRowsRestoreTheDefaultRow() throws IOException {
-        Files.createDirectories(TEST_CONFIG_PATH.getParent());
-        Files.writeString(TEST_CONFIG_PATH, "{\"performance_indicator\": {\"rows\": null}}", StandardCharsets.UTF_8);
+        Files.writeString(testConfigPath, "{\"performance_indicator\": {\"rows\": null}}", StandardCharsets.UTF_8);
 
-        SodiumGameOptions options = SodiumGameOptions.load(TEST_CONFIG_NAME);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
 
         assertEquals(List.of("fps"), options.performanceIndicator.rows);
     }

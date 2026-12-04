@@ -1,17 +1,21 @@
 package com.dhj.actinium.mixins;
 
 import com.dhj.actinium.loading.fml.transformers.BetterFoliageHbmCompatTransformer;
+import com.dhj.actinium.loading.fml.transformers.EntityDataEntriesTransformer;
 import com.dhj.actinium.loading.fml.transformers.GnetumHudCachingCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.GuiWorldFrameTransformer;
 import com.dhj.actinium.loading.fml.transformers.LateRedirectorInstaller;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextLifecycleTransformer;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextVersionTransformer;
+import com.dhj.actinium.loading.fml.transformers.LivingRenderEventsTransformer;
 import com.dhj.actinium.loading.fml.transformers.MacDisplayForwardCompatTransformer;
+import com.dhj.actinium.loading.fml.transformers.ModelAnimationReuseTransformer;
 import com.dhj.actinium.loading.fml.transformers.FastutilUpgraderTransformer;
 import com.dhj.actinium.loading.fml.transformers.OutlandsExplicitTransformerRegistration;
 import com.dhj.actinium.loading.fml.transformers.StellarCoreHudCachingCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.SdlGpuHostTransformer;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
+import zone.rong.mixinbooter.service.ModDiscoverer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 import org.jetbrains.annotations.Nullable;
@@ -56,6 +60,9 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
             transformers.add(FastutilUpgraderTransformer.class.getName());
         }
         transformers.add(MacDisplayForwardCompatTransformer.class.getName());
+        transformers.add(ModelAnimationReuseTransformer.class.getName());
+        transformers.add(EntityDataEntriesTransformer.class.getName());
+        transformers.add(LivingRenderEventsTransformer.class.getName());
         transformers.add(LwjglContextVersionTransformer.class.getName());
         transformers.add(LwjglContextLifecycleTransformer.class.getName());
         transformers.add(SdlGpuHostTransformer.class.getName());
@@ -95,6 +102,9 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
     }
 
     public static List<String> getEarlyMixinConfigs() {
-        return MIXIN_CONFIGS;
+        if (!ModDiscoverer.isModPresent("dragoncore")) return MIXIN_CONFIGS;
+        List<String> configs = new ArrayList<>(MIXIN_CONFIGS);
+        configs.add("mixins.actinium.dragoncore.early.json");
+        return List.copyOf(configs);
     }
 }

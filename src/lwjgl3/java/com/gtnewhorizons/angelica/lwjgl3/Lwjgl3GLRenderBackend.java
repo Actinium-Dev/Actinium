@@ -6,6 +6,9 @@ import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
+import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
 import org.lwjgl.opengl.EXTDirectStateAccess;
@@ -49,6 +52,24 @@ import java.util.Locale;
  * NOTE: This is _not_ redirected by lwjgl3ify at runtime and targets lwjgl3 directly
  */
 public final class Lwjgl3GLRenderBackend extends RenderBackend {
+    private boolean gpuCubeSupportKnown;
+    private boolean gpuCubeSupported;
+
+    @Override
+    public boolean supportsGpuCubeData() {
+        if (!gpuCubeSupportKnown) {
+            gpuCubeSupported = GlSharedCubeInstancesImpl.isSupported(this) || GlGpuCubeInstancesImpl.isSupported(this);
+            gpuCubeSupportKnown = true;
+        }
+        return gpuCubeSupported;
+    }
+
+    @Override
+    public GpuCubeInstances createGpuCubeInstances() {
+        if (GlSharedCubeInstancesImpl.isSupported(this)) return new GlSharedCubeInstancesImpl(this);
+        return supportsGpuCubeData() ? new GlGpuCubeInstancesImpl(this) : null;
+    }
+
     @Override
     public long getInteger64Indexed(int pname, int index) {
         return GL32C.glGetInteger64i(pname, index);
@@ -66,6 +87,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void init() {
         caps = GL.getCapabilities();
+        gpuCubeSupportKnown = false;
         // The Windows AMD driver truncates the source string LWJGL passes as a CharSequence;
         // handing it a null-terminated byte buffer through the raw entry point avoids that.
         if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
@@ -147,7 +169,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void finish() {GL11C.glFinish();}
 
     private static boolean capAllowed(int cap) {
-        return GLESCaps.isCapAllowed(cap, RenderSystem.isGLES(), RenderSystem.hasClipCullDistance());
+        if (!RenderSystem.isGLES()) return true;
+        return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
     }
 
     @Override

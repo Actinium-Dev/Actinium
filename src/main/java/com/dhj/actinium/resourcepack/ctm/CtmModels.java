@@ -40,35 +40,36 @@ final class CtmModels {
         String path = location.getPath();
         ResourceLocation file = new ResourceLocation(location.getNamespace(),
                 (path.startsWith("models/") ? path : "models/" + path) + ".json");
-        if (!index.exists(file)) {
+        JsonObject json = CtmModelRead.forModel(file, model);
+        if (json == null) {
+            if (!index.exists(file)) return model;
+            try (var input = index.open(file); var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
+                json = JsonParser.parseReader(reader).getAsJsonObject();
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed to read CTM model " + file, ex);
+            }
+        }
+        if (!json.has("ctm_version")) {
             return model;
         }
-        try (var input = index.open(file); var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            JsonObject json = JsonParser.parseReader(reader).getAsJsonObject();
-            if (!json.has("ctm_version")) {
-                return model;
-            }
-            if (json.get("ctm_version").getAsInt() != 1) {
-                throw new JsonParseException("Unsupported ctm_version in model " + file);
-            }
-            Map<Integer, JsonElement> overrides = new LinkedHashMap<>();
-            if (json.has("ctm_overrides")) {
-                for (var entry : json.getAsJsonObject("ctm_overrides").entrySet()) {
-                    JsonElement value = entry.getValue();
-                    if (!value.isJsonObject() && !(value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())) {
-                        throw new JsonParseException("Expected CTM texture or metadata for tint index " + entry.getKey() + " in " + file);
-                    }
-                    overrides.put(Integer.parseInt(entry.getKey()), value.deepCopy());
-                }
-            }
-            if (overrides.isEmpty()) {
-                return model;
-            }
-            hasOverrides = true;
-            return new CtmModel(model, this, file, Map.copyOf(overrides), connectInside);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to read CTM model " + file, ex);
+        if (json.get("ctm_version").getAsInt() != 1) {
+            throw new JsonParseException("Unsupported ctm_version in model " + file);
         }
+        Map<Integer, JsonElement> overrides = new LinkedHashMap<>();
+        if (json.has("ctm_overrides")) {
+            for (var entry : json.getAsJsonObject("ctm_overrides").entrySet()) {
+                JsonElement value = entry.getValue();
+                if (!value.isJsonObject() && !(value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())) {
+                    throw new JsonParseException("Expected CTM texture or metadata for tint index " + entry.getKey() + " in " + file);
+                }
+                overrides.put(Integer.parseInt(entry.getKey()), value.deepCopy());
+            }
+        }
+        if (overrides.isEmpty()) {
+            return model;
+        }
+        hasOverrides = true;
+        return new CtmModel(model, this, file, Map.copyOf(overrides), connectInside);
     }
 
     CtmDefinition metadata(ResourceLocation model, ResourceLocation texture, @Nullable JsonObject override) {

@@ -70,11 +70,13 @@ public final class GLSMQueries {
 
     /** Reads a full-width indexed offset or length from the active rendering backend. */
     public static long glGetInteger64i(int pname, int index) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         return RENDER_BACKEND.getInteger64Indexed(pname, index);
     }
 
     public static boolean glGetBoolean(int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             return RENDER_BACKEND.getBoolean(pname);
@@ -163,6 +165,7 @@ public final class GLSMQueries {
     }
 
     public static void glGetBoolean(int pname, ByteBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             RENDER_BACKEND.getBoolean(pname, params);
@@ -188,6 +191,7 @@ public final class GLSMQueries {
     }
 
     public static int glGetInteger(int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             return RENDER_BACKEND.getInteger(pname);
@@ -306,6 +310,7 @@ public final class GLSMQueries {
     }
 
     public static void glGetInteger(int pname, IntBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             RENDER_BACKEND.getInteger(pname, params);
@@ -340,6 +345,7 @@ public final class GLSMQueries {
      * pname GLSM does not track through a direct scratch cleared before the query.
      */
     public static void glGetInteger(int pname, int[] params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (params.length == 0) return;
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
@@ -363,6 +369,7 @@ public final class GLSMQueries {
     }
 
     public static void glGetFloat(int pname, FloatBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             RENDER_BACKEND.getFloat(pname, params);
@@ -452,6 +459,7 @@ public final class GLSMQueries {
      * answers (a 4x4 matrix) so the backend can never overflow a shorter caller array.
      */
     public static void glGetFloat(int pname, float[] params) {
+        DeferredTextureBinding.consume();
         if (params.length == 0) return;
         final FloatBuffer buffer = params.length <= ARRAY_QUERY_SCRATCH_SIZE
             ? ARRAY_QUERY_FLOAT_SCRATCH
@@ -465,6 +473,7 @@ public final class GLSMQueries {
     }
 
     public static double glGetDouble(int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         return switch (pname) {
             case GL11.GL_DEPTH_CLEAR_VALUE -> ctx().depthState.getClearValue();
@@ -473,6 +482,7 @@ public final class GLSMQueries {
     }
 
     public static void glGetDouble(int pname, DoubleBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         final GLContextState glCtx = ctx();
         if (!isCachingEnabled() && !isEmulatedClipQuery(pname)) {
@@ -502,6 +512,7 @@ public final class GLSMQueries {
     }
 
     public static void glGetDouble(int pname, double[] params) {
+        DeferredTextureBinding.consume();
         final DoubleBuffer scratch = ctx().queryScratchDouble;
         final DoubleBuffer buf;
         if (params.length <= scratch.capacity()) {
@@ -517,6 +528,7 @@ public final class GLSMQueries {
     }
 
     public static float glGetFloat(int pname) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
             return RENDER_BACKEND.getFloat(pname);
@@ -568,11 +580,13 @@ public final class GLSMQueries {
     }
 
     public static int glGetInteger(int pname, int index) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
         return indexedIntegerOrBackend(pname, index);
     }
 
     public static void glGetBoolean(int pname, int index, ByteBuffer params) {
+        DeferredTextureBinding.consume();
         glGetBooleani_v(pname, index, params);
     }
 
@@ -596,33 +610,40 @@ public final class GLSMQueries {
         }
 
     public static int glGetIntegeri(int pname, int index) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             return indexedIntegerOrBackend(pname, index);
         }
 
     public static void glGetIntegeri(int pname, int index, IntBuffer params) {
+        DeferredTextureBinding.consume();
             glGetIntegeri_v(pname, index, params);
         }
 
     public static void glGetIntegeri_v(int pname, int index, IntBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             params.put(params.position(), indexedIntegerOrBackend(pname, index));
         }
 
     public static void glGetIntegeri_v(int pname, int index, int[] params) {
+        DeferredTextureBinding.consume();
             params[0] = indexedIntegerOrBackend(pname, index);
         }
 
     public static void glGetBooleani_v(int pname, int index, ByteBuffer params) {
+        DeferredTextureBinding.consume();
         rejectExitCapture();
             params.put(params.position(), (byte) (indexedIntegerOrBackend(pname, index) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
         }
 
     public static boolean glGetBooleani(int pname, int index) {
+        DeferredTextureBinding.consume();
             return indexedIntegerOrBackend(pname, index) != 0;
         }
 
     public static void glGetBooleani(int pname, int index, ByteBuffer params) {
+        DeferredTextureBinding.consume();
             glGetBooleani_v(pname, index, params);
         }
 

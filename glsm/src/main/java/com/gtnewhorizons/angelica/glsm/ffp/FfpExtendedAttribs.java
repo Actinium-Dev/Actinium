@@ -18,6 +18,10 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import org.lwjgl.opengl.GL11;
@@ -26,7 +30,6 @@ import org.lwjgl.opengl.GL31;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.HashMap;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
@@ -67,10 +70,10 @@ public final class FfpExtendedAttribs {
     private static final int MIN_STREAM_SPAN_FRAMES = 4;
     private static final int STREAM_EXPIRE_FRAMES = 60;
 
-    private static final HashMap<Key, ExtBuffer> cache = new HashMap<>();
+    private static final Object2ObjectMap<Key, ExtBuffer> cache = new Object2ObjectOpenHashMap<>();
     private static final Key lookup = new Key();
 
-    private static final HashMap<EboKey, Boolean> eboPatternCache = new HashMap<>();
+    private static final Object2BooleanMap<EboKey> eboPatternCache = new Object2BooleanOpenHashMap<>();
     private static final EboKey eboLookup = new EboKey();
 
     private static final Int2ObjectMap<ObjectSet<Key>> keysBySource = new Int2ObjectOpenHashMap<>();
@@ -296,8 +299,7 @@ public final class FfpExtendedAttribs {
                                             int firstVertex) {
         if (ebo == 0) return false;
         eboLookup.set(ebo, offset, indexCount, indexType);
-        final Boolean cached = eboPatternCache.get(eboLookup);
-        if (cached != null) return cached;
+        if (eboPatternCache.containsKey(eboLookup)) return eboPatternCache.getBoolean(eboLookup);
         if (eboPatternCache.size() >= MAX_CACHE) invalidateAll();
 
         final ByteBuffer buf = memCalloc(indexCount, indexSize);
@@ -466,7 +468,7 @@ public final class FfpExtendedAttribs {
     private static boolean dropDerivedFrom(int srcId) {
         final ObjectSet<EboKey> ebos = eboKeysBySource.remove(srcId);
         if (ebos != null) {
-            for (EboKey key : ebos) eboPatternCache.remove(key);
+            for (EboKey key : ebos) eboPatternCache.removeBoolean(key);
         }
         final ObjectSet<Key> keys = keysBySource.get(srcId);
         if (keys == null || keys.isEmpty()) return ebos != null;
@@ -529,8 +531,10 @@ public final class FfpExtendedAttribs {
         if (vbos == null || vbos.isEmpty()) return;
         beginInternalGl();
         try {
-            for (int i = 0; i < vbos.size(); i++) {
-                GLSMBuffers.glDeleteBuffers(vbos.getInt(i));
+            final var size = vbos.size();
+            final var array = vbos.elements();
+            for (int i = 0; i < size; i++) {
+                GLSMBuffers.glDeleteBuffers(array[i]);
             }
         } finally {
             endInternalGl();

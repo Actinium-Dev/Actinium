@@ -1,9 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.vertex.format;
 
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
 
-import java.util.HashMap;
 import java.util.Map;
 
 public interface ChunkVertexType {
@@ -31,7 +31,7 @@ public interface ChunkVertexType {
 
     @MustBeInvokedByOverriders
     default Map<String, String> getDefines() {
-        var defines = new HashMap<String, String>();
+        var defines = new Object2ObjectOpenHashMap<String, String>();
         defines.put("VERT_POS_SCALE", String.valueOf(this.getPositionScale()));
         defines.put("VERT_POS_OFFSET", String.valueOf(this.getPositionOffset()));
         defines.put("VERT_TEX_SCALE", String.valueOf(this.getTextureScale()));

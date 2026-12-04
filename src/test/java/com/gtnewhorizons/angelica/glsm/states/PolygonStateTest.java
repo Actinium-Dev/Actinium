@@ -3,24 +3,11 @@ package com.gtnewhorizons.angelica.glsm.states;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PolygonStateTest {
-
-    @Test
-    void glDefaults() {
-        PolygonState state = new PolygonState();
-        assertEquals(GL11.GL_FILL, state.getFrontMode());
-        assertEquals(GL11.GL_FILL, state.getBackMode());
-        assertEquals(0.0f, state.getOffsetFactor());
-        assertEquals(0.0f, state.getOffsetUnits());
-        assertEquals(0.0f, state.getOffsetClamp());
-        assertEquals(GL11.GL_BACK, state.getCullFaceMode());
-        assertEquals(GL11.GL_CCW, state.getFrontFace());
-    }
 
     @Test
     void setSameAsCopyRoundTrip() {

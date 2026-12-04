@@ -1,15 +1,14 @@
 package net.coderbot.iris.gbuffer_overrides.matching;
 
-import java.util.ArrayList;
-import java.util.List;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 public class ProgramTable<T> {
-	private final List<T> table = new ArrayList<>();
+    private final ObjectArrayList<T> table = new ObjectArrayList<>();
 
 	public ProgramTable(BiFunction<RenderCondition, InputAvailability, T> constructor) {
-		for (RenderCondition condition : RenderCondition.values()) {
+        for (RenderCondition condition : RenderCondition.VALUES) {
 			for (int packedAvailability = 0; packedAvailability < InputAvailability.NUM_VALUES; packedAvailability++) {
 				InputAvailability availability = InputAvailability.unpack(packedAvailability);
 
@@ -25,7 +24,12 @@ public class ProgramTable<T> {
 		return table.get(index);
 	}
 
+    @SuppressWarnings("unchecked")
 	public void forEach(Consumer<T> consumer) {
-		table.forEach(consumer);
+        final var size = table.size();
+        final Object[] array = table.elements();
+        for (int i = 0; i < size; i++) {
+            consumer.accept((T) array[i]);
+        }
 	}
 }

@@ -1,20 +1,18 @@
 package net.coderbot.iris.gl.program;
 
-import net.coderbot.iris.debug.IrisDebugOptions;
 import com.google.common.collect.ImmutableList;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import java.nio.IntBuffer;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.OptionalInt;
-
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.uniform.DynamicLocationalUniformHolder;
+import net.coderbot.iris.gl.uniform.MatrixUniform;
 import net.coderbot.iris.gl.uniform.Uniform;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformType;
@@ -26,7 +24,11 @@ import org.lwjgl.opengl.ARBShaderImageLoadStore;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+
+import java.nio.IntBuffer;
+import java.util.List;
+import java.util.Objects;
+import java.util.OptionalInt;
 
 public class ProgramUniforms {
 	private static ProgramUniforms active;
@@ -119,7 +121,7 @@ public class ProgramUniforms {
 
 	private void updateMatrixUniforms(ImmutableList<Uniform> uniforms) {
 		for (Uniform uniform : uniforms) {
-			if (uniform instanceof net.coderbot.iris.gl.uniform.MatrixUniform) {
+            if (uniform instanceof MatrixUniform) {
 				uniform.update();
 			}
 		}
@@ -133,27 +135,27 @@ public class ProgramUniforms {
 		private final String name;
 		private final int program;
 
-		private final Map<Integer, String> locations;
-		private final Map<String, Uniform> once;
-		private final Map<String, Uniform> perTick;
-		private final Map<String, Uniform> perFrame;
-		private final Map<String, Uniform> dynamic;
-		private final Map<String, UniformType> uniformNames;
-		private final Map<String, UniformType> externalUniformNames;
+        private final Int2ObjectMap<String> locations;
+        private final Object2ObjectMap<String, Uniform> once;
+        private final Object2ObjectMap<String, Uniform> perTick;
+        private final Object2ObjectMap<String, Uniform> perFrame;
+        private final Object2ObjectMap<String, Uniform> dynamic;
+        private final Object2ObjectMap<String, UniformType> uniformNames;
+        private final Object2ObjectMap<String, UniformType> externalUniformNames;
 		private final List<ValueUpdateNotifier> notifiersToReset;
 
 		protected Builder(String name, int program) {
 			this.name = name;
 			this.program = program;
 
-			locations = new HashMap<>();
-			once = new HashMap<>();
-			perTick = new HashMap<>();
-			perFrame = new HashMap<>();
-			dynamic = new HashMap<>();
-			uniformNames = new HashMap<>();
-			externalUniformNames = new HashMap<>();
-			notifiersToReset = new ArrayList<>();
+            locations = new Int2ObjectOpenHashMap<>();
+            once = new Object2ObjectOpenHashMap<>();
+            perTick = new Object2ObjectOpenHashMap<>();
+            perFrame = new Object2ObjectOpenHashMap<>();
+            dynamic = new Object2ObjectOpenHashMap<>();
+            uniformNames = new Object2ObjectOpenHashMap<>();
+            externalUniformNames = new Object2ObjectOpenHashMap<>();
+            notifiersToReset = new ObjectArrayList<>();
 		}
 
 		@Override
@@ -196,7 +198,6 @@ public class ProgramUniforms {
 		}
 
 		public ProgramUniforms buildUniforms() {
-			// Check for any unsupported uniforms and warn about them so that we can easily figure out what uniforms we need to add.
 			final int activeUniforms = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
 			IntBuffer sizeType = BufferUtils.createIntBuffer(2);
 
@@ -204,7 +205,6 @@ public class ProgramUniforms {
 				final String name = RenderSystem.getActiveUniform(program, index, 128, sizeType);
 
 				if (name.isEmpty()) {
-					// No further information available.
 					continue;
 				}
 
@@ -215,12 +215,10 @@ public class ProgramUniforms {
                 final UniformType expected = getExpectedType(type);
 
 				if(IrisDebugOptions.enableHardcodedCustomUniforms()) {
-					// Legacy Checks from hardcoded custom uniforms
 					if (provided == null && !name.startsWith("gl_")) {
 						final String typeName = getTypeName(type);
 
 						if (isSampler(type) || isImage(type)) {
-							// don't print a warning, samplers and images are managed elsewhere.
 							continue;
 						}
 

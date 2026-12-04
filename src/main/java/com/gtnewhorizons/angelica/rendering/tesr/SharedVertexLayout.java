@@ -4,6 +4,7 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
  * Converts vanilla vertex storage into the shared eight-int layout the batched entity and block
@@ -62,11 +63,17 @@ public final class SharedVertexLayout {
      * @param destination array of at least {@code vertexCount * VERTEX_INTS} ints
      */
     public static void pack(ByteBuffer source, VertexFormat format, int vertexCount, int[] destination) {
+        pack(source, format, vertexCount, destination, false);
+    }
+
+    private static void pack(ByteBuffer source, VertexFormat format, int vertexCount, int[] destination,
+                             boolean clearMissing) {
         if (vertexCount == 0) {
             return;
         }
         final int stride = format.getSize();
         int elementOffset = 0;
+        int writtenSlots = 0;
         for (int i = 0, n = format.getElementCount(); i < n; i++) {
             final VertexFormatElement element = format.getElement(i);
             final VertexFormatElement.EnumUsage usage = element.getUsage();
@@ -74,6 +81,7 @@ public final class SharedVertexLayout {
             elementOffset += element.getSize();
 
             if (usage == VertexFormatElement.EnumUsage.POSITION) {
+                writtenSlots |= 0b00000111;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     final int at = vertex * stride + offsetInVertex;
                     final int base = vertex * VERTEX_INTS + POSITION;
@@ -82,6 +90,7 @@ public final class SharedVertexLayout {
                     destination[base + 2] = Float.floatToRawIntBits(source.getFloat(at + 8));
                 }
             } else if (usage == VertexFormatElement.EnumUsage.UV && element.getIndex() == 0) {
+                writtenSlots |= 0b00011000;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     final int at = vertex * stride + offsetInVertex;
                     final int base = vertex * VERTEX_INTS + TEXTURE;
@@ -89,10 +98,12 @@ public final class SharedVertexLayout {
                     destination[base + 1] = Float.floatToRawIntBits(source.getFloat(at + 4));
                 }
             } else if (usage == VertexFormatElement.EnumUsage.COLOR) {
+                writtenSlots |= 0b00100000;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     destination[vertex * VERTEX_INTS + COLOR] = source.getInt(vertex * stride + offsetInVertex);
                 }
             } else if (usage == VertexFormatElement.EnumUsage.NORMAL) {
+                writtenSlots |= 0b01000000;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     final int at = vertex * stride + offsetInVertex;
                     destination[vertex * VERTEX_INTS + NORMAL] = (source.get(at) & 0xFF)
@@ -100,12 +111,103 @@ public final class SharedVertexLayout {
                         | (source.get(at + 2) & 0xFF) << 16;
                 }
             } else if (usage == VertexFormatElement.EnumUsage.UV && element.getIndex() == 1) {
+                writtenSlots |= 0b10000000;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     final int at = vertex * stride + offsetInVertex;
                     destination[vertex * VERTEX_INTS + LIGHTMAP] = (source.getShort(at) & 0xFFFF)
                         | (source.getShort(at + 2) & 0xFFFF) << 16;
                 }
             }
+        }
+        if (clearMissing && writtenSlots != 0xFF) {
+            final int limit = vertexCount * VERTEX_INTS;
+            for (int slot = 0; slot < VERTEX_INTS; slot++) {
+                if ((writtenSlots & (1 << slot)) == 0) {
+                    for (int index = slot; index < limit; index += VERTEX_INTS) destination[index] = 0;
+                }
+            }
+        }
+    }
+
+    /** Retains temporary packing capacity while keeping arrays returned to snapshot callers independent. */
+    public static final class PackedVertices {
+        private static final int[] EMPTY = new int[0];
+
+        private int[] reusable = EMPTY;
+        private int[] snapshot = EMPTY;
+        private int[] current = EMPTY;
+        private int packedCount = -1;
+        private VertexFormat packedFormat;
+
+        /** Returns a stable array whose changes remain visible to the current draw. */
+        public int[] owned(ByteBuffer source, VertexFormat format, int vertexCount) {
+            if (!matches(format, vertexCount)) {
+                final int[] packed = allocate(vertexCount);
+                packVertices(source, format, vertexCount, packed, false);
+                snapshot = packed;
+            } else if (current != snapshot) {
+                snapshot = Arrays.copyOf(current, vertexCount * VERTEX_INTS);
+                current = snapshot;
+            }
+            return snapshot;
+        }
+
+        /** Returns a view valid until reset, snapshot materialisation, or a change in vertex count or format. */
+        public int[] borrowed(ByteBuffer source, VertexFormat format, int vertexCount) {
+            if (!matches(format, vertexCount)) {
+                final int required = vertexCount * VERTEX_INTS;
+                if (reusable.length < required) {
+                    reusable = new int[Math.max(required, reusable.length * 2)];
+                }
+                packVertices(source, format, vertexCount, reusable, true);
+            }
+            return current;
+        }
+
+        /** Reports snapshot storage independently of the reusable draw capacity. */
+        public int ownedSize() {
+            return snapshot.length;
+        }
+
+        /** Replaces the legacy array; the next read rebuilds its packed contents. */
+        public void setOwned(int[] buffer) {
+            snapshot = buffer;
+            invalidate();
+        }
+
+        /** Discards the current view while retaining temporary capacity. */
+        public void reset() {
+            snapshot = EMPTY;
+            invalidate();
+        }
+
+        /** Invalidates a view after the builder rewinds or replaces its vertices. */
+        public void invalidate() {
+            current = EMPTY;
+            packedFormat = null;
+            packedCount = -1;
+        }
+
+        private boolean matches(VertexFormat format, int vertexCount) {
+            return packedCount == vertexCount && packedFormat == format;
+        }
+
+        private static int[] allocate(int vertexCount) {
+            return vertexCount <= 0 ? EMPTY : new int[vertexCount * VERTEX_INTS];
+        }
+
+        private void packVertices(ByteBuffer source, VertexFormat format, int vertexCount, int[] destination,
+                                  boolean clearMissing) {
+            invalidate();
+            if (vertexCount > 0) {
+                if (format == null) {
+                    throw new IllegalStateException("Packing " + vertexCount + " vertices without a vertex format");
+                }
+                pack(source, format, vertexCount, destination, clearMissing);
+            }
+            current = destination;
+            packedFormat = format;
+            packedCount = vertexCount;
         }
     }
 }

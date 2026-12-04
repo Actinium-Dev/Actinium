@@ -9,11 +9,11 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.BlockRenderLayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -157,7 +157,7 @@ public final class DeferredSectionMesh {
          */
         private static final int MAX_RETAINED_CAPACITY = 2 * 1024 * 1024;
 
-        private final List<Entry> entries = new ArrayList<>();
+        private final List<Entry> entries = new ObjectArrayList<>();
 
         @Nullable
         private ByteBuffer data;

@@ -128,13 +128,37 @@ public final class SDLGPUGate {
         if (!engaged) return;
         Device target = device();
         try {
-            BackendManager.shutdown();
-        } finally {
-            MainThread.runOnMainThread(target::destroyDevice);
-            SDLHostHooks.clearCapabilities();
-            SDLGPUDisplayBridge.clearCurrentDrawable();
-            engaged = false;
+            finishWindowDestroy(BackendManager::shutdown,
+                () -> MainThread.runOnMainThread(target::destroyDevice),
+                () -> {
+                    try {
+                        SDLHostHooks.clearCapabilities();
+                    } finally {
+                        try {
+                            SDLGPUDisplayBridge.clearCurrentDrawable();
+                        } finally {
+                            engaged = false;
+                        }
+                    }
+                });
+        } catch (RuntimeException | Error failure) {
+            LOG.error("SDL GPU window shutdown failed", failure);
+            throw failure;
         }
+    }
+
+    static void finishWindowDestroy(Runnable shutdownBackend, Runnable destroyDevice, Runnable clearWindow) {
+        Throwable failure = null;
+        for (Runnable cleanup : new Runnable[]{shutdownBackend, destroyDevice, clearWindow}) {
+            try {
+                cleanup.run();
+            } catch (RuntimeException | Error cleanupFailure) {
+                if (failure == null) failure = cleanupFailure;
+                else if (failure != cleanupFailure) failure.addSuppressed(cleanupFailure);
+            }
+        }
+        if (failure instanceof Error error) throw error;
+        if (failure instanceof RuntimeException exception) throw exception;
     }
 
     public static void ensureDrawableInstalled() {

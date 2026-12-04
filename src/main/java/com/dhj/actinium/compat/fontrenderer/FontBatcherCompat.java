@@ -19,6 +19,9 @@ public final class FontBatcherCompat {
      * no renderer class name can be matched and the batcher must stand down globally.
      */
     private static final boolean EMOJICORD_LOADED = resolveEmojicordLoaded();
+    /** Shared ownership and batching policy used by drawing and resource-pack layout. */
+    private static final FontRendererPolicy POLICY = new FontRendererPolicy(DISABLED_BY_PROPERTY,
+            resolveDragonCoreLoaded(), NEO_FONT_RENDER_LOADED, EMOJICORD_LOADED);
 
     /** Prevents instances because this class only exposes compatibility policy. */
     private FontBatcherCompat() {
@@ -29,15 +32,33 @@ public final class FontBatcherCompat {
      * mod-specific glyph logic that Actinium's batch path would bypass.
      */
     public static boolean isBatcherDisabledFor(Class<?> rendererType) {
-        if (DISABLED_BY_PROPERTY || NEO_FONT_RENDER_LOADED || EMOJICORD_LOADED) {
+        return POLICY.isBatcherDisabledFor(hasNativeTextSemantics(rendererType));
+    }
+
+    /** Keeps renderer-owned parsing and advances intact, including inherited mod implementations. */
+    public static boolean hasNativeTextSemantics(Class<?> rendererType) {
+        if (POLICY.hasGlobalNativeTextSemantics()) {
             return true;
         }
-        if (!Mods.DRAGONCORE) {
+        if (!POLICY.dragonCoreLoaded() || !FontRenderer.class.isAssignableFrom(rendererType)) {
             return false;
         }
+        for (Class<?> owner = rendererType; owner != null; owner = owner.getSuperclass()) {
+            if (POLICY.hasNativeTextSemantics(owner.getName(), true)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-        return rendererType.getName().startsWith("eos.moe.dragoncore.")
-            && FontRenderer.class.isAssignableFrom(rendererType);
+    /** Allows the native parser to retain control while a compatible caller batches its geometry. */
+    public static boolean isNativeGeometryBatchingAllowed() {
+        return POLICY.isNativeGeometryBatchingAllowed();
+    }
+
+    /** Reads DragonCore presence without loading a DragonCore renderer class. */
+    private static boolean resolveDragonCoreLoaded() {
+        return Mods.DRAGONCORE;
     }
 
     /** Reads NeoFontRender presence once and records it when font diagnostics are enabled. */

@@ -1,5 +1,11 @@
 sodium.options.actinium.production_diagnostics.name=生产环境诊断
 sodium.options.actinium.production_diagnostics.tooltip=输出 Actinium 环境、配置和关键 mixin 应用情况，方便对比开发环境和生产环境行为。
+sodium.options.actinium.auto_enter_recent_world.name=自动进入最近游玩的本地存档
+sodium.options.actinium.auto_enter_recent_world.tooltip=启动后自动进入 LastPlayed 时间最新的本地存档，每次启动只执行一次。采样时长大于 0 时，预热结束后保存截图，并在采样结束后退出。默认关闭。
+sodium.options.actinium.benchmark_warmup_seconds.name=采样预热时间（秒）
+sodium.options.actinium.benchmark_warmup_seconds.tooltip=世界和玩家就绪后继续渲染指定秒数，再保存采样截图并开始计时。
+sodium.options.actinium.benchmark_duration_seconds.name=采样时长（秒）
+sodium.options.actinium.benchmark_duration_seconds.tooltip=按墙钟时间采样指定秒数，结束后正常关闭 Minecraft。设为 0 时自动进入存档并保持客户端运行。
 sodium.options.actinium.entity_render_diagnostics.name=实体渲染诊断
 sodium.options.actinium.entity_render_diagnostics.tooltip=记录实体批处理拒绝原因、掉落物即时绘制和火焰批次拒绝条件。日志会增加，默认关闭。若需记录已被拒绝批处理的渲染器，请开启后重启客户端。
 sodium.options.actinium.render_inventory.name=世界渲染清单
@@ -33,9 +39,11 @@ sodium.options.actinium.model_renderer_batching.tooltip=使用 Actinium 的批�
 sodium.options.actinium.entity_batching.name=实体批处理
 sodium.options.actinium.entity_batching.tooltip=通过实例化批处理路径合并方块实体渲染器与实体模型部件的绘制，使纹理和状态相同的模型部件、手持物品与阴影一起提交，不再逐部件单独提交。该路径会从“模型渲染器批处理”手中接管模型部件，并且在光影包启用时同样生效。立方体实例化与实体阴影回放都建立在这个开关之上。需要重启游戏后生效。
 sodium.options.actinium.cube_instancing.name=立方体实例化
+sodium.options.actinium.gpu_cube_data.name=GPU 模型数据
+sodium.options.actinium.gpu_cube_data.tooltip=在 GPU 上共享模型几何与姿态，并处理兼容的顶点计算。会增加 GPU 缓冲区占用，按当前后端与程序能力启用，默认关闭。修改后需重启游戏。
 sodium.options.actinium.cube_instancing.tooltip=用一个共享的单位立方体配合每个部件的变换绘制长方体部件，不再为每个部件生成旋转后的几何。需要开启实体批处理并重启游戏。
 sodium.options.actinium.entity_texture_atlas.name=实体纹理图集
-sodium.options.actinium.entity_texture_atlas.tooltip=把实体与方块实体模型的纹理拼接进同一张图集，使纹理不同的模型也能一起绘制。需要开启立方体实例化并重启游戏。
+sodium.options.actinium.entity_texture_atlas.tooltip=把实体与方块实体模型的纹理拼接进同一张图集，使纹理不同的模型也能一起绘制。需要开启实体批处理并重启游戏，兼容的立方体与整部件模板均可使用图集。
 sodium.options.actinium.entity_shadow_replay.name=实体阴影回放
 sodium.options.actinium.entity_shadow_replay.tooltip=在主视图里回放光影阴影阶段记录的实体绘制，不再逐个重新执行实体渲染器。属于实验功能；渲染器依赖视角状态的实体会按类名排除。需要开启实体批处理并重启游戏。
 sodium.options.actinium.entity_shadow_replay_excluded_classes.name=阴影回放排除类
@@ -232,3 +240,9 @@ actinium.dynamic_lights.blocks=%s 格
 actinium.dynamic_lights.ticks=%s 刻
 options.actinium.fpsReducer.guiWorldLimit=界面背景世界帧率上限
 options.actinium.fpsReducer.guiWorldLimit.tooltip=打开游戏内界面时，限制背景世界的绘制频率。界面使用显示帧率上限。设为 0 可关闭。
+
+sodium.options.actinium.model_face_culling.name=静态模型透明面裁减
+sodium.options.actinium.model_face_culling.tooltip=缓存标准静态 cutout 模型的纹理相关几何，移除采样完全透明的面。会增加缓存占用，仅用于无光影包且符合采样条件的静态纹理。默认关闭。
+
+sodium.options.actinium.gpu_shadow_projection.name=GPU 阴影投影
+sodium.options.actinium.gpu_shadow_projection.tooltip=独立于模型数据，在 GPU 上计算实体阴影 UV 和透明度。会增加 GPU 缓冲区占用，按后端和程序能力启用，默认关闭。修改后需重启游戏。

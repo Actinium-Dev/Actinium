@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 
 import java.io.IOException;
@@ -9,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -20,7 +20,7 @@ public class LanguageMap {
 	private final Map<String, Map<String, String>> translationMaps;
 
 	public LanguageMap(Path root) throws IOException {
-		this.translationMaps = new HashMap<>();
+        this.translationMaps = new Object2ObjectOpenHashMap<>();
 
 		if (!Files.exists(root)) {
 			return;

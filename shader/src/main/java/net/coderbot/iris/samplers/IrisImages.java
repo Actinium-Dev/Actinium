@@ -1,6 +1,8 @@
 package net.coderbot.iris.samplers;
 
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
@@ -13,7 +15,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 public class IrisImages {
-	public static void addRenderTargetImages(ImageHolder images, Supplier<ImmutableSet<Integer>> flipped,
+    public static void addRenderTargetImages(ImageHolder images, Supplier<IntSet> flipped,
 											 RenderTargets renderTargets) {
 		for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
 			final int index = i;
@@ -24,7 +26,7 @@ public class IrisImages {
 
 			// Note: image bindings *are* impacted by buffer flips.
 			final IntSupplier textureID = () -> {
-				final ImmutableSet<Integer> flippedBuffers = flipped.get();
+                final IntSet flippedBuffers = flipped.get();
 				final RenderTarget target = renderTargets.get(index);
 
 				if (flippedBuffers.contains(index)) {
@@ -57,7 +59,8 @@ public class IrisImages {
 		return false;
 	}
 
-	public static void addShadowColorImages(ImageHolder images, ShadowRenderTargets shadowRenderTargets, ImmutableSet<Integer> flipped) {
+    public static void addShadowColorImages(ImageHolder images, ShadowRenderTargets shadowRenderTargets, IntSet flipped) {
+        final IntSet flippedSnapshot = flipped == null ? null : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flipped));
 		if (images == null) {
 			return;
 		}
@@ -65,10 +68,10 @@ public class IrisImages {
 			final int index = i;
 
 			IntSupplier textureID;
-			if (flipped == null) {
+            if (flippedSnapshot == null) {
 				textureID = () -> shadowRenderTargets.getColorTextureId(index);
 			} else {
-				textureID = () -> flipped.contains(index) ? shadowRenderTargets.get(index).getAltTexture() : shadowRenderTargets.get(index).getMainTexture();
+                textureID = () -> flippedSnapshot.contains(index) ? shadowRenderTargets.get(index).getAltTexture() : shadowRenderTargets.get(index).getMainTexture();
 			}
 			InternalTextureFormat format = shadowRenderTargets.getColorTextureFormat(index);
 

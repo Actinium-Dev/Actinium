@@ -1,23 +1,22 @@
 package net.coderbot.iris.gui.element;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.gui.GuiUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.function.Function;
 
 /**
  * Intended to make very simple rows of buttons easier to make
  */
 public class IrisElementRow {
-	private final Map<Element, Integer> elements = new HashMap<>();
-	private final List<Element> orderedElements = new ArrayList<>();
+    private final Object2IntMap<Element> elements = new Object2IntOpenHashMap<>();
+    private final ObjectArrayList<Element> orderedElements = new ObjectArrayList<>();
 	private final int spacing;
 	private int x;
 	private int y;
@@ -56,7 +55,7 @@ public class IrisElementRow {
 			return;
 		}
 
-		this.width -= this.elements.get(element) + 2;
+        this.width -= this.elements.getInt(element) + 2;
 
 		add(element, width);
 	}
@@ -70,9 +69,11 @@ public class IrisElementRow {
 		this.height = height;
 
 		int currentX = x;
-
-		for (Element element : this.orderedElements) {
-			final int currentWidth = this.elements.get(element);
+        final var orderedElementsSize = this.orderedElements.size();
+        final Object[] orderedElementsArray = this.orderedElements.elements();
+        for (int elementIndex = 0; elementIndex < orderedElementsSize; elementIndex++) {
+            Element element = (Element) orderedElementsArray[elementIndex];
+            final int currentWidth = this.elements.getInt(element);
 
 			element.render(currentX, y, currentWidth, height, mouseX, mouseY, tickDelta,
 					rowHovered && sectionHovered(currentX, currentWidth, mouseX, mouseY));
@@ -93,28 +94,33 @@ public class IrisElementRow {
 				my > this.y && my < this.y + this.height;
 	}
 
-	private Optional<Element> getHovered(double mx, double my) {
+    @Nullable
+    private Element getHovered(double mx, double my) {
 		int currentX = this.x;
-
-		for (Element element : this.orderedElements) {
-			final int currentWidth = this.elements.get(element);
+        final var orderedElementsSize = this.orderedElements.size();
+        final Object[] orderedElementsArray = this.orderedElements.elements();
+        for (int elementIndex = 0; elementIndex < orderedElementsSize; elementIndex++) {
+            Element element = (Element) orderedElementsArray[elementIndex];
+            final int currentWidth = this.elements.getInt(element);
 
 			if (sectionHovered(currentX, currentWidth, mx, my)) {
-				return Optional.of(element);
+                return element;
 			}
 
 			currentX += currentWidth + this.spacing;
 		}
 
-		return Optional.empty();
+        return null;
 	}
 
 	public boolean mouseClicked(double mx, double my, int button) {
-		return getHovered(mx, my).map(element -> element.mouseClicked(mx, my, button)).orElse(false);
+        Element element = getHovered(mx, my);
+        return element != null && element.mouseClicked(mx, my, button);
 	}
 
 	public boolean mouseReleased(double mx, double my, int button) {
-		return getHovered(mx, my).map(element -> element.mouseReleased(mx, my, button)).orElse(false);
+        Element element = getHovered(mx, my);
+        return element != null && element.mouseReleased(mx, my, button);
 	}
 
     public abstract static class Element {

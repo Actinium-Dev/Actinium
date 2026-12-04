@@ -1,8 +1,7 @@
 package com.dhj.actinium.mixin.features.tesr;
 
-import com.dhj.actinium.resourcepack.item.ItemPackRendering;
-
 import com.dhj.actinium.render.ArmorGlintBatching;
+import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.tesr.GlintCapture;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -32,34 +31,30 @@ public abstract class MixinLayerArmorBaseGlint {
         target = "Lnet/minecraft/client/model/ModelBase;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
     private void actinium$captureArmorBase(ModelBase model, Entity entity, float swing, float amount, float age,
                                            float yaw, float pitch, float scale, Operation<Void> original,
-                                           @Local ItemStack stack, @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
-        if (skipRenderGlint || !stack.isItemEnchanted() || ItemPackRendering.overridesEquipmentGlint(stack)) {
-            original.call(model, entity, swing, amount, age, yaw, pitch, scale);
-            return;
-        }
-        base.set(ArmorGlintBatching.captureBase(model, entity,
+                                           @Local(name = "itemstack") ItemStack stack,
+                                           @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
+        base.set(ArmorGlintBatching.captureBase(model, entity, stack,
+            skipRenderGlint || ItemPackRendering.overridesEquipmentGlint(stack),
             () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale)));
     }
 
     @WrapOperation(method = "renderArmorLayer", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/entity/layers/LayerArmorBase;renderEnchantedGlint(Lnet/minecraft/client/renderer/entity/RenderLivingBase;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/client/model/ModelBase;FFFFFFF)V"))
     private void actinium$queueArmorGlint(RenderLivingBase<?> renderer, EntityLivingBase entity, ModelBase model,
-                                         float swing, float amount, float partialTicks, float age, float yaw, float pitch,
-                                         float scale, Operation<Void> original, @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
-        ArmorGlintBatching captured = base.get();
-        if (captured == null) {
-            original.call(renderer, entity, model, swing, amount, partialTicks, age, yaw, pitch, scale);
-            return;
-        }
-        captured.renderGlint(model, entity, ENCHANTED_ITEM_GLINT_RES,
-            () -> original.call(renderer, entity, model, swing, amount, partialTicks, age, yaw, pitch, scale));
+                                          float swing, float amount, float partialTicks, float age, float yaw, float pitch,
+                                          float scale, Operation<Void> original,
+                                          @Local(name = "itemstack") ItemStack stack,
+                                          @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
+        ArmorGlintBatching.renderGlint(stack, base.get(), model, entity, ENCHANTED_ITEM_GLINT_RES,
+            () -> original.call(renderer, entity, model, swing, amount, partialTicks, age, yaw, pitch, scale),
+            () -> model.render(entity, swing, amount, age, yaw, pitch, scale));
     }
 
     @WrapMethod(method = "renderEnchantedGlint")
     private static void actinium$applyWorldGlintOption(RenderLivingBase<?> renderer, EntityLivingBase entity, ModelBase model,
-                                                      float swing, float amount, float partialTicks, float age, float yaw,
-                                                      float pitch, float scale, Operation<Void> original) {
-        if (!ArmorGlintBatching.isWorldArmor() || ArmorGlintBatching.isWorldGlintEnabled()) {
+                                                       float swing, float amount, float partialTicks, float age, float yaw,
+                                                       float pitch, float scale, Operation<Void> original) {
+        if (ArmorGlintBatching.shouldRenderGlint()) {
             original.call(renderer, entity, model, swing, amount, partialTicks, age, yaw, pitch, scale);
         }
     }
@@ -77,14 +72,10 @@ public abstract class MixinLayerArmorBaseGlint {
     @WrapOperation(method = "renderEnchantedGlint", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/model/ModelBase;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
     private static void actinium$drawArmorGlintLayer(ModelBase model, Entity entity, float swing, float amount, float age,
-                                                    float yaw, float pitch, float scale, Operation<Void> original,
-                                                    @Local int layer, @Share("firstLayer") LocalRef<GlintCapture> firstLayer) {
-        if (ArmorGlintBatching.isQueued(model, entity)) return;
-        if (layer == 0) {
-            firstLayer.set(ArmorGlintBatching.captureFirstLayer(model,
-                () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale)));
-        } else if (!ArmorGlintBatching.replaySecondLayer(firstLayer.get())) {
-            original.call(model, entity, swing, amount, age, yaw, pitch, scale);
-        }
+                                                     float yaw, float pitch, float scale, Operation<Void> original,
+                                                     @Local(name = "i") int layer,
+                                                     @Share("firstLayer") LocalRef<GlintCapture> firstLayer) {
+        firstLayer.set(ArmorGlintBatching.drawGlintLayer(model, entity,
+            () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale), layer, firstLayer.get()));
     }
 }

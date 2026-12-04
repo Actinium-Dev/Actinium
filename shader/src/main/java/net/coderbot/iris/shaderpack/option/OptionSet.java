@@ -1,9 +1,9 @@
 package net.coderbot.iris.shaderpack.option;
 
 import com.google.common.collect.ImmutableMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 
-import java.util.HashMap;
 import java.util.Map;
 
 public class OptionSet {
@@ -36,8 +36,8 @@ public class OptionSet {
 		private final Map<String, MergedStringOption> stringOptions;
 
 		public Builder() {
-			this.booleanOptions = new HashMap<>();
-			this.stringOptions = new HashMap<>();
+            this.booleanOptions = new Object2ObjectOpenHashMap<>();
+            this.stringOptions = new Object2ObjectOpenHashMap<>();
 		}
 
 		public void addAll(OptionSet other) {

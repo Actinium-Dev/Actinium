@@ -12,7 +12,6 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -419,13 +418,13 @@ final class OshiSystemMetricsSourceImpl implements SystemMetricsSource {
                     return this.graphicsCard;
                 }
                 List<String> cardNames = cards.stream().map(GraphicsCard::getName).toList();
-                OptionalInt matchedIndex = GpuNameMatcher.match(this.rendererName, cardNames);
-                if (matchedIndex.isEmpty()) {
+                int matchedIndex = GpuNameMatcher.match(this.rendererName, cardNames);
+                if (matchedIndex < 0) {
                     LOGGER.warn("No graphics card uniquely matches the renderer '{}'; GPU metrics stay unavailable until the next start. Cards: {}",
                         this.rendererName, cardNames);
                     return null;
                 }
-                this.graphicsCard = cards.get(matchedIndex.getAsInt());
+                this.graphicsCard = cards.get(matchedIndex);
                 return this.graphicsCard;
             } catch (RuntimeException | LinkageError failure) {
                 reportGpuFailure(failure);

@@ -257,12 +257,14 @@ public final class ParticleInstancer {
         try {
             if (groupCount > 0) {
                 restoreDepth = GLSMAttribStack.pushState(StateSet.BATCH);
+                final Object[] groupPoolArray = GROUP_POOL.elements();
                 for (int i = 0; i < groupCount; i++) {
-                    final Group group = GROUP_POOL.get(i);
+                    final Group group = (Group) groupPoolArray[i];
                     if (!group.translucent) flush(group);
                 }
+                final Object[] groupPoolArray2 = GROUP_POOL.elements();
                 for (int i = 0; i < groupCount; i++) {
-                    final Group group = GROUP_POOL.get(i);
+                    final Group group = (Group) groupPoolArray2[i];
                     if (group.translucent) flush(group);
                 }
             }
@@ -285,8 +287,9 @@ public final class ParticleInstancer {
                     }
                 }
             }
+            final Object[] groupPoolArray3 = GROUP_POOL.elements();
             for (int i = 0; i < groupCount; i++) {
-                final ByteBuffer list = GROUP_POOL.get(i).list;
+                final ByteBuffer list = ((Group) groupPoolArray3[i]).list;
                 if (list != null) list.clear();
             }
             groupCount = 0;
@@ -301,8 +304,10 @@ public final class ParticleInstancer {
         deferred = null;
         immediateReplay = null;
         groupCount = 0;
-        for (int i = 0; i < GROUP_POOL.size(); i++) {
-            GROUP_POOL.get(i).list = null;
+        final var groupPoolSize = GROUP_POOL.size();
+        final Object[] groupPoolArray = GROUP_POOL.elements();
+        for (int i = 0; i < groupPoolSize; i++) {
+            ((Group) groupPoolArray[i]).list = null;
         }
         GROUP_POOL.clear();
         ParticleQuadMesh.delete();
@@ -324,8 +329,9 @@ public final class ParticleInstancer {
     }
 
     private static Group groupFor(ParticleRenderState state, boolean translucent) {
+        final Object[] groupPoolArray = GROUP_POOL.elements();
         for (int i = 0; i < groupCount; i++) {
-            final Group group = GROUP_POOL.get(i);
+            final Group group = (Group) groupPoolArray[i];
             if (group.translucent == translucent && group.state.matches(state)) return group;
         }
         if (groupCount == GROUP_POOL.size()) GROUP_POOL.add(new Group());

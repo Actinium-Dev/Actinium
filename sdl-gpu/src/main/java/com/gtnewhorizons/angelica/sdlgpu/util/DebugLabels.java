@@ -8,7 +8,10 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_InsertGPUDebugLabel;
+import static org.lwjgl.sdl.SDLGPU.SDL_PopGPUDebugGroup;
+import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUDebugGroup;
+import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUDebugGroup;
 
 public final class DebugLabels {
     private final FrameManager frameManager;
@@ -35,6 +38,7 @@ public final class DebugLabels {
         }
     }
 
+
     public void pushDebugGroup(CharSequence message) {
         if (!enabled || message == null) return;
         final long cb = frameManager.getCommandBuffer();
@@ -49,17 +53,17 @@ public final class DebugLabels {
         SDL_PopGPUDebugGroup(cb);
     }
 
+    public void onProgramDeleted(int program) {
+        if (programLabelEncoded == null) return;
+        final ByteBuffer enc = programLabelEncoded.remove(program);
+        if (enc != null) MemoryUtil.memFree(enc);
+    }
+
     public void debugMessageInsert(CharSequence message) {
         if (!enabled || message == null) return;
         final long cb = frameManager.getCommandBuffer();
         if (cb == 0) return;
         SDL_InsertGPUDebugLabel(cb, message);
-    }
-
-    public void onProgramDeleted(int program) {
-        if (programLabelEncoded == null) return;
-        final ByteBuffer enc = programLabelEncoded.remove(program);
-        if (enc != null) MemoryUtil.memFree(enc);
     }
 
     public void updateAutoDebugGroup(ContextState st, int newProgram) {

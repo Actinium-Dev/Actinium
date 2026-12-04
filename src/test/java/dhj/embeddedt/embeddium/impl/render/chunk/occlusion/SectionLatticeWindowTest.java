@@ -5,15 +5,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.TestRegions;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -58,7 +60,7 @@ class SectionLatticeWindowTest {
     })
     void windowMoveKeepsVisibleCellsOnTheirSections(int cameraX, int cameraY, int cameraZ, int retained) {
         SectionLattice lattice = new SectionLattice(0, 16, true, false);
-        Map<Long, RenderRegion> regions = new HashMap<>();
+        Long2ObjectMap<RenderRegion> regions = new Long2ObjectOpenHashMap<>();
 
         for (int x = 0; x <= 30; x++) {
             for (int y = 0; y <= 15; y++) {
@@ -114,7 +116,7 @@ class SectionLatticeWindowTest {
         // The traversal steps only into installed cells, so a section further away from the camera is reachable only
         // through the sections between them. The span the two cameras must hold is therefore attached as one connected
         // column, which extends past both camera sections.
-        Map<Integer, RenderSection> column = new HashMap<>();
+        Int2ObjectMap<RenderSection> column = new Int2ObjectOpenHashMap<>();
 
         for (int y = SPAN_BOTTOM_Y; y <= SPAN_TOP_Y; y++) {
             RenderSection section = createSection(region, 8, y, 7);

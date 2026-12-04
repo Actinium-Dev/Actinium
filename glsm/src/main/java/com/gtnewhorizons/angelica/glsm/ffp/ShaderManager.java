@@ -71,6 +71,11 @@ public final class ShaderManager {
         return GLStateManager.getFfp();
     }
 
+    /** Returns the known native program while preserving the logical fixed-function program value. */
+    public int getBoundProgramId() {
+        return active && currentProgram != null ? currentProgram.getProgramId() : GLStateManager.ctx().activeProgram;
+    }
+
     public static Vec3fStack getNormalStack() {
         return getInstance().normalStack;
     }
@@ -109,11 +114,13 @@ public final class ShaderManager {
     }
 
     public static void disable() {
+        if (enabled) GLStateManager.ctx().invalidateModelDrawInputs();
         enabled = false;
     }
 
     public synchronized void activate() {
         if (active) return;
+        GLStateManager.ctx().invalidateModelDrawInputs();
         active = true;
         final int vertexFlags = GLStateManager.getVaoManager().getVertexFlags();
         updateVariant(
@@ -126,6 +133,7 @@ public final class ShaderManager {
     }
 
     public synchronized void deactivate() {
+        if (active) GLStateManager.ctx().invalidateModelDrawInputs();
         active = false;
     }
 
@@ -230,6 +238,7 @@ public final class ShaderManager {
     }
 
     private void commitVariant(long vkPacked, int fkLen) {
+        GLStateManager.ctx().invalidateModelDrawInputs();
         currentVertexKeyPacked = vkPacked;
         System.arraycopy(currentFKScratch, 0, currentFKPacked, 0, fkLen);
         currentFKLen = fkLen;
@@ -339,6 +348,7 @@ public final class ShaderManager {
     }
 
     public void invalidateProgram() {
+        if (currentProgram != null) GLStateManager.ctx().invalidateModelDrawInputs();
         currentProgram = null;
         currentVertexKeyPacked = Long.MIN_VALUE;
         currentFKLen = 0;

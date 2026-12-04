@@ -1,8 +1,11 @@
 package net.coderbot.iris.samplers;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.GlImage;
@@ -27,11 +30,11 @@ public class IrisSamplers {
 	public static final int ALBEDO_TEXTURE_UNIT = 0;
 	public static final int LIGHTMAP_TEXTURE_UNIT = 1;
 
-	public static final ImmutableSet<Integer> WORLD_RESERVED_TEXTURE_UNITS = ImmutableSet.of(0, 1);
+    public static final IntSet WORLD_RESERVED_TEXTURE_UNITS = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(new int[]{0, 1}));
 
 	// TODO: In composite programs, there shouldn't be any reserved textures.
 	// We need a way to restore these texture bindings.
-	public static final ImmutableSet<Integer> COMPOSITE_RESERVED_TEXTURE_UNITS = ImmutableSet.of(1);
+    public static final IntSet COMPOSITE_RESERVED_TEXTURE_UNITS = IntSets.singleton(1);
 
 	private static GlSampler SHADOW_SAMPLER_NEAREST;
 	private static GlSampler SHADOW_SAMPLER_LINEAR;
@@ -49,7 +52,7 @@ public class IrisSamplers {
 		SHADOW_SAMPLER_LINEAR = new GlSampler(true, false, true, true);
 	}
 
-	public static void addRenderTargetSamplers(SamplerHolder samplers, Supplier<ImmutableSet<Integer>> flipped,
+    public static void addRenderTargetSamplers(SamplerHolder samplers, Supplier<IntSet> flipped,
 											   RenderTargets renderTargets, boolean isFullscreenPass,
 											   WorldRenderingPipeline pipeline) {
 		// colortex0,1,2,3 are only able to be sampled from fullscreen passes.
@@ -60,7 +63,7 @@ public class IrisSamplers {
 			final int index = i;
 
 			final IntSupplier texture = () -> {
-				final ImmutableSet<Integer> flippedBuffers = flipped.get();
+                final IntSet flippedBuffers = flipped.get();
 				final RenderTarget target = renderTargets.get(index);
 
 				if (flippedBuffers.contains(index)) {
@@ -120,7 +123,8 @@ public class IrisSamplers {
 		return false;
 	}
 
-	public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets shadowRenderTargets, ImmutableSet<Integer> flipped, boolean separateHardwareSamplers) {
+    public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets shadowRenderTargets, IntSet flipped, boolean separateHardwareSamplers) {
+        final IntSet flippedSnapshot = flipped == null ? null : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flipped));
 		boolean usesShadows;
 
 		// TODO: figure this out from parsing the shader source code to be 100% compatible with the legacy
@@ -141,7 +145,7 @@ public class IrisSamplers {
 		}
 
 		// Shadow color textures with flip support
-		if (flipped == null) {
+        if (flippedSnapshot == null) {
 			// No flip tracking - use getColorTextureId which handles internal flip state
 			if (samplers.addDynamicSampler(() -> shadowRenderTargets.getColorTextureId(0), "shadowcolor")) {
 				shadowRenderTargets.createIfEmpty(0);
@@ -154,12 +158,12 @@ public class IrisSamplers {
 			}
 		} else {
 			// With flip tracking - check provided flipped set
-			if (samplers.addDynamicSampler(() -> flipped.contains(0) ? shadowRenderTargets.get(0).getAltTexture() : shadowRenderTargets.get(0).getMainTexture(), "shadowcolor")) {
+            if (samplers.addDynamicSampler(() -> flippedSnapshot.contains(0) ? shadowRenderTargets.get(0).getAltTexture() : shadowRenderTargets.get(0).getMainTexture(), "shadowcolor")) {
 				shadowRenderTargets.createIfEmpty(0);
 			}
 			for (int i = 0; i < shadowRenderTargets.getRenderTargetCount(); i++) {
 				final int finalI = i;
-				if (samplers.addDynamicSampler(() -> flipped.contains(finalI) ? shadowRenderTargets.get(finalI).getAltTexture() : shadowRenderTargets.get(finalI).getMainTexture(), "shadowcolor" + finalI)) {
+                if (samplers.addDynamicSampler(() -> flippedSnapshot.contains(finalI) ? shadowRenderTargets.get(finalI).getAltTexture() : shadowRenderTargets.get(finalI).getMainTexture(), "shadowcolor" + finalI)) {
 					shadowRenderTargets.createIfEmpty(finalI);
 				}
 			}

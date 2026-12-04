@@ -1,5 +1,8 @@
 package net.coderbot.iris.layer;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+import it.unimi.dsi.fastutil.bytes.ByteList;
+
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -19,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GbufferProgramsStateStackTest {
+    private static final byte UNDECLARED = -1;
+    private static final byte OPAQUE = 0;
+    private static final byte TRANSLUCENT = 1;
+
     private final FakePipeline pipeline = new FakePipeline();
 
     @BeforeEach
@@ -89,8 +96,42 @@ class GbufferProgramsStateStackTest {
 
         GbufferPrograms.endTranslucencyDeclaration(this.pipeline, null);
         assertNull(GbufferPrograms.getDeclaredTranslucency());
-        assertEquals(Arrays.asList(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, null),
+        assertEquals(ByteList.of(OPAQUE, TRANSLUCENT, OPAQUE, UNDECLARED),
             this.pipeline.appliedTranslucencies);
+    }
+
+    @Test
+    void primitiveTranslucencyScopesRestoreUndeclaredOpaqueAndTranslucentStates() {
+        byte undeclared = GbufferPrograms.beginTranslucencyDeclarationToken(this.pipeline, Boolean.FALSE);
+        assertEquals(Boolean.FALSE, GbufferPrograms.getDeclaredTranslucency());
+        byte opaque = GbufferPrograms.beginTranslucencyDeclarationToken(this.pipeline, Boolean.TRUE);
+        assertEquals(Boolean.TRUE, GbufferPrograms.getDeclaredTranslucency());
+        byte translucent = GbufferPrograms.beginTranslucencyDeclarationToken(this.pipeline, null);
+        assertNull(GbufferPrograms.getDeclaredTranslucency());
+
+        GbufferPrograms.endTranslucencyDeclarationToken(this.pipeline, translucent);
+        assertEquals(Boolean.TRUE, GbufferPrograms.getDeclaredTranslucency());
+        GbufferPrograms.endTranslucencyDeclarationToken(this.pipeline, opaque);
+        assertEquals(Boolean.FALSE, GbufferPrograms.getDeclaredTranslucency());
+        GbufferPrograms.endTranslucencyDeclarationToken(this.pipeline, undeclared);
+        assertNull(GbufferPrograms.getDeclaredTranslucency());
+        assertEquals(ByteList.of(OPAQUE, TRANSLUCENT, UNDECLARED, TRANSLUCENT, OPAQUE, UNDECLARED),
+            this.pipeline.appliedTranslucencies);
+    }
+
+    @Test
+    void primitiveAndBooleanScopesPreserveRecorderOrderWhenNested() {
+        RecordingStateRecorder recorder = new RecordingStateRecorder();
+        CapturedRenderingState.INSTANCE.setStateRecorder(recorder);
+
+        byte outer = GbufferPrograms.beginTranslucencyDeclarationToken(this.pipeline, Boolean.TRUE);
+        Boolean inner = GbufferPrograms.beginTranslucencyDeclaration(this.pipeline, Boolean.FALSE);
+        GbufferPrograms.endTranslucencyDeclaration(this.pipeline, inner);
+        assertEquals(Boolean.TRUE, this.pipeline.getDeclaredTranslucency());
+        GbufferPrograms.endTranslucencyDeclarationToken(this.pipeline, outer);
+        assertNull(this.pipeline.getDeclaredTranslucency());
+        assertEquals(List.of("translucencyScope(true,true)", "translucencyScope(false,true)",
+            "translucencyScope(null,false)", "translucencyScope(null,false)"), recorder.events);
     }
 
     @Test
@@ -155,7 +196,7 @@ class GbufferProgramsStateStackTest {
      */
     private static final class FakePipeline implements GbufferPrograms.PhaseOperations {
         private final List<WorldRenderingPhase> appliedPhases = new ArrayList<>();
-        private final List<Boolean> appliedTranslucencies = new ArrayList<>();
+        private final ByteList appliedTranslucencies = new ByteArrayList();
         private WorldRenderingPhase phase = WorldRenderingPhase.NONE;
         private WorldRenderingPhase overridePhase;
         private Boolean declaredTranslucency;
@@ -208,7 +249,7 @@ class GbufferProgramsStateStackTest {
         @Override
         public void setDeclaredTranslucency(Boolean translucent) {
             this.declaredTranslucency = translucent;
-            this.appliedTranslucencies.add(translucent);
+            this.appliedTranslucencies.add(translucent == null ? UNDECLARED : translucent ? TRANSLUCENT : OPAQUE);
         }
 
         @Override

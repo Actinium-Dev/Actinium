@@ -1,40 +1,6 @@
 package com.dhj.actinium.render;
 
 import com.gtnewhorizons.angelica.client.rendering.GlUniformFloat2v;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import com.gtnewhorizons.angelica.glsm.states.Color4;
-import com.gtnewhorizons.angelica.glsm.states.ColorMask;
-import com.gtnewhorizons.angelica.glsm.states.ViewportState;
-import net.coderbot.iris.Iris;
-import net.coderbot.iris.pipeline.WorldRenderingPipeline;
-import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.util.ResourceLocation;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
-import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat4v;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformInt;
-import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
-
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -46,6 +12,40 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
+import com.gtnewhorizons.angelica.glsm.states.ColorMask;
+import com.gtnewhorizons.angelica.glsm.states.ViewportState;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat4v;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformInt;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.util.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.List;
 
 /**
  * Precomposes near-distance portal layers outside shader-pack programs.
@@ -55,7 +55,7 @@ public final class EndPortalCompositeRenderer {
     private static final ResourceLocation END_SKY_TEXTURE = new ResourceLocation("textures/environment/end_sky.png");
     private static final ResourceLocation END_PORTAL_TEXTURE = new ResourceLocation("textures/entity/end_portal.png");
     private static final int TEXTURE_SIZE = 1024;
-    private static final Map<Integer, CacheEntry> CACHE = new HashMap<>();
+    private static final Int2ObjectMap<CacheEntry> CACHE = new Int2ObjectOpenHashMap<>();
 
     private static GlProgram<CompositeUniforms> program;
     private static int emptyVao;

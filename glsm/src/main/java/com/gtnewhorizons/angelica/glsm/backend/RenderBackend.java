@@ -5,6 +5,14 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLESFormatRemap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
+import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
+import com.gtnewhorizons.angelica.glsm.streaming.OrphanInstanceUploadBufferImpl;
+import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
+import com.gtnewhorizons.angelica.glsm.streaming.GlSoftwareVertexTransformsImpl;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
+import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -51,6 +59,34 @@ public abstract class RenderBackend {
 
     /** Identifies the SDL-GPU implementation for backend-specific rendering paths. */
     public boolean isSDLGPU() { return false; }
+
+    /** Creates native instance storage; null selects uploads without persistent storage support. */
+    public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {
+        return PersistentStreamingBuffer.createOrNull(capacity, FenceSource.ENTITY_INSTANCES);
+    }
+
+    /** Creates storage-readable upload ranges for optional model preparation. */
+    public InstanceUploadBuffer createStorageUploadBuffer(int capacity) {
+        final InstanceUploadBuffer persistent = createInstanceUploadBuffer(capacity);
+        return persistent != null ? persistent : new OrphanInstanceUploadBufferImpl(capacity);
+    }
+
+    /** Creates a compute writer for canonical software batches when this device supports it. */
+    public SoftwareVertexTransforms createSoftwareVertexTransforms() {
+        return GlSoftwareVertexTransformsImpl.isSupported(this) ? new GlSoftwareVertexTransformsImpl(this) : null;
+    }
+
+    /** Reports device support for the optional compact cube-data path. */
+    public boolean supportsGpuCubeData() { return false; }
+
+    /** Reports whether this context can run at least one optional GPU model operation. */
+    public boolean supportsGpuModelData() {
+        return supportsGpuCubeData() || GlSoftwareVertexTransformsImpl.isSupported(this)
+            || GpuModelDrawState.supportsProjectedShadows();
+    }
+
+    /** Creates optional backend-owned cube data only after the user has enabled it. */
+    public GpuCubeInstances createGpuCubeInstances() { return null; }
 
     /** Higher priority backends are preferred. */
     public int getPriority() { return 0; }

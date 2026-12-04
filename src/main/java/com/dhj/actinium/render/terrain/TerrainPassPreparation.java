@@ -18,6 +18,11 @@ final class TerrainPassPreparation {
         this.pending = true;
     }
 
+    /** Returns whether this draw needs the preparation inputs for the main terrain lists. */
+    boolean needsPreparation(boolean shadowPass) {
+        return this.pending && !shadowPass;
+    }
+
     /**
      * Runs {@code preparation} when this draw is the one that prepares the frame.
      *
@@ -25,7 +30,7 @@ final class TerrainPassPreparation {
      * @param preparation the preparation of every terrain pass of the frame
      */
     void prepareIfPending(boolean shadowPass, Runnable preparation) {
-        if (!this.pending || shadowPass) {
+        if (!this.needsPreparation(shadowPass)) {
             return;
         }
 

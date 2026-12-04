@@ -5,10 +5,11 @@
 
 package com.dhj.actinium.render.dynamiclights;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 
-import java.util.IdentityHashMap;
 import java.util.function.ToIntFunction;
 
 /** Collects client-thread light samples and schedules rebuilds of affected terrain sections. */
@@ -17,7 +18,7 @@ public final class LightTracker {
     private static final int AO_PADDING = 2;
     private static final double MOVEMENT_THRESHOLD = 0.1;
 
-    private final IdentityHashMap<Object, TrackedLight> lights = new IdentityHashMap<>();
+    private final Reference2ObjectOpenHashMap<Object, TrackedLight> lights = new Reference2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<PendingSection> pending = new Long2ObjectOpenHashMap<>();
 
     private LightSnapshot snapshot = LightSnapshot.EMPTY;
@@ -125,7 +126,7 @@ public final class LightTracker {
 
     /** Schedules visible, expired and removal rebuilds. Repeated frames at one tick do not age the queue. */
     public void drain(long tick, int maxWaitTicks, SectionVisibility visible, SectionRebuildRequest rebuild) {
-        var iterator = pending.long2ObjectEntrySet().fastIterator();
+        var iterator = FastutilIterators.fastIterator(pending);
         while (iterator.hasNext()) {
             PendingSection section = iterator.next().getValue();
             if ((section.urgent || tick - section.firstQueuedTick >= maxWaitTicks

@@ -45,6 +45,16 @@ class ShaderPropertiesTest {
     }
 
     @Test
+    void subScreenColumnCountsDistinguishZeroFromMissing() throws IOException {
+        ShaderProperties properties = parse("screen.inventory.columns=0\n");
+        var counts = properties.getSubScreenColumnCount();
+
+        assertTrue(counts.containsKey("inventory"));
+        assertEquals(0, counts.getInt("inventory"));
+        assertFalse(counts.containsKey("missing"));
+    }
+
+    @Test
     void preprocessorSelectsTheActivePropertyBranch() throws IOException {
         ShaderProperties properties = parse("""
             #ifdef ACTINIUM_TEST

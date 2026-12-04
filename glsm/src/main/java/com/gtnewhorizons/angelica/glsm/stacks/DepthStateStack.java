@@ -32,6 +32,11 @@ public final class DepthStateStack extends DepthState implements CowStateStack<D
     }
 
     @Override
+    public boolean modelInputsChanged(int slot) {
+        return getFunc() != stack[slot].getFunc() || isEffectiveMaskEnabled() != stack[slot].isMaskEnabled();
+    }
+
+    @Override
     public void captureSlot(int slot) {
         VanillaStateLayer.capture(vanillaLayer, stack[slot].set(this));
     }

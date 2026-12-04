@@ -1,15 +1,20 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.minecraft.launchwrapper.Launch;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
 import top.outlands.foundation.boot.MainThreadExecutor;
 
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
-import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import java.net.URL;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -71,6 +76,11 @@ public abstract class GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void createGlContext() {
+        ClientRenderThread.bind(Thread.currentThread());
+        if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
+        Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
+        Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
+        if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         MainThreadExecutor.init();
         WindowBackends.useSdl();
         assertTrue(SDL_Init(SDL_INIT_VIDEO), () -> sdlError("SDL_Init"));

@@ -1,11 +1,18 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizons.angelica.glsm.GLTypes;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UscaledRetype;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.util.spvc.Spvc;
+import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUDepthStencilState;
 import org.lwjgl.sdl.SDL_GPUGraphicsPipelineCreateInfo;
@@ -15,24 +22,82 @@ import org.lwjgl.sdl.SDL_GPURasterizerState;
 import org.lwjgl.sdl.SDL_GPUVertexAttribute;
 import org.lwjgl.sdl.SDL_GPUVertexBufferDescription;
 import org.lwjgl.sdl.SDL_GPUVertexInputState;
-import org.lwjgl.sdl.SDLError;
-import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
-import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
-import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import com.gtnewhorizons.angelica.sdlgpu.shader.UscaledRetype;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.util.spvc.Spvc;
 
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntToLongFunction;
 import java.util.function.LongSupplier;
 
-import static org.lwjgl.sdl.SDLGPU.*;
-import static org.lwjgl.system.MemoryStack.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUGraphicsPipeline;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BLENDFACTOR_CONSTANT_COLOR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BLENDFACTOR_ONE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BLENDFACTOR_ONE_MINUS_CONSTANT_COLOR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BLENDFACTOR_ZERO;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BLENDOP_ADD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_B;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_G;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_R;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_ALWAYS;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_LESS;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_CULLMODE_BACK;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_CULLMODE_NONE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_FILL;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_CLOCKWISE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLECOUNT_1;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STENCILOP_KEEP;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_BYTE2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_BYTE2_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_BYTE4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_HALF2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_HALF4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_INT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_INT2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_INT3;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_INT4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_INVALID;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_SHORT2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_SHORT2_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_SHORT4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_SHORT4_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE2_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UINT2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UINT3;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_UINT4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_USHORT2;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_USHORT2_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_USHORT4;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXELEMENTFORMAT_USHORT4_NORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_VERTEXINPUTRATE_VERTEX;
+import static org.lwjgl.system.MemoryStack.stackPush;
 
 public final class PipelineCache {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -481,6 +546,22 @@ public final class PipelineCache {
         }
     }
 
+    private static boolean isConvertibleIntegerType(int glType) {
+        return glType == GL11.GL_BYTE || glType == GL11.GL_UNSIGNED_BYTE || glType == GL11.GL_SHORT || glType == GL11.GL_UNSIGNED_SHORT || glType == GL11.GL_INT || glType == GL11.GL_UNSIGNED_INT;
+    }
+
+
+    private static boolean isSignedType(int glType) {
+        return glType == GL11.GL_BYTE || glType == GL11.GL_SHORT || glType == GL11.GL_INT;
+    }
+
+    private static int boundComponentCount(int size, int glType) {
+        final int typeIdx = glType - GL_TYPE_BASE;
+        if (typeIdx < 0 || typeIdx >= VTX_FMT.length || VTX_FMT[typeIdx] == null) return size;
+        if (VTX_FMT[typeIdx][size] != INVALID_FMT) return size;
+        return size == 1 ? 2 : 4;
+    }
+
     private long createPipelineInner(PipelineStore store, ContextState cs) {
         if (vertexShader == 0 || fragmentShader == 0) {
             return 0;
@@ -794,54 +875,14 @@ public final class PipelineCache {
         return t;
     }
 
-    record VertexInputResult(SDL_GPUVertexBufferDescription.Buffer bindings, SDL_GPUVertexAttribute.Buffer attrs, int numBuffers, int numAttributes, long vertexShaderOverride) {}
 
-    private static boolean isConvertibleIntegerType(int glType) {
-        return glType == GL11.GL_BYTE || glType == GL11.GL_UNSIGNED_BYTE || glType == GL11.GL_SHORT || glType == GL11.GL_UNSIGNED_SHORT || glType == GL11.GL_INT || glType == GL11.GL_UNSIGNED_INT;
-    }
 
-    private static boolean isSignedType(int glType) {
-        return glType == GL11.GL_BYTE || glType == GL11.GL_SHORT || glType == GL11.GL_INT;
-    }
 
-    private static int boundComponentCount(int size, int glType) {
-        final int typeIdx = glType - GL_TYPE_BASE;
-        if (typeIdx < 0 || typeIdx >= VTX_FMT.length || VTX_FMT[typeIdx] == null) return size;
-        if (VTX_FMT[typeIdx][size] != INVALID_FMT) return size;
-        return size == 1 ? 2 : 4;
-    }
 
-    private boolean isCoercedAttrib(ContextState.VAOState vao, int i) {
-        if (vao.attribNormalized[i] || vao.attribIsInteger[i]) return false;
-        if (!isConvertibleIntegerType(vao.attribType[i])) return false;
-        if (i >= shaderInputBaseType.length) return false;
-        return shaderInputScalarKind(shaderInputBaseType[i]) == ScalarKind.FLOAT;
-    }
 
-    private boolean attribLive(PipelineStore store, ContextState cs, ContextState.VAOState vao, int i) {
-        if (!vao.attribEnabled[i]) return false;
-        if (vao.attribType[i] == 0) {
-            if (store.loggedTypeZeroAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
-                LOG.warn("[PipelineCache] vertex attrib location={} enabled with no pointer set (program={}); treating as disabled", i, cs.boundProgram);
-            }
-            return false;
-        }
-        final IntToLongFunction resolver = store.bufferHandleResolver();
-        if (resolver != null) {
-            final int bindingBuffer = vao.bindingBuffer[vao.attribBinding[i]];
-            if (resolver.applyAsLong(bindingBuffer) == 0) {
-                if (store.loggedDeadBufferAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
-                    LOG.warn("[PipelineCache] vertex attrib location={} enabled but binding buffer {} has no live handle (program={}); treating as disabled", i, bindingBuffer, cs.boundProgram);
-                }
-                return false;
-            }
-        }
-        return true;
-    }
 
-    int computeInputMask() {
-        return shaderInputMask;
-    }
+
+
 
     VertexInputResult buildVertexInput(PipelineStore store, ContextState cs, MemoryStack stack) {
         final ContextState.VAOState vao = (cs != null) ? cs.currentVao : null;
@@ -869,7 +910,7 @@ public final class PipelineCache {
         if (coercedMask != 0) {
             final PipelineStore.VertexVariantResolver resolver = store.vertexVariantResolver();
             if (resolver != null) {
-                final List<UscaledRetype.Attrib> attribs = new ArrayList<>(Integer.bitCount(coercedMask));
+                final List<UscaledRetype.Attrib> attribs = new ObjectArrayList<>(Integer.bitCount(coercedMask));
                 for (int i = 0; i < maxAttribs; i++) {
                     if ((coercedMask & (1 << i)) == 0) continue;
                     final String name = i < shaderInputName.length ? shaderInputName[i] : null;
@@ -976,6 +1017,42 @@ public final class PipelineCache {
             }
         }
         return new VertexInputResult(bindings, attrs, numBuffers, numAttributes, variantShader);
+    }
+
+    private boolean isCoercedAttrib(ContextState.VAOState vao, int i) {
+        if (vao.attribNormalized[i] || vao.attribIsInteger[i]) return false;
+        if (!isConvertibleIntegerType(vao.attribType[i])) return false;
+        if (i >= shaderInputBaseType.length) return false;
+        return shaderInputScalarKind(shaderInputBaseType[i]) == ScalarKind.FLOAT;
+    }
+
+    private boolean attribLive(PipelineStore store, ContextState cs, ContextState.VAOState vao, int i) {
+        if (!vao.attribEnabled[i]) return false;
+        if (vao.attribType[i] == 0) {
+            if (store.loggedTypeZeroAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
+                LOG.warn("[PipelineCache] vertex attrib location={} enabled with no pointer set (program={}); treating as disabled", i, cs.boundProgram);
+            }
+            return false;
+        }
+        final IntToLongFunction resolver = store.bufferHandleResolver();
+        if (resolver != null) {
+            final int bindingBuffer = vao.bindingBuffer[vao.attribBinding[i]];
+            if (resolver.applyAsLong(bindingBuffer) == 0) {
+                if (store.loggedDeadBufferAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
+                    LOG.warn("[PipelineCache] vertex attrib location={} enabled but binding buffer {} has no live handle (program={}); treating as disabled", i, bindingBuffer, cs.boundProgram);
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
+    int computeInputMask() {
+        return shaderInputMask;
+    }
+
+    record VertexInputResult(SDL_GPUVertexBufferDescription.Buffer bindings, SDL_GPUVertexAttribute.Buffer attrs,
+                             int numBuffers, int numAttributes, long vertexShaderOverride) {
     }
 
     private void warnUnconvertedAttrib(PipelineStore store, ContextState cs, ContextState.VAOState vao, int i) {

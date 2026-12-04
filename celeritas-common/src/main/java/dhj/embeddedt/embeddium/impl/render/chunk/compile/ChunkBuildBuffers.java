@@ -1,7 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile;
 
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import lombok.Getter;
+import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
@@ -9,13 +8,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.buffers.BakedChunkModel
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.buffers.ChunkModelBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
+import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
-import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
-import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import lombok.Getter;
 
 import java.nio.ByteBuffer;
-import java.util.*;
+import java.util.EnumMap;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * A collection of temporary buffers for each worker thread which will be used to build chunk meshes for given render
@@ -82,7 +85,7 @@ public final class ChunkBuildBuffers {
             return null;
         }
 
-        List<ByteBuffer> vertexBuffers = new ArrayList<>();
+        ObjectArrayList<ByteBuffer> vertexBuffers = new ObjectArrayList<>();
         var vertexRanges = new EnumMap<ModelQuadFacing, VertexRange>(ModelQuadFacing.class);
 
         int vertexCount = 0;
@@ -113,7 +116,10 @@ public final class ChunkBuildBuffers {
         var mergedBuffer = new NativeBuffer(vertexCount * vertexType.getVertexFormat().getStride());
         var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
 
-        for (var buffer : vertexBuffers) {
+        final var bufferCount = vertexBuffers.size();
+        final Object[] bufferArray = vertexBuffers.elements();
+        for (int i = 0; i < bufferCount; i++) {
+            ByteBuffer buffer = (ByteBuffer) bufferArray[i];
             mergedBufferBuilder.put(buffer);
         }
 

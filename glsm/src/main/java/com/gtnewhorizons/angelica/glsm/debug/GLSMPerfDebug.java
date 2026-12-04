@@ -1,12 +1,14 @@
 package com.gtnewhorizons.angelica.glsm.debug;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
 
 public final class GLSMPerfDebug {
     private static final Logger LOGGER = LogManager.getLogger("GLSMPerfDebug");
@@ -17,79 +19,39 @@ public final class GLSMPerfDebug {
     private static final String ENABLED_OVERRIDE = System.getProperty("actinium.glsmPerfDebug");
     private static volatile boolean enabled = resolveEnabled(ENABLED_OVERRIDE, false);
 
-    public enum Stage {
-        STREAM_DRAW("stream.draw"),
-        STREAM_DRAW_DIRECT("stream.drawDirect"),
-        STREAM_UPLOAD_AND_DRAW("stream.uploadAndDraw"),
-        STREAM_PERSISTENT_UPLOAD("stream.persistentUpload"),
-        STREAM_ORPHAN_UPLOAD("stream.orphanUpload"),
-        STREAM_FENCE_CREATE("stream.fenceCreate", true),
-        STREAM_FENCE_POLL("stream.fencePoll", true),
-        STREAM_FENCE_POLL_TESSELLATOR("stream.fencePoll.tessellator", true),
-        STREAM_FENCE_POLL_BUFFER_BUILDER("stream.fencePoll.bufferBuilder", true),
-        STREAM_FENCE_POLL_ENTITY_INSTANCES("stream.fencePoll.entityInstances", true),
-        STREAM_FENCE_WAIT("stream.fenceWait", true),
-        STREAM_SHADER_PREDRAW("stream.shaderPreDraw"),
-        STREAM_DRAW_CALL("stream.drawCall"),
-        FFP_PREDRAW("ffp.preDraw"),
-        FFP_UNIFORMS("ffp.uniforms"),
-        GL_PREPARE_CLIENT_ARRAYS("gl.prepareClientArrays"),
-        GL_CLIENT_ARRAY_UPLOAD("gl.clientArrayUpload"),
-        QUAD_ARRAYS("quad.arrays"),
-        QUAD_ELEMENTS("quad.elements"),
-        QUAD_SCRATCH_UPLOAD_DRAW("quad.scratchUploadDraw"),
-        BUFFERBUILDER_STREAM_DRAW("bufferbuilder.streamDraw"),
-        BUFFERBUILDER_PERSISTENT_UPLOAD("bufferbuilder.persistentUpload"),
-        BUFFERBUILDER_ORPHAN_UPLOAD("bufferbuilder.orphanUpload"),
-        BUFFERBUILDER_DRAW_CALL("bufferbuilder.drawCall"),
-        BUFFERBUILDER_INITIAL_VAO_BIND("bufferbuilder.initialVaoBind"),
-        BUFFERBUILDER_PREPARE_DRAW("bufferbuilder.prepareDraw"),
-        BUFFERBUILDER_CHECK_DRAW_ERRORS("bufferbuilder.checkDrawErrors"),
-        BUFFERBUILDER_RESTORE_BINDINGS("bufferbuilder.restoreBindings"),
-        SHADOW_RENDER("shadow.renderShadows", true),
-        SHADOW_SETUP_TERRAIN("shadow.setupShadowTerrain", true),
-        SHADOW_OPAQUE_TERRAIN("shadow.opaqueTerrain", true),
-        SHADOW_ENTITIES("shadow.entities", true),
-        SHADOW_TRANSLUCENT_TERRAIN("shadow.translucentTerrain", true),
-        SHADOW_COMPOSITE("shadow.composite", true),
-        CHUNK_UPLOAD("chunk.upload"),
-        CHUNK_UPDATE_CHUNKS("chunk.updateChunks", true),
-        CHUNK_OCCLUSION_SEARCH("chunk.occlusionSearch", true);
+    private static final long[] totalNanos = new long[Stage.VALUES.length];
+    private static final long[] maxNanos = new long[Stage.VALUES.length];
+    private static final int[] sampledCounts = new int[Stage.VALUES.length];
+    private static final int[] observedCounts = new int[Stage.VALUES.length];
+    private static final int[] sourceCounts = new int[Source.VALUES.length];
+    private static final Object2IntMap<String> bufferBuilderSourceCounts = new Object2IntOpenHashMap<>();
+    private static final Object2IntMap<String> bufferBuilderStackSamples = new Object2IntOpenHashMap<>();
+    private static final Object2IntMap<String> clientArrayStackSamples = new Object2IntOpenHashMap<>();
 
-        private final String label;
-        private final boolean alwaysSample;
-
-        Stage(String label) {
-            this(label, false);
-        }
-
-        Stage(String label, boolean alwaysSample) {
-            this.label = label;
-            this.alwaysSample = alwaysSample;
+    public static void countBufferBuilder(String source, int drawMode, int vertexCount) {
+        if (!isEnabled()) return;
+        final String sourceKey = source + "/mode=" + drawMode;
+        bufferBuilderSourceCounts.mergeInt(sourceKey, 1, Integer::sum);
+        final int observed = observedCounts[Stage.BUFFERBUILDER_STREAM_DRAW.ordinal()];
+        if ((observed & SAMPLE_MASK) == 0) {
+            final String stackKey = sourceKey + "/" + findBufferBuilderCaller() + "/vertices~" + bucketVertexCount(vertexCount);
+            bufferBuilderStackSamples.mergeInt(stackKey, 1, Integer::sum);
         }
     }
 
-    public enum Source {
-        STREAM_TESSELLATOR("source.streamTessellator"),
-        DIRECT_LIVE_IMMEDIATE("source.directLiveImmediate"),
-        DIRECT_COMPILE_EXECUTE("source.directCompileExecute"),
-        DIRECT_EXTERNAL("source.directExternal");
-
-        private final String label;
-
-        Source(String label) {
-            this.label = label;
+    /**
+     * Attributes a client-array VBO upload to its draw-call origin. Sampled at the same cadence
+     * as the stage timer; the key carries the first non-glsm caller and a power-of-two bucket of
+     * the uploaded byte total, so the periodic report shows who drives large uploads.
+     */
+    public static void countClientArrayUpload(int totalBytes) {
+        if (!isEnabled()) return;
+        final int observed = observedCounts[Stage.GL_CLIENT_ARRAY_UPLOAD.ordinal()];
+        if ((observed & SAMPLE_MASK) == 0) {
+            final String stackKey = findClientArrayCaller() + "/bytes~" + bucketVertexCount(totalBytes);
+            clientArrayStackSamples.mergeInt(stackKey, 1, Integer::sum);
         }
     }
-
-    private static final long[] totalNanos = new long[Stage.values().length];
-    private static final long[] maxNanos = new long[Stage.values().length];
-    private static final int[] sampledCounts = new int[Stage.values().length];
-    private static final int[] observedCounts = new int[Stage.values().length];
-    private static final int[] sourceCounts = new int[Source.values().length];
-    private static final Map<String, Integer> bufferBuilderSourceCounts = new HashMap<>();
-    private static final Map<String, Integer> bufferBuilderStackSamples = new HashMap<>();
-    private static final Map<String, Integer> clientArrayStackSamples = new HashMap<>();
     private static long fenceReclaimedBytes;
     private static int fenceReclaimedRegions;
     private static int fenceQueuePeak;
@@ -160,29 +122,104 @@ public final class GLSMPerfDebug {
         sourceCounts[source.ordinal()]++;
     }
 
-    public static void countBufferBuilder(String source, int drawMode, int vertexCount) {
-        if (!isEnabled()) return;
-        final String sourceKey = source + "/mode=" + drawMode;
-        bufferBuilderSourceCounts.put(sourceKey, bufferBuilderSourceCounts.getOrDefault(sourceKey, 0) + 1);
-        final int observed = observedCounts[Stage.BUFFERBUILDER_STREAM_DRAW.ordinal()];
-        if ((observed & SAMPLE_MASK) == 0) {
-            final String stackKey = sourceKey + "/" + findBufferBuilderCaller() + "/vertices~" + bucketVertexCount(vertexCount);
-            bufferBuilderStackSamples.put(stackKey, bufferBuilderStackSamples.getOrDefault(stackKey, 0) + 1);
+    /**
+     * Text of the report for the current window, covering stage samples, source counts, fence
+     * statistics, the registered extra stats providers and the {@link DebugCounters} deltas.
+     * Consumes the window statistics and returns an empty string when nothing was recorded.
+     */
+    static String drainReport() {
+        final StringBuilder sb = new StringBuilder(512);
+        sb.append("GLSM perf:");
+        boolean hasContent = false;
+        final Stage[] stages = Stage.VALUES;
+        for (int i = 0; i < stages.length; i++) {
+            final int observed = observedCounts[i];
+            final int sampled = sampledCounts[i];
+            if (observed == 0) continue;
+            hasContent = true;
+            sb.append(' ')
+              .append(stages[i].label)
+              .append("[count=").append(observed)
+              .append(",samples=").append(sampled)
+              .append(",avgUs=").append(sampled == 0 ? "n/a" : formatMicros(totalNanos[i] / sampled))
+              .append(",maxUs=").append(formatMicros(maxNanos[i]))
+              .append(",totalMs=").append(formatMillis(totalNanos[i]))
+              .append(']');
+            observedCounts[i] = 0;
+            sampledCounts[i] = 0;
+            totalNanos[i] = 0L;
+            maxNanos[i] = 0L;
         }
+        final Source[] sources = Source.VALUES;
+        for (int i = 0; i < sources.length; i++) {
+            final int count = sourceCounts[i];
+            if (count == 0) continue;
+            hasContent = true;
+            sb.append(' ')
+              .append(sources[i].label)
+              .append("[count=").append(count).append(']');
+            sourceCounts[i] = 0;
+        }
+        if (!bufferBuilderSourceCounts.isEmpty()
+            || !bufferBuilderStackSamples.isEmpty()
+            || !clientArrayStackSamples.isEmpty()) {
+            hasContent = true;
+        }
+        appendTopEntries(sb, "bufferbuilder.source", bufferBuilderSourceCounts, MAX_BUFFERBUILDER_SOURCE_LINES);
+        appendTopEntries(sb, "bufferbuilder.stackSample", bufferBuilderStackSamples, MAX_BUFFERBUILDER_SOURCE_LINES);
+        appendTopEntries(sb, "clientArray.stackSample", clientArrayStackSamples, MAX_CLIENT_ARRAY_STACK_LINES);
+        if (fenceReclaimedRegions != 0 || fenceQueuePeak != 0) {
+            hasContent = true;
+            sb.append(" stream.fence[")
+              .append("reclaimedRegions=").append(fenceReclaimedRegions)
+              .append(",reclaimedBytes=").append(fenceReclaimedBytes)
+              .append(",queuePeak=").append(fenceQueuePeak)
+              .append(']');
+            fenceReclaimedRegions = 0;
+            fenceReclaimedBytes = 0L;
+            fenceQueuePeak = 0;
+        }
+        String extraStats = GLSMPerfDebugHooks.getExtraStats();
+        if (extraStats != null && !extraStats.isEmpty()) {
+            hasContent = true;
+            sb.append(' ').append(extraStats);
+        }
+        final String counterStats = DebugCounters.dumpDeltaAndAdvance();
+        if (!counterStats.isEmpty()) {
+            hasContent = true;
+            sb.append(' ').append(counterStats);
+        }
+        if (!hasContent) {
+            return "";
+        }
+        return sb.toString();
     }
 
-    /**
-     * Attributes a client-array VBO upload to its draw-call origin. Sampled at the same cadence
-     * as the stage timer; the key carries the first non-glsm caller and a power-of-two bucket of
-     * the uploaded byte total, so the periodic report shows who drives large uploads.
-     */
-    public static void countClientArrayUpload(int totalBytes) {
-        if (!isEnabled()) return;
-        final int observed = observedCounts[Stage.GL_CLIENT_ARRAY_UPLOAD.ordinal()];
-        if ((observed & SAMPLE_MASK) == 0) {
-            final String stackKey = findClientArrayCaller() + "/bytes~" + bucketVertexCount(totalBytes);
-            clientArrayStackSamples.put(stackKey, clientArrayStackSamples.getOrDefault(stackKey, 0) + 1);
+    private static void appendTopEntries(StringBuilder sb, String label, Object2IntMap<String> counts, int limit) {
+        if (counts.isEmpty()) return;
+        for (int i = 0; i < limit; i++) {
+            String bestKey = null;
+            int bestCount = 0;
+            for (var iterator = FastutilIterators.fastIterator(counts); iterator.hasNext(); ) {
+                Object2IntMap.Entry<String> entry = iterator.next();
+                if (entry.getIntValue() > bestCount) {
+                    bestKey = entry.getKey();
+                    bestCount = entry.getIntValue();
+                }
+            }
+            if (bestKey == null) {
+                break;
+            }
+            sb.append(' ')
+              .append(label)
+              .append('[')
+              .append(bestKey)
+              .append(",count=")
+              .append(bestCount)
+              .append(']');
+            counts.removeInt(bestKey);
         }
+        counts.clear();
     }
 
     /** Identifies the buffer owner in the fence poll report. */
@@ -312,103 +349,79 @@ public final class GLSMPerfDebug {
         return DebugCounters.hasDeltaSinceLastReport();
     }
 
-    /**
-     * Text of the report for the current window, covering stage samples, source counts, fence
-     * statistics, the registered extra stats providers and the {@link DebugCounters} deltas.
-     * Consumes the window statistics and returns an empty string when nothing was recorded.
-     */
-    static String drainReport() {
-        final StringBuilder sb = new StringBuilder(512);
-        sb.append("GLSM perf:");
-        boolean hasContent = false;
-        final Stage[] stages = Stage.values();
-        for (int i = 0; i < stages.length; i++) {
-            final int observed = observedCounts[i];
-            final int sampled = sampledCounts[i];
-            if (observed == 0) continue;
-            hasContent = true;
-            sb.append(' ')
-                .append(stages[i].label)
-                .append("[count=").append(observed)
-                .append(",samples=").append(sampled)
-                .append(",avgUs=").append(sampled == 0 ? "n/a" : formatMicros(totalNanos[i] / sampled))
-                .append(",maxUs=").append(formatMicros(maxNanos[i]))
-                .append(",totalMs=").append(formatMillis(totalNanos[i]))
-                .append(']');
-            observedCounts[i] = 0;
-            sampledCounts[i] = 0;
-            totalNanos[i] = 0L;
-            maxNanos[i] = 0L;
+    public enum Stage {
+        STREAM_DRAW("stream.draw"),
+        STREAM_DRAW_DIRECT("stream.drawDirect"),
+        STREAM_UPLOAD_AND_DRAW("stream.uploadAndDraw"),
+        STREAM_PERSISTENT_UPLOAD("stream.persistentUpload"),
+        STREAM_ORPHAN_UPLOAD("stream.orphanUpload"),
+        STREAM_FENCE_CREATE("stream.fenceCreate", true),
+        STREAM_FENCE_POLL("stream.fencePoll", true),
+        STREAM_FENCE_POLL_TESSELLATOR("stream.fencePoll.tessellator", true),
+        STREAM_FENCE_POLL_BUFFER_BUILDER("stream.fencePoll.bufferBuilder", true),
+        STREAM_FENCE_POLL_ENTITY_INSTANCES("stream.fencePoll.entityInstances", true),
+        STREAM_FENCE_WAIT("stream.fenceWait", true),
+        STREAM_SHADER_PREDRAW("stream.shaderPreDraw"),
+        STREAM_DRAW_CALL("stream.drawCall"),
+        FFP_PREDRAW("ffp.preDraw"),
+        FFP_UNIFORMS("ffp.uniforms"),
+        GL_PREPARE_CLIENT_ARRAYS("gl.prepareClientArrays"),
+        GL_CLIENT_ARRAY_UPLOAD("gl.clientArrayUpload"),
+        QUAD_ARRAYS("quad.arrays"),
+        QUAD_ELEMENTS("quad.elements"),
+        QUAD_SCRATCH_UPLOAD_DRAW("quad.scratchUploadDraw"),
+        BUFFERBUILDER_STREAM_DRAW("bufferbuilder.streamDraw"),
+        BUFFERBUILDER_PERSISTENT_UPLOAD("bufferbuilder.persistentUpload"),
+        BUFFERBUILDER_ORPHAN_UPLOAD("bufferbuilder.orphanUpload"),
+        BUFFERBUILDER_DRAW_CALL("bufferbuilder.drawCall"),
+        BUFFERBUILDER_INITIAL_VAO_BIND("bufferbuilder.initialVaoBind"),
+        BUFFERBUILDER_PREPARE_DRAW("bufferbuilder.prepareDraw"),
+        BUFFERBUILDER_CHECK_DRAW_ERRORS("bufferbuilder.checkDrawErrors"),
+        BUFFERBUILDER_RESTORE_BINDINGS("bufferbuilder.restoreBindings"),
+        SHADOW_RENDER("shadow.renderShadows", true),
+        SHADOW_SETUP_TERRAIN("shadow.setupShadowTerrain", true),
+        SHADOW_OPAQUE_TERRAIN("shadow.opaqueTerrain", true),
+        SHADOW_ENTITIES("shadow.entities", true),
+        SHADOW_TRANSLUCENT_TERRAIN("shadow.translucentTerrain", true),
+        SHADOW_COMPOSITE("shadow.composite", true),
+        CHUNK_UPLOAD("chunk.upload"),
+        CHUNK_UPDATE_CHUNKS("chunk.updateChunks", true),
+        CHUNK_OCCLUSION_SEARCH("chunk.occlusionSearch", true);
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Stage[] VALUES = values();
+
+        private final String label;
+        private final boolean alwaysSample;
+
+        Stage(String label) {
+            this(label, false);
         }
-        final Source[] sources = Source.values();
-        for (int i = 0; i < sources.length; i++) {
-            final int count = sourceCounts[i];
-            if (count == 0) continue;
-            hasContent = true;
-            sb.append(' ')
-                .append(sources[i].label)
-                .append("[count=").append(count).append(']');
-            sourceCounts[i] = 0;
+
+        Stage(String label, boolean alwaysSample) {
+            this.label = label;
+            this.alwaysSample = alwaysSample;
         }
-        if (!bufferBuilderSourceCounts.isEmpty()
-            || !bufferBuilderStackSamples.isEmpty()
-            || !clientArrayStackSamples.isEmpty()) {
-            hasContent = true;
-        }
-        appendTopEntries(sb, "bufferbuilder.source", bufferBuilderSourceCounts, MAX_BUFFERBUILDER_SOURCE_LINES);
-        appendTopEntries(sb, "bufferbuilder.stackSample", bufferBuilderStackSamples, MAX_BUFFERBUILDER_SOURCE_LINES);
-        appendTopEntries(sb, "clientArray.stackSample", clientArrayStackSamples, MAX_CLIENT_ARRAY_STACK_LINES);
-        if (fenceReclaimedRegions != 0 || fenceQueuePeak != 0) {
-            hasContent = true;
-            sb.append(" stream.fence[")
-                .append("reclaimedRegions=").append(fenceReclaimedRegions)
-                .append(",reclaimedBytes=").append(fenceReclaimedBytes)
-                .append(",queuePeak=").append(fenceQueuePeak)
-                .append(']');
-            fenceReclaimedRegions = 0;
-            fenceReclaimedBytes = 0L;
-            fenceQueuePeak = 0;
-        }
-        String extraStats = GLSMPerfDebugHooks.getExtraStats();
-        if (extraStats != null && !extraStats.isEmpty()) {
-            hasContent = true;
-            sb.append(' ').append(extraStats);
-        }
-        final String counterStats = DebugCounters.dumpDeltaAndAdvance();
-        if (!counterStats.isEmpty()) {
-            hasContent = true;
-            sb.append(' ').append(counterStats);
-        }
-        if (!hasContent) {
-            return "";
-        }
-        return sb.toString();
     }
 
-    private static void appendTopEntries(StringBuilder sb, String label, Map<String, Integer> counts, int limit) {
-        if (counts.isEmpty()) return;
-        for (int i = 0; i < limit; i++) {
-            String bestKey = null;
-            int bestCount = 0;
-            for (Map.Entry<String, Integer> entry : counts.entrySet()) {
-                if (entry.getValue() > bestCount) {
-                    bestKey = entry.getKey();
-                    bestCount = entry.getValue();
-                }
-            }
-            if (bestKey == null) {
-                break;
-            }
-            sb.append(' ')
-                .append(label)
-                .append('[')
-                .append(bestKey)
-                .append(",count=")
-                .append(bestCount)
-                .append(']');
-            counts.remove(bestKey);
+    public enum Source {
+        STREAM_TESSELLATOR("source.streamTessellator"),
+        DIRECT_LIVE_IMMEDIATE("source.directLiveImmediate"),
+        DIRECT_COMPILE_EXECUTE("source.directCompileExecute"),
+        DIRECT_EXTERNAL("source.directExternal");
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Source[] VALUES = values();
+
+        private final String label;
+
+        Source(String label) {
+            this.label = label;
         }
-        counts.clear();
     }
 
     private static String findBufferBuilderCaller() {

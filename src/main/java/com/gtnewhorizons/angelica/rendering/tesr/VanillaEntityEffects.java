@@ -30,6 +30,18 @@ public final class VanillaEntityEffects {
 
     private VanillaEntityEffects() {}
 
+    /** Selects a projected-shadow material before applying its explicit blend and depth-write state. */
+    static TesrMaterial shadowMaterial() {
+        GLStateManager.requireExitDrawState(false);
+        if (!GLStateManager.getTextures().getTextureUnitStates(0).isEnabled()
+            || GLSMDepthStencilAlpha.getDepthState().getFunc() != GL11.GL_LEQUAL) return null;
+        final ColorMask mask = GLSMBlend.getEffectiveColorMask(COLOR_MASK);
+        if (!mask.red || !mask.green || !mask.blue || !mask.alpha) return null;
+        final BlendState blend = GLSMBlend.getEffectiveBlendState(BLEND);
+        if (blend.getEquationRgb() != GL14.GL_FUNC_ADD || blend.getEquationAlpha() != GL14.GL_FUNC_ADD) return null;
+        return alphaMaterial(false);
+    }
+
     static TesrMaterial material(boolean fire) {
         GLStateManager.requireExitDrawState(true);
         if (!GLStateManager.getTextures().getTextureUnitStates(0).isEnabled()
@@ -47,6 +59,10 @@ public final class VanillaEntityEffects {
                 || blend.getEquationRgb() != GL14.GL_FUNC_ADD || blend.getEquationAlpha() != GL14.GL_FUNC_ADD) return null;
         }
 
+        return alphaMaterial(fire);
+    }
+
+    private static TesrMaterial alphaMaterial(boolean fire) {
         if (!GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled()) return fire ? EntityMaterials.SOLID : SHADOW;
         final AlphaState alpha = GLSMDepthStencilAlpha.getEffectiveAlphaState(ALPHA);
         if (alpha.getFunction() != GL11.GL_GREATER) return null;

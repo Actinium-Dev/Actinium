@@ -2,6 +2,16 @@ package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import dhj.embeddedt.embeddium.impl.gl.GlObject;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
@@ -9,23 +19,12 @@ import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.shadows.ShadowRenderingState;
-import dhj.embeddedt.embeddium.impl.gl.GlObject;
-import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
-import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
-import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
-import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
-import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
-import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.KHRDebug;
 
 import java.util.EnumMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -33,7 +32,7 @@ public class IrisCeleritasChunkProgramOverrides {
     // Programs embed per-pipeline state (custom uniforms, pass info), so each world pipeline gets
     // its own cached program set. Portal-style mods (BetterPortals) alternate dimensions within a
     // frame; rebuilding on every switch would stall the render loop.
-    private final Map<WorldRenderingPipeline, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>>> programsPerPipeline = new IdentityHashMap<>();
+    private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>>> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
     private int versionCounterForShaderReload = -1;
 
     @Nullable

@@ -1,10 +1,11 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.state;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.util.ResourceLocation;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,13 +18,13 @@ public final class OptionsScreenUiState implements OptionStateStore {
     private final Holder<Integer> optionPageScrollBarOffset = new Holder<>(0);
     private final Holder<String> lastSearch = new Holder<>("");
     private final Holder<Integer> lastSearchIndex = new Holder<>(null);
-    private final List<SearchResultEntry> searchResults = new ArrayList<>();
+    private final List<SearchResultEntry> searchResults = new ObjectArrayList<>();
     private boolean searchActive;
-    private final Set<String> manuallyCollapsedTabGroups = new HashSet<>();
-    private final Set<ResourceLocation> collapsedOptionGroups = new HashSet<>();
+    private final Set<String> manuallyCollapsedTabGroups = new ObjectOpenHashSet<>();
+    private final Set<ResourceLocation> collapsedOptionGroups = new ObjectOpenHashSet<>();
     private final Map<String, ResourceLocation> focusedOptionIdsByTab = new HashMap<>();
-    private final Map<ResourceLocation, OptionUiState> optionUiStates = new HashMap<>();
-    private final Map<ResourceLocation, OptionLayoutState> optionLayoutStates = new HashMap<>();
+    private final Map<ResourceLocation, OptionUiState> optionUiStates = new Object2ObjectOpenHashMap<>();
+    private final Map<ResourceLocation, OptionLayoutState> optionLayoutStates = new Object2ObjectOpenHashMap<>();
 
     public Holder<String> tabFrameSelectedTab() {
         return tabFrameSelectedTab;
@@ -88,7 +89,12 @@ public final class OptionsScreenUiState implements OptionStateStore {
 
     public void setHighlightedOptions(List<SearchResultEntry> results) {
         this.optionUiStates.values().forEach(OptionUiState::clearHighlight);
-        results.forEach(result -> this.optionUiState(result.optionId()).setHighlighted(true));
+        final var resultSize = results.size();
+        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
+        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
+            SearchResultEntry result = resultArray == null ? results.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
+            this.optionUiState(result.optionId()).setHighlighted(true);
+        }
     }
 
     public void clearSelectedOptions() {

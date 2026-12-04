@@ -1,9 +1,14 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.TerminalNode;
@@ -13,9 +18,7 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL20;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -71,16 +74,19 @@ public final class GlslVulkanPreprocess {
     /** Apply non-overlapping edits to the source in one pass. */
     public static String applyEdits(String src, List<Edit> edits) {
         if (edits.isEmpty()) return src;
-        final List<Edit> sorted;
         if (edits.size() == 1) {
-            sorted = edits;
-        } else {
-            sorted = new ArrayList<>(edits);
-            sorted.sort(Comparator.comparingInt(Edit::startIdx).thenComparingInt(Edit::stopIdx));
+            Edit edit = edits.get(0);
+            if (edit.startIdx() < 0) return src;
+            return src.substring(0, edit.startIdx()) + edit.replacement() + src.substring(edit.stopIdx() + 1);
         }
+        final ObjectArrayList<Edit> sorted = new ObjectArrayList<>(edits);
+        sorted.sort(Comparator.comparingInt(Edit::startIdx).thenComparingInt(Edit::stopIdx));
         final StringBuilder sb = new StringBuilder(src.length());
         int cursor = 0;
-        for (Edit e : sorted) {
+        final var sorted1Size = sorted.size();
+        final Object[] sorted1Array = sorted.elements();
+        for (int eIndex = 0; eIndex < sorted1Size; eIndex++) {
+            Edit e = (Edit) sorted1Array[eIndex];
             if (e.startIdx < cursor) continue;
             sb.append(src, cursor, e.startIdx);
             sb.append(e.replacement);
@@ -106,7 +112,7 @@ public final class GlslVulkanPreprocess {
             return null;
         }
 
-        final List<Edit> edits = new ArrayList<>();
+        final List<Edit> edits = new ObjectArrayList<>();
         final Metadata meta = collectEdits(new ShaderIndex(root, source), glShaderType, debugName, separateReadOnlyImages, edits);
 
         final Result out = new Result(applyEdits(source, edits), meta.boolUniforms(), meta.explicitVsInputs());
@@ -121,15 +127,19 @@ public final class GlslVulkanPreprocess {
 
     public static Metadata collectEdits(ShaderIndex index, int glShaderType, String debugName, boolean separateReadOnlyImages, List<Edit> edits) {
         final boolean isVertex = glShaderType == GL20.GL_VERTEX_SHADER;
-        final Set<String> bools = new HashSet<>();
-        final Set<String> explicitInputs = new HashSet<>();
-        final Set<String> readOnlyImages = new HashSet<>();
+        final Set<String> bools = new ObjectOpenHashSet<>();
+        final Set<String> explicitInputs = new ObjectOpenHashSet<>();
+        final Set<String> readOnlyImages = new ObjectOpenHashSet<>();
         boolean needsSamplerless = false;
 
         int maxExplicitLoc = -1;
-        final List<Integer> unlocatedVsInputStarts = new ArrayList<>();
+        final IntArrayList unlocatedVsInputStarts = new IntArrayList();
 
-        for (GLSLParser.DeclarationContext declaration : index.globalDeclarations()) {
+        final var declarations = index.globalDeclarations();
+        final var declarations1Size = declarations.size();
+        final Object[] declarations1Array = ((ObjectArrayList<GLSLParser.DeclarationContext>) declarations).elements();
+        for (int declarationIndex = 0; declarationIndex < declarations1Size; declarationIndex++) {
+            GLSLParser.DeclarationContext declaration = (GLSLParser.DeclarationContext) declarations1Array[declarationIndex];
             final GLSLParser.Init_declarator_listContext list = declaration.init_declarator_list();
             if (list == null) continue;
             final GLSLParser.Single_declarationContext single = list.single_declaration();
@@ -205,7 +215,7 @@ public final class GlslVulkanPreprocess {
             addSamplerlessExtension(index, edits);
         }
 
-        for (var it = IDENTIFIER_RENAMES.object2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+        for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
             final var rename = it.next();
             rename(index, rename.getKey(), rename.getValue(), edits);
         }
@@ -213,7 +223,10 @@ public final class GlslVulkanPreprocess {
         if (maxExplicitLoc >= 0 && !unlocatedVsInputStarts.isEmpty()) {
             int next = maxExplicitLoc + 1;
             int dropped = 0;
-            for (int start : unlocatedVsInputStarts) {
+            final var inputCount = unlocatedVsInputStarts.size();
+            final var inputArray = unlocatedVsInputStarts.elements();
+            for (int i = 0; i < inputCount; i++) {
+                int start = inputArray[i];
                 if (next >= MAX_VS_INPUT_LOCATIONS) { dropped++; continue; }
                 edits.add(new Edit(start, start - 1, "layout(location = " + next + ") "));
                 next++;
@@ -236,7 +249,14 @@ public final class GlslVulkanPreprocess {
     }
 
     private static void rename(ShaderIndex index, String name, String replacement, List<Edit> edits) {
-        for (Token tok : index.occurrences(name)) edits.add(new Edit(tok.getStartIndex(), tok.getStopIndex(), replacement));
+        final var tokens = index.occurrences(name);
+        final var tokens1Size = tokens.size();
+        if (tokens1Size == 0) return;
+        final Object[] tokens1Array = ((ObjectArrayList<Token>) tokens).elements();
+        for (int tokIndex = 0; tokIndex < tokens1Size; tokIndex++) {
+            Token tok = (Token) tokens1Array[tokIndex];
+            edits.add(new Edit(tok.getStartIndex(), tok.getStopIndex(), replacement));
+        }
     }
 
     static @Nullable String renameUserFunctions(String source) {
@@ -263,8 +283,9 @@ public final class GlslVulkanPreprocess {
 
         final ShaderIndex index = new ShaderIndex(root, source);
         final Set<String> inDirectives = index.directives().identifiers();
-        final List<Edit> edits = new ArrayList<>();
-        for (Object2IntMap.Entry<String> prototype : prototypes.object2IntEntrySet()) {
+        final List<Edit> edits = new ObjectArrayList<>();
+        for (var iterator = FastutilIterators.fastIterator(prototypes); iterator.hasNext(); ) {
+            Object2IntMap.Entry<String> prototype = iterator.next();
             final String name = prototype.getKey();
             if (inDirectives.contains(name)) continue;
             if (index.occurrences(name).size() != prototype.getIntValue() + index.callsTo(name).size()) continue;
@@ -274,7 +295,11 @@ public final class GlslVulkanPreprocess {
     }
 
     private static void rewriteReadOnlyImageCalls(List<GLSLParser.Postfix_expressionContext> calls, String replacement, Set<String> readOnlyImages, List<Edit> edits) {
-        for (GLSLParser.Postfix_expressionContext call : calls) {
+        final var calls1Size = calls.size();
+        if (calls1Size == 0) return;
+        final Object[] calls1Array = ((ObjectArrayList<GLSLParser.Postfix_expressionContext>) calls).elements();
+        for (int callIndex = 0; callIndex < calls1Size; callIndex++) {
+            GLSLParser.Postfix_expressionContext call = (GLSLParser.Postfix_expressionContext) calls1Array[callIndex];
             if (call.RIGHT_PAREN() == null) continue;
             final GLSLParser.Function_call_parametersContext params = call.function_call_parameters();
             if (params == null || params.assignment_expression().isEmpty()) continue;

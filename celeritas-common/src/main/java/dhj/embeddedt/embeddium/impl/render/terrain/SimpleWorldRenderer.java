@@ -1,8 +1,5 @@
 package dhj.embeddedt.embeddium.impl.render.terrain;
 
-import dhj.embeddedt.embeddium.impl.util.PositionUtil;
-import it.unimi.dsi.fastutil.longs.LongCollection;
-import lombok.Getter;
 import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
@@ -19,11 +16,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
-import dhj.embeddedt.embeddium.impl.util.*;
+import dhj.embeddedt.embeddium.impl.util.PositionUtil;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.Getter;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
@@ -147,9 +150,8 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
             this.processChunkEvents();
         }
 
-        this.renderSectionManager.runAsyncTasks();
-
         if (getEffectiveRenderDistance() != this.renderDistance) {
+            this.renderSectionManager.runAsyncTasks();
             this.reload();
         }
 
@@ -265,8 +267,11 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
      * Performs a render pass for the given {@link LAYER} and draws all visible chunks for it.
      */
     public void drawChunkLayer(LAYER renderLayer, double x, double y, double z) {
-        ChunkRenderMatrices matrices = createChunkRenderMatrices();
+        this.drawChunkLayer(renderLayer, createChunkRenderMatrices(), x, y, z);
+    }
 
+    /** Draws a layer using the same matrix snapshot as its caller's terrain preparation. */
+    protected void drawChunkLayer(LAYER renderLayer, ChunkRenderMatrices matrices, double x, double y, double z) {
         Collection<TerrainRenderPass> passes = this.renderSectionManager.getRenderPassConfiguration().vanillaRenderStages().get(renderLayer);
 
         if (passes != null && !passes.isEmpty()) {
@@ -429,16 +434,15 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
     }
 
     public boolean isBoxVisible(double x1, double y1, double z1, double x2, double y2, double z2) {
-        // Boxes outside the valid world height will never map to a rendered chunk
-        // Always render these boxes or they'll be culled incorrectly!
-        if (y2 < getMinimumBuildHeight() + 0.5D || y1 > getMaximumBuildHeight() - 0.5D) {
-            return true;
-        }
+        final double volume = (x2 - x1) * (y2 - y1) * (z2 - z1);
+        return volume > MAX_ENTITY_CHECK_VOLUME || isBoxVisibleWithinVolume(x1, y1, z1, x2, y2, z2);
+    }
 
-        double entityVolume = (x2 - x1) * (y2 - y1) * (z2 - z1);
-        if (entityVolume > MAX_ENTITY_CHECK_VOLUME) {
-            return true;
-        }
+    /**
+     * Queries terrain sections after the caller has accepted the box volume.
+     */
+    protected final boolean isBoxVisibleWithinVolume(double x1, double y1, double z1, double x2, double y2, double z2) {
+        if (y2 < getMinimumBuildHeight() + 0.5D || y1 > getMaximumBuildHeight() - 0.5D) return true;
 
         int minX = PositionUtil.posToSectionCoord(x1 - 0.5D);
         int minY = PositionUtil.posToSectionCoord(y1 - 0.5D);
@@ -500,7 +504,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
     }
 
     public Collection<String> getDebugStrings() {
-        var debugStrings = new ArrayList<String>();
+        var debugStrings = new ObjectArrayList<String>();
         if (this.currentViewport != null) {
             var transform = this.currentViewport.getTransform();
             debugStrings.add("Viewport: %.02f %.02f %.02f".formatted(transform.x, transform.y, transform.z));

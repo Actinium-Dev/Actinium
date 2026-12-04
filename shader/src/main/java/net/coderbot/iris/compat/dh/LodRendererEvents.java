@@ -1,5 +1,6 @@
 package net.coderbot.iris.compat.dh;
 
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.seibel.distanthorizons.api.DhApi;
@@ -30,11 +31,10 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.ShadowRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shadows.ShadowRenderingState;
-import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.irisshaders.iris.api.v0.IrisApi;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 
 public class LodRendererEvents {
     // TODO: Query actual world min height for Cubic Chunks compatibility
@@ -145,7 +145,9 @@ public class LodRendererEvents {
     }
 
     private static DHCompatInternal getInstance() {
-        return Iris.getPipelineManager().getPipeline().map(WorldRenderingPipeline::getDHCompat).map(DHCompat::getInstance).orElse(DHCompatInternal.SHADERLESS);
+        @Nullable WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        @Nullable DHCompatInternal instance = pipeline == null ? null : pipeline.getDHCompat().getInstance();
+        return instance == null ? DHCompatInternal.SHADERLESS : instance;
     }
 
     private static void setupCreateDepthTextureEvent() {

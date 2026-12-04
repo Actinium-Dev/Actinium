@@ -91,7 +91,7 @@ public class FunctionResolver {
 	}
 
 	public static class Builder {
-		private final Map<String, List<TypedFunction>> functions = new Object2ObjectLinkedOpenHashMap<>();
+        private final Map<String, ObjectArrayList<TypedFunction>> functions = new Object2ObjectLinkedOpenHashMap<>();
 		private final Map<String, Map<Type, List<Supplier<? extends TypedFunction>>>> dynamicFunctions = new Object2ObjectLinkedOpenHashMap<>();
 
 		public <T extends TypedFunction> void add(String name, T function) {
@@ -115,10 +115,13 @@ public class FunctionResolver {
 
 		public FunctionResolver build() {
 			Map<String, Map<Type, List<TypedFunction>>> functions = new Object2ObjectLinkedOpenHashMap<>();
-			for (Map.Entry<String, List<TypedFunction>> entry : this.functions.entrySet()) {
+            for (Map.Entry<String, ObjectArrayList<TypedFunction>> entry : this.functions.entrySet()) {
 				Map<Type, List<TypedFunction>> typeMap = new Object2ObjectLinkedOpenHashMap<>();
-				for (TypedFunction function : entry.getValue()) {
-					typeMap.computeIfAbsent(function.getReturnType(), i -> new ObjectArrayList<>())
+                final var size = entry.getValue().size();
+                final Object[] array = entry.getValue().elements();
+                for (int i = 0; i < size; i++) {
+                    TypedFunction function = (TypedFunction) array[i];
+                    typeMap.computeIfAbsent(function.getReturnType(), type -> new ObjectArrayList<>())
 						.add(function);
 				}
 				functions.put(entry.getKey(), typeMap);

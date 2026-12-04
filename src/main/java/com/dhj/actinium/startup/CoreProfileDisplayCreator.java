@@ -4,6 +4,7 @@ import com.dhj.actinium.compat.ForgeEarlyConfigCompat;
 import com.dhj.actinium.debug.ActiniumStartupDebugConfig;
 import com.dhj.actinium.debug.CoreProfileContextAttributes;
 import com.dhj.actinium.debug.OpenGlVersion;
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.config.GLVersionChoice;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
@@ -38,6 +39,7 @@ public final class CoreProfileDisplayCreator {
      * @throws LWJGLException if no attempted profile creates an OpenGL 3.3 or newer context
      */
     public static void create(PixelFormat format) throws LWJGLException {
+        ClientRenderThread.bind(Thread.currentThread());
         if (SdlGpuBootstrap.createDisplay(format)) return;
         ForgeEarlyConfigCompat.Snapshot original = ForgeEarlyConfigCompat.snapshot();
         boolean lwjglDebug = ActiniumStartupDebugConfig.enableLwjglDebug();

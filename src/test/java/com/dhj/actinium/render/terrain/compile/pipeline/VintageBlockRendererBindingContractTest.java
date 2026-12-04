@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain.compile.pipeline;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -18,28 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Locks the third-party addon binding surface of {@code VintageBlockRenderer}. Celeritas addons
- * adapted for Actinium (e.g. celeritasleafculling's VintageBlockRendererMixin) @Shadow the private
- * fields and the private {@code renderQuadList} method, and @Redirect the {@code renderQuadList}
- * call sites inside {@code renderBlock}; renaming or re-signing any of these breaks those addons
- * silently at runtime.
- *
- * <p>Since the 2026 class-path refactor the parameter types in that descriptor live under
- * {@code dhj.embeddedt.embeddium.impl}, not the upstream {@code org.embeddedt.embeddium.impl}
- * namespace, so an addon that still binds the upstream binary names has to migrate with Actinium.
- *
- * <p>This contract replaces the bridge-era
- * {@code CeleritasCompatBridgeJarTest#legacyRendererRetainsThirdPartyMixinBindingContract}, which
- * guarded the same surface on the removed compatibility bridge.
- *
- * <p>The face-culling call site in {@code renderBlock} is locked here as a deliberate invariant
- * rather than as an observed addon binding: celeritasleafculling's adapted
- * {@code VintageBlockRendererMixin} binds only the two shadowed fields and the
- * {@code renderQuadList} call sites, but the class is a third-party mixin target, so an addon that
- * {@code @Redirect}s {@code IBlockState.shouldSideBeRendered} inside {@code renderBlock} would
- * silently stop matching if that instruction were moved into a helper method.
+ * Preserves the fields, signatures and call sites used by third-party renderer Mixins.
  */
 class VintageBlockRendererBindingContractTest {
+    private static ClassNode renderer;
     private static final String CLASS_NAME =
             "com/dhj/actinium/render/terrain/compile/pipeline/VintageBlockRenderer";
     private static final String BLOCK_STATE_DESCRIPTOR = "Lnet/minecraft/block/state/IBlockState;";
@@ -71,9 +54,21 @@ class VintageBlockRendererBindingContractTest {
             + BLOCK_ACCESS_DESCRIPTOR
             + "Lnet/minecraft/util/BlockRenderLayer;Z)V";
 
+    @BeforeAll
+    static void readRendererClass() throws IOException {
+        ClassNode node = new ClassNode();
+        String resourceName = CLASS_NAME + ".class";
+        try (InputStream stream = Objects.requireNonNull(
+                VintageBlockRendererBindingContractTest.class.getClassLoader().getResourceAsStream(resourceName),
+                "Missing " + resourceName)) {
+            new ClassReader(stream).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        renderer = node;
+    }
+
     @Test
     void retainsShadowedPrivateFields() throws IOException {
-        ClassNode node = readRendererClass();
+        ClassNode node = renderer;
 
         FieldNode currentState = findField(node, "currentState");
         assertTrue((currentState.access & Opcodes.ACC_PRIVATE) != 0, "currentState must stay private");
@@ -87,7 +82,7 @@ class VintageBlockRendererBindingContractTest {
 
     @Test
     void retainsRenderQuadListSignature() throws IOException {
-        ClassNode node = readRendererClass();
+        ClassNode node = renderer;
         MethodNode renderQuadList = node.methods.stream()
                 .filter(method -> method.name.equals("renderQuadList"))
                 .findFirst()
@@ -101,7 +96,7 @@ class VintageBlockRendererBindingContractTest {
 
     @Test
     void renderBlockKeepsRenderQuadListCallSites() throws IOException {
-        ClassNode node = readRendererClass();
+        ClassNode node = renderer;
         int callSites = 0;
 
         for (MethodNode method : node.methods) {
@@ -126,7 +121,7 @@ class VintageBlockRendererBindingContractTest {
 
     @Test
     void renderBlockKeepsTheFaceCullingCallSite() throws IOException {
-        ClassNode node = readRendererClass();
+        ClassNode node = renderer;
         int callSites = 0;
 
         for (MethodNode method : node.methods) {
@@ -153,7 +148,7 @@ class VintageBlockRendererBindingContractTest {
 
     @Test
     void renderModelWithFlagForwardsTheFlagToRenderBlock() throws IOException {
-        ClassNode node = readRendererClass();
+        ClassNode node = renderer;
         MethodNode renderModel = node.methods.stream()
                 .filter(method -> method.name.equals("renderModel"))
                 .filter(method -> method.desc.equals(RENDER_MODEL_WITH_FLAG_DESCRIPTOR))
@@ -179,7 +174,6 @@ class VintageBlockRendererBindingContractTest {
         assertNotNull(renderBlockCall,
                 "renderModel(..., boolean) must render through the five argument renderBlock overload");
 
-        // Slot 0 is "this", so slot 6 is the sixth declared parameter: the caller supplied flag.
         var flagArgument = renderBlockCall.getPrevious();
         assertTrue(flagArgument instanceof VarInsnNode,
                 "renderModel(..., boolean) must forward its flag parameter to renderBlock instead of "
@@ -188,17 +182,6 @@ class VintageBlockRendererBindingContractTest {
         assertEquals(Opcodes.ILOAD, flagArgument.getOpcode(), "the forwarded flag must be an int load");
         assertEquals(6, ((VarInsnNode) flagArgument).var,
                 "the forwarded flag must come from the sixth parameter (this occupies slot 0)");
-    }
-
-    private static ClassNode readRendererClass() throws IOException {
-        ClassNode node = new ClassNode();
-        String resourceName = CLASS_NAME + ".class";
-        try (InputStream stream = Objects.requireNonNull(
-                VintageBlockRendererBindingContractTest.class.getClassLoader().getResourceAsStream(resourceName),
-                "Missing " + resourceName)) {
-            new ClassReader(stream).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        }
-        return node;
     }
 
     private static FieldNode findField(ClassNode node, String name) {

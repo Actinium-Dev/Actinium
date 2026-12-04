@@ -3,8 +3,11 @@ package net.coderbot.iris.texture.pbr.loader;
 import com.gtnewhorizons.angelica.compat.mojang.NativeImage;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
-import net.coderbot.iris.debug.PBRDebug;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.texture.mipmap.ChannelMipmapGenerator;
@@ -27,10 +30,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import javax.annotation.Nullable;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
     public static final ChannelMipmapGenerator LINEAR_MIPMAP_GENERATOR = new ChannelMipmapGenerator(
@@ -231,7 +231,7 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
             return null;
         }
 
-        List<AnimationFrame> frames = new ArrayList<>(frameCount);
+        List<AnimationFrame> frames = new ObjectArrayList<>(frameCount);
         for (int frame = 0; frame < frameCount; frame++) {
             frames.add(new AnimationFrame(frame, -1));
         }
@@ -262,7 +262,7 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
             this.animationMetadata = animationMetaDataSection;
 
             final CustomMipmapGenerator mipmapGenerator = getMipmapGenerator(info, atlasWidth, atlasHeight);
-            final Set<Integer> frameIndices = new HashSet<>();
+            final IntSet frameIndices = new IntOpenHashSet();
             if (animationMetaDataSection == null) {
                 frameIndices.add(0);
             } else {
@@ -271,12 +271,13 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
                 }
             }
 
-            int maxFrameIndex = frameIndices.stream().mapToInt(Integer::intValue).max().orElse(0);
+            int maxFrameIndex = frameIndices.intStream().max().orElse(0);
             for (int frame = 0; frame <= maxFrameIndex; frame++) {
                 this.framesTextureData.add(null);
             }
 
-            for (int frameIndex : frameIndices) {
+            for (var iterator = frameIndices.iterator(); iterator.hasNext(); ) {
+                int frameIndex = iterator.nextInt();
                 int frameY = frameIndex * info.height();
                 if (frameIndex < 0 || frameY + info.height() > nativeImage.getHeight()) {
                     throw new IllegalArgumentException("PBR animation frame " + frameIndex + " is outside image bounds");

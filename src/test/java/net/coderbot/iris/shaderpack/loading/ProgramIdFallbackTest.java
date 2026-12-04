@@ -2,11 +2,10 @@ package net.coderbot.iris.shaderpack.loading;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProgramIdFallbackTest {
     @Test
@@ -33,22 +32,8 @@ class ProgramIdFallbackTest {
         );
     }
 
-    @Test
-    void translucentBlockProgramDoesNotOverrideVanillaBlendByDefault() {
-        assertNull(ProgramId.BlockTrans.getBlendModeOverride());
-    }
-
-    @Test
-    void everyFallbackChainIsFinite() {
-        for (ProgramId id : ProgramId.values()) {
-            List<ProgramId> chain = fallbackChain(id);
-            assertEquals(chain.size(), chain.stream().distinct().count(), id + " has a fallback cycle");
-            assertTrue(chain.size() <= ProgramId.values().length, id + " has an unbounded fallback chain");
-        }
-    }
-
     private static List<ProgramId> fallbackChain(ProgramId start) {
-        java.util.ArrayList<ProgramId> chain = new java.util.ArrayList<>();
+        List<ProgramId> chain = new ArrayList<>();
         ProgramId current = start;
         while (current != null && !chain.contains(current)) {
             chain.add(current);

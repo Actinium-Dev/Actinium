@@ -11,6 +11,8 @@ public final class ColorMaskStack extends ColorMask implements CowStateStack<Col
     private final CowDepths cow = new CowDepths(StateSet.R_COLOR_MASK);
 
     @Setter private VanillaStateLayer<ColorMask> vanillaLayer;
+    /** Reuses storage when a restore compares the deferred vanilla color mask. */
+    private final ColorMask modelInputsScratch = new ColorMask();
 
     public ColorMaskStack(int id) {
         cow.id = id;
@@ -28,6 +30,11 @@ public final class ColorMaskStack extends ColorMask implements CowStateStack<Col
     @Override
     public boolean slotChanged(int slot) {
         return VanillaStateLayer.isHeld(vanillaLayer) || !sameAs(stack[slot]);
+    }
+
+    @Override
+    public boolean modelInputsChanged(int slot) {
+        return !readEffective(modelInputsScratch).sameAs(stack[slot]);
     }
 
     @Override

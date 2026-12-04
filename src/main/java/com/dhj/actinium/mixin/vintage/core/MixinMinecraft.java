@@ -1,29 +1,31 @@
 package com.dhj.actinium.mixin.vintage.core;
 
-import net.coderbot.iris.debug.flight.GlFlightRecording;
-import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
 import com.dhj.actinium.gui.ActiniumWindowModeController;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.render.BufferBuilderStreamingDrawer;
 import com.dhj.actinium.render.EndPortalCompositeRenderer;
-import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
+import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
-import com.gtnewhorizons.angelica.rendering.GlintClock;
-import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.gtnewhorizons.angelica.rendering.GlintClock;
+import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mitchej123.lwjgl.LWJGLServiceProvider;
-import net.minecraft.client.Minecraft;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
+import net.coderbot.iris.debug.flight.GlFlightRecording;
+import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
+import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -68,6 +70,7 @@ public class MixinMinecraft {
     @Inject(method = "runGameLoop", at = @At("HEAD"))
     private void beginRenderFrame(CallbackInfo ci) {
         GuiWorldFrames.beginDisplayFrame();
+        TesrLightCache.beginFrame();
         if (!actinium$displayListsChecked) {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
@@ -105,6 +108,7 @@ public class MixinMinecraft {
         GlFlightRecording.beginStreamingSync(GlFlightStreamingSource.BUFFER_BUILDER);
         BufferBuilderStreamingDrawer.endFrame();
         GlFlightRecording.endStreamingSync(GlFlightStreamingSource.BUFFER_BUILDER);
+        TesrBatchRenderer.INSTANCE.endFrame();
         FramePacer.beforePresent();
         GlFlightRecording.beginSwap();
     }

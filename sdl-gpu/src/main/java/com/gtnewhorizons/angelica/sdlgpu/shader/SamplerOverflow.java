@@ -6,13 +6,13 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.Token;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -49,7 +49,7 @@ public final class SamplerOverflow {
      * Every declared texture, image and sampler {@link SamplerStripper} kept reaches SPIR-V and takes a slot, used or not.
      */
     static boolean collectEdits(ShaderIndex index, List<TextureDeclarations.Declaration> declarations, Set<String> strippedSamplers, String debugName, List<Edit> edits) {
-        final List<SamplerDecl> samplers = new ArrayList<>();
+        final ObjectArrayList<SamplerDecl> samplers = new ObjectArrayList<>();
         int textureSlotsTaken = 0;
         for (TextureDeclarations.Declaration decl : declarations) {
             if (!decl.sampler()) {
@@ -75,8 +75,11 @@ public final class SamplerOverflow {
         final int toMove = Math.min(excess, freeTextureSlots);
         final ShaderIndex.Directives directives = index.directives();
         final IntSet samplerlessArguments = samplerlessArgumentStarts(index);
-        final List<String> moved = new ArrayList<>();
-        for (SamplerDecl decl : samplers) {
+        final List<String> moved = new ObjectArrayList<>();
+        final var samplers1Size = samplers.size();
+        final Object[] samplers1Array = samplers.elements();
+        for (int samplers1Index = 0; samplers1Index < samplers1Size; samplers1Index++) {
+            SamplerDecl decl = (SamplerDecl) samplers1Array[samplers1Index];
             if (moved.size() == toMove) break;
             if (!decl.movable() || namedInDirectives(directives, decl.name()) || GlslVulkanPreprocess.renamesIdentifier(decl.name())
                 || !onlyReadWithoutSampler(index, decl.name(), samplerlessArguments)) continue;
@@ -121,7 +124,7 @@ public final class SamplerOverflow {
     }
 
     private static Set<String> userFunctionNames(ShaderIndex index) {
-        final Set<String> names = new HashSet<>();
+        final Set<String> names = new ObjectOpenHashSet<>();
         for (GLSLParser.External_declarationContext external : index.root().external_declaration()) {
             final GLSLParser.Function_definitionContext function = external.function_definition();
             final GLSLParser.DeclarationContext declaration = function == null ? external.declaration() : null;

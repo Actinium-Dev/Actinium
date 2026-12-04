@@ -1,5 +1,7 @@
 package com.dhj.actinium.render.shader;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -9,9 +11,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
@@ -89,7 +89,7 @@ class ShaderConditionalBalanceTest {
 
     /** {@return a description of the first problem found, or null when the file's conditionals are balanced} */
     private static String checkBalance(Path shader) throws IOException {
-        Deque<Integer> openAt = new ArrayDeque<>();
+        IntList openAt = new IntArrayList();
         int lineNumber = 0;
 
         for (String line : Files.readAllLines(shader, StandardCharsets.UTF_8)) {
@@ -103,7 +103,7 @@ class ShaderConditionalBalanceTest {
             String directive = trimmed.substring(1).stripLeading();
 
             if (directive.startsWith("ifdef") || directive.startsWith("ifndef") || directive.startsWith("if ")) {
-                openAt.push(lineNumber);
+                openAt.add(lineNumber);
             } else if (directive.startsWith("else") || directive.startsWith("elif")) {
                 if (openAt.isEmpty()) {
                     return String.format("line %d: '#%s' without an open conditional", lineNumber, firstWord(directive));
@@ -113,7 +113,7 @@ class ShaderConditionalBalanceTest {
                     return String.format("line %d: '#endif' without an open conditional", lineNumber);
                 }
 
-                openAt.pop();
+                openAt.removeInt(openAt.size() - 1);
             }
         }
 

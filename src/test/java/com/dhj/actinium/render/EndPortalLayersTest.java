@@ -1,5 +1,6 @@
 package com.dhj.actinium.render;
 
+import it.unimi.dsi.fastutil.ints.IntList;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -46,7 +47,8 @@ class EndPortalLayersTest {
 
     @Test
     void supportsEveryVanillaDistanceTierAndGatewayExtraLayer() {
-        for (int layerCount : List.of(1, 3, 5, 7, 9, 11, 13, 14, 15, 16)) {
+        for (var counts = IntList.of(1, 3, 5, 7, 9, 11, 13, 14, 15, 16).iterator(); counts.hasNext(); ) {
+            int layerCount = counts.nextInt();
             assertEquals(layerCount, EndPortalLayers.create(layerCount, 0.25F).size());
         }
     }

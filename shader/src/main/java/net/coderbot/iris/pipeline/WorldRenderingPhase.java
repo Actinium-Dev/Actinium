@@ -26,4 +26,9 @@ public enum WorldRenderingPhase {
 	WORLD_BORDER,
 	HAND_TRANSLUCENT;
 
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final WorldRenderingPhase[] VALUES = values();
+
 }

@@ -1,12 +1,16 @@
 package com.gtnewhorizons.angelica.glsm;
 
-/// Matches
 public enum Vendor {
     AMD("amd"),
     INTEL("intel"),
     MESA("mesa"),
     NVIDIA("nvidia"),
     UNKNOWN("");
+
+    /**
+     * Shared declaration-order values; callers must not modify this array.
+     */
+    public static final Vendor[] VALUES = values();
 
     final String[] names;
 
@@ -15,13 +19,12 @@ public enum Vendor {
     }
 
     public static Vendor getVendor(String vendorString) {
-        for (var v : values()) {
+        for (var v : VALUES) {
             for (var name : v.names) {
                 if (vendorString.contains(name)) return v;
             }
         }
 
-        // Shouldn't be needed as "" matches everything, but sanity checks good.
         return UNKNOWN;
     }
 }

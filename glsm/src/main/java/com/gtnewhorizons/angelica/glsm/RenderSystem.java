@@ -198,6 +198,7 @@ public class RenderSystem {
     }
 
     public static void texImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, @Nullable ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         final GLStateManager.GLESTexImageRemap remap = GLStateManager.remapTexImageForGLES(internalformat, format, type);
         internalformat = remap.internalFormat();
@@ -218,6 +219,7 @@ public class RenderSystem {
     }
 
     public static void copyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) {
+        DeferredTextureBinding.consume();
         GLSMTextures.glCopyTexImage2D(target, level, internalFormat, x, y, width, height, border);
     }
 
@@ -269,11 +271,13 @@ public class RenderSystem {
     }
 
     public static void texParameteriv(int texture, int target, int pname, IntBuffer params) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         dsaState.texParameteriv(texture, target, pname, params);
     }
 
     public static void copyTexSubImage2D(int destTexture, int target, int i, int i1, int i2, int i3, int i4, int width, int height) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         GLStateManager.recordGpuCommand(GpuCommandType.COPY_TEX_SUB_IMAGE_2D, GpuCommandPhase.BEGIN, destTexture, packDimensions(width, height));
         dsaState.copyTexSubImage2D(destTexture, target, i, i1, i2, i3, i4, width, height);
@@ -282,11 +286,13 @@ public class RenderSystem {
     }
 
     public static void texParameteri(int texture, int target, int pname, int param) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         dsaState.texParameteri(texture, target, pname, param);
     }
 
     public static void texParameterf(int texture, int target, int pname, float param) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         dsaState.texParameterf(texture, target, pname, param);
     }
@@ -312,6 +318,7 @@ public class RenderSystem {
     }
 
     public static void texImage1D(int texture, int target, int level, int internalformat, int width, int border, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         GLStateManager.glBindTexture(target, texture);
         GLStateManager.suspendPixelUnpackBuffer();
@@ -323,6 +330,7 @@ public class RenderSystem {
     }
 
     public static void texImage3D(int texture, int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         GLStateManager.glBindTexture(target, texture);
@@ -391,16 +399,19 @@ public class RenderSystem {
     }
 
     public static int getTexParameteri(int texture, int target, int pname) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         return dsaState.getTexParameteri(texture, target, pname);
     }
 
     public static int getTexLevelParameteri(int texture, int level, int pname) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         return dsaState.getTexLevelParameteri(texture, level, pname);
     }
 
     public static void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
+        DeferredTextureBinding.consume();
         RENDER_BACKEND.bindImageTexture(unit, texture, level, layered, layer, access, format);
     }
 
@@ -574,12 +585,14 @@ public class RenderSystem {
     }
 
     public static void bindTextureToUnit(int unit, int texture) {
+        DeferredTextureBinding.consume();
         if (unit == 0) GLStateManager.recordExitTextureBind(GL11.GL_TEXTURE_2D, 0);
         else if (GLSMTextures.getBoundTextureForServerState(unit) != texture) GLStateManager.beforeUncapturedStateChange();
         dsaState.bindTextureToUnit(unit, texture);
     }
 
     public static void bindTextureToUnit(int target, int unit, int texture) {
+        DeferredTextureBinding.consume();
         if (unit == 0) GLStateManager.recordExitTextureBind(target, 0);
         else if (GLSMTextures.getBoundTextureForServerState(unit) != texture) GLStateManager.beforeUncapturedStateChange();
         dsaState.bindTextureToUnit(target, unit, texture);
@@ -662,6 +675,7 @@ public class RenderSystem {
     }
 
     public static void clearTexImage(int texture, int target, int level, int format, int type) {
+        DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
         GLStateManager.recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
         RENDER_BACKEND.clearTexImage(texture, level, format, type);
@@ -736,6 +750,11 @@ public class RenderSystem {
      */
     public static void initializeTextureStorageSupportForTesting(boolean supported) {
         supportsTextureStorage = supported;
+    }
+
+    /** Supplies the live native context's buffer-storage capability to driver integration tests. */
+    public static void setBufferStorageSupportForTesting(boolean supported) {
+        supportsBufferStorage = supported;
     }
 
     public static boolean supportsGpuShader4() {

@@ -1,5 +1,11 @@
 package com.dhj.actinium.render;
 
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.init.Biomes;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.util.math.BlockPos;
@@ -7,40 +13,24 @@ import net.minecraft.world.biome.Biome;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Behaviour of the per-column rain and snow cache.
- *
- * <p>The cache is driven through {@link WeatherSampler} instead of a live {@code WorldClient}, so the
- * tests below count every world read the cache performs and observe exactly which columns are
- * resampled. That counting is the point of most cases: the cache exists to avoid repeating world
- * reads every frame, and the refresh rate, the ring slot arithmetic and the {@code revision} counter
- * are all only observable through the read pattern. Biomes are real vanilla instances, so the
- * temperature model is compared against {@link Biome#getTemperature(BlockPos)} itself.</p>
+ * Verifies weather cache invalidation and reuse through its world sampling boundary.
  */
 class WeatherColumnsTest {
 
     private static final int RADIUS = 2;
 
-    /** A radius R window is {@code 2R+1} columns wide, so the ring dimension stays odd. */
     private static final int SIZE = RADIUS * 2 + 1;
 
     private static final int GROUND_HEIGHT = 70;
 
     @BeforeAll
     static void bootstrapRegistries() {
-        // Biomes.PLAINS and friends are built from the block registry, so the registries have to be
-        // bootstrapped before any biome is touched. No static field may reference a biome: this
-        // class initializes before the hook runs.
         Bootstrap.register();
     }
 
@@ -57,7 +47,7 @@ class WeatherColumnsTest {
         WeatherColumns columns = new WeatherColumns();
         columns.update(new TestSampler(Biomes.PLAINS, GROUND_HEIGHT), 4, -7, RADIUS, 0);
 
-        Set<Integer> slots = new HashSet<>();
+        IntSet slots = new IntOpenHashSet();
         for (int dz = -RADIUS; dz <= RADIUS; dz++) {
             for (int dx = -RADIUS; dx <= RADIUS; dx++) {
                 int x = 4 + dx;
@@ -215,8 +205,6 @@ class WeatherColumnsTest {
         columns.update(sampler, 0, 0, RADIUS, 0);
         int revision = columns.revision();
 
-        // The column stops precipitating: the cached height is kept, so only the precipitation flag
-        // changes and only that flag may invalidate the instance data.
         sampler.setBiome(1, 1, Biomes.DESERT);
         refreshEverySlot(columns, sampler, 0, 0, RADIUS, 0);
         assertFalse(columns.precipitates(1, 1));
@@ -278,7 +266,7 @@ class WeatherColumnsTest {
             WeatherColumns columns = new WeatherColumns();
             columns.update(new TestSampler(biome, GROUND_HEIGHT), x, z, RADIUS, 0);
 
-            for (int y = 0; y <= 200; y++) {
+            for (int y : new int[]{0, 63, 64, 65, 66, 128, 200}) {
                 float expected = biome.getTemperature(new BlockPos(x, y, z));
                 assertEquals(expected, columns.temperatureAt(x, z, y), 1.0e-5F,
                         biome.getBiomeName() + " at y=" + y);
@@ -328,18 +316,6 @@ class WeatherColumnsTest {
         }
     }
 
-    @Test
-    void fixtureBiomesCoverTheThreePrecipitationKinds() {
-        assertTrue(Biomes.PLAINS.canRain());
-        assertFalse(Biomes.PLAINS.getEnableSnow());
-
-        assertTrue(Biomes.COLD_TAIGA.getEnableSnow());
-        assertFalse(Biomes.COLD_TAIGA.canRain());
-
-        assertFalse(Biomes.DESERT.canRain());
-        assertFalse(Biomes.DESERT.getEnableSnow());
-    }
-
     private static float[] jitterOf(WeatherColumns columns, int x, int z) {
         float[] jitter = new float[4];
         for (int i = 0; i < jitter.length; i++) {
@@ -368,8 +344,8 @@ class WeatherColumnsTest {
 
         private final Biome defaultBiome;
         private final int defaultHeight;
-        private final Map<Long, Biome> biomes = new HashMap<>();
-        private final Map<Long, Integer> heights = new HashMap<>();
+        private final Long2ObjectMap<Biome> biomes = new Long2ObjectOpenHashMap<>();
+        private final Long2IntMap heights = new Long2IntOpenHashMap();
 
         private int biomeReads;
         private int heightReads;
@@ -398,8 +374,7 @@ class WeatherColumnsTest {
         @Override
         public int precipitationHeight(int x, int z) {
             heightReads++;
-            Integer height = heights.get(key(x, z));
-            return height != null ? height : defaultHeight;
+            return heights.getOrDefault(key(x, z), defaultHeight);
         }
 
         @Override

@@ -10,11 +10,11 @@ import com.dhj.actinium.gui.rso.compat.KeyEvent;
 import com.dhj.actinium.gui.rso.compat.MouseButtonEvent;
 import com.dhj.actinium.gui.rso.compat.ScreenDirection;
 import com.dhj.actinium.gui.svg.SvgIcon;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.layout.LayoutBounds;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoOption;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -24,7 +24,7 @@ import java.util.function.Supplier;
 public final class OptionActionButtonController {
     private final Supplier<LayoutBounds> rowBoundsSupplier;
     private final Supplier<@Nullable RsoOption> optionSupplier;
-    private final List<ActionButton> buttons;
+    private final ObjectArrayList<ActionButton> buttons;
     private final ActionButton undoButton;
     private @Nullable GuiEventListener focusedChild;
     private int heldActionButtonWidth = -1;
@@ -33,7 +33,7 @@ public final class OptionActionButtonController {
     public OptionActionButtonController(Supplier<LayoutBounds> rowBoundsSupplier, Supplier<@Nullable RsoOption> optionSupplier, Runnable clickSound) {
         this.rowBoundsSupplier = rowBoundsSupplier;
         this.optionSupplier = optionSupplier;
-        this.buttons = new ArrayList<>(2);
+        this.buttons = new ObjectArrayList<>(2);
         this.buttons.add(new ActionButton(0, OptionResetAction.ICON, Component.translatable("rso.controller.guide.reset"), option -> Component.translatable("rso.narration.reset_to_default", option.getName()), OptionResetAction::isVisible, OptionResetAction::isActive, OptionResetAction::resetToDefault, clickSound));
         this.undoButton = new ActionButton(1, OptionUndoAction.ICON, Component.translatable("rso.controller.guide.undo"), option -> Component.translatable("rso.narration.undo_changes", option.getName()), OptionUndoAction::isVisible, OptionUndoAction::isActive, OptionUndoAction::undoChanges, clickSound);
         this.buttons.add(this.undoButton);
@@ -52,7 +52,10 @@ public final class OptionActionButtonController {
             return false;
         }
 
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.visible() && button.element.isMouseOver(mouseX, mouseY)) {
                 return true;
             }
@@ -68,7 +71,10 @@ public final class OptionActionButtonController {
             return;
         }
 
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.visible()) {
                 button.element.render(guiGraphics, mouseX, mouseY, this.getFocused() == button.element);
             }
@@ -80,7 +86,10 @@ public final class OptionActionButtonController {
             return false;
         }
 
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.visible() && button.element.isMouseOver(event.x(), event.y())) {
                 this.setFocused(button.element);
                 button.element.mouseClicked(event, doubleClick);
@@ -184,7 +193,10 @@ public final class OptionActionButtonController {
 
     public void holdLayout(boolean hideButton) {
         if (!this.isLayoutHeld()) {
-            for (ActionButton button : this.buttons) {
+            final var buttonCount = this.buttons.size();
+            final Object[] buttonArray = this.buttons.elements();
+            for (int i = 0; i < buttonCount; i++) {
+                ActionButton button = (ActionButton) buttonArray[i];
                 button.heldVisible = button.naturallyVisible();
             }
             this.heldActionButtonWidth = this.naturalReservedWidth();
@@ -200,7 +212,10 @@ public final class OptionActionButtonController {
     public void releaseLayoutHold() {
         this.heldActionButtonWidth = -1;
         this.hideNewActionButtons = false;
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             button.heldVisible = false;
         }
     }
@@ -226,7 +241,10 @@ public final class OptionActionButtonController {
         int height = this.rowBounds().height();
         int reserved = 0;
 
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.naturallyVisible()) {
                 reserved += height;
             }
@@ -240,7 +258,10 @@ public final class OptionActionButtonController {
     }
 
     private boolean isFocusedChildVisible() {
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.element == this.focusedChild) {
                 return button.visible() && button.element.isActive();
             }
@@ -250,9 +271,12 @@ public final class OptionActionButtonController {
     }
 
     private List<GuiEventListener> activeButtonElements() {
-        List<GuiEventListener> active = new ArrayList<>(this.buttons.size());
+        List<GuiEventListener> active = new ObjectArrayList<>(this.buttons.size());
 
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.visible() && button.element.isActive()) {
                 active.add(button.element);
             }
@@ -262,7 +286,10 @@ public final class OptionActionButtonController {
     }
 
     private @Nullable GuiEventListener firstVisibleActionButton() {
-        for (ActionButton button : this.buttons) {
+        final var buttonCount = this.buttons.size();
+        final Object[] buttonArray = this.buttons.elements();
+        for (int i = 0; i < buttonCount; i++) {
+            ActionButton button = (ActionButton) buttonArray[i];
             if (button.visible() && button.element.isActive()) {
                 return button.element;
             }
@@ -329,8 +356,10 @@ public final class OptionActionButtonController {
         private int buttonsFromRight() {
             int slot = 1;
 
-            for (int i = this.index + 1; i < buttons.size(); i++) {
-                if (buttons.get(i).visible()) {
+            final var size = buttons.size();
+            final Object[] array = buttons.elements();
+            for (int i = this.index + 1; i < size; i++) {
+                if (((ActionButton) array[i]).visible()) {
                     slot++;
                 }
             }

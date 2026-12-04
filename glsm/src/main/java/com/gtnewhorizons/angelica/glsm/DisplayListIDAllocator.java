@@ -31,22 +31,25 @@ package com.gtnewhorizons.angelica.glsm;
  * Original author: Samuel Pitoiset <samuel.pitoiset@gmail.com>
  */
 
-import java.util.Map;
-import java.util.NavigableMap;
-import java.util.TreeMap;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+
+import it.unimi.dsi.fastutil.ints.Int2IntAVLTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntSortedMap;
 
 /** Tracks allocated positive display list names as disjoint, non-adjacent intervals. */
 public class DisplayListIDAllocator {
-    private final NavigableMap<Integer, Integer> allocated = new TreeMap<>();
+    private final Int2IntAVLTreeMap allocated = new Int2IntAVLTreeMap();
 
     /** Allocates consecutive names, or returns zero if no sufficiently large range is free. */
     public synchronized int allocRange(int count) {
         if (count <= 0) throw new IllegalArgumentException("count must be > 0");
 
         long base = 1;
-        for (Map.Entry<Integer, Integer> range : allocated.entrySet()) {
-            if (base + count <= range.getKey()) break;
-            base = (long) range.getValue() + 1;
+        for (var iterator = FastutilIterators.fastIterator(allocated); iterator.hasNext(); ) {
+            Int2IntMap.Entry range = iterator.next();
+            if (base + count <= range.getIntKey()) break;
+            base = (long) range.getIntValue() + 1;
         }
         final long last = base + count - 1;
         if (last > Integer.MAX_VALUE) return 0;
@@ -61,14 +64,11 @@ public class DisplayListIDAllocator {
     }
 
     private void addRange(int base, int last) {
-        final Map.Entry<Integer, Integer> before = allocated.lowerEntry(base);
-        if (before != null && before.getValue() == base - 1) {
-            base = before.getKey();
+        final Int2IntSortedMap before = allocated.headMap(base);
+        if (!before.isEmpty() && before.get(before.lastIntKey()) == base - 1) {
+            base = before.lastIntKey();
         }
-        if (last < Integer.MAX_VALUE) {
-            final Integer after = allocated.remove(last + 1);
-            if (after != null) last = after;
-        }
+        if (last < Integer.MAX_VALUE && allocated.containsKey(last + 1)) last = allocated.remove(last + 1);
         allocated.put(base, last);
     }
 
@@ -82,20 +82,26 @@ public class DisplayListIDAllocator {
         if (base <= 0 || count <= 0) return;
         final int last = (int) Math.min((long) base + count - 1, Integer.MAX_VALUE);
 
-        final Map.Entry<Integer, Integer> before = allocated.lowerEntry(base);
-        if (before != null && before.getValue() >= base) {
-            allocated.put(before.getKey(), base - 1);
-            if (before.getValue() > last) {
-                allocated.put(last + 1, before.getValue());
-                return;
+        final Int2IntSortedMap before = allocated.headMap(base);
+        if (!before.isEmpty()) {
+            final int previousBase = before.lastIntKey();
+            final int previousLast = before.get(previousBase);
+            if (previousLast >= base) {
+                allocated.put(previousBase, base - 1);
+                if (previousLast > last) {
+                    allocated.put(last + 1, previousLast);
+                    return;
+                }
             }
         }
 
-        Map.Entry<Integer, Integer> range;
-        while ((range = allocated.ceilingEntry(base)) != null && range.getKey() <= last) {
-            allocated.remove(range.getKey());
-            if (range.getValue() > last) {
-                allocated.put(last + 1, range.getValue());
+        final Int2IntSortedMap remaining = allocated.tailMap(base);
+        while (!remaining.isEmpty()) {
+            final int rangeBase = remaining.firstIntKey();
+            if (rangeBase > last) break;
+            final int rangeLast = allocated.remove(rangeBase);
+            if (rangeLast > last) {
+                allocated.put(last + 1, rangeLast);
                 return;
             }
         }
@@ -104,7 +110,8 @@ public class DisplayListIDAllocator {
     /** Reports whether a positive name is reserved or part of a generated range. */
     public synchronized boolean isAllocated(int id) {
         if (id <= 0) return false;
-        final Map.Entry<Integer, Integer> range = allocated.floorEntry(id);
-        return range != null && range.getValue() >= id;
+        if (allocated.containsKey(id)) return true;
+        final Int2IntSortedMap before = allocated.headMap(id);
+        return !before.isEmpty() && before.get(before.lastIntKey()) >= id;
     }
 }

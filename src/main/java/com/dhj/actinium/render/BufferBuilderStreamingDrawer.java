@@ -1,24 +1,27 @@
 package com.dhj.actinium.render;
 
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.streaming.OrphanStreamingBuffer;
-import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
+import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
 import java.nio.ByteBuffer;
 import java.util.Map;
@@ -27,8 +30,6 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 public final class BufferBuilderStreamingDrawer {
     private static final Logger LOGGER = LogManager.getLogger("BufferBuilderStreamingDrawer");
@@ -91,6 +92,7 @@ public final class BufferBuilderStreamingDrawer {
             return;
         }
 
+        BatchStateGuard.beforeDraw();
         init();
 
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
@@ -210,7 +212,7 @@ public final class BufferBuilderStreamingDrawer {
             }
             final boolean entityIdsBound = prepareEntityIds(idRuns, vertexCount);
             final long drawStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
-            VanillaVertexBufferRenderer.drawArrays(drawMode, firstVertex, vertexCount);
+            VanillaVertexBufferRenderer.drawPreparedArrays(drawMode, firstVertex, vertexCount);
             if (entityIdsBound) {
                 GLSMVertexInput.glDisableVertexAttribArray(ImmediateExtendedAttribHandler.LOC_ENTITY_IDS);
             }

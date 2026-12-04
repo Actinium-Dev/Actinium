@@ -8,6 +8,8 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -19,9 +21,7 @@ import org.lwjgl.opengl.GL41;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntSupplier;
@@ -48,171 +48,13 @@ public final class VertexWriteReplayer {
     private static final int UNCHANGED = -1;
     private static final int TEXTURE_UNITS = 32;
 
-    public static final class Replay {
-        final int replayProgram;
-        final VertexWriteReplaySetup setup;
-
-        private boolean resolved;
-        private boolean broken;
-        int[] inputLocations;
-        int[] uniformSources;
-        int[] uniformTargets;
-        int[] samplerUnits;
-        IntSupplier[] samplerSources;
-        IntSupplier[] samplerObjects;
-        int[] packStorageSlots;
-        int[] packRwStorageSlots;
-        int[] uniformBlockIndices;
-        int uniformBlockCount;
-        int locAttr, locAttrDefault, locDraw, locIndex, locRestart, locInvocationBase;
-        long[] lastHashes;
-        boolean lastHashesApplied;
-
-        public Replay(VertexWriteReplaySetup setup) {
-            this.replayProgram = setup.replayProgram();
-            this.setup = setup;
-        }
-
-        IntSupplier[] images() {
-            return setup.images();
-        }
-
-        boolean resolve(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
-            if (resolved) return !broken;
-            resolved = true;
-
-            final String[] inputNames = setup.inputNames();
-            inputLocations = new int[inputNames.length];
-            for (int i = 0; i < inputNames.length; i++) {
-                int loc = graphics.resolvedAttribLocations.getInt(inputNames[i]);
-                if (loc < 0) loc = graphics.attribLocationBindings.getInt(inputNames[i]);
-                if (loc < 0) loc = setup.inputLocations()[i];
-                inputLocations[i] = loc;
-            }
-
-            final IntArrayList sources = new IntArrayList();
-            final IntArrayList targets = new IntArrayList();
-            final List<String> samplerNames = new ArrayList<>();
-            for (int target = 0; target < replay.uniformSlotCount; target++) {
-                final String name = replay.locationName[target];
-                if (name == null || name.startsWith("_vg_")) continue;
-                if (replay.locationKind[target] == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
-                    samplerNames.add(name);
-                    continue;
-                }
-                if (replay.locationKind[target] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) continue;
-                final int source = graphics.nameToLocation.getInt(name);
-                if (source < 0) continue;
-                sources.add(source);
-                targets.add(target);
-            }
-            uniformSources = sources.toIntArray();
-            uniformTargets = targets.toIntArray();
-            lastHashes = new long[uniformSources.length];
-            resolveSamplers(graphics, replay, samplerNames);
-
-            final IntArrayList storage = new IntArrayList();
-            for (int slot : replay.computeBindingMap.roSsboGlSlots()) {
-                final boolean vertexBuffer = slot >= setup.vertexBufferBinding() && slot < setup.vertexBufferBinding() + setup.vertexBufferCount();
-                if (!vertexBuffer && slot != setup.indexBufferBinding()) storage.add(slot);
-            }
-            packStorageSlots = storage.toIntArray();
-            packRwStorageSlots = replay.computeBindingMap.rwSsboGlSlots().clone();
-            final IntArrayList blocks = new IntArrayList();
-            final boolean[] isDefault = replay.computeBindingMap.uboIsDefaultBlock();
-            for (int i = 0; i < replay.computeBindingMap.uboGlSlots().length; i++) {
-                if (i >= isDefault.length || !isDefault[i]) blocks.add(i);
-            }
-            uniformBlockIndices = blocks.toIntArray();
-            uniformBlockCount = replay.computeBindingMap.uboGlSlots().length;
-
-            locAttr = replay.nameToLocation.getInt("_vg_attr");
-            locAttrDefault = replay.nameToLocation.getInt("_vg_attrDefault");
-            locDraw = replay.nameToLocation.getInt("_vg_draw");
-            locIndex = replay.nameToLocation.getInt("_vg_index");
-            locRestart = replay.nameToLocation.getInt("_vg_restart");
-            locInvocationBase = replay.nameToLocation.getInt("_vg_invocationBase");
-            if (locDraw < 0 || locInvocationBase < 0) {
-                broken = true;
-                LOG.warn("Vertex write replay program {} is missing its dispatch uniforms; its writes are dropped", replayProgram);
-            }
-            return !broken;
-        }
-
-        private void resolveSamplers(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay, List<String> names) {
-            final IntArrayList units = new IntArrayList();
-            final List<IntSupplier> sources = new ArrayList<>();
-            final List<IntSupplier> objects = new ArrayList<>();
-            final IntArrayList ownTextureIndices = new IntArrayList();
-            final List<String> ownTextureNames = new ArrayList<>();
-            final List<String> pipelineNames = Arrays.asList(setup.samplerNames());
-            for (String name : names) {
-                int unit = graphics.samplerTextureUnits.getInt(name);
-                if (unit < 0) {
-                    final int i = pipelineNames.indexOf(name);
-                    if (i < 0) continue;
-                    if (setup.samplerTextures()[i] != null && setup.samplerUnits()[i] < 0) {
-                        ownTextureNames.add(name);
-                        ownTextureIndices.add(i);
-                        continue;
-                    }
-                    unit = setup.samplerUnits()[i];
-                    if (unit < 0) continue;
-                }
-                replay.samplerTextureUnits.put(name, unit);
-                if (!units.contains(unit)) {
-                    units.add(unit);
-                    sources.add(null);
-                    objects.add(null);
-                }
-            }
-            int free = TEXTURE_UNITS - 1;
-            for (int k = 0; k < ownTextureNames.size(); k++) {
-                while (free >= 0 && units.contains(free)) free--;
-                if (free < 0) break;
-                final int i = ownTextureIndices.getInt(k);
-                replay.samplerTextureUnits.put(ownTextureNames.get(k), free);
-                units.add(free);
-                sources.add(setup.samplerTextures()[i]);
-                objects.add(setup.samplerObjects()[i]);
-            }
-            samplerUnits = units.toIntArray();
-            samplerSources = sources.toArray(new IntSupplier[0]);
-            samplerObjects = objects.toArray(new IntSupplier[0]);
-        }
-    }
-
-    private static final class Capture {
-        Replay replay;
-        long[] buffers = new long[0];
-        int bufferCount;
-        long indexBuffer;
-        float[] attr = new float[0];
-        float[] attrDefault = new float[0];
-        int[] samplerTextures = new int[0];
-        long[] samplerHandles = new long[0];
-        int[] imageTextures = new int[0];
-        long[] packStorage = new long[0];
-        long[] packRwStorage = new long[0];
-        ByteBuffer[] uniformBlocks = new ByteBuffer[0];
-        int first, count, instances, baseVertex, indexSize, indexOffset, indexCount;
-        boolean restart;
-        int restartIndex;
-    }
-
+    private final ObjectArrayList<Capture> captures = new ObjectArrayList<>();
     private final ShaderManager shaderManager;
     private final ResourceManager resourceManager;
     private final PipelineApplier pipelineApplier;
     private final ComputeBinder computeBinder;
     private final Supplier<ContextState> state;
-
-    private final ArrayList<Capture> captures = new ArrayList<>();
-    private int pending;
-    private float[] uniformValues = new float[4096];
-    private int[] uniformLengths = new int[256];
-    private int uniformValueCount;
-    private int uniformCount;
-    private boolean flushing;
+    private final Set<String> warned = new ObjectOpenHashSet<>();
     private final long[] handlesByGlSlot = new long[ContextState.MAX_INDEXED_BUFFERS];
     private final long[] rwHandlesByGlSlot = new long[ContextState.MAX_INDEXED_BUFFERS];
     private final long[] samplerOverrides = new long[TEXTURE_UNITS];
@@ -220,10 +62,108 @@ public final class VertexWriteReplayer {
     private final int[] savedLevels = new int[ContextState.MAX_IMAGE_UNITS];
     private final int[] savedAccess = new int[ContextState.MAX_IMAGE_UNITS];
     private final int[] savedTextures = new int[TEXTURE_UNITS];
+    private final InvocationDispatch.IntUniformWriter invocationBaseWriter = (st, location, value) -> putIntVector(st, location, 1, value, 0, 0, 0);
+    private int pending;
+    private float[] uniformValues = new float[4096];
+    private int[] uniformLengths = new int[256];
+    private int uniformValueCount;
+    private int uniformCount;
+    private boolean flushing;
     private int uniformCursor;
     private int valueCursor;
-    private final InvocationDispatch.IntUniformWriter invocationBaseWriter = (st, location, value) -> putIntVector(st, location, 1, value, 0, 0, 0);
-    private final Set<String> warned = new HashSet<>();
+
+    public void flush() {
+        if (pending == 0 || flushing) return;
+        flushing = true;
+        final ContextState st = state.get();
+        final int savedProgram = st.boundProgram;
+        final ShaderManager.ProgramObject savedProgramObj = st.boundProgramObj;
+        final var size = pending;
+        final Object[] array = captures.elements();
+        try {
+            uniformCursor = 0;
+            valueCursor = 0;
+            int start = 0;
+            while (start < size) {
+                final Capture first = ((Capture) array[start]);
+                final Replay replay = first.replay;
+                int end = start;
+                while (end < size && ((Capture) array[end]).replay == replay && Arrays.equals(((Capture) array[end]).imageTextures, first.imageTextures)
+                    && Arrays.equals(((Capture) array[end]).packRwStorage, first.packRwStorage)) end++;
+                replayRun(st, replay, start, end);
+                start = end;
+            }
+        } finally {
+            st.boundProgram = savedProgram;
+            st.boundProgramObj = savedProgramObj;
+            for (int i = 0; i < size; i++) ((Capture) array[i]).replay = null;
+            pending = 0;
+            uniformCount = 0;
+            uniformValueCount = 0;
+            flushing = false;
+        }
+    }
+
+    private void replayRun(ContextState st, Replay replay, int start, int end) {
+        final ShaderManager.ProgramObject twin = shaderManager.getProgram(replay.replayProgram);
+        if (twin == null || !twin.linked || twin.sdlComputePipeline == 0) {
+            skipUniforms(replay, start, end);
+            return;
+        }
+
+        final Capture first = captures.get(start);
+        final int[] imageTextures = first.imageTextures;
+        final int imageCount = imageTextures.length;
+        final int written = replay.setup.writtenImageCount();
+        System.arraycopy(st.boundStorageTextureByUnit, 0, savedImages, 0, imageCount);
+        System.arraycopy(st.boundStorageTextureLevel, 0, savedLevels, 0, imageCount);
+        System.arraycopy(st.boundStorageTextureAccess, 0, savedAccess, 0, imageCount);
+        for (int i = 0; i < replay.samplerUnits.length; i++)
+            savedTextures[i] = st.boundTextures[replay.samplerUnits[i]];
+        computeBinder.setSamplerOverrides(samplerOverrides);
+        Arrays.fill(rwHandlesByGlSlot, 0L);
+        for (int i = 0; i < replay.packRwStorageSlots.length; i++)
+            rwHandlesByGlSlot[replay.packRwStorageSlots[i]] = first.packRwStorage[i];
+        computeBinder.setReadWriteStorageBufferOverrides(rwHandlesByGlSlot);
+
+        try {
+            for (int i = 0; i < imageCount; i++) {
+                st.boundStorageTextureByUnit[i] = imageTextures[i];
+                st.boundStorageTextureLevel[i] = 0;
+                st.boundStorageTextureAccess[i] = imageAccess(i, written);
+            }
+            applySamplerTextures(st, replay, captures.get(start));
+
+            st.boundProgram = replay.replayProgram;
+            st.boundProgramObj = twin;
+            final long pass = computeBinder.beginComputePassWithoutStorageBuffers(st);
+            if (pass == 0) {
+                for (int i = start; i < end; i++) applyUniforms(st, replay);
+                return;
+            }
+            try {
+                final Object[] capturesArray2 = captures.elements();
+                for (int i = start; i < end; i++) {
+                    final Capture c = ((Capture) capturesArray2[i]);
+                    if (i > start && applySamplerTextures(st, replay, c)) computeBinder.rebindSamplers(pass, st);
+                    dispatch(st, pass, replay, c);
+                }
+            } finally {
+                computeBinder.endBatchedComputeDispatch(pass);
+            }
+        } finally {
+            computeBinder.setReadWriteStorageBufferOverrides(null);
+            computeBinder.setUniformBlockOverrides(null);
+            System.arraycopy(savedImages, 0, st.boundStorageTextureByUnit, 0, imageCount);
+            System.arraycopy(savedLevels, 0, st.boundStorageTextureLevel, 0, imageCount);
+            System.arraycopy(savedAccess, 0, st.boundStorageTextureAccess, 0, imageCount);
+            for (int i = 0; i < replay.samplerUnits.length; i++) {
+                st.boundTextures[replay.samplerUnits[i]] = savedTextures[i];
+                samplerOverrides[replay.samplerUnits[i]] = 0L;
+            }
+            computeBinder.setSamplerOverrides(null);
+        }
+    }
 
     public VertexWriteReplayer(ShaderManager shaderManager, ResourceManager resourceManager, PipelineApplier pipelineApplier, ComputeBinder computeBinder, Supplier<ContextState> state) {
         this.shaderManager = shaderManager;
@@ -464,91 +404,157 @@ public final class VertexWriteReplayer {
         return captures.get(pending);
     }
 
-    public void flush() {
-        if (pending == 0 || flushing) return;
-        flushing = true;
-        final ContextState st = state.get();
-        final int savedProgram = st.boundProgram;
-        final ShaderManager.ProgramObject savedProgramObj = st.boundProgramObj;
-        try {
-            uniformCursor = 0;
-            valueCursor = 0;
-            int start = 0;
-            while (start < pending) {
-                final Capture first = captures.get(start);
-                final Replay replay = first.replay;
-                int end = start;
-                while (end < pending && captures.get(end).replay == replay && Arrays.equals(captures.get(end).imageTextures, first.imageTextures)
-                    && Arrays.equals(captures.get(end).packRwStorage, first.packRwStorage)) end++;
-                replayRun(st, replay, start, end);
-                start = end;
-            }
-        } finally {
-            st.boundProgram = savedProgram;
-            st.boundProgramObj = savedProgramObj;
-            for (int i = 0; i < pending; i++) captures.get(i).replay = null;
-            pending = 0;
-            uniformCount = 0;
-            uniformValueCount = 0;
-            flushing = false;
-        }
+    private static final class Capture {
+        Replay replay;
+        long[] buffers = new long[0];
+        int bufferCount;
+        long indexBuffer;
+        float[] attr = new float[0];
+        float[] attrDefault = new float[0];
+        int[] samplerTextures = new int[0];
+        long[] samplerHandles = new long[0];
+        int[] imageTextures = new int[0];
+        long[] packStorage = new long[0];
+        long[] packRwStorage = new long[0];
+        ByteBuffer[] uniformBlocks = new ByteBuffer[0];
+        int first, count, instances, baseVertex, indexSize, indexOffset, indexCount;
+        boolean restart;
+        int restartIndex;
     }
 
-    private void replayRun(ContextState st, Replay replay, int start, int end) {
-        final ShaderManager.ProgramObject twin = shaderManager.getProgram(replay.replayProgram);
-        if (twin == null || !twin.linked || twin.sdlComputePipeline == 0) {
-            skipUniforms(replay, start, end);
-            return;
+    public static final class Replay {
+        final int replayProgram;
+        final VertexWriteReplaySetup setup;
+        int[] inputLocations;
+        int[] uniformSources;
+        int[] uniformTargets;
+        int[] samplerUnits;
+        IntSupplier[] samplerSources;
+        IntSupplier[] samplerObjects;
+        int[] packStorageSlots;
+        int[] packRwStorageSlots;
+        int[] uniformBlockIndices;
+        int uniformBlockCount;
+        int locAttr, locAttrDefault, locDraw, locIndex, locRestart, locInvocationBase;
+        long[] lastHashes;
+        boolean lastHashesApplied;
+        private boolean resolved;
+        private boolean broken;
+
+        public Replay(VertexWriteReplaySetup setup) {
+            this.replayProgram = setup.replayProgram();
+            this.setup = setup;
         }
 
-        final Capture first = captures.get(start);
-        final int[] imageTextures = first.imageTextures;
-        final int imageCount = imageTextures.length;
-        final int written = replay.setup.writtenImageCount();
-        System.arraycopy(st.boundStorageTextureByUnit, 0, savedImages, 0, imageCount);
-        System.arraycopy(st.boundStorageTextureLevel, 0, savedLevels, 0, imageCount);
-        System.arraycopy(st.boundStorageTextureAccess, 0, savedAccess, 0, imageCount);
-        for (int i = 0; i < replay.samplerUnits.length; i++) savedTextures[i] = st.boundTextures[replay.samplerUnits[i]];
-        computeBinder.setSamplerOverrides(samplerOverrides);
-        Arrays.fill(rwHandlesByGlSlot, 0L);
-        for (int i = 0; i < replay.packRwStorageSlots.length; i++) rwHandlesByGlSlot[replay.packRwStorageSlots[i]] = first.packRwStorage[i];
-        computeBinder.setReadWriteStorageBufferOverrides(rwHandlesByGlSlot);
+        IntSupplier[] images() {
+            return setup.images();
+        }
 
-        try {
-            for (int i = 0; i < imageCount; i++) {
-                st.boundStorageTextureByUnit[i] = imageTextures[i];
-                st.boundStorageTextureLevel[i] = 0;
-                st.boundStorageTextureAccess[i] = imageAccess(i, written);
-            }
-            applySamplerTextures(st, replay, captures.get(start));
+        boolean resolve(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
+            if (resolved) return !broken;
+            resolved = true;
 
-            st.boundProgram = replay.replayProgram;
-            st.boundProgramObj = twin;
-            final long pass = computeBinder.beginComputePassWithoutStorageBuffers(st);
-            if (pass == 0) {
-                for (int i = start; i < end; i++) applyUniforms(st, replay);
-                return;
+            final String[] inputNames = setup.inputNames();
+            inputLocations = new int[inputNames.length];
+            for (int i = 0; i < inputNames.length; i++) {
+                int loc = graphics.resolvedAttribLocations.getInt(inputNames[i]);
+                if (loc < 0) loc = graphics.attribLocationBindings.getInt(inputNames[i]);
+                if (loc < 0) loc = setup.inputLocations()[i];
+                inputLocations[i] = loc;
             }
-            try {
-                for (int i = start; i < end; i++) {
-                    final Capture c = captures.get(i);
-                    if (i > start && applySamplerTextures(st, replay, c)) computeBinder.rebindSamplers(pass, st);
-                    dispatch(st, pass, replay, c);
+
+            final IntArrayList sources = new IntArrayList();
+            final IntArrayList targets = new IntArrayList();
+            final List<String> samplerNames = new ObjectArrayList<>();
+            for (int target = 0; target < replay.uniformSlotCount; target++) {
+                final String name = replay.locationName[target];
+                if (name == null || name.startsWith("_vg_")) continue;
+                if (replay.locationKind[target] == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
+                    samplerNames.add(name);
+                    continue;
                 }
-            } finally {
-                computeBinder.endBatchedComputeDispatch(pass);
+                if (replay.locationKind[target] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) continue;
+                final int source = graphics.nameToLocation.getInt(name);
+                if (source < 0) continue;
+                sources.add(source);
+                targets.add(target);
             }
-        } finally {
-            computeBinder.setReadWriteStorageBufferOverrides(null);
-            computeBinder.setUniformBlockOverrides(null);
-            System.arraycopy(savedImages, 0, st.boundStorageTextureByUnit, 0, imageCount);
-            System.arraycopy(savedLevels, 0, st.boundStorageTextureLevel, 0, imageCount);
-            System.arraycopy(savedAccess, 0, st.boundStorageTextureAccess, 0, imageCount);
-            for (int i = 0; i < replay.samplerUnits.length; i++) {
-                st.boundTextures[replay.samplerUnits[i]] = savedTextures[i];
-                samplerOverrides[replay.samplerUnits[i]] = 0L;
+            uniformSources = sources.toIntArray();
+            uniformTargets = targets.toIntArray();
+            lastHashes = new long[uniformSources.length];
+            resolveSamplers(graphics, replay, samplerNames);
+
+            final IntArrayList storage = new IntArrayList();
+            for (int slot : replay.computeBindingMap.roSsboGlSlots()) {
+                final boolean vertexBuffer = slot >= setup.vertexBufferBinding() && slot < setup.vertexBufferBinding() + setup.vertexBufferCount();
+                if (!vertexBuffer && slot != setup.indexBufferBinding()) storage.add(slot);
             }
-            computeBinder.setSamplerOverrides(null);
+            packStorageSlots = storage.toIntArray();
+            packRwStorageSlots = replay.computeBindingMap.rwSsboGlSlots().clone();
+            final IntArrayList blocks = new IntArrayList();
+            final boolean[] isDefault = replay.computeBindingMap.uboIsDefaultBlock();
+            for (int i = 0; i < replay.computeBindingMap.uboGlSlots().length; i++) {
+                if (i >= isDefault.length || !isDefault[i]) blocks.add(i);
+            }
+            uniformBlockIndices = blocks.toIntArray();
+            uniformBlockCount = replay.computeBindingMap.uboGlSlots().length;
+
+            locAttr = replay.nameToLocation.getInt("_vg_attr");
+            locAttrDefault = replay.nameToLocation.getInt("_vg_attrDefault");
+            locDraw = replay.nameToLocation.getInt("_vg_draw");
+            locIndex = replay.nameToLocation.getInt("_vg_index");
+            locRestart = replay.nameToLocation.getInt("_vg_restart");
+            locInvocationBase = replay.nameToLocation.getInt("_vg_invocationBase");
+            if (locDraw < 0 || locInvocationBase < 0) {
+                broken = true;
+                LOG.warn("Vertex write replay program {} is missing its dispatch uniforms; its writes are dropped", replayProgram);
+            }
+            return !broken;
+        }
+
+        private void resolveSamplers(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay, List<String> names) {
+            final IntArrayList units = new IntArrayList();
+            final List<IntSupplier> sources = new ObjectArrayList<>();
+            final List<IntSupplier> objects = new ObjectArrayList<>();
+            final IntArrayList ownTextureIndices = new IntArrayList();
+            final ObjectArrayList<String> ownTextureNames = new ObjectArrayList<>();
+            final List<String> pipelineNames = Arrays.asList(setup.samplerNames());
+            for (String name : names) {
+                int unit = graphics.samplerTextureUnits.getInt(name);
+                if (unit < 0) {
+                    final int i = pipelineNames.indexOf(name);
+                    if (i < 0) continue;
+                    if (setup.samplerTextures()[i] != null && setup.samplerUnits()[i] < 0) {
+                        ownTextureNames.add(name);
+                        ownTextureIndices.add(i);
+                        continue;
+                    }
+                    unit = setup.samplerUnits()[i];
+                    if (unit < 0) continue;
+                }
+                replay.samplerTextureUnits.put(name, unit);
+                if (!units.contains(unit)) {
+                    units.add(unit);
+                    sources.add(null);
+                    objects.add(null);
+                }
+            }
+            int free = TEXTURE_UNITS - 1;
+            final var ownTextureIndicesArray = ownTextureIndices.elements();
+            final var ownTextureNamesSize = ownTextureNames.size();
+            final Object[] ownTextureNamesArray = ownTextureNames.elements();
+            for (int k = 0; k < ownTextureNamesSize; k++) {
+                while (free >= 0 && units.contains(free)) free--;
+                if (free < 0) break;
+                final int i = ownTextureIndicesArray[k];
+                replay.samplerTextureUnits.put(((String) ownTextureNamesArray[k]), free);
+                units.add(free);
+                sources.add(setup.samplerTextures()[i]);
+                objects.add(setup.samplerObjects()[i]);
+            }
+            samplerUnits = units.toIntArray();
+            samplerSources = sources.toArray(new IntSupplier[0]);
+            samplerObjects = objects.toArray(new IntSupplier[0]);
         }
     }
 

@@ -1,6 +1,5 @@
 package com.dhj.actinium.architecture;
 
-import com.dhj.actinium.architecture.ArchScan.Dir;
 import com.dhj.actinium.architecture.ArchScan.ScannedClass;
 import org.junit.jupiter.api.Test;
 
@@ -13,14 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Enforces the mixin package isolation rule from {@code AGENTS.md}: helper classes declared inside a
- * mixin package must not be referenced from outside the mixin packages, because mixin classes are
- * only loadable by the mixin framework. A reference from a target class or its callers resolves the
- * helper in the plain class loader and fails with {@code IllegalClassLoadError}.
- *
- * <p>Accessors and invokers are exempt: {@code AGENTS.md} documents them as the supported way to
- * expose mixin-provided members to normal code. Packages named {@code mixinterface} are exempt for
- * the same reason.</p>
+ * Rejects normal-code references to mixin helpers that would cause {@code IllegalClassLoadError}.
  */
 class MixinPackageIsolationTest {
 
@@ -32,14 +24,14 @@ class MixinPackageIsolationTest {
     @Test
     void mixinHelpersAreNotReferencedFromOutside() {
         final Set<String> helpers = new LinkedHashSet<>();
-        for (ScannedClass scanned : ArchScan.in(Dir.MAIN)) {
+        for (ScannedClass scanned : ArchScan.mainClasses()) {
             if (!isMixinPackage(scanned.name()) || isExempt(scanned.name())) continue;
             helpers.add(scanned.name());
         }
         assertFalse(helpers.isEmpty(), "No mixin helper classes found; the scan paths are likely wrong");
 
         final List<String> violations = new ArrayList<>();
-        for (ScannedClass origin : ArchScan.in(Dir.MAIN)) {
+        for (ScannedClass origin : ArchScan.mainClasses()) {
             if (isMixinPackage(origin.name())) continue;
             for (String reference : origin.references()) {
                 if (helpers.contains(reference)) {

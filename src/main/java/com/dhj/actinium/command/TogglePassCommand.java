@@ -1,15 +1,15 @@
 package com.dhj.actinium.command;
 
+import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextComponentTranslation;
-import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import org.jetbrains.annotations.Nullable;
-import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -43,7 +43,7 @@ public class TogglePassCommand extends CommandBase {
 
     @Override
     public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos targetPos) {
-        return new ArrayList<>(getAllPasses().map(TerrainRenderPass::name).collect(Collectors.toList()));
+        return new ObjectArrayList<>(getAllPasses().map(TerrainRenderPass::name).collect(Collectors.toList()));
     }
 
     @Override

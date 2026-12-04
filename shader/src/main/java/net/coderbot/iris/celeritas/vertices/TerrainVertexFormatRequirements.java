@@ -13,43 +13,11 @@ import java.util.Objects;
 
 /** Determines which Iris terrain-only vertex attributes are read by transformed shader programs. */
 public final class TerrainVertexFormatRequirements {
-    /** Optional attributes appended after Celeritas' Vanilla-like base terrain format. */
-    public enum Attribute {
-        MC_ENTITY("mc_Entity"),
-        MID_TEX_COORD("mc_midTexCoord"),
-        TANGENT("at_tangent"),
-        MID_BLOCK("at_midBlock"),
-        NORMAL("iris_Normal");
-
-        private final String shaderName;
-
-        Attribute(String shaderName) {
-            this.shaderName = shaderName;
-        }
-    }
-
-    private static final int ALL_ATTRIBUTES = (1 << Attribute.values().length) - 1;
-
+    private static final int ALL_ATTRIBUTES = (1 << Attribute.VALUES.length) - 1;
     private final int flags;
 
     private TerrainVertexFormatRequirements(int flags) {
         this.flags = flags;
-    }
-
-    /** Returns the conservative layout used before transformed terrain sources are available. */
-    public static TerrainVertexFormatRequirements all() {
-        return new TerrainVertexFormatRequirements(ALL_ATTRIBUTES);
-    }
-
-    /** Returns a requirement set containing exactly the supplied optional attributes. */
-    public static TerrainVertexFormatRequirements of(Attribute... attributes) {
-        Objects.requireNonNull(attributes, "Attributes must not be null");
-
-        int flags = 0;
-        for (Attribute attribute : attributes) {
-            flags |= bit(Objects.requireNonNull(attribute, "Attribute must not be null"));
-        }
-        return new TerrainVertexFormatRequirements(flags);
     }
 
     /**
@@ -67,7 +35,7 @@ public final class TerrainVertexFormatRequirements {
             }
 
             try {
-                for (Attribute attribute : Attribute.values()) {
+                for (Attribute attribute : Attribute.VALUES) {
                     if (isReferenced(source, attribute)) {
                         flags |= bit(attribute);
                     }
@@ -79,6 +47,48 @@ public final class TerrainVertexFormatRequirements {
         }
 
         return new TerrainVertexFormatRequirements(flags);
+    }
+
+    /**
+     * Returns the conservative layout used before transformed terrain sources are available.
+     */
+    public static TerrainVertexFormatRequirements all() {
+        return new TerrainVertexFormatRequirements(ALL_ATTRIBUTES);
+    }
+
+    /**
+     * Returns a requirement set containing exactly the supplied optional attributes.
+     */
+    public static TerrainVertexFormatRequirements of(Attribute... attributes) {
+        Objects.requireNonNull(attributes, "Attributes must not be null");
+
+        int flags = 0;
+        for (Attribute attribute : attributes) {
+            flags |= bit(Objects.requireNonNull(attribute, "Attribute must not be null"));
+        }
+        return new TerrainVertexFormatRequirements(flags);
+    }
+
+    /**
+     * Optional attributes appended after Celeritas' Vanilla-like base terrain format.
+     */
+    public enum Attribute {
+        MC_ENTITY("mc_Entity"),
+        MID_TEX_COORD("mc_midTexCoord"),
+        TANGENT("at_tangent"),
+        MID_BLOCK("at_midBlock"),
+        NORMAL("iris_Normal");
+
+        /**
+         * Shared declaration-order values; callers must not modify this array.
+         */
+        public static final Attribute[] VALUES = values();
+
+        private final String shaderName;
+
+        Attribute(String shaderName) {
+            this.shaderName = shaderName;
+        }
     }
 
     /** Returns whether the shared terrain VBO must contain an optional attribute. */

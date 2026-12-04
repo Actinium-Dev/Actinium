@@ -2,7 +2,6 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
-import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
@@ -15,7 +14,10 @@ import org.lwjgl.system.MemoryStack;
 
 import java.util.Arrays;
 
-import static org.lwjgl.sdl.SDLGPU.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
 public final class FBOClearTracker {
     private final FrameManager frameManager;
@@ -146,9 +148,10 @@ public final class FBOClearTracker {
             Arrays.fill(consumed, 0, n, false);
         }
         final int[] batchIdx = st.materializeFlushBatchIdx;
+        final var colorGlIdsArray = colorGlIds.elements();
         for (int i = 0; i < n; i++) {
             if (consumed[i]) continue;
-            final ResourceManager.TextureMeta metaI = resourceManager.getTextureMeta(colorGlIds.getInt(i));
+            final ResourceManager.TextureMeta metaI = resourceManager.getTextureMeta(colorGlIdsArray[i]);
             if (metaI == null) {
                 consumed[i] = true;
                 continue;
@@ -157,9 +160,10 @@ public final class FBOClearTracker {
             final int w = metaI.width();
             final int h = metaI.height();
             int batchCount = 0;
+            final var colorGlIdsArray2 = colorGlIds.elements();
             for (int j = i; j < n && batchCount < ContextState.MAX_COLOR_ATTACHMENTS; j++) {
                 if (consumed[j]) continue;
-                final ResourceManager.TextureMeta mj = (j == i) ? metaI : resourceManager.getTextureMeta(colorGlIds.getInt(j));
+                final ResourceManager.TextureMeta mj = (j == i) ? metaI : resourceManager.getTextureMeta(colorGlIdsArray2[j]);
                 if (mj == null) { consumed[j] = true; continue; }
                 if (mj.sdlFormat() == fmt && mj.width() == w && mj.height() == h) {
                     batchIdx[batchCount++] = j;
@@ -168,9 +172,10 @@ public final class FBOClearTracker {
             if (batchCount == 0) continue;
             try (var stack = MemoryStack.stackPush()) {
                 final SDL_GPUColorTargetInfo.Buffer targets = SDL_GPUColorTargetInfo.calloc(batchCount, stack);
+                final var colorHandlesArray = colorHandles.elements();
                 for (int k = 0; k < batchCount; k++) {
                     final int idx = batchIdx[k];
-                    final long handle = colorHandles.getLong(idx);
+                    final long handle = colorHandlesArray[idx];
                     final float[] color = st.pendingColorValues.get(handle);
                     putColorClear(targets.get(k).address(), handle, 0, color[0], color[1], color[2], color[3]);
                     resourceManager.markTextureContentDefined(handle);
@@ -183,8 +188,9 @@ public final class FBOClearTracker {
         }
 
         final int dn = depthHandles.size();
+        final var depthHandlesArray = depthHandles.elements();
         for (int i = 0; i < dn; i++) {
-            final long handle = depthHandles.getLong(i);
+            final long handle = depthHandlesArray[i];
             emitDepthStencilClearPass(st, handle, st.pendingDepthTextures.remove(handle), st.pendingStencilTextures.remove(handle), false);
         }
     }
@@ -330,8 +336,10 @@ public final class FBOClearTracker {
         handles.addAll(st.pendingColorTextures);
         handles.addAll(st.pendingDepthTextures);
         handles.addAll(st.pendingStencilTextures);
-        for (int i = 0; i < handles.size(); i++) {
-            materializePendingClearForTexture(st, handles.getLong(i));
+        final var handlesSize = handles.size();
+        final var handlesArray = handles.elements();
+        for (int i = 0; i < handlesSize; i++) {
+            materializePendingClearForTexture(st, handlesArray[i]);
         }
         handles.clear();
     }

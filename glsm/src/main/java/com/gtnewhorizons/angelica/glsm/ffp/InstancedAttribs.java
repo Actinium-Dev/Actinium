@@ -91,8 +91,13 @@ public final class InstancedAttribs {
     }
 
     public static void pointTemplate(long base) {
-        pointHead(base, STRIDE);
-        GLSMVertexInput.glVertexAttribPointer(LOC_LIGHTMAP, 2, GL11.GL_FLOAT, false, STRIDE,
+        pointTemplate(base, STRIDE);
+    }
+
+    /** Points the template prefix inside a layout whose tail belongs to the selected variant. */
+    public static void pointTemplate(long base, int stride) {
+        pointHead(base, stride);
+        GLSMVertexInput.glVertexAttribPointer(LOC_LIGHTMAP, 2, GL11.GL_FLOAT, false, stride,
             base + OFFSET_LIGHTMAP);
     }
 

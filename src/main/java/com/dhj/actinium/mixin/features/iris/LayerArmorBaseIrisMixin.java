@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.GuiGlStateBoundary;
+import com.dhj.actinium.render.ArmorGlintBatching;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.uniforms.ItemIdManager;
@@ -9,7 +10,6 @@ import net.minecraft.client.renderer.entity.RenderLivingBase;
 import net.minecraft.client.renderer.entity.layers.LayerArmorBase;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.inventory.EntityEquipmentSlot;
-import net.minecraft.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -22,7 +22,7 @@ public class LayerArmorBaseIrisMixin {
         at = @At("HEAD")
     )
     private void actinium$setArmorItemId(
-        EntityLivingBase entity,
+        EntityLivingBase entityLivingBaseIn,
         float limbSwing,
         float limbSwingAmount,
         float partialTicks,
@@ -30,11 +30,11 @@ public class LayerArmorBaseIrisMixin {
         float netHeadYaw,
         float headPitch,
         float scale,
-        EntityEquipmentSlot slot,
+        EntityEquipmentSlot slotIn,
         CallbackInfo ci
     ) {
         if (GuiGlStateBoundary.isEntityGuiSurface()) return;
-        ItemIdManager.setItemId(entity.getItemStackFromSlot(slot));
+        ItemIdManager.setItemId(entityLivingBaseIn.getItemStackFromSlot(slotIn));
     }
 
     @Inject(
@@ -42,7 +42,7 @@ public class LayerArmorBaseIrisMixin {
         at = @At("RETURN")
     )
     private void actinium$resetArmorItemId(
-        EntityLivingBase entity,
+        EntityLivingBase entityLivingBaseIn,
         float limbSwing,
         float limbSwingAmount,
         float partialTicks,
@@ -50,7 +50,7 @@ public class LayerArmorBaseIrisMixin {
         float netHeadYaw,
         float headPitch,
         float scale,
-        EntityEquipmentSlot slot,
+        EntityEquipmentSlot slotIn,
         CallbackInfo ci
     ) {
         if (GuiGlStateBoundary.isEntityGuiSurface()) return;
@@ -62,19 +62,19 @@ public class LayerArmorBaseIrisMixin {
         at = @At("HEAD")
     )
     private static void actinium$beginArmorGlint(
-        RenderLivingBase<?> renderer,
-        EntityLivingBase entity,
+        RenderLivingBase<?> p_188364_0_,
+        EntityLivingBase p_188364_1_,
         ModelBase model,
-        float limbSwing,
-        float limbSwingAmount,
-        float partialTicks,
-        float ageInTicks,
-        float netHeadYaw,
-        float headPitch,
-        float scale,
+        float p_188364_3_,
+        float p_188364_4_,
+        float p_188364_5_,
+        float p_188364_6_,
+        float p_188364_7_,
+        float p_188364_8_,
+        float p_188364_9_,
         CallbackInfo ci
     ) {
-        if (GuiGlStateBoundary.isEntityGuiSurface()) return;
+        if (GuiGlStateBoundary.isEntityGuiSurface() || !ArmorGlintBatching.shouldRenderGlint()) return;
         GbufferPrograms.setupSpecialRenderCondition(SpecialCondition.GLINT);
     }
 
@@ -83,19 +83,19 @@ public class LayerArmorBaseIrisMixin {
         at = @At("RETURN")
     )
     private static void actinium$endArmorGlint(
-        RenderLivingBase<?> renderer,
-        EntityLivingBase entity,
+        RenderLivingBase<?> p_188364_0_,
+        EntityLivingBase p_188364_1_,
         ModelBase model,
-        float limbSwing,
-        float limbSwingAmount,
-        float partialTicks,
-        float ageInTicks,
-        float netHeadYaw,
-        float headPitch,
-        float scale,
+        float p_188364_3_,
+        float p_188364_4_,
+        float p_188364_5_,
+        float p_188364_6_,
+        float p_188364_7_,
+        float p_188364_8_,
+        float p_188364_9_,
         CallbackInfo ci
     ) {
-        if (GuiGlStateBoundary.isEntityGuiSurface()) return;
+        if (GuiGlStateBoundary.isEntityGuiSurface() || !ArmorGlintBatching.shouldRenderGlint()) return;
         GbufferPrograms.teardownSpecialRenderCondition();
     }
 }

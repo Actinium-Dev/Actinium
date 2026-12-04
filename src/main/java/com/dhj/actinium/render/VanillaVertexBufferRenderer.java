@@ -2,14 +2,24 @@ package com.dhj.actinium.render;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.QuadConverter;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
+import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2LongMap;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -17,25 +27,20 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30C;
 
 import java.nio.ByteBuffer;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 public final class VanillaVertexBufferRenderer {
     private static final Logger LOGGER = LogManager.getLogger("VanillaVertexBufferRenderer");
     private static final boolean DRAW_STATE_DEBUG = Boolean.getBoolean("actinium.streamingDrawStateDebug");
     private static final Set<Integer> WARNED_UNSUPPORTED_UNITS = ConcurrentHashMap.newKeySet();
-    private static final Map<Integer, Integer> VAOS_BY_VBO = new HashMap<>();
-    private static final Map<Integer, Integer> FLAGS_BY_VBO = new HashMap<>();
+    private static final Int2IntMap VAOS_BY_VBO = new Int2IntOpenHashMap();
+    private static final Int2IntMap FLAGS_BY_VBO = new Int2IntOpenHashMap();
     // Birth context handle per VAO: container objects do not survive a display context
     // migration (issue #150); entries born on another context must be recreated.
-    private static final Map<Integer, Long> VAO_CONTEXTS = new HashMap<>();
+    private static final Int2LongMap VAO_CONTEXTS = new Int2LongOpenHashMap();
 
     private VanillaVertexBufferRenderer() {
     }
@@ -58,6 +63,7 @@ public final class VanillaVertexBufferRenderer {
             return;
         }
 
+        BatchStateGuard.beforeDraw();
         ensureVertexArray(vbo, format);
         int vao = VAOS_BY_VBO.get(vbo);
         int flags = FLAGS_BY_VBO.get(vbo);
@@ -78,7 +84,7 @@ public final class VanillaVertexBufferRenderer {
         if (logDrawDiagnostics) {
             GLSMDebug.logVertexBufferDraw(formatDescription, mode, flags, format.getSize(), count, vbo, vao);
         }
-        drawArrays(mode, count);
+        drawPreparedArrays(mode, 0, count);
         if (checkDrawErrors) {
             RenderDebugHooksHolder.checkDrawError("vertexbuffer:after-draw", "VertexBuffer", mode, flags, format.getSize(), count, formatDescription, vao, vbo);
         }
@@ -91,9 +97,10 @@ public final class VanillaVertexBufferRenderer {
     }
 
     public static void deleteVertexBuffer(int vbo) {
-        Integer vao = VAOS_BY_VBO.remove(vbo);
+        boolean hadVao = VAOS_BY_VBO.containsKey(vbo);
+        int vao = VAOS_BY_VBO.remove(vbo);
         FLAGS_BY_VBO.remove(vbo);
-        if (vao != null) {
+        if (hadVao) {
             VAO_CONTEXTS.remove(vao);
             GLSMVertexInput.glDeleteVertexArrays(vao);
         }
@@ -107,22 +114,22 @@ public final class VanillaVertexBufferRenderer {
      */
     public static void recreateVertexArrays() {
         final long current = RENDER_BACKEND.getContextHandle();
-        VAOS_BY_VBO.entrySet().removeIf(entry -> {
-            final int vao = entry.getValue();
-            final Long birth = VAO_CONTEXTS.get(vao);
-            if (birth == null || birth == current) {
-                return false;
+        final var iterator = FastutilIterators.fastIterator(VAOS_BY_VBO);
+        while (iterator.hasNext()) {
+            final var entry = iterator.next();
+            final int vao = entry.getIntValue();
+            if (!VAO_CONTEXTS.containsKey(vao) || VAO_CONTEXTS.get(vao) == current) {
+                continue;
             }
-            FLAGS_BY_VBO.remove(entry.getKey());
+            FLAGS_BY_VBO.remove(entry.getIntKey());
             VAO_CONTEXTS.remove(vao);
-            return true;
-        });
+            iterator.remove();
+        }
     }
 
     /** True when the VAO was created on the calling thread's current context (or is untracked). */
     static boolean vaoMatchesCurrentContext(int vao) {
-        final Long birth = VAO_CONTEXTS.get(vao);
-        return birth == null || birth == RENDER_BACKEND.getContextHandle();
+        return !VAO_CONTEXTS.containsKey(vao) || VAO_CONTEXTS.get(vao) == RENDER_BACKEND.getContextHandle();
     }
 
     public static int createStreamingVertexArray(VertexFormat format, int vbo) {
@@ -179,11 +186,12 @@ public final class VanillaVertexBufferRenderer {
         return vao;
     }
 
-    public static void drawArrays(int drawMode, int vertexCount) {
-        drawArrays(drawMode, 0, vertexCount);
-    }
-
-    public static void drawArrays(int drawMode, int firstVertex, int vertexCount) {
+    /**
+     * Issues vertices after the owner has ordered pending draws and prepared the active input and program.
+     */
+    static void drawPreparedArrays(int drawMode, int firstVertex, int vertexCount) {
+        if (vertexCount <= 0) return;
+        GLSMDraws.drawCalls++;
         if (drawMode == GL11.GL_QUADS) {
             QuadConverter.drawQuadsAsTriangles(firstVertex, vertexCount);
         } else if (drawMode == GL11.GL_QUAD_STRIP) {

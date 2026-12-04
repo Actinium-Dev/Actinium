@@ -1,13 +1,12 @@
 package net.coderbot.iris.uniforms;
 
-import java.util.ArrayList;
-import java.util.List;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 public class FrameUpdateNotifier {
-	private final List<Runnable> listeners;
+    private final ObjectArrayList<Runnable> listeners;
 
 	public FrameUpdateNotifier() {
-		listeners = new ArrayList<>();
+        listeners = new ObjectArrayList<>();
 	}
 
 	public void addListener(Runnable onNewFrame) {
@@ -15,6 +14,10 @@ public class FrameUpdateNotifier {
 	}
 
 	public void onNewFrame() {
-		listeners.forEach(Runnable::run);
+        final var size = listeners.size();
+        final Object[] array = listeners.elements();
+        for (var i = 0; i < size; i++) {
+            ((Runnable) array[i]).run();
+        }
 	}
 }

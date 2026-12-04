@@ -1,10 +1,16 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -15,12 +21,7 @@ import org.lwjgl.opengl.GL41;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -50,7 +51,7 @@ public final class ProgramBinaryCache {
     private static String driverId;
     private static String fullCompileLayer;
     private static Set<String> keysInUse;
-    private static List<CompletableFuture<Boolean>> fullCompileWrites;
+    private static final Map<String, Object> compileGenerations = new Object2ObjectOpenHashMap<>();
     private static Object fullCompileGeneration;
     private static volatile FolderSession folderSession;
     /**
@@ -71,7 +72,7 @@ public final class ProgramBinaryCache {
     private static final Set<String> completedSettingsMarkers = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean rejectWarned = new AtomicBoolean();
     private static final Object WRITE_LOCK = new Object();
-    private static final Map<String, Object> compileGenerations = new HashMap<>();
+    private static ObjectArrayList<CompletableFuture<Boolean>> fullCompileWrites;
     private static int deleteCount;
 
     private ProgramBinaryCache() {}
@@ -175,7 +176,7 @@ public final class ProgramBinaryCache {
                     return deletesBefore == deleteCount && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
                 }
             });
-            final List<CompletableFuture<Boolean>> writes = fullCompileWrites;
+            final ObjectArrayList<CompletableFuture<Boolean>> writes = fullCompileWrites;
             if (writes != null) writes.add(write);
             creditFolder(diskKey, write);
             return true;
@@ -210,8 +211,8 @@ public final class ProgramBinaryCache {
                 LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", keysInUse.size());
             }
             fullCompileLayer = packLayer;
-            keysInUse = new HashSet<>();
-            fullCompileWrites = new ArrayList<>();
+            keysInUse = new ObjectOpenHashSet<>();
+            fullCompileWrites = new ObjectArrayList<>();
             fullCompileGeneration = new Object();
             if (fullCompileLayer != null) compileGenerations.put(fullCompileLayer, fullCompileGeneration);
         }
@@ -227,7 +228,7 @@ public final class ProgramBinaryCache {
     public static void finishFullCompile(@Nullable String completedSettings) {
         final String layer;
         final Set<String> used;
-        final List<CompletableFuture<Boolean>> writes;
+        final ObjectArrayList<CompletableFuture<Boolean>> writes;
         final Object generation;
         final ShaderDiskCache.Key marker;
         synchronized (WRITE_LOCK) {
@@ -262,7 +263,10 @@ public final class ProgramBinaryCache {
                     completedSettingsMarkers.remove(markerHex);
                     return;
                 }
-                for (CompletableFuture<Boolean> write : writes) {
+                final var writes1Size = writes.size();
+                final Object[] writes1Array = writes.elements();
+                for (int writeIndex = 0; writeIndex < writes1Size; writeIndex++) {
+                    CompletableFuture<Boolean> write = (CompletableFuture<Boolean>) writes1Array[writeIndex];
                     if (!write.join()) {
                         completedSettingsMarkers.remove(markerHex);
                         return;
@@ -351,13 +355,13 @@ public final class ProgramBinaryCache {
      */
     public static void endFolderCompile() {
         final FolderSession session;
-        final Map<String, CompletableFuture<Boolean>> writes;
+        final Object2ObjectMap<String, CompletableFuture<Boolean>> writes;
         final int deletesBefore;
         synchronized (WRITE_LOCK) {
             session = folderSession;
             folderSession = null;
             if (session == null) return;
-            writes = new LinkedHashMap<>(session.writes);
+            writes = new Object2ObjectLinkedOpenHashMap<>(session.writes);
             deletesBefore = deleteCount;
         }
         final ShaderDiskCache.Key marker = folderMarkerKey(session.layer, session.settings, session.folder);
@@ -366,7 +370,8 @@ public final class ProgramBinaryCache {
         CompletableFuture.allOf(writes.values().toArray(new CompletableFuture<?>[0])).whenComplete((ignored, failure) -> {
             final StringBuilder body = new StringBuilder();
             boolean failed = false;
-            for (Map.Entry<String, CompletableFuture<Boolean>> entry : writes.entrySet()) {
+            for (var iterator = FastutilIterators.fastIterator(writes); iterator.hasNext(); ) {
+                Object2ObjectMap.Entry<String, CompletableFuture<Boolean>> entry = iterator.next();
                 if (!entry.getValue().handle((written, error) -> error == null && Boolean.TRUE.equals(written)).join()) {
                     LOGGER.warn("Program {} was not written; the {} folder stays uncompiled", entry.getKey(), session.folder);
                     failed = true;
@@ -485,7 +490,7 @@ public final class ProgramBinaryCache {
         private final String layer;
         private final String settings;
         private final String folder;
-        private final Map<String, CompletableFuture<Boolean>> writes = new LinkedHashMap<>();
+        private final Object2ObjectMap<String, CompletableFuture<Boolean>> writes = new Object2ObjectLinkedOpenHashMap<>();
 
         private FolderSession(String layer, String settings, String folder) {
             this.layer = layer;

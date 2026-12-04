@@ -1,13 +1,14 @@
 package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
-
-import java.util.HashMap;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -134,8 +135,8 @@ final class BlendModeStorageTest {
     private static final class FakeBlendStateAccess implements BlendModeStorage.BlendStateAccess {
         private boolean enabled;
         private final BlendState blend = new BlendState();
-        private final Map<Integer, Boolean> bufferEnabled = new HashMap<>();
-        private final Map<Integer, BlendState> bufferBlend = new HashMap<>();
+        private final Int2BooleanMap bufferEnabled = new Int2BooleanOpenHashMap();
+        private final Int2ObjectMap<BlendState> bufferBlend = new Int2ObjectOpenHashMap<>();
 
         @Override
         public boolean isBlendEnabled() {

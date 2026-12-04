@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.resources.IReloadableResourceManager;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -24,6 +25,7 @@ import java.util.function.ToIntFunction;
 public final class DynamicLights {
     private static final LightTracker.SectionVisibility ALL_SECTIONS = (x, y, z) -> true;
     private static DynamicLightsSettings settings;
+    private static IResourceManager pendingRules;
     private static volatile DynamicLights active;
     private static long clientTick;
 
@@ -45,9 +47,13 @@ public final class DynamicLights {
             ActiniumRuntime.logger().info("Using the installed Celeritas Dynamic Lights mod for dynamic lighting");
             return;
         }
-        settings = DynamicLightsSettings.load(new File(Loader.instance().getConfigDir(), "celeritasdynamiclights.cfg"));
+        initialize(resources, DynamicLightsSettings.load(new File(Loader.instance().getConfigDir(), "celeritasdynamiclights.cfg")));
+    }
+
+    static void initialize(IReloadableResourceManager resources, DynamicLightsSettings configuration) {
+        settings = configuration;
         resources.registerReloadListener(manager -> {
-            DynamicLightRules.reload(manager);
+            pendingRules = manager;
             settingsChanged();
         });
     }
@@ -61,6 +67,10 @@ public final class DynamicLights {
     }
 
     public static void settingsChanged() {
+        if (pendingRules != null && settings.mode != Mode.OFF) {
+            DynamicLightRules.reload(pendingRules);
+            pendingRules = null;
+        }
         DynamicLights lights = active;
         if (lights != null) lights.refresh = true;
     }
@@ -97,10 +107,12 @@ public final class DynamicLights {
                 lights.collect(tick, camera.x, camera.y, camera.z, 0, 0);
             }
         }
-        boolean cull = settings.mode != Mode.OFF && settings.frustumCulling;
-        lights.tracker.drain(tick, settings.maxWaitTicks,
-                cull ? (x, y, z) -> viewport.isBoxVisible((x << 4) + 8, (y << 4) + 8, (z << 4) + 8, 8.0f) : ALL_SECTIONS,
-                rebuild);
+        if (lights.tracker.hasPendingRebuilds()) {
+            boolean cull = settings.mode != Mode.OFF && settings.frustumCulling;
+            lights.tracker.drain(tick, settings.maxWaitTicks,
+                    cull ? (x, y, z) -> viewport.isBoxVisible((x << 4) + 8, (y << 4) + 8, (z << 4) + 8, 8.0f) : ALL_SECTIONS,
+                    rebuild);
+        }
         if (settings.mode == Mode.OFF && !lights.tracker.hasPendingRebuilds()) active = null;
     }
 
