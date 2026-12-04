@@ -495,8 +495,10 @@ public final class RwImageStoreExtractor {
             removeQualifierOnlyDeclarations(tc);
             stripStorageQualifiers(tc, Set.of("in", "attribute", "out", "varying"));
         } else if (mode == RwExtractMode.COMPOSITE_FSH) {
-            stripFragOutputs(tc);
-            stripStorageQualifiers(tc, Set.of("in", "varying"));
+            removeQualifierOnlyDeclarations(tc);
+            stripInterfaceLayoutQualifiers(tc);
+            stripStorageQualifiers(tc, Set.of("in", "out", "varying"));
+            removeBuiltinFragOutputWrites(tc);
         }
         stripInterfaceOnlyQualifiers(tc);
     }
@@ -857,28 +859,7 @@ public final class RwImageStoreExtractor {
         });
     }
 
-    private static void stripFragOutputs(Transformer t) {
-        final Set<String> outVars = new ObjectLinkedOpenHashSet<>();
-        t.mutateTree(tree -> {
-            final var declNodes12 = GlslAstHelpers.collectAll(tree, GLSLParser.Single_declarationContext.class);
-            final var declNodes12Size = declNodes12.size();
-            final Object[] declNodes12Array = declNodes12.elements();
-            for (int declIndex = 0; declIndex < declNodes12Size; declIndex++) {
-                GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declNodes12Array[declIndex];
-                final var fst = decl.fully_specified_type();
-                if (fst == null || fst.type_qualifier() == null) continue;
-                if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
-                boolean isOut = false;
-                for (var sq : fst.type_qualifier().single_type_qualifier()) {
-                    if (sq.storage_qualifier() != null && sq.storage_qualifier().getText().equals("out")) {
-                        isOut = true;
-                        break;
-                    }
-                }
-                if (isOut) outVars.add(decl.typeless_declaration().IDENTIFIER().getText());
-            }
-        });
-        for (String name : outVars) t.removeVariable(name);
+    private static void removeBuiltinFragOutputWrites(Transformer t) {
         t.mutateTree(tree -> {
             final var assignNodes13 = GlslAstHelpers.collectAll(tree, GLSLParser.Assignment_expressionContext.class);
             final var assignNodes13Size = assignNodes13.size();

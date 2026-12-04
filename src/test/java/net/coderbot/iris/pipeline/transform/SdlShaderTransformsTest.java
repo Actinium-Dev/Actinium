@@ -1,11 +1,21 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import net.coderbot.iris.gl.shader.StandardMacros;
+import net.coderbot.iris.pipeline.HandRenderer;
+import net.coderbot.iris.shaderpack.ShaderPackWorkarounds;
+import net.coderbot.iris.shaderpack.StringPair;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shaderpack.include.IncludeGraph;
+import net.coderbot.iris.shaderpack.include.IncludeProcessor;
+import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -18,6 +28,9 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.io.IOException;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -205,6 +218,73 @@ class SdlShaderTransformsTest {
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
         assertFalse(calls(stages.get(stage)).stream().anyMatch(name -> name.equals("imageStore")));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void namedFragmentOutputFeedsImageStoreInTheComputePrepass() {
+        String fragment = """
+            #version 460 core
+            layout(location = 0) out vec4 framebuffer1;
+            layout(rgba16f) writeonly uniform image2D colorimg4;
+            void shade(out vec4 color, float value) { color = vec4(value); }
+            void main() {
+                ivec2 pixel = ivec2(gl_FragCoord.xy);
+                if (pixel.x > 0) shade(framebuffer1, 1.0);
+                else framebuffer1 = vec4(0.0);
+                imageStore(colorimg4, pixel, framebuffer1);
+            }
+            """;
+        EnumMap<PatchShaderType, String> stages = new EnumMap<>(PatchShaderType.class);
+        stages.put(PatchShaderType.FRAGMENT, fragment);
+
+        ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> true);
+
+        String raster = stages.get(PatchShaderType.FRAGMENT);
+        String compute = stages.get(PatchShaderType.COMPUTE);
+        assertEquals(RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH, RwImageStoreExtractor.parseSentinel(compute));
+        var computeTree = ShaderParser.parseShader(compute).full();
+        var output = GlslAstHelpers.enclosingOfType(declarator(computeTree, "framebuffer1"), GLSLParser.Single_declarationContext.class);
+        assertEquals("vec4", output.fully_specified_type().getText());
+        assertTrue(GlslAstHelpers.collectAll(computeTree, GLSLParser.Parameter_declarationContext.class).stream()
+            .anyMatch(parameter -> parameter.getText().equals("outvec4color")));
+        var rasterOutput = GlslAstHelpers.enclosingOfType(declarator(ShaderParser.parseShader(raster).full(), "framebuffer1"), GLSLParser.Single_declarationContext.class);
+        assertEquals("layout(location=0)outvec4", rasterOutput.fully_specified_type().getText());
+        assertFalse(calls(raster).contains("imageStore"));
+        assertTrue(calls(compute).contains("imageStore"));
+        assertCompiles(raster, GL20.GL_FRAGMENT_SHADER);
+        assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ITERATION_RP_087_ZIP", matches = ".+")
+    void iterationRpDeferred15GeneratesACompilableComputePrepass() throws IOException {
+        RenderSystem.initializeGlslCapabilityForTesting(460);
+        try (var pack = FileSystems.newFileSystem(Path.of(System.getenv("ITERATION_RP_087_ZIP")))) {
+            var vertex = AbsolutePackPath.fromAbsolutePath("/deferred15.vsh");
+            var fragment = AbsolutePackPath.fromAbsolutePath("/deferred15.fsh");
+            var graph = new IncludeGraph(pack.getPath("/shaders"), ImmutableList.of(vertex, fragment));
+            assertTrue(graph.getFailures().isEmpty(), () -> graph.getFailures().toString());
+            var includes = new IncludeProcessor(graph);
+            var stages = new EnumMap<>(TransformPatcher.patchComposite(
+                preprocessPackShader(includes, vertex), null, preprocessPackShader(includes, fragment)));
+
+            ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, RwImageStoreExtractor::supportsAtomics);
+
+            String compute = stages.get(PatchShaderType.COMPUTE);
+            assertEquals(RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH, RwImageStoreExtractor.parseSentinel(compute));
+            var expressions = GlslAstHelpers.collectAll(ShaderParser.parseShader(compute).full(), GLSLParser.Postfix_expressionContext.class);
+            assertTrue(expressions.stream().anyMatch(expression -> "imageStore".equals(GlslAstHelpers.extractCallName(expression))
+                && "colorimg4".equals(GlslAstHelpers.firstArgIdentifier(expression))));
+            assertFalse(calls(stages.get(PatchShaderType.FRAGMENT)).contains("imageStore"));
+            assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+            assertCompiles(stages.get(PatchShaderType.FRAGMENT), GL20.GL_FRAGMENT_SHADER);
+        }
+    }
+
+    private static String preprocessPackShader(IncludeProcessor includes, AbsolutePackPath path) {
+        String source = String.join("\n", includes.getIncludedFile(path)) + "\n";
+        return JcppProcessor.glslPreprocessSource(ShaderPackWorkarounds.apply(source), List.of(
+            new StringPair("MC_VERSION", StandardMacros.getMcVersion()), new StringPair("MC_HAND_DEPTH", Float.toString(HandRenderer.DEPTH))));
     }
 
     @Test
