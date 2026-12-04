@@ -169,7 +169,8 @@ public final class ShaderManager {
     }
 
     static ShaderDiskCache.Key transformDiskKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return appendBlocks(ShaderDiskCache.key("sdl-transform-v2").str(source).i(glShaderType), perFrame, perPass);
+        final String namespace = glShaderType == GL43.GL_COMPUTE_SHADER ? "sdl-compute-transform-v2" : "sdl-transform-v2";
+        return appendBlocks(ShaderDiskCache.key(namespace).str(source).i(glShaderType), perFrame, perPass);
     }
 
     private static ShaderDiskCache.Key appendBlocks(ShaderDiskCache.Key key, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
@@ -854,9 +855,13 @@ public final class ShaderManager {
 
         prog.computeSpirv = copyBuffer(cs.spirv);
         prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
-        if (!validateComputeBindingMap(prog.computeBindingMap, program)) {
+        final ComputeBindingMap bindings = prog.computeBindingMap;
+        applyInitialTextureUnits(cs.source, bindings);
+        final String bindingError = computeBindingError(bindings);
+        if (bindingError != null) {
             prog.linked = false;
-            prog.infoLog = "Compute shader has out-of-range layout(binding=N); see prior log for details";
+            prog.infoLog = bindingError;
+            LOG.error("Compute program {}: {}", program, bindingError);
             return;
         }
 
@@ -1730,26 +1735,50 @@ public final class ShaderManager {
         return next[0];
     }
 
-    private static boolean validateComputeBindingMap(ComputeBindingMap map, int program) {
-        final int maxSampler = 32;
-        final int maxImage = ContextState.MAX_IMAGE_UNITS;
-        final int maxIndexed = ContextState.MAX_INDEXED_BUFFERS;
-        return checkSlots(map.samplerGlSlots(), maxSampler, "sampler", program)
-            && checkSlots(map.roStorageTextureGlSlots(), maxImage, "readonly storage image", program)
-            && checkSlots(map.rwStorageTextureGlSlots(), maxImage, "readwrite storage image", program)
-            && checkSlots(map.roSsboGlSlots(), maxIndexed, "readonly SSBO", program)
-            && checkSlots(map.rwSsboGlSlots(), maxIndexed, "readwrite SSBO", program)
-            && checkSlots(map.uboGlSlots(), maxIndexed, "UBO", program);
-    }
-
-    private static boolean checkSlots(int[] slots, int max, String kind, int program) {
-        for (int s : slots) {
-            if (s < 0 || s >= max) {
-                LOG.error("Compute program {}: {} layout(binding={}) is out of range [0,{}); rejecting link", program, kind, s, max);
-                return false;
+    private static void applyInitialTextureUnits(String source, ComputeBindingMap map) {
+        if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0) return;
+        final Set<String> explicit = new ObjectOpenHashSet<>();
+        for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
+            if (external.declaration() == null) continue;
+            final var list = external.declaration().init_declarator_list();
+            if (list == null || list.single_declaration() == null) continue;
+            final var type = list.single_declaration().fully_specified_type();
+            if (type == null || type.type_qualifier() == null) continue;
+            for (var qualifier : type.type_qualifier().single_type_qualifier()) {
+                if (qualifier.layout_qualifier() == null) continue;
+                for (var layout : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
+                    if (layout.IDENTIFIER() == null || !"binding".equals(layout.IDENTIFIER().getText())) continue;
+                    for (var declaration : ShaderIndex.declarators(list)) {
+                        if (declaration.IDENTIFIER() != null) explicit.add(declaration.IDENTIFIER().getText());
+                    }
+                }
             }
         }
-        return true;
+        resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
+        resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
+        resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+    }
+
+    private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
+        for (int i = 0; i < slots.length; i++) if (!explicit.contains(names[i])) slots[i] = 0;
+    }
+
+    private static String computeBindingError(ComputeBindingMap map) {
+        if (map == ComputeBindingMap.EMPTY) return "Compute resource reflection failed";
+        final int[][] slots = {map.samplerGlSlots(), map.roStorageTextureGlSlots(), map.rwStorageTextureGlSlots(),
+            map.roSsboGlSlots(), map.rwSsboGlSlots(), map.uboGlSlots()};
+        final String[] names = {"samplers", "readonly images", "writable images", "readonly SSBOs", "writable SSBOs", "UBOs"};
+        final int[] limits = {ContextState.MAX_SAMPLERS, ContextState.MAX_IMAGE_UNITS, ContextState.MAX_IMAGE_UNITS,
+            ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, 4};
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i].length > limits[i]) return slots[i].length + " " + names[i] + " exceed SDL limit " + limits[i];
+            if (i >= 3) {
+                for (int slot : slots[i]) {
+                    if (slot < 0 || slot >= ContextState.MAX_INDEXED_BUFFERS) return names[i] + " binding out of range: " + slot;
+                }
+            }
+        }
+        return null;
     }
 
     private record StorageSplitOut(IntArrayList glSlots, List<String> names, IntArrayList glFormats, IntArrayList glTargets) {

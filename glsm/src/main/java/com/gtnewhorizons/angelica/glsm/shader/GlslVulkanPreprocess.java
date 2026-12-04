@@ -144,7 +144,7 @@ public final class GlslVulkanPreprocess {
             if (tq == null) continue;
 
             boolean hasUniform = false, hasIn = false, hasLocation = false, hasReadonly = false;
-            int bindingValue = -1;
+            String bindingExpression = null;
             for (GLSLParser.Single_type_qualifierContext stq : tq.single_type_qualifier()) {
                 if (stq.storage_qualifier() != null) {
                     final String s = stq.storage_qualifier().getText();
@@ -158,7 +158,7 @@ public final class GlslVulkanPreprocess {
                         if ("location".equals(qualifier)) {
                             hasLocation = true;
                         } else if ("binding".equals(qualifier) && id.constant_expression() != null) {
-                            try { bindingValue = Integer.parseInt(id.constant_expression().getText()); } catch (NumberFormatException ignored) {}
+                            bindingExpression = index.source().substring(startIdx(id.constant_expression()), stopIdx(id.constant_expression()) + 1);
                         }
                     }
                 }
@@ -183,7 +183,7 @@ public final class GlslVulkanPreprocess {
                         for (GLSLParser.Typeless_declarationContext td : declarators) {
                             if (td.IDENTIFIER() != null) readOnlyImages.add(td.IDENTIFIER().getText());
                         }
-                        final String binding = bindingValue >= 0 ? "layout(binding = " + bindingValue + ") " : "";
+                        final String binding = bindingExpression == null ? "" : "layout(binding = " + bindingExpression + ") ";
                         edits.add(new Edit(startIdx(fst), stopIdx(fst), binding + "uniform " + asTexture));
                     }
                 }
