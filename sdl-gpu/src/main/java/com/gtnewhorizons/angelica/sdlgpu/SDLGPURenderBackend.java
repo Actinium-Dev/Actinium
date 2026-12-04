@@ -20,6 +20,9 @@ import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
+import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryPrimitives;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VoxelizationDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
@@ -127,6 +130,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
@@ -215,6 +219,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
+    private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
     private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
 
     private final IntOpenHashSet missingProgramWarned = new IntOpenHashSet();
@@ -335,6 +340,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
         }
         frameManager.setResourceManager(resourceManager);
+        geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
+        geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
@@ -574,6 +581,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         SDL_WaitForGPUIdle(dev);
         frameManager.endFrame();
+        geometryDispatcher.close();
         readbackShadows.dispose();
         frameSyncs.clear();
         fenceTracker.dispose();
@@ -1137,6 +1145,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             case GL31.GL_PRIMITIVE_RESTART -> cs.primitiveRestartEnabled = on;
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> cs.fixedIndexRestart = on;
             case GL30.GL_RASTERIZER_DISCARD -> cs.rasterizerDiscard = on;
         }
     }
@@ -1515,10 +1524,109 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
+    private static boolean hasGeometry(ContextState state) {
+        return state.boundProgramObj != null && state.boundProgramObj.geometry != null;
+    }
+
+    private void drawGeometry(ContextState st, int mode, int first, int count, int type, long indices,
+                              int instances, int baseVertex, int baseInstance, int drawId) {
+        if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
+        var geometry = st.boundProgramObj.geometry;
+        if (GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
+            LOG.error("Program {} expects geometry input {}, draw mode was 0x{}", st.boundProgram,
+                geometry.plan().inputTopology(), Integer.toHexString(mode));
+            return;
+        }
+        GeometryPrimitives.Batch batch;
+        if (type == 0) {
+            batch = GeometryPrimitives.arrays(mode, first, count);
+        } else {
+            if (st.currentVao.elementBuffer == 0) {
+                LOG.error("Indexed geometry draw has no element buffer");
+                return;
+            }
+            int bytes = Math.multiplyExact(count, FormatMap.indexElementSize(type));
+            ByteBuffer data = MemoryUtil.memAlloc(bytes);
+            try {
+                readGeometryBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
+                boolean fixed = st.fixedIndexRestart;
+                int sentinel = fixed ? switch (type) {
+                    case GL11.GL_UNSIGNED_BYTE -> 0xff;
+                    case GL11.GL_UNSIGNED_SHORT -> 0xffff;
+                    case GL11.GL_UNSIGNED_INT -> -1;
+                    default -> throw new IllegalArgumentException("Invalid index type " + type);
+                } : st.primitiveRestartSentinel;
+                batch = GeometryPrimitives.indexed(mode, data, type, count, baseVertex,
+                    fixed || st.primitiveRestartEnabled, sentinel);
+            } finally {
+                MemoryUtil.memFree(data);
+            }
+        }
+        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
+            slots -> drawGeometryOutput(st, geometry, slots));
+    }
+
+    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots) {
+        int owner = st.boundProgram;
+        var ownerObject = st.boundProgramObj;
+        int raster = geometry.rasterProgram();
+        geometry.syncUniforms(st, pipelineApplier, raster);
+        try {
+            st.boundProgram = raster;
+            st.boundProgramObj = shaderManager.getProgram(raster);
+            refreshBoundProgramShaderHandles(raster);
+            int mode = switch (geometry.plan().outputTopology()) {
+                case POINTS -> GL11.GL_POINTS;
+                case LINES -> GL11.GL_LINES;
+                case TRIANGLES -> GL11.GL_TRIANGLES;
+                default -> throw new IllegalStateException("Invalid geometry output " + geometry.plan().outputTopology());
+            };
+            drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
+            pipelineApplier.ensureDrawRenderPass(st);
+            if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(st))
+                throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
+            SDL_DrawGPUPrimitives(frameManager.getRenderPass(), slots, 1, 0, 0);
+        } finally {
+            st.boundProgram = owner;
+            st.boundProgramObj = ownerObject;
+            refreshBoundProgramShaderHandles(owner);
+        }
+    }
+
+    private void readGeometryBuffer(ContextState st, int target, long offset, ByteBuffer data) {
+        int buffer = st.getBoundBuffer(target);
+        int size = data.remaining();
+        if (buffer == 0) {
+            if (offset == 0) throw new IllegalArgumentException("Missing geometry draw buffer or client pointer");
+            MemoryUtil.memCopy(offset, MemoryUtil.memAddress(data), size);
+            return;
+        }
+        if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
+            throw new IllegalArgumentException("Geometry draw reads outside buffer " + buffer);
+        drainMappedWrites(st, buffer);
+        // A shader may have overwritten the indices or indirect commands since their upload.
+        if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
+            downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
+        } else {
+            getBufferSubData(target, offset, data);
+        }
+        if (data.position() != size) throw new IllegalStateException("Incomplete geometry draw buffer read for " + buffer);
+        data.flip();
+    }
+
+    @Override
+    public void provokingVertex(int convention) {
+        s().firstProvoking = convention == GL32.GL_FIRST_VERTEX_CONVENTION;
+    }
+
     @Override
     public void drawArrays(int mode, int first, int count) {
         if (count <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, first, count, 0, 0, 1, 0, 0, 0);
+            return;
+        }
         if (st.rasterizerDiscard) return;
         final FrameState f = frameManager.frame();
         if (!f.frameActive) {
@@ -1554,6 +1662,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElements(int mode, int count, int type, long indices) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, 1, 0, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElements");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1565,6 +1677,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElementsInstanced(int mode, int count, int type, long indices, int primcount) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, primcount, 0, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsInstanced");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1578,6 +1694,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, 1, baseVertex, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsBaseVertex");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1605,6 +1725,15 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
         if (drawcount <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            for (int i = 0; i < drawcount; i++) {
+                long offset = (long) i * Integer.BYTES;
+                drawGeometry(st, mode, 0, MemoryUtil.memGetInt(pCount + offset), type,
+                    MemoryUtil.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE), 1,
+                    MemoryUtil.memGetInt(pBaseVertex + offset), 0, i);
+            }
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsBaseVertex");
         if (rp == 0) return;
         final int elementSize = FormatMap.indexElementSize(type);
@@ -1627,6 +1756,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
         final ContextState cs = s();
         if (drawcount <= 0) return;
+        if (hasGeometry(cs)) {
+            drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
+            return;
+        }
         Tracy.beginZone(Z_SDL_INDIRECT_DRAW);
         try {
             final ContextState st = cs;
@@ -2995,7 +3128,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void detachShader(int program, int shader) { /* No-op: SDL GPU shaders only needed at link time */ }
+    public void detachShader(int program, int shader) {
+        shaderManager.detachShader(program, shader);
+    }
 
     @Override
     public void linkProgram(int program) {
@@ -4566,13 +4701,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ContextState.VAOState vao = st.currentVao;
         final int b = vao.attribBinding[index];
         if (b < 0 || b >= ContextState.MAX_VERTEX_ATTRIBS) return;
-        int effective = divisor;
-        if (divisor > 1) {
+        if (!hasGeometry(st) && Integer.compareUnsigned(divisor, 1) > 0)
             vertexAttribs.warnDivisorClamp(st.boundProgram, index, divisor);
-            effective = 1;
-        }
-        if (vao.bindingDivisor[b] != effective) {
-            vao.bindingDivisor[b] = effective;
+        if (vao.bindingDivisor[b] != divisor) {
+            vao.bindingDivisor[b] = divisor;
             st.bumpAttribStateGen();
             cs.pipeline.markInputDirty();
             vao.invalidateInputHash();
@@ -5245,6 +5377,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_STENCIL_TEST -> cs.pipeline.stencilTestEnabled;
             case GL11.GL_DEPTH_WRITEMASK -> cs.pipeline.depthWriteEnabled;
             case GL30.GL_RASTERIZER_DISCARD -> cs.rasterizerDiscard;
+            case GL31.GL_PRIMITIVE_RESTART -> cs.primitiveRestartEnabled;
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> cs.fixedIndexRestart;
             case GL11.GL_COLOR_LOGIC_OP -> cs.logicOpEnabled;
             case GL11.GL_UNPACK_SWAP_BYTES -> cs.pixelStore.unpackSwapBytes;
             case GL11.GL_PACK_SWAP_BYTES -> cs.pixelStore.packSwapBytes;
@@ -5829,6 +5963,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void multiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
         if (drawcount <= 0) return;
+        if (hasGeometry(s())) {
+            drawGeometryIndirect(s(), mode, 0, indirect, drawcount, stride);
+            return;
+        }
         if (stride < 0 || (stride & 3) != 0)
             throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
         final int commandStride = stride == 0 ? 16 : stride;
@@ -5841,6 +5979,30 @@ public class SDLGPURenderBackend extends RenderBackend {
                 final int offset = draw * commandStride;
                 final int count = commands.getInt(offset), instances = commands.getInt(offset + 4), first = commands.getInt(offset + 8), baseInstance = commands.getInt(offset + 12);
                 drawArraysWithBaseInstance(mode, first, count, instances, baseInstance);
+            }
+        } finally {
+            MemoryUtil.memFree(commands);
+        }
+    }
+
+    private void drawGeometryIndirect(ContextState st, int mode, int type, long indirect, int drawCount, int stride) {
+        if (stride < 0 || (stride & 3) != 0)
+            throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
+        int commandBytes = type == 0 ? 16 : 20;
+        int spacing = stride == 0 ? commandBytes : stride;
+        int size = Math.addExact(Math.multiplyExact(drawCount - 1, spacing), commandBytes);
+        ByteBuffer commands = MemoryUtil.memAlloc(size);
+        try {
+            readGeometryBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
+            for (int i = 0; i < drawCount; i++) {
+                int offset = i * spacing;
+                int count = commands.getInt(offset);
+                int instances = commands.getInt(offset + 4);
+                int first = commands.getInt(offset + 8);
+                int baseInstance = commands.getInt(offset + commandBytes - 4);
+                long indexOffset = type == 0 ? 0 : Integer.toUnsignedLong(first) * FormatMap.indexElementSize(type);
+                int baseVertex = type == 0 ? 0 : commands.getInt(offset + 12);
+                drawGeometry(st, mode, first, count, type, indexOffset, instances, baseVertex, baseInstance, i);
             }
         } finally {
             MemoryUtil.memFree(commands);
@@ -6134,6 +6296,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void drawArraysInstanced(int mode, int first, int count, int primcount) {
         if (count <= 0 || primcount <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, first, count, 0, 0, primcount, 0, 0, 0);
+            return;
+        }
         if (st.rasterizerDiscard) return;
         if (!frameManager.isFrameActive()) return;
         prepareVertexWrites(st);
@@ -6152,6 +6318,12 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
         if (firsts == null || counts == null) return;
         final int n = Math.min(firsts.remaining(), counts.remaining());
+        if (hasGeometry(s())) {
+            for (int i = 0; i < n; i++)
+                drawGeometry(s(), mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i),
+                    0, 0, 1, 0, 0, i);
+            return;
+        }
         for (int i = 0; i < n; i++) {
             drawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i));
         }

@@ -1,0 +1,242 @@
+package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
+
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.sdl.SDLError;
+import org.taumc.glsl.grammar.GLSLParser;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
+
+/** Owns the two compute executables and the raster executable of a linked geometry program. */
+public final class GeometryProgram implements AutoCloseable {
+    private final ShaderManager shaders;
+    private final ProgramObject owner;
+    private final String vertexSource;
+    private final GeometryShaderCompiler.Plan plan;
+    private final GeometryShaderCompiler.Bindings bindings;
+    private final GeometryVertexCompiler.Bindings vertexBindings;
+    private final int vertexComputeProgram;
+    private final int computeProgram;
+    private final int rasterProgram;
+    private final boolean rasterUsesExternalBlock;
+    private final Int2ObjectOpenHashMap<int[]> uniformLocations = new Int2ObjectOpenHashMap<>();
+
+    public GeometryProgram(ShaderManager shaders, ProgramObject owner, String vertexSource, String geometrySource,
+                           String fragmentSource, GeometryShaderCompiler.Bindings bindings,
+                           GeometryVertexCompiler.Bindings vertexBindings) {
+        this.shaders = shaders;
+        this.owner = owner;
+        this.vertexSource = vertexSource;
+        this.bindings = bindings;
+        this.vertexBindings = vertexBindings;
+        plan = GeometryShaderCompiler.compile(vertexSource, geometrySource, bindings);
+        String computeVertex = GeometryVertexCompiler.compile(vertexSource, plan.inputRecord(), owner.resolvedAttribLocations, vertexBindings);
+        String rasterVertex = plan.vertexSource();
+        String varying = plan.primitiveIdVarying();
+        if (varying != null && fragmentSource.contains(varying)) {
+            String unique = varying + "_";
+            while (fragmentSource.contains(unique) || rasterVertex.contains(unique)) unique += "_";
+            var index = new ShaderIndex(GlslTransformUtils.parseFullQuiet(rasterVertex), rasterVertex);
+            rasterVertex = replaceIdentifier(index, varying, unique, new ArrayList<>());
+            varying = unique;
+        }
+        String rasterFragment = rasterFragment(fragmentSource, varying);
+        rasterUsesExternalBlock = GlslTransformUtils.parseFullQuiet(fragmentSource).external_declaration().stream()
+            .map(GLSLParser.External_declarationContext::declaration)
+            .anyMatch(d -> d != null && d.struct_declaration_list() != null
+                && ShaderIndex.hasStorageQualifier(d.type_qualifier(), "uniform"));
+        vertexComputeProgram = shaders.createProgram();
+        computeProgram = shaders.createProgram();
+        rasterProgram = shaders.createProgram();
+        try {
+            attach(vertexComputeProgram, GL43.GL_COMPUTE_SHADER, computeVertex, "vertex compute");
+            link(vertexComputeProgram, "vertex compute");
+            attach(computeProgram, GL43.GL_COMPUTE_SHADER, plan.computeSource(), "geometry compute");
+            link(computeProgram, "geometry compute");
+            attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
+            attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
+            link(rasterProgram, "raster");
+            ProgramObject raster = shaders.getProgram(rasterProgram);
+            var vs = raster.vertexResources;
+            var fs = raster.fragmentResources;
+            raster.sdlVertexShader = shaders.createSDLShader(raster.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX,
+                vs.numSamplers(), vs.numUBOs(), vs.numStorageBuffers(), vs.numStorageTextures());
+            if (raster.sdlVertexShader == 0) throw new IllegalStateException("Raster vertex shader: " + SDLError.SDL_GetError());
+            raster.sdlFragmentShader = shaders.createSDLShader(raster.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                fs.numSamplers(), fs.numUBOs(), fs.numStorageBuffers(), fs.numStorageTextures());
+            if (raster.sdlFragmentShader == 0) throw new IllegalStateException("Raster fragment shader: " + SDLError.SDL_GetError());
+        } catch (RuntimeException | Error failure) {
+            close();
+            throw failure;
+        }
+    }
+
+    private static String rasterFragment(String source, String varying) {
+        if (!source.contains("gl_PrimitiveID")) return source;
+        var tree = GlslTransformUtils.parseFullQuiet(source);
+        var index = new ShaderIndex(tree, source);
+        if (index.occurrences("gl_PrimitiveID").isEmpty()) return source;
+        List<Edit> edits = new ArrayList<>();
+        if (varying != null) {
+            int start = tree.external_declaration(0).getStart().getStartIndex();
+            edits.add(new Edit(start, start - 1, "flat in int " + varying + ";\n"));
+        }
+        // An unwritten GS primitive ID has an undefined value in the fragment stage.
+        return replaceIdentifier(index, "gl_PrimitiveID", varying != null ? varying : "0", edits);
+    }
+
+    private static String replaceIdentifier(ShaderIndex index, String name, String replacement, List<Edit> edits) {
+        for (var token : index.occurrences(name)) edits.add(new Edit(token.getStartIndex(), token.getStopIndex(), replacement));
+        return GlslVulkanPreprocess.applyEdits(index.source(), edits);
+    }
+
+    private void attach(int program, int type, String source, String stage) {
+        int shader = shaders.createShader(type);
+        try {
+            shaders.shaderSource(shader, source);
+            shaders.compileShader(shader);
+            if (!shaders.isCompiled(shader)) throw new IllegalArgumentException(stage + " shader: " + shaders.getShaderInfoLog(shader));
+            shaders.attachShader(program, shader);
+        } finally {
+            shaders.deleteShader(shader);
+        }
+    }
+
+    private void link(int program, String stage) {
+        shaders.linkProgram(program);
+        if (!shaders.isLinked(program)) throw new IllegalArgumentException(stage + " program: " + shaders.getProgramInfoLog(program));
+    }
+
+    public GeometryShaderCompiler.Plan plan() { return plan; }
+    public GeometryShaderCompiler.Bindings bindings() { return bindings; }
+    public GeometryVertexCompiler.Bindings vertexBindings() { return vertexBindings; }
+    public String vertexSource() { return vertexSource; }
+    public int vertexComputeProgram() { return vertexComputeProgram; }
+    public int computeProgram() { return computeProgram; }
+    public int rasterProgram() { return rasterProgram; }
+
+    public boolean isDispatchUniform(String name) {
+        return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.instanceBaseUniform())
+            || name.equals(plan.primitiveCountUniform()) || name.equals(plan.firstProvokingUniform());
+    }
+
+    /** Resolves the public uniform locations once after all three executables have linked. */
+    public void linkUniforms() {
+        for (int id : new int[]{vertexComputeProgram, computeProgram, rasterProgram}) {
+            ProgramObject stage = shaders.getProgram(id);
+            int[] locations = new int[owner.uniformSlotCount];
+            for (int i = 0; i < locations.length; i++) {
+                String name = owner.locationName[i];
+                locations[i] = id == computeProgram && isDispatchUniform(name) ? -1 : stage.nameToLocation.getInt(name);
+            }
+            uniformLocations.put(id, locations);
+        }
+    }
+
+    /** A binding qualifier in one source stage sets the initial unit for the linked GL uniform. */
+    public void setInitialUnits(String source) {
+        var constants = new GeometryConstants();
+        var tree = GlslTransformUtils.parseFullQuiet(source);
+        for (var external : tree.external_declaration()) {
+            var declaration = external.declaration();
+            if (declaration == null || declaration.init_declarator_list() == null) continue;
+            var list = declaration.init_declarator_list();
+            if (list.single_declaration() == null) continue;
+            var type = list.single_declaration().fully_specified_type();
+            if (type == null || type.type_qualifier() == null) continue;
+            var variables = ShaderIndex.declarators(list);
+            if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "const")) {
+                for (var variable : variables) {
+                    if (variable.initializer() != null) constants.definitions.put(variable.IDENTIFIER().getText(), variable.initializer());
+                }
+            } else if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
+                int unit = initialBinding(type.type_qualifier(), constants);
+                if (unit < 0) continue;
+                for (var variable : variables) {
+                    String name = variable.IDENTIFIER().getText();
+                    if (owner.allSamplerNames.contains(name)) setInitialUnit(owner.samplerTextureUnits, name, unit);
+                    if (owner.allImageNames.contains(name)) setInitialUnit(owner.imageTextureUnits, name, unit);
+                }
+            }
+        }
+    }
+
+    private static int initialBinding(GLSLParser.Type_qualifierContext type, GeometryConstants constants) {
+        for (var qualifier : type.single_type_qualifier()) {
+            if (qualifier.layout_qualifier() == null) continue;
+            for (var layout : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id())
+                if ("binding".equals(layout.getChild(0).getText())) return constants.value(layout.constant_expression());
+        }
+        return -1;
+    }
+
+    private static void setInitialUnit(Object2IntMap<String> bindings, String name, int unit) {
+        int previous = bindings.put(name, unit);
+        if (previous >= 0 && previous != unit) throw new IllegalArgumentException("Conflicting texture bindings for " + name);
+    }
+
+    /** Copies GL values by linked name, using each executable's own UBO offsets and array strides. */
+    public void syncUniforms(ContextState state, PipelineApplier pipeline, int program) {
+        int[] locations = uniformLocations.get(program);
+        if (locations == null) throw new IllegalArgumentException("Program does not belong to this geometry draw: " + program);
+        ProgramObject target = shaders.getProgram(program);
+        var source = state.uniformStaging(owner);
+        ProgramObject previous = state.boundProgramObj;
+        state.boundProgramObj = target;
+        try {
+            if (program == rasterProgram) {
+                if (rasterUsesExternalBlock) target.externalUboBinding = owner.externalUboBinding;
+            } else if (owner.externalUboBinding >= 0) {
+                // The host exposes one external uniform block at GL block index zero.
+                var map = target.computeBindingMap;
+                for (int i = 0; i < map.uboGlSlots().length; i++) {
+                    if (!map.uboIsDefaultBlock()[i]) {
+                        map.uboGlSlots()[i] = owner.externalUboBinding;
+                        break;
+                    }
+                }
+            }
+            for (int slot = 0; slot < locations.length; slot++) {
+                int dest = locations[slot];
+                if (dest < 0) continue;
+                String name = owner.locationName[slot];
+                if (owner.locationKind[slot] == ProgramObject.LOCATION_KIND_SAMPLER) {
+                    int unit = owner.samplerTextureUnits.getInt(name);
+                    if (unit >= 0 && target.samplerTextureUnits.put(name, unit) != unit) {
+                        target.locationSamplerUnit[dest] = unit;
+                        target.samplerUnitsDirty = true;
+                        state.samplerBindGen++;
+                    }
+                } else if (owner.locationKind[slot] == ProgramObject.LOCATION_KIND_IMAGE) {
+                    int unit = owner.imageTextureUnits.getInt(name);
+                    if (unit >= 0) target.imageTextureUnits.put(name, unit);
+                } else if (source.uniformDataBySlot[slot] != null) {
+                    pipeline.putUniform(state, dest, source.uniformDataBySlot[slot]);
+                }
+            }
+        } finally {
+            state.boundProgramObj = previous;
+        }
+    }
+
+    @Override
+    public void close() {
+        shaders.releaseProgramFinal(rasterProgram);
+        shaders.releaseProgramFinal(computeProgram);
+        shaders.releaseProgramFinal(vertexComputeProgram);
+    }
+}

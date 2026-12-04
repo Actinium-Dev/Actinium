@@ -171,6 +171,7 @@ public final class ResourceManager {
     private final Int2IntOpenHashMap bufferGlUsages = new Int2IntOpenHashMap();
     private final Int2IntOpenHashMap bufferStorageFlags = new Int2IntOpenHashMap();
     private final IntOpenHashSet undefinedContentBuffers = new IntOpenHashSet();
+    private final IntOpenHashSet exactStorageBuffers = new IntOpenHashSet();
     private final Int2LongOpenHashMap samplerHandles = new Int2LongOpenHashMap();
 
     private final LongOpenHashSet liveBufferHandles = new LongOpenHashSet();
@@ -939,9 +940,18 @@ public final class ResourceManager {
     }
 
     public long createBuffer(int glId, int usage, long size) {
+        return createBuffer(glId, usage, size, false);
+    }
+
+    /** Preserves the byte count visible to shader runtime arrays in whole-buffer SDL bindings. */
+    public long createExactStorageBuffer(int glId, int usage, int bytes) {
+        return createBuffer(glId, usage, bytes, true);
+    }
+
+    private long createBuffer(int glId, int usage, long size, boolean exact) {
         wLock.lock();
         try {
-            final long pooled = acquirePooledBuffer(usage, size);
+            final long pooled = exact ? 0 : acquirePooledBuffer(usage, size);
             if (pooled != 0) {
                 if (Tracy.ENABLED) bufferPoolHits.incrementAndGet();
                 bufferHandles.put(glId, pooled);
@@ -951,7 +961,7 @@ public final class ResourceManager {
                 notifyBufferLiveness();
                 return pooled;
             }
-            final int bucket = findGpuBucketIndex(size);
+            final int bucket = exact ? -1 : findGpuBucketIndex(size);
             final long allocSize = bucket >= 0 ? GPU_BUFFER_BUCKET_SIZES[bucket] : size;
             try (var stack = stackPush()) {
                 final SDL_GPUBufferCreateInfo ci = SDL_GPUBufferCreateInfo.calloc(stack)
@@ -964,6 +974,7 @@ public final class ResourceManager {
                     return 0;
                 }
                 if (Tracy.ENABLED) bufferCreates.incrementAndGet();
+                if (exact) exactStorageBuffers.add(glId);
                 bufferHandles.put(glId, handle);
                 liveBufferHandles.add(handle);
                 bufferSizes.put(glId, size);
@@ -1002,7 +1013,8 @@ public final class ResourceManager {
             hadEboShadow = deleteEboShadow(glId);
             deleteArrayShadow(glId);
             if (handle != 0) {
-                returnBufferToPool(handle, usage, size);
+                if (exactStorageBuffers.remove(glId)) deferredBufferReleases.add(handle);
+                else returnBufferToPool(handle, usage, size);
                 notifyBufferLiveness();
             }
         } finally {
@@ -3008,6 +3020,7 @@ public final class ResourceManager {
         releaseAllAndClear(bufferHandles, this::releaseBufferHandle);
         releaseAllAndClear(samplerHandles, h -> SDL_ReleaseGPUSampler(dev, h));
         bufferSizes.clear();
+        exactStorageBuffers.clear();
         bufferUsages.clear();
         bufferGlUsages.clear();
         bufferStorageFlags.clear();

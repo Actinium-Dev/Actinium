@@ -1,0 +1,277 @@
+package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
+
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
+import org.lwjgl.util.shaderc.Shaderc;
+import org.taumc.glsl.grammar.GLSLParser;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import static com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryInterface.Variable;
+import static com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.*;
+
+/** Generates per-invocation strip assembly and the final vertex fetch from the same record layout. */
+final class GeometrySources {
+    private static final Pattern VERSION = Pattern.compile("(?m)^[ \\t]*#\\s*version[^\\r\\n]*");
+    private static final Pattern EXTENSION = Pattern.compile("(?m)^[ \\t]*#\\s*extension[^\\r\\n]*");
+    private final String p;
+    private final GeometryInterface gs;
+    private final Bindings bindings;
+    private final int arity;
+    private final int slots;
+    private final List<Variable> consumers = new ArrayList<>();
+    private final List<Variable> results = new ArrayList<>();
+    private final Map<String, GeometryType> inBuiltins = new LinkedHashMap<>();
+    private final Map<String, GeometryType> outBuiltins = new LinkedHashMap<>();
+    private final RecordLayout in;
+    private final RecordLayout out;
+    private String primitiveId;
+
+    static Plan compile(String vs, String gs, String fs, Bindings bindings, Boolean firstProvoking) {
+        String prefix = "sdlGeometry";
+        while (gs.contains(prefix) || vs.contains(prefix)) prefix += "_";
+        var code = new GeometrySources(vs, gs, fs, bindings, prefix);
+        return new Plan(code.compute(firstProvoking), code.vertex(), code.gs.inputTopology, code.gs.outputTopology,
+            code.gs.invocations, code.gs.maxVertices, code.slots, code.in, code.out, code.primitiveId,
+            firstProvoking == null ? prefix + "FirstProvoking" : null, prefix + "PrimitiveBase",
+            prefix + "InstanceBase", prefix + "PrimitiveCount");
+    }
+
+    private GeometrySources(String vertexSource, String geometrySource, String fragmentSource, Bindings bindings, String prefix) {
+        this.p = prefix;
+        this.bindings = bindings;
+        gs = new GeometryInterface(geometrySource, true, p);
+        var vs = new GeometryInterface(vertexSource, false, p);
+        arity = gs.outputTopology.vertices();
+        slots = Math.multiplyExact(arity, Math.max(0, gs.maxVertices - arity + 1));
+        var producers = new ArrayList<Variable>();
+        gs.inputBuiltins.putIfAbsent("gl_Position", 0);
+        gs.outputBuiltins.putIfAbsent("gl_Position", 0);
+        for (var entry : gs.inputBuiltins.entrySet()) {
+            String name = entry.getKey();
+            int length = entry.getValue();
+            if (name.endsWith("Distance")) length = Math.max(length, vs.outputBuiltins.getOrDefault(name, -1));
+            var type = builtinType(name, length);
+            inBuiltins.put(name, type);
+            producers.add(builtin(name, name, type, false));
+            consumers.add(builtin(name, p + "in[$]." + renamed(name), type, false));
+        }
+        for (var variable : gs.inputs) {
+            if (!gs.reads(variable)) continue;
+            producers.add(vs.producer(variable));
+            consumers.add(variable);
+        }
+        in = RecordLayout.of(producers);
+        results.add(builtin("$valid", "$valid", GeometryType.of("uint", List.of()), false));
+        for (var entry : gs.outputBuiltins.entrySet()) {
+            String name = entry.getKey();
+            var type = builtinType(name, entry.getValue());
+            outBuiltins.put(name, type);
+            boolean flat = type.name().equals("int");
+            results.add(builtin(name, name, type, flat));
+            if (name.equals("gl_PrimitiveID")) primitiveId = renamed(name);
+        }
+        var fs = fragmentSource == null ? null : new GeometryInterface(fragmentSource, Shaderc.shaderc_fragment_shader, p);
+        for (var output : gs.outputs) {
+            if (fs == null || fs.flatAtRaster(output) == output.flat()) results.add(output);
+            else results.add(new Variable(output.key(), output.expression(), output.type(), output.location(), output.component(), !output.flat()));
+        }
+        out = RecordLayout.of(results);
+    }
+
+    private static Variable builtin(String key, String expression, GeometryType type, boolean flat) {
+        return new Variable(key, expression, type, -1, 0, flat);
+    }
+
+    private static GeometryType builtinType(String name, int length) {
+        return switch (name) {
+            case "gl_Position" -> GeometryType.of("vec4", List.of());
+            case "gl_PointSize" -> GeometryType.of("float", List.of());
+            case "gl_ClipDistance", "gl_CullDistance" -> GeometryType.of("float", List.of(length));
+            case "gl_PrimitiveID", "gl_Layer", "gl_ViewportIndex" -> GeometryType.of("int", List.of());
+            default -> throw new IllegalArgumentException("Unsupported GS built-in " + name);
+        };
+    }
+
+    private String renamed(String name) { return p + name.substring(3); }
+
+    private String buffer(int set, int binding, String access, String type, String name) {
+        return "layout(std430,set=" + set + ",binding=" + binding + ") " + access + " buffer " + p + name
+            + "Block { " + type + " " + p + name + "[]; };\n";
+    }
+
+    private String compute(Boolean first) {
+        var header = new StringBuilder("\nlayout(local_size_x=1, local_size_y=1, local_size_z=1) in;\n");
+        if (first == null) header.append("uniform int ").append(p).append("FirstProvoking;\n");
+        header.append("uniform uint ").append(p).append("PrimitiveBase, ").append(p).append("InstanceBase, ")
+            .append(p).append("PrimitiveCount;\n");
+        header.append(in.declaration(p + "Input")).append(out.declaration(p + "Output"))
+            .append(buffer(bindings.inputSet(), bindings.inputBinding(), "readonly", p + "Input", "Inputs"))
+            .append(buffer(bindings.indexSet(), bindings.indexBinding(), "readonly", "uint", "Indices"))
+            .append(buffer(bindings.outputSet(), bindings.outputBinding(), "writeonly", p + "Output", "Outputs"))
+            .append("struct ").append(p).append("PerVertex {\n");
+        inBuiltins.forEach((name, type) -> header.append(type.name()).append(' ').append(renamed(name))
+            .append(GeometryType.suffix(type.dimensions())).append(";\n"));
+        header.append("} ").append(p).append("in[").append(gs.inputTopology.vertices()).append("];\n");
+        outBuiltins.forEach((name, type) -> header.append(type.name()).append(' ').append(renamed(name))
+            .append(GeometryType.suffix(type.dimensions())).append(";\n"));
+        header.append("int ").append(p).append("PrimitiveIDIn, ").append(p).append("InvocationID;\n")
+            .append("void ").append(p).append("Emit();\nvoid ").append(p).append("End();\n");
+
+        for (String name : inBuiltins.keySet()) rename(name, renamed(name));
+        for (String name : outBuiltins.keySet()) {
+            if (!inBuiltins.containsKey(name)) rename(name, renamed(name));
+        }
+        rename("gl_in", p + "in");
+        rename("gl_PrimitiveIDIn", p + "PrimitiveIDIn");
+        rename("gl_InvocationID", p + "InvocationID");
+        rename("EmitVertex", p + "Emit");
+        rename("EndPrimitive", p + "End");
+        streamCalls("EmitStreamVertex", "Emit");
+        streamCalls("EndStreamPrimitive", "End");
+        var externals = gs.index.root().external_declaration();
+        boolean main = false;
+        for (var ext : externals) {
+            var func = ext.function_definition();
+            if (func != null && func.function_prototype().IDENTIFIER().getText().equals("main")) {
+                var token = func.function_prototype().IDENTIFIER().getSymbol();
+                gs.edits.add(new Edit(token.getStartIndex(), token.getStopIndex(), p + "Main"));
+                main = true;
+            }
+        }
+        if (!main) throw new IllegalArgumentException("Missing GS main function");
+        int start = externals.getFirst().getStart().getStartIndex();
+        gs.edits.add(new Edit(start, start - 1, header.toString()));
+        var body = GlslVulkanPreprocess.applyEdits(gs.index.source(), gs.edits);
+        String versioned = VERSION.matcher(body).replaceFirst("#version 460 core");
+        return versioned + "\n" + assembly(first) + wrapper();
+    }
+
+    private void rename(String name, String replacement) {
+        for (var token : gs.index.occurrences(name))
+            gs.edits.add(new Edit(token.getStartIndex(), token.getStopIndex(), replacement));
+    }
+
+    private void streamCalls(String name, String target) {
+        for (GLSLParser.Postfix_expressionContext call : gs.index.callsTo(name)) {
+            var args = call.function_call_parameters();
+            if (args == null || !args.getText().matches("0[uU]?"))
+                throw new IllegalArgumentException(name + " requires transform feedback for streams other than zero");
+            gs.edits.add(GeometryInterface.edit(call, p + target + "()"));
+        }
+    }
+
+    private String assembly(Boolean first) {
+        var text = new StringBuilder("""
+            uint @base, @written;
+            int @strip, @emits;
+            @Output @older, @previous;
+            void @End() { @strip = 0; }
+            void @Store(@Output vertex, @Output provoking) {
+            """);
+        for (int i = 1; i < results.size(); i++) {
+            if (results.get(i).flat()) {
+                String field = out.fields().get(i).name();
+                text.append("    vertex.").append(field).append(" = provoking.").append(field).append(";\n");
+            }
+        }
+        text.append("""
+                @Outputs[@base + @written++] = vertex;
+            }
+            void @Emit() {
+            """).append("    if (@emits >= ").append(gs.maxVertices).append(") return;\n")
+            .append("    ++@emits;\n    @Output @current;\n    @current.f0 = 1u;\n");
+        for (int i = 1; i < results.size(); i++) {
+            var result = results.get(i);
+            String expr = outBuiltins.containsKey(result.key()) ? renamed(result.key()) : result.expression();
+            text.append("    @current.").append(out.fields().get(i).name()).append(" = ").append(expr).append(";\n");
+        }
+        switch (arity) {
+            case 1 -> text.append("    @Store(@current, @current);\n");
+            case 2 -> text.append("""
+                    if (@strip >= 1) {
+                        @Output provoking = PROVOKING;
+                        @Store(@previous, provoking);
+                        @Store(@current, provoking);
+                    }
+                    @previous = @current;
+                """.replace("PROVOKING", provoking(first, "@previous")));
+            case 3 -> text.append("""
+                    if (@strip >= 2) {
+                        @Output provoking = PROVOKING;
+                        if ((@strip & 1) == 0) {
+                            @Store(@older, provoking);
+                            @Store(@previous, provoking);
+                        } else {
+                            @Store(@previous, provoking);
+                            @Store(@older, provoking);
+                        }
+                        @Store(@current, provoking);
+                    }
+                    @older = @previous;
+                    @previous = @current;
+                """.replace("PROVOKING", provoking(first, "@older")));
+            default -> throw new IllegalStateException("Invalid GS output arity " + arity);
+        }
+        return text.append("    ++@strip;\n}\n").toString().replace("@", p);
+    }
+
+    private static String provoking(Boolean fixed, String first) {
+        if (fixed == null) return "@FirstProvoking != 0 ? " + first + " : @current";
+        return fixed ? first : "@current";
+    }
+
+    private String wrapper() {
+        int corners = gs.inputTopology.vertices();
+        var text = new StringBuilder("""
+            void main() {
+                uint @id = @PrimitiveBase + gl_WorkGroupID.x;
+                uint @primitive = (@InstanceBase + gl_WorkGroupID.y) * @PrimitiveCount + @id;
+                @PrimitiveIDIn = int(@id);
+                @InvocationID = int(gl_WorkGroupID.z);
+            """).append("    @base = (@primitive * ").append(gs.invocations).append("u + gl_WorkGroupID.z) * ")
+            .append(slots).append("u;\n    @written = 0u; @strip = 0; @emits = 0;\n")
+            .append("    for (uint @corner = 0u; @corner < ").append(corners).append("u; ++@corner) {\n")
+            .append("        @Input @record = @Inputs[@Indices[@primitive * ").append(corners).append("u + @corner]];\n");
+        for (int i = 0; i < consumers.size(); i++) {
+            text.append("        ").append(consumers.get(i).expression().replace("$", "@corner")).append(" = @record.")
+                .append(in.fields().get(i).name()).append(";\n");
+        }
+        text.append("    }\n    @Main();\n    for (uint i = @written; i < ").append(slots)
+            .append("u; ++i) @Outputs[@base + i].f0 = 0u;\n}\n");
+        return text.toString().replace("@", p);
+    }
+
+    private String vertex() {
+        var text = new StringBuilder("#version 460 core\n");
+        var extensions = EXTENSION.matcher(gs.index.source());
+        while (extensions.find()) text.append(extensions.group()).append('\n');
+        if (outBuiltins.containsKey("gl_Layer") || outBuiltins.containsKey("gl_ViewportIndex"))
+            text.append("#extension GL_ARB_shader_viewport_layer_array : require\n");
+        if (outBuiltins.containsKey("gl_ClipDistance") || outBuiltins.containsKey("gl_CullDistance")) {
+            text.append("out gl_PerVertex { vec4 gl_Position; float gl_PointSize;\n");
+            outBuiltins.forEach((name, type) -> {
+                if (name.endsWith("Distance")) text.append("float ").append(name)
+                    .append(GeometryType.suffix(type.dimensions())).append(";\n");
+            });
+            text.append("};\n");
+        }
+        text.append(out.declaration(p + "Output"))
+            .append(buffer(bindings.vertexSet(), bindings.vertexBinding(), "readonly", p + "Output", "Outputs"))
+            .append(gs.vertexDeclarations);
+        if (primitiveId != null) text.append("flat out int ").append(primitiveId).append(";\n");
+        text.append("void main() {\n    uint " + p + "Slot = uint(gl_VertexIndex);\n    if (").append(p)
+            .append("Outputs[" + p + "Slot].f0 == 0u) {\n        gl_Position = vec4(2.0, 0.0, 0.0, 1.0);\n    } else {\n");
+        for (int i = 1; i < results.size(); i++) {
+            var result = results.get(i);
+            String target = result.key().equals("gl_PrimitiveID") ? primitiveId : result.expression();
+            text.append("        ").append(target).append(" = ").append(p).append("Outputs[" + p + "Slot].")
+                .append(out.fields().get(i).name()).append(";\n");
+        }
+        return text.append("    }\n}\n").toString();
+    }
+}

@@ -67,7 +67,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         uniformBlockOverrides = byIndex;
     }
 
-    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers) {
+    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks) {
         final int programId = st.boundProgram;
         if (programId == 0) return 0;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
@@ -125,7 +125,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 && bindRoStorageTextures(st, prog, pass, map, images, stack)
                 && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
             if (!ok) return 0;
-            pushComputeUboData(st, cb, prog, uboSlots);
+            pushComputeUboData(st, cb, prog, uboSlots, blocks);
 
             SDL_BindGPUComputePipeline(pass, pipeline);
             if (images != null) activeImages.set(images);
@@ -189,7 +189,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
-            pushComputeUboData(st, cb, prog, map.uboGlSlots());
+            pushComputeUboData(st, cb, prog, map.uboGlSlots(), uniformBlockOverrides);
             if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
             return;
@@ -241,11 +241,15 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public long beginBatchedComputeDispatch(ContextState st, boolean cycleRwBuffers) {
-        return beginComputePass(st, cycleRwBuffers, true);
+        return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides);
+    }
+
+    long beginComputePassWithUniformBlocks(ContextState st, ByteBuffer[] blocks) {
+        return beginComputePass(st, false, true, blocks);
     }
 
     public long beginComputePassWithoutStorageBuffers(ContextState st) {
-        return beginComputePass(st, false, false);
+        return beginComputePass(st, false, false, uniformBlockOverrides);
     }
 
     public boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot) {
@@ -323,6 +327,10 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public void pushPendingComputeUniforms(ContextState st) {
+        pushPendingComputeUniforms(st, uniformBlockOverrides);
+    }
+
+    void pushPendingComputeUniforms(ContextState st, ByteBuffer[] blocks) {
         final int programId = st.boundProgram;
         if (programId == 0) return;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
@@ -331,7 +339,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (cb == 0) return;
         final int[] uboSlots = prog.computeBindingMap.uboGlSlots();
         if (uboSlots.length == 0) return;
-        pushComputeUboData(st, cb, prog, uboSlots);
+        pushComputeUboData(st, cb, prog, uboSlots, blocks);
     }
 
     private long standInStorageTex(ContextState st, ShaderManager.ComputeBindingMap map, int i, int unit, boolean readWrite) {
@@ -407,7 +415,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return true;
     }
 
-    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots) {
+    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots, ByteBuffer[] blocks) {
         if (prog.lastComputeUboHash == null || prog.lastComputeUboHash.length != uboSlots.length) {
             prog.lastComputeUboHash = new long[uboSlots.length];
             prog.lastComputeCb = 0;
@@ -433,8 +441,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 if (us.fsUniformBuf == null || prog.fragmentUboSize <= 0) continue;
                 view = us.fsUniformBuf;
                 view.position(0).limit(prog.fragmentUboSize);
-            } else if (uniformBlockOverrides != null && i < uniformBlockOverrides.length && uniformBlockOverrides[i] != null) {
-                view = uniformBlockOverrides[i];
+            } else if (blocks != null && i < blocks.length && blocks[i] != null) {
+                view = blocks[i];
                 view.position(0);
                 if (!view.hasRemaining()) continue;
             } else {

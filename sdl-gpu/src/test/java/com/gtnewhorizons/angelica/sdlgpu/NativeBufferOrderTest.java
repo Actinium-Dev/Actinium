@@ -22,6 +22,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
@@ -271,6 +272,147 @@ class NativeBufferOrderTest {
             backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
             backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, 0, 0);
             backend.deleteTextures(second);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryShaderExpandsAnIndexedPrimitiveIntoSeparateStrips() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 430 core
+                layout(triangles) in;
+                layout(triangle_strip, max_vertices=8) out;
+                in vec4 color[];
+                flat out vec4 stripColor;
+                void main() {
+                    for (int strip = 0; strip < 2; strip++) {
+                        for (int corner = 0; corner < 4; corner++) {
+                            stripColor = color[strip];
+                            gl_Position = vec4(float(strip + (corner >> 1)) - 1.0,
+                                float(corner & 1) * 2.0 - 1.0, 0, 1);
+                            EmitVertex();
+                        }
+                        EndPrimitive();
+                    }
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                flat in vec4 stripColor;
+                layout(location=0) out vec4 pixel;
+                void main() { pixel = stripColor; }
+                """);
+            link(program);
+            colorBuffer(BLUE, BLACK, GREEN);
+            store(EBO, words(2, 0, 1));
+            backend.useProgram(program);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
+            assertHalves(GREEN, BLUE);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryStorageWritesSurviveDiscardRestartAndInstancing() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                flat out int stamp;
+                void main() {
+                    stamp = gl_VertexID + 10 * gl_InstanceID;
+                    gl_Position = vec4(0, 0, 0, 1);
+                }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 430 core
+                layout(lines) in;
+                layout(points, max_vertices=1) out;
+                flat in int stamp[];
+                layout(std430, binding=2) buffer Counter { int total; };
+                uniform int scale;
+                void main() {
+                    atomicAdd(total, (10 * stamp[0] + stamp[1]) * scale + gl_PrimitiveIDIn);
+                    gl_Position = gl_in[0].gl_Position;
+                    EmitVertex();
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location=0) out vec4 pixel;
+                void main() { pixel = vec4(1); }
+                """);
+            link(program);
+            int counter = ssbo(2, 11);
+            store(EBO, words(99, 2, 0, -1, 1, 2));
+            backend.useProgram(program);
+            backend.uniform1i(backend.getUniformLocation(program, "scale"), 2);
+            backend.enable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            backend.enable(GL30.GL_RASTERIZER_DISCARD);
+            backend.drawElementsInstanced(GL11.GL_LINE_STRIP, 5, GL11.GL_UNSIGNED_INT, Integer.BYTES, 2);
+            backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            // Per instance the two lines use vertices (2,0) and (1,2). Restart preserves primitive IDs.
+            assertEquals(11 + 2 * (20 + 12 + 130 + 122) + 2, readWord(counter));
+            assertHalves(0xff0000ff, 0xff0000ff);
+        } finally {
+            backend.disable(GL30.GL_RASTERIZER_DISCARD);
+            backend.disable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryIndirectDrawUsesBaseInstanceDivisorAndExplicitZeroStride() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 460 core
+                layout(location=0) in uint instanceValue;
+                layout(location=1) in uint constantStream;
+                flat out uint value;
+                void main() {
+                    value = instanceValue + constantStream + uint(100 * gl_DrawID + gl_BaseInstance);
+                    gl_Position = vec4(0, 0, 0, 1);
+                }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 460 core
+                layout(points) in;
+                layout(points, max_vertices=1) out;
+                flat in uint value[];
+                layout(std430, binding=2) buffer Counter { uint total; };
+                void main() {
+                    atomicAdd(total, value[0]);
+                    gl_Position = gl_in[0].gl_Position;
+                    EmitVertex();
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT.replace("pixel = color", "pixel = vec4(1)"));
+            link(program);
+            backend.useProgram(program);
+            int counter = ssbo(2, 0);
+            store(VBO, words(1000, 2, 7, 9, 1100, 1200));
+            backend.vertexAttribIPointer(0, 1, GL11.GL_UNSIGNED_INT, 0, 0);
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribDivisor(0, 2);
+            int fixed = store(VBO, words(3, 600, 900, 1200));
+            backend.vertexAttribIPointer(1, 1, GL11.GL_UNSIGNED_INT, 0, 0);
+            backend.bindVertexBuffer(1, fixed, 0, 0);
+            backend.enableVertexAttribArray(1);
+            store(GL40.GL_DRAW_INDIRECT_BUFFER, words(1, 3, 1, 1, 0, 1, 1, 2, 3));
+            backend.enable(GL30.GL_RASTERIZER_DISCARD);
+            backend.multiDrawArraysIndirect(GL11.GL_POINTS, 0L, 2, 20);
+            assertEquals((2 + 2 + 7) + 3 * (3 + 1) + (9 + 3 + 3 + 100), readWord(counter));
+        } finally {
+            backend.disable(GL30.GL_RASTERIZER_DISCARD);
             backend.useProgram(0);
             backend.deleteProgram(program);
         }

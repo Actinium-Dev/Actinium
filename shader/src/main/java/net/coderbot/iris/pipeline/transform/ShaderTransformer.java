@@ -382,7 +382,7 @@ public class ShaderTransformer {
             return;
         }
 
-        final String vsh = result.get(PatchShaderType.VERTEX);
+        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
         final String fsh = result.get(PatchShaderType.FRAGMENT);
         final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
             case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
@@ -421,7 +421,7 @@ public class ShaderTransformer {
             Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
         }
 
-        final String vsh = result.get(PatchShaderType.VERTEX);
+        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
         final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtractVertexReplay(vsh) : null;
         if (vshResult == null) return;
         result.put(PatchShaderType.VERTEX, vshResult.strippedSource());

@@ -20,6 +20,9 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.dxbc.DxbcCrossCompile;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -74,6 +77,7 @@ import java.util.function.Supplier;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUComputePipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUShader;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_DXBC;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_DXIL;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_MSL;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_SPIRV;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
@@ -240,6 +244,7 @@ public final class ShaderManager {
         if (!raw.isEmpty() && raw.charAt(raw.length() - 1) == '\0') {
             raw = raw.substring(0, raw.length() - 1);
         }
+        obj.originalSource = raw;
 
         final PrewarmHit hit = lookupPrewarm(raw, obj.type);
         if (hit != null) {
@@ -575,7 +580,7 @@ public final class ShaderManager {
 
     public String getShaderSource(int shader) {
         final ShaderObject obj = shaderObjects.get(shader);
-        return obj != null ? obj.source : "";
+        return obj != null ? obj.originalSource : "";
     }
 
     public int createProgram() {
@@ -596,11 +601,19 @@ public final class ShaderManager {
         else                         { oldSlot = prog.fragmentShader; prog.fragmentShader = shader; }
 
         if (oldSlot == shader) return;
-        if (oldSlot != 0) {
-            final ShaderObject oldObj = shaderObjects.get(oldSlot);
-            if (oldObj != null && oldObj.attachCount > 0) oldObj.attachCount--;
-        }
+        releaseShaderAttachment(oldSlot);
         shObj.attachCount++;
+    }
+
+    public void detachShader(int program, int shader) {
+        ProgramObject prog = programObjects.get(program);
+        if (prog == null || shader == 0) return;
+        if (prog.vertexShader == shader) prog.vertexShader = 0;
+        else if (prog.geometryShader == shader) prog.geometryShader = 0;
+        else if (prog.fragmentShader == shader) prog.fragmentShader = 0;
+        else if (prog.computeShader == shader) prog.computeShader = 0;
+        else return;
+        releaseShaderAttachment(shader);
     }
 
     private static String stageLinkError(String stage, ShaderObject obj) {
@@ -1377,6 +1390,10 @@ public final class ShaderManager {
     }
 
     private void releaseProgramGpuResources(ProgramObject prog) {
+        if (prog.geometry != null) {
+            prog.geometry.close();
+            prog.geometry = null;
+        }
         final long dev = device.getDevice();
         for (VertexVariant v : prog.vertexVariants.values()) {
             if (v.sdlShader != 0) SDL_ReleaseGPUShader(dev, v.sdlShader);
@@ -1635,6 +1652,7 @@ public final class ShaderManager {
             obj.reflection = reflectStage(obj.spirv, obj.isVertex(), obj.explicitVsInputs);
         }
         obj.compiled = true;
+        obj.compiledOriginalSource = obj.originalSource;
         obj.infoLog = "";
     }
 
@@ -1872,6 +1890,8 @@ public final class ShaderManager {
     }
 
     public static final class ShaderObject {
+        private String originalSource = "";
+        private String compiledOriginalSource = "";
         public final int type; // GL_VERTEX_SHADER or GL_FRAGMENT_SHADER
         public String source = "";
         public ByteBuffer spirv;
@@ -2005,6 +2025,12 @@ public final class ShaderManager {
         final ProgramObject prog = programObjects.get(program);
         if (prog == null) return;
 
+        if (prog.computeShader != 0 && prog.geometryShader != 0) {
+            releaseProgramGpuResources(prog);
+            prog.linked = false;
+            prog.infoLog = "Compute and geometry shaders cannot be linked in the same program";
+            return;
+        }
         if (prog.computeShader != 0 && prog.vertexShader == 0 && prog.fragmentShader == 0) {
             linkComputeProgram(program, prog);
             return;
@@ -2017,19 +2043,25 @@ public final class ShaderManager {
         final boolean vertexBad = vs == null || !vs.compiled;
         final boolean fragmentBad = fs == null || !fs.compiled;
         if (vertexBad || fragmentBad) {
+            if (gs != null || prog.geometry != null) releaseProgramGpuResources(prog);
             prog.linked = false;
             prog.infoLog = !fragmentBad ? stageLinkError("Vertex", vs) : !vertexBad ? stageLinkError("Fragment", fs) : stageLinkError("Vertex", vs) + "; " + stageLinkError("Fragment", fs);
             return;
         }
 
         if (gs != null && !gs.compiled) {
+            releaseProgramGpuResources(prog);
             prog.linked = false;
-            prog.infoLog = "Geometry shader not compiled";
+            prog.infoLog = "Geometry shader not compiled: " + gs.infoLog;
             return;
         }
 
         releaseProgramGpuResources(prog);
         prog.resetUniformLayout();
+        if (gs != null) {
+            linkGeometryProgram(program, prog, vs, gs, fs);
+            return;
+        }
         try {
             applyUboMembers(prog, vs.reflection, true);
             applyUboMembers(prog, fs.reflection, false);
@@ -2077,12 +2109,8 @@ public final class ShaderManager {
         prog.boolUniforms.clear();
         prog.boolUniforms.addAll(vs.boolUniforms);
         prog.boolUniforms.addAll(fs.boolUniforms);
-        if (gs != null) prog.boolUniforms.addAll(gs.boolUniforms);
         LOG.debug("Program {} resources: VS={} FS={} vsSamplers={} fsSamplers={}", program,
             prog.vertexResources, prog.fragmentResources, prog.vertexSamplerNames, prog.fragmentSamplerNames);
-        if (gs != null) {
-            LOG.warn("Program {} has geometry shader attached -- GS emulation not yet implemented, GS will be ignored", program);
-        }
         if (prog.vertexGraphicsBindingMap.rwStorageTextureGlSlots().length > 0
             || prog.fragmentGraphicsBindingMap.rwStorageTextureGlSlots().length > 0) {
             LOG.error("Program {} has a graphics-stage RW storage image (SDL_GPU unsupported); ensure RwImageStoreExtractor stripped it. Rejecting link.", program);
@@ -2111,6 +2139,107 @@ public final class ShaderManager {
         prog.buildUniformSlotArrays();
         prog.linked = true;
         prog.infoLog = "";
+    }
+
+    private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject gs, ShaderObject fs) {
+        try {
+            prog.vertexSpirv = copyBuffer(vs.spirv);
+            applyAttribLocationsAndInputMask(prog, vs.reflection);
+            memFree(prog.vertexSpirv);
+            prog.vertexSpirv = null;
+            prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
+            String vertexSource = vs.compiledOriginalSource;
+            String geometrySource = gs.compiledOriginalSource;
+            String fragmentSource = preprocessed(fs.compiledOriginalSource, fs.type);
+            var bindings = geometryBindings(gs, fs);
+            int[] vertexSlots = freeStorageBindings(new IntOpenHashSet(vs.graphicsBindingMap.roSsboGlSlots()), 3, "Vertex compute");
+            var vertexBindings = new GeometryVertexCompiler.Bindings(0, vertexSlots[0], 0, vertexSlots[1], 0, vertexSlots[2]);
+            prog.geometry = new GeometryProgram(this, prog, vertexSource, geometrySource, fragmentSource, bindings, vertexBindings);
+            prog.vertexSource = vertexSource;
+            prog.vertexReflection = vs.reflection;
+            prog.fragmentSource = fragmentSource;
+            prog.maxFragOutputLocation = getProgram(prog.geometry.rasterProgram()).maxFragOutputLocation;
+            prog.allSamplerNames.clear();
+            prog.allImageNames.clear();
+            prog.imageTextureUnits.clear();
+            prog.boolUniforms.clear();
+            prog.boolUniforms.addAll(vs.boolUniforms);
+            prog.boolUniforms.addAll(gs.boolUniforms);
+            prog.boolUniforms.addAll(fs.boolUniforms);
+            mergeGeometryUniforms(prog, getProgram(prog.geometry.vertexComputeProgram()), false);
+            mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
+            mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
+            prog.buildUniformSlotArrays();
+            prog.geometry.linkUniforms();
+            if (!prog.allImageNames.isEmpty() || !prog.allSamplerNames.isEmpty()) {
+                prog.geometry.setInitialUnits(preprocessed(vertexSource, vs.type));
+                prog.geometry.setInitialUnits(preprocessed(geometrySource, gs.type));
+                prog.geometry.setInitialUnits(fragmentSource);
+            }
+            prog.linked = true;
+            prog.infoLog = "";
+        } catch (RuntimeException failure) {
+            releaseProgramGpuResources(prog);
+            prog.resetUniformLayout();
+            prog.linked = false;
+            prog.infoLog = "Geometry program link failed: " + failure.getMessage();
+            LOG.error("Program {}: {}", program, prog.infoLog, failure);
+        }
+    }
+
+    private static GeometryShaderCompiler.Bindings geometryBindings(ShaderObject gs, ShaderObject fs) {
+        var used = new IntOpenHashSet();
+        boolean reflected = withSpvc(gs.spirv, false, (compiler, resources, stack) -> {
+            forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack, (i, resource) ->
+                used.add(Spvc.spvc_compiler_get_decoration(compiler, resource.id(), Spv.SpvDecorationBinding)));
+            return true;
+        });
+        if (!reflected) throw new IllegalArgumentException("Geometry SSBO reflection failed");
+        int[] free = freeStorageBindings(used, 3, "Geometry compute");
+        int[] raster = freeStorageBindings(new IntOpenHashSet(fs.graphicsBindingMap.roSsboGlSlots()), 1, "Geometry raster");
+        return new GeometryShaderCompiler.Bindings(0, free[0], 0, free[1], 0, free[2], 0, raster[0]);
+    }
+
+    private static int[] freeStorageBindings(IntOpenHashSet used, int required, String stage) {
+        int[] free = new int[required];
+        int count = 0;
+        for (int slot = ContextState.MAX_INDEXED_BUFFERS - 1; slot >= 0 && count < free.length; slot--)
+            if (!used.contains(slot)) free[count++] = slot;
+        if (count != required) throw new IllegalArgumentException(stage + " needs " + required + " free SSBO binding points");
+        return free;
+    }
+
+    private static void mergeGeometryUniforms(ProgramObject owner, ProgramObject stage, boolean geometryCompute) {
+        owner.boolUniforms.addAll(stage.boolUniforms);
+        for (var it = FastutilIterators.fastIterator(stage.nameToLocation); it.hasNext();) {
+            var entry = it.next();
+            String name = entry.getKey();
+            if (geometryCompute && owner.geometry.isDispatchUniform(name)) continue;
+            int slot = entry.getIntValue();
+            boolean sampler = stage.allSamplerNames.contains(name);
+            boolean image = stage.allImageNames.contains(name);
+            int existing = owner.nameToLocation.getInt(name);
+            if (existing >= 0 && (owner.allSamplerNames.contains(name) != sampler || owner.allImageNames.contains(name) != image))
+                throw new IllegalArgumentException("Conflicting geometry uniform types for " + name);
+            var info = stage.memberInfo(slot);
+            if (info == null) {
+                if (sampler) owner.allSamplerNames.add(name);
+                if (image) owner.allImageNames.add(name);
+                ensureLocation(owner, name);
+                continue;
+            }
+            // The GL program stores one value per name. Each executable marshals it into its own block.
+            var member = new UboMember(name, 0, info.size(), info.arrayStride(), info.vectorSize(),
+                info.columns(), info.baseType(), info.arrayLen());
+            int location = ensureLocation(owner, member);
+            if (existing >= 0) continue;
+            int offset = owner.fragmentUboSize;
+            var aggregate = new UniformMemberInfo(offset, info.size(), info.arrayStride(), false,
+                info.vectorSize(), info.columns(), info.baseType(), info.arrayLen());
+            owner.fragmentUboSize = Math.addExact(offset, (info.size() + 15) & ~15);
+            owner.locationToMemberInfo.put(location, aggregate);
+            owner.fragmentMemberInfo.put(location, aggregate);
+        }
     }
 
     public static final String PER_FRAME_BLOCK_NAME = "AngelicaPerFrame";
@@ -2191,10 +2320,7 @@ public final class ShaderManager {
     }
 
     public void shutdown() {
-        for (ProgramObject prog : programObjects.values()) {
-            releaseProgramGpuResources(prog);
-        }
-        programObjects.clear();
+        for (int id : programObjects.keySet().toIntArray()) releaseProgramFinal(id);
         for (ShaderObject obj : shaderObjects.values()) {
             discardSpirvFuture(obj);
             if (obj.spirv != null) memFree(obj.spirv);
@@ -2230,6 +2356,7 @@ public final class ShaderManager {
     }
 
     public static final class ProgramObject {
+        public GeometryProgram geometry;
         public ByteBuffer computeSpirv;
         public ByteBuffer fragmentSpirv;
         public ByteBuffer geometrySpirv;

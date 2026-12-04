@@ -164,6 +164,8 @@ public final class ContextState {
     public float depthClearValue = 1.0f;
     public int stencilClearValue;
     public boolean primitiveRestartEnabled;
+    public boolean fixedIndexRestart;
+    public boolean firstProvoking;
     public int primitiveRestartSentinel;
 
     public boolean viewportDirty = true;
