@@ -202,7 +202,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final FenceTracker fenceTracker = new FenceTracker(device, frameManager);
     private final LongArrayFIFOQueue frameSyncs = new LongArrayFIFOQueue();
     private final FBOClearTracker fboClearTracker = new FBOClearTracker(frameManager, resourceManager, shaderManager);
-    private final SampledTextureViews sampledViews = new SampledTextureViews(resourceManager, frameManager, fboClearTracker);
+    private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
+    private final SampledTextureViews sampledViews = new SampledTextureViews(resourceManager, frameManager, fboClearTracker, depthStencilReadback);
     private final SamplerBinder samplerBinder = new SamplerBinder(device, resourceManager, shaderManager);
     private final MovedSamplerConversion movedSamplerConversion = new MovedSamplerConversion(frameManager, pipelineStore, fullscreenPass);
     private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion, sampledViews);
@@ -218,7 +219,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
     private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
-    private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
@@ -5109,6 +5109,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 case GL11.GL_TEXTURE_MAG_FILTER -> GL11.GL_LINEAR;
                 case GL11.GL_TEXTURE_WRAP_S, GL11.GL_TEXTURE_WRAP_T, GL12.GL_TEXTURE_WRAP_R -> GL11.GL_REPEAT;
                 case GL12.GL_TEXTURE_MAX_LEVEL -> 1000;
+                case GL43.GL_DEPTH_STENCIL_TEXTURE_MODE -> GL11.GL_DEPTH_COMPONENT;
                 default -> 0;
             };
         }
@@ -5120,6 +5121,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL12.GL_TEXTURE_WRAP_R -> ss.wrapR;
             case GL12.GL_TEXTURE_MAX_LEVEL -> ss.maxLevel < 0 ? 1000 : ss.maxLevel;
             case GL12.GL_TEXTURE_BASE_LEVEL -> ss.baseLevel;
+            case GL43.GL_DEPTH_STENCIL_TEXTURE_MODE -> ss.depthStencilMode;
             case GL14.GL_GENERATE_MIPMAP -> ss.generateMipmap ? GL11.GL_TRUE : GL11.GL_FALSE;
             default -> 0;
         };

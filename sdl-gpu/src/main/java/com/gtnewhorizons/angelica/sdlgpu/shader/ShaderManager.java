@@ -844,15 +844,16 @@ public final class ShaderManager {
         }
     }
 
-    private static @Nullable String slotBudgetError(String stage, ResourceCounts counts, boolean[] movedSamplers) {
+    private static @Nullable String slotBudgetError(String stage, ResourceCounts counts, boolean[] movedSamplers, int integerSamplers) {
         if (counts.numSamplers() > SamplerOverflow.SAMPLER_SLOTS) {
             int moved = 0;
             for (boolean m : movedSamplers) if (m) moved++;
             final String limit = "Too many " + stage + " shader texture samplers (" + counts.numSamplers() + ", maximum " + SamplerOverflow.SAMPLER_SLOTS + ")";
             return moved == 0 ? limit : limit + ", even after moving " + moved + " that are only read through texelFetch/textureSize to texture slots";
         }
-        if (counts.numStorageTextures() > SamplerOverflow.TEXTURE_SLOTS) {
-            return stage + " shader reads " + counts.numStorageTextures() + " images and textures without a sampler but SDL_GPU binds at most "
+        int storageTextures = counts.numStorageTextures() + Integer.bitCount(integerSamplers);
+        if (storageTextures > SamplerOverflow.TEXTURE_SLOTS) {
+            return stage + " shader needs " + storageTextures + " read-only texture slots but SDL_GPU binds at most "
                 + SamplerOverflow.TEXTURE_SLOTS + " per stage";
         }
         return null;
@@ -872,8 +873,10 @@ public final class ShaderManager {
         prog.computeSpirv = copyBuffer(cs.spirv);
         prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
         final ComputeBindingMap bindings = prog.computeBindingMap;
+        prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
         applyInitialTextureUnits(cs.source, bindings);
-        final String bindingError = computeBindingError(bindings);
+        final String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
+            ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS : computeBindingError(bindings);
         if (bindingError != null) {
             prog.linked = false;
             prog.infoLog = bindingError;
@@ -977,14 +980,18 @@ public final class ShaderManager {
 
     private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, int readers, int writers) {
         final int[] localSize = CrossCompileUtil.parseLocalSize(module);
-        final CrossCompiled cc = crossCompile(module, GL43.GL_COMPUTE_SHADER, false);
+        int integerSamplers = IntegerSampledImages.bindings(module);
+        ByteBuffer split = IntegerSampledImages.split(module, integerSamplers, 0,
+            bindings.samplerNames().length + bindings.roStorageTextureNames().length);
+        CrossCompiled cc = null;
         try (var stack = stackPush()) {
+            cc = crossCompile(split, GL43.GL_COMPUTE_SHADER, false);
             final SDL_GPUComputePipelineCreateInfo ci = SDL_GPUComputePipelineCreateInfo.calloc(stack)
                 .code(cc.code())
                 .entrypoint(stack.ASCII(cc.entrypoint()))
                 .format(cc.targetFormat())
                 .num_samplers(bindings.samplerNames().length)
-                .num_readonly_storage_textures(bindings.roStorageTextureNames().length)
+                .num_readonly_storage_textures(bindings.roStorageTextureNames().length + Integer.bitCount(integerSamplers))
                 .num_readonly_storage_buffers(readers)
                 .num_readwrite_storage_textures(bindings.rwStorageTextureNames().length)
                 .num_readwrite_storage_buffers(writers)
@@ -992,7 +999,8 @@ public final class ShaderManager {
                 .threadcount_x(localSize[0]).threadcount_y(localSize[1]).threadcount_z(localSize[2]);
             return SDL_CreateGPUComputePipeline(device.getDevice(), ci);
         } finally {
-            if (cc.ownsCode()) memFree(cc.code());
+            if (cc != null && cc.ownsCode()) memFree(cc.code());
+            if (split != module) memFree(split);
         }
 
     }
@@ -1557,8 +1565,12 @@ public final class ShaderManager {
         final ByteBuffer shaderSpirv = shaderType == GL20.GL_FRAGMENT_SHADER && GLSMConfig.sdlGpuInitializeFragmentOutputs
             ? FragmentOutputInitializer.initialize(spirv) : spirv;
         CrossCompiled cc = null;
+        ByteBuffer split = shaderSpirv;
         try (var stack = stackPush()) {
-            cc = crossCompile(shaderSpirv, shaderType, dxil);
+            int integerSamplers = IntegerSampledImages.bindings(shaderSpirv);
+            split = IntegerSampledImages.split(shaderSpirv, integerSamplers, stage == SDL_GPU_SHADERSTAGE_VERTEX ? 0 : 2,
+                numSamplers + numStorageTextures);
+            cc = crossCompile(split, shaderType, dxil);
             final SDL_GPUShaderCreateInfo ci = SDL_GPUShaderCreateInfo.calloc(stack)
                 .code(cc.code())
                 .entrypoint(stack.ASCII(cc.entrypoint()))
@@ -1567,7 +1579,7 @@ public final class ShaderManager {
                 .num_samplers(numSamplers)
                 .num_uniform_buffers(numUniformBuffers)
                 .num_storage_buffers(numStorageBuffers)
-                .num_storage_textures(numStorageTextures);
+                .num_storage_textures(numStorageTextures + Integer.bitCount(integerSamplers));
 
             LOG.debug("Creating SDL shader: stage={} samplers={} ubos={} ssbos={} storTex={} fmt=0x{} entry={} code=[pos={} lim={} rem={}]",
                 stage, numSamplers, numUniformBuffers, numStorageBuffers, numStorageTextures,
@@ -1581,6 +1593,7 @@ public final class ShaderManager {
             return handle;
         } finally {
             if (cc != null && cc.ownsCode()) memFree(cc.code());
+            if (split != shaderSpirv) memFree(split);
             if (shaderSpirv != spirv) memFree(shaderSpirv);
         }
     }
@@ -2205,6 +2218,8 @@ public final class ShaderManager {
 
         prog.vertexResources = vs.reflection.counts();
         prog.fragmentResources = fs.reflection.counts();
+        prog.vertexIntegerSamplers = IntegerSampledImages.bindings(prog.vertexSpirv);
+        prog.fragmentIntegerSamplers = IntegerSampledImages.bindings(prog.fragmentSpirv);
         prog.vertexGraphicsBindingMap = vs.graphicsBindingMap;
         prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
         prog.vertexSamplerNames = vs.reflection.samplerNames();
@@ -2230,9 +2245,9 @@ public final class ShaderManager {
             prog.infoLog = "graphics-stage RW storage image present";
             return;
         }
-        String overBudget = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler);
+        String overBudget = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler, prog.vertexIntegerSamplers);
         if (overBudget == null)
-            overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler);
+            overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
             prog.linked = false;
@@ -2634,6 +2649,7 @@ public final class ShaderManager {
         public long sdlComputePipeline;
         public VertexWriteReplayer.Replay vertexWriteReplay;
         public boolean advancedD3DTextures;
+        public int vertexIntegerSamplers, fragmentIntegerSamplers, computeIntegerSamplers;
         public long sdlFragmentShader;
         public long sdlVertexShader;
         public long lastComputeCb;

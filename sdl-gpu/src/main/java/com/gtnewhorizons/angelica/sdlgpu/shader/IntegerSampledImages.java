@@ -1,0 +1,112 @@
+package com.gtnewhorizons.angelica.sdlgpu.shader;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.util.shaderc.SPV;
+import org.lwjgl.util.shaderc.SPVBinary;
+import org.lwjgl.util.shaderc.SPVOptimizer;
+import org.lwjgl.util.spvc.Spv;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+
+/** SDL exposes integer images through read-only texture slots. Their GL sampler stays at its original binding. */
+public final class IntegerSampledImages {
+    private IntegerSampledImages() {}
+
+    public static int bindings(ByteBuffer module) {
+        IntBuffer words = module.asIntBuffer();
+        boolean[] integer = new boolean[words.get(3)];
+        boolean[] combined = new boolean[integer.length];
+        int[] binding = new int[integer.length];
+        int mask = 0;
+        for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
+            switch (words.get(o) & 0xffff) {
+                case Spv.SpvOpDecorate -> {
+                    if (words.get(o + 2) == Spv.SpvDecorationBinding) binding[words.get(o + 1)] = words.get(o + 3);
+                }
+                case Spv.SpvOpTypeInt -> integer[words.get(o + 1)] = true;
+                case Spv.SpvOpTypeImage -> integer[words.get(o + 1)] = words.get(o + 7) == 1 && integer[words.get(o + 2)];
+                case Spv.SpvOpTypeSampledImage -> combined[words.get(o + 1)] = integer[words.get(o + 2)];
+                case Spv.SpvOpTypeArray, Spv.SpvOpTypeRuntimeArray -> combined[words.get(o + 1)] = combined[words.get(o + 2)];
+                case Spv.SpvOpTypePointer -> combined[words.get(o + 1)] = combined[words.get(o + 3)];
+                case Spv.SpvOpVariable -> {
+                    if (words.get(o + 3) == Spv.SpvStorageClassUniformConstant && combined[words.get(o + 1)]) {
+                        int slot = binding[words.get(o + 2)];
+                        if (slot < Integer.SIZE) mask |= 1 << slot;
+                    }
+                }
+            }
+        }
+        return mask;
+    }
+
+    /** Only filtered integer operations need advanced D3D texture instructions. Loads and size queries use SM 5.1. */
+    public static boolean requiresAdvancedSampling(ByteBuffer module) {
+        IntBuffer words = module.asIntBuffer();
+        boolean[] integer = new boolean[words.get(3)];
+        for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
+            int op = words.get(o) & 0xffff;
+            if (op == Spv.SpvOpTypeInt) integer[words.get(o + 1)] = true;
+            if (op == Spv.SpvOpTypeVector) integer[words.get(o + 1)] = integer[words.get(o + 2)];
+            if (op >= Spv.SpvOpImageSampleImplicitLod && op <= Spv.SpvOpImageSampleProjDrefExplicitLod
+                && integer[words.get(o + 1)]) return true;
+        }
+        return false;
+    }
+
+    static ByteBuffer split(ByteBuffer module, int mask, int resourceSet, int firstStorageBinding) {
+        if (mask == 0) return module;
+        long optimizer = SPVOptimizer.spvOptimizerCreate(SPV.SPV_ENV_VULKAN_1_0);
+        long options = SPV.spvOptimizerOptionsCreate();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            if (!SPVOptimizer.spvOptimizerRegisterPassFromFlag(optimizer, "--split-combined-image-sampler"))
+                throw new IllegalStateException("SPIRV-Tools cannot separate integer images from their samplers");
+            var result = stack.callocPointer(1);
+            if (SPVOptimizer.spvOptimizerRun(optimizer, module.asIntBuffer(), result, options) != SPV.SPV_SUCCESS)
+                throw new IllegalStateException("SPIRV-Tools failed to separate integer images from their samplers");
+            var binary = SPVBinary.create(result.get(0));
+            try {
+                IntBuffer words = binary.code();
+                moveImages(words, mask, resourceSet, firstStorageBinding);
+                ByteBuffer copy = MemoryUtil.memAlloc(words.remaining() * Integer.BYTES);
+                copy.asIntBuffer().put(words);
+                return copy;
+            } finally {
+                SPV.spvBinaryDestroy(binary);
+            }
+        } finally {
+            SPV.spvOptimizerOptionsDestroy(options);
+            SPVOptimizer.spvOptimizerDestroy(optimizer);
+        }
+    }
+
+    private static void moveImages(IntBuffer words, int mask, int resourceSet, int firstStorageBinding) {
+        int count = words.get(3);
+        int[] sets = new int[count];
+        int[] bindings = new int[count];
+        boolean[] image = new boolean[count];
+        for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
+            switch (words.get(o) & 0xffff) {
+                case Spv.SpvOpDecorate -> {
+                    int id = words.get(o + 1);
+                    if (words.get(o + 2) == Spv.SpvDecorationBinding) bindings[id] = o + 3;
+                    if (words.get(o + 2) == Spv.SpvDecorationDescriptorSet) sets[id] = words.get(o + 3);
+                }
+                case Spv.SpvOpTypeImage -> image[words.get(o + 1)] = true;
+                case Spv.SpvOpTypeArray, Spv.SpvOpTypeRuntimeArray -> image[words.get(o + 1)] = image[words.get(o + 2)];
+                case Spv.SpvOpTypePointer -> image[words.get(o + 1)] = image[words.get(o + 3)];
+                case Spv.SpvOpVariable -> {
+                    int id = words.get(o + 2);
+                    if (sets[id] != resourceSet || bindings[id] == 0) continue;
+                    int slot = words.get(bindings[id]);
+                    if (slot >= firstStorageBinding) {
+                        words.put(bindings[id], slot + Integer.bitCount(mask));
+                    } else if (image[words.get(o + 1)] && (mask & 1 << slot) != 0) {
+                        words.put(bindings[id], firstStorageBinding + Integer.bitCount(mask & ((1 << slot) - 1)));
+                    }
+                }
+            }
+        }
+    }
+}

@@ -414,6 +414,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, int[] units, String[] names, MemoryStack stack) {
         if (units.length == 0) return true;
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
+        final int integerSamplers = prog.computeIntegerSamplers;
+        final PointerBuffer integerTextures = integerSamplers == 0 ? null : stack.mallocPointer(Integer.bitCount(integerSamplers));
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.samplerTextureUnits, names, i, units[i]);
             if (unit < 0 || unit >= st.boundTextures.length) {
@@ -422,6 +424,10 @@ public final class ComputeBinder implements ComputeDispatchSink {
             }
             final int texGlId = st.boundTextures[unit];
             long texHandle = texGlId != 0 ? samplerBinder.textureHandle(texGlId) : 0;
+            if ((integerSamplers & 1 << i) != 0) {
+                integerTextures.put(samplerBinder.integerTexture(texGlId));
+                texHandle = resourceManager.getOrCreateFallbackTexture();
+            }
             if (texHandle == 0) {
                 texHandle = resourceManager.getOrCreateFallbackTexture();
                 if (texHandle == 0) { warnMissingBinding(st, 2, "sampler texture unit", unit, true); return false; }
@@ -438,6 +444,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
         buf.position(0);
         SDL_BindGPUComputeSamplers(pass, 0, buf);
+        if (integerTextures != null) SDL_BindGPUComputeStorageTextures(pass,
+            prog.computeBindingMap.roStorageTextureNames().length, integerTextures.flip());
         return true;
     }
 

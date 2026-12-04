@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader.dxbc;
 
 import org.lwjgl.system.MemoryUtil;
 import com.gtnewhorizons.angelica.config.SystemProperties;
+import com.gtnewhorizons.angelica.sdlgpu.shader.IntegerSampledImages;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache.Output;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
@@ -40,7 +41,7 @@ public final class DxbcCrossCompile {
 
     public static boolean requiresAdvancedTextures(ByteBuffer spirv) {
         try (var lod = new ComparisonLod(spirv)) {
-            return lod.requiresDxil();
+            return lod.requiresDxil() || IntegerSampledImages.requiresAdvancedSampling(spirv);
         }
     }
 
@@ -48,7 +49,7 @@ public final class DxbcCrossCompile {
         try {
             return DXIL.compile(spirv, stage);
         } catch (LinkageError error) {
-            throw new IllegalStateException("D3D12 nonzero explicit comparison LOD requires dxcompiler.dll with Shader Model 6.7 support", error);
+            throw new IllegalStateException("Advanced D3D12 texture sampling requires dxcompiler.dll with Shader Model 6.7 support", error);
         }
     }
 

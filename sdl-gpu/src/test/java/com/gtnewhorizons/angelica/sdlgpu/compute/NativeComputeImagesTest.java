@@ -44,7 +44,7 @@ class NativeComputeImagesTest {
         frames.setResourceManager(resources);
         shaders = new ShaderManager(device);
         var samplers = new SamplerBinder(device, resources, shaders);
-        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders));
+        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders), null);
         samplers.setSampledViews(sampledViews);
         compute = new ComputeBinder(frames, resources, shaders, samplers);
         frames.beginFrame();

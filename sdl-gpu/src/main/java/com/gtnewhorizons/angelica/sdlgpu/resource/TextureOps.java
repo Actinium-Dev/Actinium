@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
@@ -36,7 +37,7 @@ public final class TextureOps {
     }
 
     private void updateSampledRange(ContextState st, int glId, int pname) {
-        if (pname == GL12.GL_TEXTURE_MAX_LEVEL || pname == GL12.GL_TEXTURE_BASE_LEVEL) {
+        if (pname == GL12.GL_TEXTURE_MAX_LEVEL || pname == GL12.GL_TEXTURE_BASE_LEVEL || pname == GL43.GL_DEPTH_STENCIL_TEXTURE_MODE) {
             st.samplerBindGen++;
             sampledRangeChanged.accept(glId);
         }

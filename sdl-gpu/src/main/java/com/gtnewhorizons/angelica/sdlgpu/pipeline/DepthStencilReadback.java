@@ -38,6 +38,7 @@ public final class DepthStencilReadback {
 
     private final FullscreenPass.Fragment depthFragment;
     private final FullscreenPass.Fragment stencilFragment;
+    private final FullscreenPass.Fragment stencilIntegerFragment;
 
     private long depthPipeline;
     private final long[] stencilPipelines = new long[STENCIL_BITS];
@@ -55,6 +56,7 @@ public final class DepthStencilReadback {
         this.fullscreen = fullscreen;
         depthFragment = fullscreen.fragment(DEPTH_FRAGMENT_SOURCE, 16);
         stencilFragment = fullscreen.fragment(STENCIL_FRAGMENT_SOURCE, 16);
+        stencilIntegerFragment = fullscreen.fragment("angelica:sdlgpu/stencil_uint.fsh", -1);
     }
 
     private final class Builder implements LongSupplier {
@@ -141,6 +143,41 @@ public final class DepthStencilReadback {
         }
     }
 
+    public void sampleStencilLevel(ContextState st, long source, ResourceManager.TextureMeta meta, int level, int layer,
+                                   long target, int targetLevel, int width, int height) {
+        final long cb = frameManager.getCommandBuffer();
+        final long encoded = ensureStencilScratch(st, width, height);
+        if (resourceManager.copiesStencilMipPlane() && (level != 0 || layer != 0)) {
+            long isolated = resourceManager.createScratchTexture(meta.sdlFormat(), width, height, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+            try {
+                DepthMipmapPass.copyLevel(cb, source, level, layer, isolated, width, height);
+                encodeStencil(cb, isolated, meta.sdlFormat(), 0, 0, encoded);
+            } finally {
+                resourceManager.releaseTextureHandle(isolated);
+            }
+        } else {
+            encodeStencil(cb, source, meta.sdlFormat(), level, layer, encoded);
+        }
+        final long pipeline = pipelineStore.getOrBuild(Hashing.fmix64(KEY_SEED, -2), () -> {
+            try (MemoryStack stack = stackPush()) {
+                var colors = SDL_GPUColorTargetDescription.calloc(1, stack).format(SDL_GPU_TEXTUREFORMAT_R8_UINT);
+                return fullscreen.createPipeline(pipelineStore, stack, stencilIntegerFragment.shader(), colors, 1,
+                    SDL_GPUDepthStencilState.calloc(stack).compare_op(SDL_GPU_COMPAREOP_ALWAYS), 0, "stencil sampling");
+            }
+        });
+        if (pipeline == 0) throw new IllegalStateException("Failed to create SDL integer stencil sampling pipeline");
+        try (MemoryStack stack = stackPush()) {
+            var color = colorTarget(stack, target, SDL_GPU_LOADOP_DONT_CARE).mip_level(targetLevel).layer_or_depth_plane(layer);
+            long pass = SDL_BeginGPURenderPass(cb, color, null);
+            if (pass == 0) throw new IllegalStateException("Failed to begin SDL integer stencil conversion");
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            var binding = SDL_GPUTextureSamplerBinding.calloc(1, stack).texture(encoded).sampler(fullscreen.getNearestSampler());
+            SDL_BindGPUFragmentSamplers(pass, 0, binding);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        }
+    }
+
     private static boolean canRender(FrameState f, long texture, int width, int height) {
         return f.frameActive && f.commandBuffer != 0L && texture != 0L && width > 0 && height > 0;
     }
@@ -176,7 +213,7 @@ public final class DepthStencilReadback {
     private long ensureStencilScratch(ContextState st, int width, int height) {
         if (st.readbackStencilScratch == 0L || st.readbackStencilScratchWidth != width || st.readbackStencilScratchHeight != height) {
             if (st.readbackStencilScratch != 0L) resourceManager.releaseTextureDeferred(st.readbackStencilScratch);
-            st.readbackStencilScratch = resourceManager.createScratchTexture(STENCIL_TARGET_FORMAT, width, height, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+            st.readbackStencilScratch = resourceManager.createScratchTexture(STENCIL_TARGET_FORMAT, width, height, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
             st.readbackStencilScratchWidth = width;
             st.readbackStencilScratchHeight = height;
         }
