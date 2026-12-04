@@ -71,6 +71,30 @@ public class VanillaBiomeList {
         biomes.add(new BiomeEntry(Biomes.SKY, "END_HIGHLANDS"));
         biomes.add(new BiomeEntry(Biomes.SKY, "END_BARRENS"));
 
+        biomes.add(new BiomeEntry(Biomes.VOID, "THE_VOID"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_PLAINS, "SUNFLOWER_PLAINS"));
+        biomes.add(new BiomeEntry(Biomes.ICE_PLAINS, "SNOWY_PLAINS"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_ICE_FLATS, "ICE_SPIKES"));
+        biomes.add(new BiomeEntry(Biomes.SWAMPLAND, "SWAMP"));
+        biomes.add(new BiomeEntry(Biomes.SWAMPLAND, "SWAMP_HILLS"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_FOREST, "FLOWER_FOREST"));
+        biomes.add(new BiomeEntry(Biomes.ROOFED_FOREST, "DARK_FOREST"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_BIRCH_FOREST, "OLD_GROWTH_BIRCH_FOREST"));
+        biomes.add(new BiomeEntry(Biomes.REDWOOD_TAIGA, "OLD_GROWTH_PINE_TAIGA"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_REDWOOD_TAIGA, "OLD_GROWTH_SPRUCE_TAIGA"));
+        biomes.add(new BiomeEntry(Biomes.COLD_TAIGA, "SNOWY_TAIGA"));
+        biomes.add(new BiomeEntry(Biomes.EXTREME_HILLS, "WINDSWEPT_HILLS"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_EXTREME_HILLS, "WINDSWEPT_GRAVELLY_HILLS"));
+        biomes.add(new BiomeEntry(Biomes.EXTREME_HILLS_WITH_TREES, "WINDSWEPT_FOREST"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_SAVANNA, "WINDSWEPT_SAVANNA"));
+        biomes.add(new BiomeEntry(Biomes.JUNGLE_EDGE, "SPARSE_JUNGLE"));
+        biomes.add(new BiomeEntry(Biomes.MESA, "BADLANDS"));
+        biomes.add(new BiomeEntry(Biomes.MUTATED_MESA, "ERODED_BADLANDS"));
+        biomes.add(new BiomeEntry(Biomes.MESA_ROCK, "WOODED_BADLANDS"));
+        biomes.add(new BiomeEntry(Biomes.COLD_BEACH, "SNOWY_BEACH"));
+        biomes.add(new BiomeEntry(Biomes.STONE_BEACH, "STONY_SHORE"));
+        biomes.add(new BiomeEntry(Biomes.MUSHROOM_ISLAND, "MUSHROOM_FIELDS"));
+
         return Collections.unmodifiableList(biomes);
     }
 
