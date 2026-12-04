@@ -2566,19 +2566,32 @@ public final class ResourceManager {
         releaseTransferBuffer(xfer);
     }
 
-    private long dummyColorTarget;
-    public long getOrCreateDummyColorTarget() {
-        if (dummyColorTarget != 0) return dummyColorTarget;
+    private final long[] discardColorTargets = new long[ContextState.MAX_COLOR_ATTACHMENTS];
+    private final int[] discardWidths = new int[ContextState.MAX_COLOR_ATTACHMENTS];
+    private final int[] discardHeights = new int[ContextState.MAX_COLOR_ATTACHMENTS];
+
+    /** SDL requires a distinct attachment for each hole inside a GL draw-buffer list. */
+    public long discardColorTarget(int slot, int width, int height) {
+        if (discardColorTargets[slot] != 0 && discardWidths[slot] == width && discardHeights[slot] == height) {
+            return discardColorTargets[slot];
+        }
         try (var stack = stackPush()) {
             final SDL_GPUTextureCreateInfo ci = SDL_GPUTextureCreateInfo.calloc(stack)
                 .type(SDL_GPU_TEXTURETYPE_2D)
                 .format(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
                 .usage(SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)
-                .width(1).height(1).layer_count_or_depth(1).num_levels(1);
-            dummyColorTarget = SDL_CreateGPUTexture(device.getDevice(), ci);
+                .width(width).height(height).layer_count_or_depth(1).num_levels(1);
+            final long handle = SDL_CreateGPUTexture(device.getDevice(), ci);
+            if (handle == 0L) {
+                throw new IllegalStateException("Failed to allocate discard color target: " + SDLError.SDL_GetError());
+            }
+            trackTextureHandle(handle);
+            releaseTextureHandle(discardColorTargets[slot]);
+            discardColorTargets[slot] = handle;
+            discardWidths[slot] = width;
+            discardHeights[slot] = height;
+            return handle;
         }
-        trackTextureHandle(dummyColorTarget);
-        return dummyColorTarget;
     }
 
     public long getOrCreateSwapchainDepthStencil(int width, int height) {
@@ -2887,9 +2900,9 @@ public final class ResourceManager {
             releaseBufferHandle(fallbackStorageBuffer);
             fallbackStorageBuffer = 0;
         }
-        if (dummyColorTarget != 0) {
-            releaseTextureHandle(dummyColorTarget);
-            dummyColorTarget = 0;
+        for (int slot = 0; slot < discardColorTargets.length; slot++) {
+            releaseTextureHandle(discardColorTargets[slot]);
+            discardColorTargets[slot] = 0;
         }
         if (swapchainDepthStencil != 0) {
             releaseTextureHandle(swapchainDepthStencil);

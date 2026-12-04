@@ -188,13 +188,10 @@ public final class PipelineCache {
     public long vertexShader;
     public long fragmentShader;
     public int programId;
-    public int maxFragOutputLocation = -1;
     private int debugFboId;
-    private int debugFboAttachments;
 
-    public void setFboDebug(int fboId, int colorAttachmentCount) {
+    public void setFboDebug(int fboId) {
         this.debugFboId = fboId;
-        this.debugFboAttachments = colorAttachmentCount;
     }
 
     private static volatile int[] swapchainFormats;
@@ -208,7 +205,7 @@ public final class PipelineCache {
     public boolean hasDepthTarget;
 
     public void setColorTargetFormats(int[] formats) {
-        this.colorTargetFormats = formats != null && formats.length > 0 ? formats : null;
+        this.colorTargetFormats = formats;
     }
 
     private int[] colorTargetFormats() {
@@ -219,10 +216,16 @@ public final class PipelineCache {
         return swapchain;
     }
 
-    private int[] drawBuffers;
+    private int disabledDrawSlots;
 
     public void setDrawBuffers(int[] drawBuffers) {
-        this.drawBuffers = drawBuffers;
+        int disabled = 0;
+        if (drawBuffers != null) {
+            for (int i = 0; i < drawBuffers.length; i++) {
+                if (drawBuffers[i] < 0) disabled |= 1 << i;
+            }
+        }
+        disabledDrawSlots = disabled;
     }
 
     public boolean setDepthTargetFormat(int sdlFormat) {
@@ -234,7 +237,8 @@ public final class PipelineCache {
     }
 
     private boolean blendEnabledForSlot(int slot) {
-        return !logicOpEnabled && slot >= 0 && slot < ContextState.MAX_COLOR_ATTACHMENTS && blendEnabledPerDrawBuffer[slot];
+        return !logicOpEnabled && slot >= 0 && slot < ContextState.MAX_COLOR_ATTACHMENTS
+            && (disabledDrawSlots & (1 << slot)) == 0 && blendEnabledPerDrawBuffer[slot];
     }
 
     public boolean setBlendFactors(int sc, int dc, int sa, int da) {
@@ -529,14 +533,6 @@ public final class PipelineCache {
         return h;
     }
 
-    private static final LongOpenHashSet loggedUnconsumedFragOutput = new LongOpenHashSet();
-
-    private void warnOnceOnUnconsumedFragOutput(int numColorTargets) {
-        if (maxFragOutputLocation < numColorTargets) return;
-        if (!loggedUnconsumedFragOutput.add(Hashing.packHiLo(programId, numColorTargets))) return;
-        LOG.warn("[PipelineCache] program {} declares fragment output location {} but framebuffer {} ({} color attachment(s)) has {} draw buffer(s) {}; writes past location {} are discarded", programId, maxFragOutputLocation, debugFboId, debugFboAttachments, numColorTargets, Arrays.toString(drawBuffers), numColorTargets - 1);
-    }
-
     private long createPipeline(PipelineStore store, ContextState cs) {
         if (Tracy.ENABLED) Tracy.beginZone(Z_SDL_PIPELINE_CREATE);
         try {
@@ -569,7 +565,6 @@ public final class PipelineCache {
 
         try (var stack = stackPush()) {
             final int numColorTargets = colorTargetFormats().length;
-            warnOnceOnUnconsumedFragOutput(numColorTargets);
             warnOnceOnStencilMaskLost();
             final SDL_GPUColorTargetDescription.Buffer colorDesc = SDL_GPUColorTargetDescription.calloc(numColorTargets, stack);
             for (int i = 0; i < numColorTargets; i++) {

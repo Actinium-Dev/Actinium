@@ -226,6 +226,56 @@ class NativeBufferOrderTest {
         backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
 
+    @Test
+    void sparseDrawBuffersPreserveAttachmentSizeAndOutputLocations() {
+        int program = backend.createProgram();
+        int second = backend.genTextures();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                in vec4 color;
+                layout(location = 0) out vec4 unused;
+                layout(location = 1) out vec4 visible;
+                layout(location = 2) out vec4 outsideDrawBuffers;
+                void main() {
+                    unused = vec4(1,0,0,1);
+                    visible = color;
+                    outsideDrawBuffers = vec4(0,0,1,1);
+                }
+                """);
+            link(program);
+            colorBuffer(GREEN, GREEN, GREEN);
+            backend.useProgram(program);
+            backend.drawBuffers(BufferUtils.createIntBuffer(2).put(GL11.GL_NONE).put(GL30.GL_COLOR_ATTACHMENT0).flip());
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            assertHalves(GREEN, GREEN);
+
+            backend.bindTexture(GL11.GL_TEXTURE_2D, second);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, WIDTH, HEIGHT);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, second, 0);
+            backend.drawBuffers(BufferUtils.createIntBuffer(3)
+                .put(GL11.GL_NONE).put(GL30.GL_COLOR_ATTACHMENT0).put(GL30.GL_COLOR_ATTACHMENT3).flip());
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            assertHalves(BLUE, BLUE);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            assertHalves(GREEN, GREEN);
+            backend.drawBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            assertHalves(0xff0000ff, 0xff0000ff);
+        } finally {
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, 0, 0);
+            backend.deleteTextures(second);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
     private void assertHalves(int left, int right) {
         ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
         backend.readPixels(0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);

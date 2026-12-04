@@ -7,6 +7,8 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
@@ -20,6 +22,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
 public final class FBOClearTracker {
+    private static final Logger LOG = LogManager.getLogger("SDLGPU");
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
@@ -383,12 +386,16 @@ public final class FBOClearTracker {
             final int[] formats = fbo.cachedColorFormats;
             for (int i = 0; i < formats.length; i++) {
                 final int db = fbo.drawBuffers[i];
-                formats[i] = (db >= 0 && db < ContextState.MAX_COLOR_ATTACHMENTS) ? fbo.colorFormats[db] : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                if (db >= 0 && fbo.colorGlIds[db] != 0 && fbo.colorTextures[db] == 0L) {
+                    LOG.warn("Framebuffer {} routes output {} to attachment {} but GL texture {} has no SDL handle",
+                        st.boundFboId, i, db, fbo.colorGlIds[db]);
+                }
+                formats[i] = db >= 0 && fbo.colorTextures[db] != 0L ? fbo.colorFormats[db] : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
             }
             fbo.cachedFormatsDirty = false;
         }
         st.pipeline.setColorTargetFormats(fbo.cachedColorFormats);
         st.pipeline.setDrawBuffers(fbo.drawBuffers);
-        st.pipeline.setFboDebug(st.boundFboId, fbo.colorAttachmentCount);
+        st.pipeline.setFboDebug(st.boundFboId);
     }
 }

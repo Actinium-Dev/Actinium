@@ -1641,7 +1641,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void drawBuffer(int mode) { /* render target config */ }
+    public void drawBuffer(int mode) {
+        if (mode == GL11.GL_NONE || classifyDrawBuffer(mode) >= 0) drawBuffers(mode);
+    }
 
     @Override
     public void dispatchCompute(int numGroupsX, int numGroupsY, int numGroupsZ) {
@@ -2316,8 +2318,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (framebuffer == 0) {
             cs.pipeline.setColorTargetFormats(cachedSwapchainFormatArray);
             cs.pipeline.setDrawBuffers(null);
+            cs.pipeline.setFboDebug(0);
             cs.pipeline.setDepthTargetFormat(resourceManager.getSwapchainDepthStencilFormat());
-        } else if (drawing != null && drawing.getColorTexture() != 0) {
+        } else if (drawing != null) {
             fboClearTracker.updatePipelineCacheColorFormats(cs, drawing);
             cs.pipeline.setDepthTargetFormat(drawing.depthTexture != 0 ? drawing.depthFormat : 0);
         }
@@ -2953,7 +2956,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
         cs.pipeline.programId = program;
-        cs.pipeline.maxFragOutputLocation = prog.maxFragOutputLocation;
         cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
         cs.pipeline.markInputDirty();
         cs.pipeline.markShaderDirty();
@@ -3009,7 +3011,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
         cs.pipeline.programId = program;
-        cs.pipeline.maxFragOutputLocation = prog.maxFragOutputLocation;
         cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
         cs.pipeline.markShaderDirty();
     }
