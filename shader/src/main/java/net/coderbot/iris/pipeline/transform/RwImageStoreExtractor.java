@@ -658,6 +658,9 @@ public final class RwImageStoreExtractor {
 
     private static void stripInterfaceOnlyQualifiers(Transformer t) {
         t.mutateTree(tree -> {
+            for (var qualifier : GlslAstHelpers.collectAll(tree, GLSLParser.Invariant_qualifierContext.class)) {
+                blankLeadingToken(qualifier);
+            }
             final var iqNodes6 = GlslAstHelpers.collectAll(tree, GLSLParser.Interpolation_qualifierContext.class);
             final var iqNodes6Size = iqNodes6.size();
             final Object[] iqNodes6Array = iqNodes6.elements();

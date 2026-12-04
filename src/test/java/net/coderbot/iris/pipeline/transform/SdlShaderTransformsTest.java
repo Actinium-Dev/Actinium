@@ -224,7 +224,7 @@ class SdlShaderTransformsTest {
     void namedFragmentOutputFeedsImageStoreInTheComputePrepass() {
         String fragment = """
             #version 460 core
-            layout(location = 0) out vec4 framebuffer1;
+            layout(location = 0) invariant out vec4 framebuffer1;
             layout(rgba16f) writeonly uniform image2D colorimg4;
             void shade(out vec4 color, float value) { color = vec4(value); }
             void main() {
@@ -248,7 +248,7 @@ class SdlShaderTransformsTest {
         assertTrue(GlslAstHelpers.collectAll(computeTree, GLSLParser.Parameter_declarationContext.class).stream()
             .anyMatch(parameter -> parameter.getText().equals("outvec4color")));
         var rasterOutput = GlslAstHelpers.enclosingOfType(declarator(ShaderParser.parseShader(raster).full(), "framebuffer1"), GLSLParser.Single_declarationContext.class);
-        assertEquals("layout(location=0)outvec4", rasterOutput.fully_specified_type().getText());
+        assertEquals("layout(location=0)invariantoutvec4", rasterOutput.fully_specified_type().getText());
         assertFalse(calls(raster).contains("imageStore"));
         assertTrue(calls(compute).contains("imageStore"));
         assertCompiles(raster, GL20.GL_FRAGMENT_SHADER);
