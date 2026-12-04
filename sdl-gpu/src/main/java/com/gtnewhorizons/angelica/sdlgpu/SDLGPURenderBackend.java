@@ -2328,11 +2328,19 @@ public class SDLGPURenderBackend extends RenderBackend {
         for (int i = 0; i < fbo.colorAttachmentCount; i++) {
             final int glId = fbo.colorGlIds[i];
             if (glId == 0) continue;
-            fbo.colorTextures[i] = resourceManager.ensureTextureUsage(glId, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+            fbo.colorTextures[i] = colorAttachmentHandle(glId, true);
             resourceManager.markFboAttachment(glId);
         }
         fbo.readOnlyColor = false;
         fbo.targetsDirty = true;
+    }
+
+    private long colorAttachmentHandle(int texture, boolean drawTarget) {
+        final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
+        if (meta == null) return resourceManager.getTextureHandle(texture);
+        int usage = drawTarget ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0;
+        if (!ResourceManager.isIntegerFormat(meta.sdlFormat())) usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        return resourceManager.ensureTextureUsage(texture, usage);
     }
 
     @Override
@@ -2354,7 +2362,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
                 return;
             }
-            final long handle = resourceManager.ensureTextureUsage(texture, drawTarget ? SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            final long handle = colorAttachmentHandle(texture, drawTarget);
             final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
             fbo.colorTextures[colorIdx] = handle;
             fbo.colorGlIds[colorIdx] = texture;

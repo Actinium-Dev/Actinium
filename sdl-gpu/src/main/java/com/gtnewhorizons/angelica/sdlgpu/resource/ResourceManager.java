@@ -770,6 +770,7 @@ public final class ResourceManager {
                 }
             }
         }
+        if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
         markTextureWritten(dstTex);
         return true;
     }

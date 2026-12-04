@@ -26,6 +26,7 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDLError;
+import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 import org.lwjgl.system.MemoryUtil;
 import top.outlands.foundation.boot.MainThreadExecutor;
@@ -34,6 +35,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -83,6 +85,7 @@ class NativeBufferOrderTest {
     @BeforeAll
     void startDevice() {
         MainThreadExecutor.init();
+        assertTrue(SDLHints.SDL_SetHintWithPriority(SDLHints.SDL_HINT_ASSERT, "abort", SDLHints.SDL_HINT_OVERRIDE));
         assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
         assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
         ClientRenderThread.bind(Thread.currentThread());
@@ -234,6 +237,98 @@ class NativeBufferOrderTest {
                     | (Byte.toUnsignedInt(pixels.get(offset + 2)) << 8)
                     | Byte.toUnsignedInt(pixels.get(offset + 3));
                 assertEquals(x < WIDTH / 2 ? left : right, rgba, "pixel (" + x + ", " + y + ")");
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "Revelation R8I frame index, attach to {0}")
+    @ValueSource(ints = {GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_READ_FRAMEBUFFER})
+    void revelationCloudFrameIndexSurvivesAttachmentAndPartialDraw(int attachTarget) {
+        if ("vulkan".equalsIgnoreCase(System.getProperty("angelica.sdlgpu.driver"))) {
+            assertEquals("vulkan", SDLGPUGate.device().getDriverName());
+        }
+        int cloud = backend.genTextures();
+        int frameIndex = backend.genTextures();
+        int cloudsFbo = backend.genFramebuffers();
+        int program = backend.createProgram();
+        try {
+            assertHalves(0xff0000ff, 0xff0000ff);
+            backend.bindTexture(GL11.GL_TEXTURE_2D, cloud);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, WIDTH, HEIGHT);
+            backend.texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL30.GL_HALF_FLOAT,
+                BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4 * Short.BYTES));
+            backend.bindTexture(GL11.GL_TEXTURE_2D, frameIndex);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R8I, WIDTH, HEIGHT);
+            ByteBuffer history = BufferUtils.createByteBuffer(WIDTH * HEIGHT);
+            for (int i = 0; i < history.capacity(); i++) history.put((byte) (-1 - i));
+            backend.texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT,
+                GL30.GL_RED_INTEGER, GL11.GL_BYTE, history.flip());
+
+            backend.bindFramebuffer(attachTarget, cloudsFbo);
+            backend.framebufferTexture2D(attachTarget, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, cloud, 0);
+            backend.framebufferTexture2D(attachTarget, GL30.GL_COLOR_ATTACHMENT1, GL11.GL_TEXTURE_2D, frameIndex, 0);
+            assertEquals(history, readCloudFrameIndices(cloudsFbo), "R8I history after attachment");
+            backend.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, cloudsFbo);
+            backend.drawBuffers(words(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT1).asIntBuffer());
+            assertEquals(history, readCloudFrameIndices(cloudsFbo), "R8I history after draw binding, before draw");
+
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                layout(location = 0) in vec2 position;
+                void main() { gl_Position = vec4(position, 0.0, 1.0); }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location = 0) out vec4 cloudOut;
+                layout(location = 1) out int frameOut;
+                void main() {
+                    cloudOut = vec4(0, 1, 0, 1);
+                    frameOut = 1 + int(gl_FragCoord.x);
+                }
+                """);
+            link(program);
+            backend.bindVertexArray(vao);
+            newBuffer(VBO);
+            backend.bufferData(VBO, new float[]{-1f, -1f, 3f, -1f, -1f, 3f}, GL15.GL_STATIC_DRAW);
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 2 * Float.BYTES, 0);
+            backend.useProgram(program);
+            backend.viewport(0, 0, WIDTH, HEIGHT);
+            backend.enable(GL11.GL_SCISSOR_TEST);
+            backend.scissor(WIDTH / 2, 0, WIDTH / 2, HEIGHT);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+
+            ByteBuffer result = readCloudFrameIndices(cloudsFbo);
+            backend.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, cloudsFbo);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            assertAll("deferred3 outputs",
+                () -> assertHalves(0, GREEN),
+                () -> assertFrameIndexHalf(result, history, 0),
+                () -> assertFrameIndexHalf(result, history, WIDTH / 2));
+        } finally {
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+            backend.deleteFramebuffers(cloudsFbo);
+            backend.deleteTextures(frameIndex);
+            backend.deleteTextures(cloud);
+        }
+    }
+
+    private ByteBuffer readCloudFrameIndices(int fbo) {
+        backend.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
+        backend.readBuffer(GL30.GL_COLOR_ATTACHMENT1);
+        ByteBuffer indices = BufferUtils.createByteBuffer(WIDTH * HEIGHT);
+        backend.readPixels(0, 0, WIDTH, HEIGHT, GL30.GL_RED_INTEGER, GL11.GL_BYTE, indices);
+        return indices;
+    }
+
+    private static void assertFrameIndexHalf(ByteBuffer result, ByteBuffer history, int startX) {
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = startX; x < startX + WIDTH / 2; x++) {
+                int i = y * WIDTH + x;
+                int expected = startX == 0 ? history.get(i) : 1 + x;
+                assertEquals(expected, result.get(i), "R8I pixel (" + x + ", " + y + ")");
             }
         }
     }
