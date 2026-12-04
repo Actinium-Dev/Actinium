@@ -18,6 +18,8 @@ import org.lwjgl.util.spvc.SpvcReflectedResource;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.HashMap;
+import java.util.regex.Pattern;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.memAddress;
@@ -138,12 +140,35 @@ public final class DxbcCrossCompile {
                 if (Spvc.spvc_compiler_compile(compiler, pSrc) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "compile");
                 }
-                String source = memUTF8(memByteBufferNT1(pSrc.get(0)));
+                String source = mergeStorageAliases(memUTF8(memByteBufferNT1(pSrc.get(0))));
                 return lod == null ? source : lod.restoreLod(compiler, source);
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }
         }
+    }
+
+    private static final Pattern STORAGE_UAV = Pattern.compile(
+        "(?m)^(globallycoherent )?RWByteAddressBuffer (\\w+) : register\\((u\\d+, space\\d+)\\);");
+
+    /** HLSL needs one declaration per UAV register. All typed SSBO accesses already use byte offsets here. */
+    private static String mergeStorageAliases(String source) {
+        var matcher = STORAGE_UAV.matcher(source);
+        var declarations = new HashMap<String, String>();
+        boolean shared = false;
+        while (matcher.find()) {
+            String register = matcher.group(3);
+            String previous = declarations.putIfAbsent(register, matcher.group(2));
+            if (previous != null) {
+                shared = true;
+                if (matcher.group(1) != null) declarations.put(register, matcher.group(2));
+            }
+        }
+        if (!shared) return source;
+        return matcher.reset().replaceAll(m -> {
+            String name = declarations.get(m.group(3));
+            return name.equals(m.group(2)) ? m.group() : "#define " + m.group(2) + " " + name;
+        });
     }
 
     private record StageBindingLayout(int execModel, int srvSpace, int uboSpace, int uavSpace) {}

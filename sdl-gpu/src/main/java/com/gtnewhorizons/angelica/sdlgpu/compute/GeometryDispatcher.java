@@ -135,7 +135,7 @@ public final class GeometryDispatcher implements AutoCloseable {
                 bindings.bind(geometry.vertexBindings().vertexBinding(), fetch);
                 bindings.bind(geometry.vertexBindings().outputBinding(), records);
                 beginStage(st, geometry, geometry.vertexComputeProgram(), vs, bindings);
-                long pass = beginPass(st, bindings.uniformBlocks(vs.computeBindingMap));
+                long pass = beginPass(st, bindings);
                 try {
                     int groups = Math.ceilDiv(Math.multiplyExact(unique, instances), GeometryVertexCompiler.LOCAL_SIZE);
                     int x = Math.min(groups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH);
@@ -151,7 +151,7 @@ public final class GeometryDispatcher implements AutoCloseable {
                 bindings.bind(geometry.bindings().indexBinding(), indices);
                 bindings.bind(geometry.bindings().outputBinding(), output);
                 beginStage(st, geometry, geometry.computeProgram(), gs, bindings);
-                runGeometry(st, gs, plan, primitives, instances, bindings.uniformBlocks(gs.computeBindingMap));
+                runGeometry(st, gs, plan, primitives, instances, bindings);
                 bindings.writeBack(bufferWritten);
             }
         } finally {
@@ -209,20 +209,20 @@ public final class GeometryDispatcher implements AutoCloseable {
         }
     }
 
-    private long beginPass(ContextState st, ByteBuffer[] blocks) {
-        long pass = compute.beginComputePassWithUniformBlocks(st, blocks);
+    private long beginPass(ContextState st, GeometryStorageBindings bindings) {
+        long pass = compute.beginComputePassWithUniformBlocks(st, bindings.uniformBlocks, bindings.aliases);
         if (pass == 0) throw new IllegalStateException("Failed to bind geometry compute program " + st.boundProgram);
         return pass;
     }
 
-    private void runGeometry(ContextState st, ProgramObject gs, Plan plan, int count, int instances, ByteBuffer[] blocks) {
+    private void runGeometry(ContextState st, ProgramObject gs, Plan plan, int count, int instances, GeometryStorageBindings bindings) {
         if (plan.firstProvokingUniform() != null)
             integer(st, gs.nameToLocation.getInt(plan.firstProvokingUniform()), st.firstProvoking ? 1 : 0);
         integer(st, gs.nameToLocation.getInt(plan.primitiveCountUniform()), count);
         int primitiveBase = gs.nameToLocation.getInt(plan.primitiveBaseUniform());
         int instanceBase = gs.nameToLocation.getInt(plan.instanceBaseUniform());
         final int limit = InvocationDispatch.MAX_GROUPS_PER_DISPATCH;
-        long pass = beginPass(st, blocks);
+        long pass = beginPass(st, bindings);
         try {
             for (int y = 0; y < instances;) {
                 int height = Math.min(instances - y, limit);
@@ -230,7 +230,7 @@ public final class GeometryDispatcher implements AutoCloseable {
                 for (int x = 0; x < count;) {
                     int width = Math.min(count - x, limit);
                     integer(st, primitiveBase, x);
-                    compute.pushPendingComputeUniforms(st, blocks);
+                    compute.pushPendingComputeUniforms(st, bindings.uniformBlocks);
                     compute.dispatchInBatch(pass, width, height, plan.invocations());
                     x += width;
                 }

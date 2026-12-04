@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
@@ -20,6 +21,7 @@ import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUComputePass;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputePipeline;
@@ -68,6 +70,11 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks) {
+        return beginComputePass(st, cycleRwBuffers, bindRoBuffers, blocks, null);
+    }
+
+    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks,
+                                  ComputeStorageAliases storage) {
         final int programId = st.boundProgram;
         if (programId == 0) return 0;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
@@ -78,8 +85,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
         final int[] samplerSlots = map.samplerGlSlots();
         final int[] rwTexSlots = map.rwStorageTextureGlSlots();
-        final int[] roBufSlots = map.roSsboGlSlots();
-        final int[] rwBufSlots = map.rwSsboGlSlots();
+        final int[] roBufSlots = storage == null ? map.roSsboGlSlots() : storage.readers;
+        final int[] rwBufSlots = storage == null ? map.rwSsboGlSlots() : storage.writers;
         final int[] uboSlots = map.uboGlSlots();
 
         final ComputeImageBindings images = rwTexSlots.length == 0 && map.roStorageTextureGlSlots().length == 0
@@ -88,7 +95,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (images != null) images.prepare(st, prog);
-            final long pipeline = images == null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
+            final long pipeline = images == null || storage != null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
             if (pipeline == 0) return 0;
             final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
             if (rwTexSlots.length == 0) {
@@ -127,7 +134,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
             if (!ok) return 0;
             pushComputeUboData(st, cb, prog, uboSlots, blocks);
 
-            SDL_BindGPUComputePipeline(pass, pipeline);
+            if (storage == null) SDL_BindGPUComputePipeline(pass, pipeline);
+            else shaderManager.bindStorageAliasPipeline(pass, prog, storage, images == null ? List.of() : images.aliases);
             if (images != null) activeImages.set(images);
             opened = true;
             return pass;
@@ -244,8 +252,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides);
     }
 
-    long beginComputePassWithUniformBlocks(ContextState st, ByteBuffer[] blocks) {
-        return beginComputePass(st, false, true, blocks);
+    long beginComputePassWithUniformBlocks(ContextState st, ByteBuffer[] blocks, ComputeStorageAliases storage) {
+        return beginComputePass(st, false, true, blocks, storage);
     }
 
     public long beginComputePassWithoutStorageBuffers(ContextState st) {

@@ -4,6 +4,8 @@ import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadba
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases.Range;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
@@ -12,6 +14,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.IntConsumer;
 
@@ -24,6 +27,10 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 final class GeometryStorageBindings implements AutoCloseable {
     private record Binding(int slot, int buffer, long offset, long size) {}
     private record View(int source, int temporary, long offset, int size, boolean writable) {}
+    private record Request(int slot, int source, long offset, int size, int usage) {
+        long end() { return offset + size; }
+        boolean writes() { return usage == SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE; }
+    }
 
     private final ContextState st;
     private final FrameManager frames;
@@ -32,7 +39,8 @@ final class GeometryStorageBindings implements AutoCloseable {
     private final List<Binding> saved = new ArrayList<>();
     private final List<View> views = new ArrayList<>();
     private int privateSlots;
-    private ByteBuffer[] uniformBlocks;
+    ByteBuffer[] uniformBlocks;
+    ComputeStorageAliases aliases;
 
     GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources, BufferReadback readback) {
         this.st = st;
@@ -41,7 +49,7 @@ final class GeometryStorageBindings implements AutoCloseable {
         this.readback = readback;
     }
 
-    ByteBuffer[] uniformBlocks(ComputeBindingMap map) {
+    private void prepareUniformBlocks(ComputeBindingMap map) {
         int[] slots = map.uboGlSlots();
         for (int i = 0; i < slots.length; i++) {
             if (map.uboIsDefaultBlock()[i]) continue;
@@ -60,7 +68,6 @@ final class GeometryStorageBindings implements AutoCloseable {
             readback.read(handle, offset, size, block);
             block.flip();
         }
-        return uniformBlocks;
     }
 
     void bind(int slot, int buffer) {
@@ -77,34 +84,61 @@ final class GeometryStorageBindings implements AutoCloseable {
     }
 
     void prepare(ComputeBindingMap map, boolean lengthQuery) {
-        for (int slot : map.roSsboGlSlots()) prepare(slot, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, lengthQuery);
-        for (int slot : map.rwSsboGlSlots()) prepare(slot, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, lengthQuery);
+        List<Request> requests = new ArrayList<>();
+        collect(requests, map.roSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
+        collect(requests, map.rwSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+        requests.sort(Comparator.comparingInt(Request::source).thenComparingLong(Request::offset));
+        List<Range> ranges = new ArrayList<>();
+        for (int first = 0; first < requests.size();) {
+            Request head = requests.get(first);
+            long end = head.end();
+            int last = first + 1;
+            while (last < requests.size()) {
+                Request next = requests.get(last);
+                if (next.source != head.source || next.offset >= end) break;
+                end = Math.max(end, next.end());
+                last++;
+            }
+            List<Request> group = requests.subList(first, last);
+            Request writer = group.stream().filter(Request::writes).findFirst().orElse(null);
+            if (group.size() > 1 && writer != null) {
+                materialize(writer.slot, head.source, head.offset, Math.toIntExact(end - head.offset), writer.usage, false);
+                for (Request r : group) {
+                    ranges.add(new Range(r.slot, writer.slot, Math.toIntExact(r.offset - head.offset), lengthQuery ? r.size : 0));
+                }
+            } else {
+                for (Request r : group) materialize(r.slot, r.source, r.offset, r.size, r.usage, lengthQuery);
+            }
+            first = last;
+        }
+        if (!ranges.isEmpty()) aliases = new ComputeStorageAliases(map, ranges);
+        prepareUniformBlocks(map);
     }
 
     void prepareRaster(int[] slots, boolean lengthQuery) {
-        for (int slot : slots) prepare(slot, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, lengthQuery);
+        List<Request> requests = new ArrayList<>();
+        collect(requests, slots, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ);
+        for (Request r : requests) materialize(r.slot, r.source, r.offset, r.size, r.usage, lengthQuery);
     }
 
-    private void prepare(int slot, int flags, boolean lengthQuery) {
-        if ((privateSlots & (1 << slot)) != 0) return;
-        int source = st.boundSsboByIndex[slot];
-        if (source == 0) return;
+    private void collect(List<Request> requests, int[] slots, int usage) {
+        for (int slot : slots) {
+            if ((privateSlots & (1 << slot)) != 0) continue;
+            int source = st.boundSsboByIndex[slot];
+            if (source == 0) continue;
+            long length = resources.getBufferSize(source);
+            long offset = st.ssboRangeOffset[slot];
+            int size = Math.toIntExact(st.ssboRangeSize[slot] == 0 ? length : st.ssboRangeSize[slot]);
+            if (offset < 0 || size <= 0 || offset > length - size)
+                throw new IllegalArgumentException("Invalid SSBO range at geometry binding " + slot);
+            requests.add(new Request(slot, source, offset, size, usage));
+        }
+    }
+
+    private void materialize(int slot, int source, long offset, int size, int flags, boolean lengthQuery) {
         boolean write = flags == SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
         int usage = resources.getBufferUsage(source);
         long length = resources.getBufferSize(source);
-        long offset = st.ssboRangeOffset[slot];
-        int size = Math.toIntExact(st.ssboRangeSize[slot] == 0 ? length : st.ssboRangeSize[slot]);
-        if (offset < 0 || size <= 0 || offset > length - size)
-            throw new IllegalArgumentException("Invalid SSBO range at geometry binding " + slot);
-        for (View other : views) {
-            if (source != other.source || offset + size <= other.offset || other.offset + other.size <= offset) continue;
-            if (offset == other.offset && size == other.size && write == other.writable) {
-                if (other.temporary != 0) substitute(slot, other.temporary);
-                return;
-            }
-            if (write || other.writable)
-                throw new IllegalArgumentException("Overlapping writable geometry SSBO views for buffer " + source);
-        }
         int temporary = 0;
         if (lengthQuery || offset != 0 || size != length || (usage & flags) == 0) {
             temporary = resources.genBuffer();

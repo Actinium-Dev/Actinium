@@ -109,6 +109,95 @@ class NativeGeometryDispatchTest {
     }
 
     @Test
+    void geometryStorageRangesObserveOrderedAliasWritesAndTheirOwnArrayLengths() {
+        link("void main(){ gl_Position = vec4(0,0,0,1); }", """
+            layout(points) in;
+            layout(points,max_vertices=1) out;
+            layout(std430,binding=4) coherent readonly buffer Inputs { ivec4 header; int src[]; };
+            layout(std430,binding=5) coherent buffer Outputs { uvec2 dst[]; };
+            layout(std430,binding=6) buffer Result { int observed, inputLength, outputLength; };
+            uniform int readIndex;
+            void main(){
+                dst[2].x = uint(header.x + 7);
+                memoryBarrierBuffer();
+                observed = src[readIndex];
+                inputLength = src.length();
+                outputLength = dst.length();
+                gl_Position=gl_in[0].gl_Position; EmitVertex();
+            }
+            """);
+        var owner = state.boundProgramObj;
+        int location = shaders.getUniformLocation(state.boundProgram, "readIndex");
+        int result = storage(0, 0, 0);
+        state.rasterizerDiscard = true;
+        state.boundSsboByIndex[6] = result;
+        for (int offset : new int[]{0, 256, 512}) {
+            int[] initial = new int[257];
+            initial[0] = 11;
+            initial[4] = 73;
+            initial[256] = 91;
+            int buffer = storage(initial);
+            state.boundSsboByIndex[4] = buffer;
+            state.boundSsboByIndex[5] = buffer;
+            state.ssboRangeOffset[4] = 0;
+            state.ssboRangeSize[4] = 512;
+            state.ssboRangeOffset[5] = offset;
+            state.ssboRangeSize[5] = offset == 0 ? 512 : 384;
+            int writeWord = offset / 4 + 4;
+            int index = offset == 512 ? 0 : writeWord - 4;
+            uniforms.putUniform(state, location, new float[]{Float.intBitsToFloat(index)});
+            dispatcher.dispatch(state, owner.geometry, new Batch(new int[]{0}, new int[]{0}),
+                1, 0, 0, 0, count -> fail("Discarded draw reached raster"));
+            initial[writeWord] = 18;
+            assertArrayEquals(initial, read(buffer, initial.length));
+            assertArrayEquals(new int[]{initial[4 + index], 124, (int) state.ssboRangeSize[5] / 8}, read(result, 3));
+        }
+    }
+
+    @Test
+    void vertexAtomicsShareTransitivelyOverlappingStorageRanges() {
+        link("""
+            layout(std430,binding=4) coherent buffer First { int a[]; };
+            layout(std430,binding=5) coherent buffer Middle { int b[]; };
+            layout(std430,binding=6) coherent readonly buffer Last { int c[]; };
+            layout(std430,binding=7) buffer Result { int prev, tail, total; };
+            void main(){
+                atomicAdd(a[64], 9);
+                memoryBarrierBuffer();
+                prev = atomicAdd(b[0], 4);
+                b[64] = prev + a[64];
+                memoryBarrierBuffer();
+                tail = c[0];
+                total = a.length() + b.length() + c.length();
+                gl_Position=vec4(0,0,0,1);
+            }
+            """, """
+            layout(points) in;
+            layout(points,max_vertices=1) out;
+            void main(){ gl_Position=gl_in[0].gl_Position; EmitVertex(); }
+            """);
+        int[] initial = new int[261];
+        initial[128] = 3;
+        initial[260] = 91;
+        int shared = storage(initial);
+        int result = storage(0, 0, 0);
+        for (int i = 0; i < 3; i++) {
+            int slot = 4 + i;
+            state.boundSsboByIndex[slot] = shared;
+            state.ssboRangeOffset[slot] = 256L * (i + 1);
+            state.ssboRangeSize[slot] = 272;
+        }
+        state.boundSsboByIndex[7] = result;
+        state.rasterizerDiscard = true;
+        dispatcher.dispatch(state, state.boundProgramObj.geometry, new Batch(new int[]{0}, new int[]{0}),
+            1, 0, 0, 0, count -> fail("Discarded draw reached raster"));
+        assertArrayEquals(new int[]{12, 28, 204}, read(result, 3));
+        initial[128] = 16;
+        initial[192] = 28;
+        assertArrayEquals(initial, read(shared, initial.length));
+    }
+
+    @Test
     void ssboWritesReachGpuBackedUniformBlocksAndCpuBackedStorageRanges() {
         link("""
             layout(std430,binding=0) buffer GpuStore { int value; };
