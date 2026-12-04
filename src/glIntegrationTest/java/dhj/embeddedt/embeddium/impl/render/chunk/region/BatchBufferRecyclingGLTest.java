@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatchFactory;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.render.chunk.DefaultChunkRenderer;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
@@ -25,6 +26,9 @@ import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL40;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,7 +85,7 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
                 .primitiveType(QuadPrimitiveType.TRIANGULATED)
                 .vertexType(new CompactChunkVertex())
                 .build();
-        this.renderer = new TestRenderer();
+        this.renderer = new TestRenderer(this.pass);
     }
 
     @AfterEach
@@ -258,8 +262,9 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
     private static final class TestRenderer extends DefaultChunkRenderer {
         private int view;
 
-        private TestRenderer() {
-            super(RenderDevice.INSTANCE, null, null);
+        private TestRenderer(TerrainRenderPass pass) {
+            super(RenderDevice.INSTANCE, new RenderPassConfiguration<>(Map.of(), Map.of("solid", List.of(pass)),
+                    null, null, null), null);
         }
 
         private void useView(int view) {

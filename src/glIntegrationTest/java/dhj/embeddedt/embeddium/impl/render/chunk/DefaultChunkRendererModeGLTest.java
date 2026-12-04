@@ -9,6 +9,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -81,13 +83,9 @@ class DefaultChunkRendererModeGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    /**
-     * A real renderer subclass: it is constructed like the game constructs one, and only exposes the mode field the
-     * subclasses read so the test can observe the decision the constructor made.
-     */
     private static final class TestRenderer extends DefaultChunkRenderer {
         private TestRenderer() {
-            super(RenderDevice.INSTANCE, null, null);
+            super(RenderDevice.INSTANCE, new RenderPassConfiguration<>(Map.of(), Map.of(), null, null, null), null);
         }
 
         @Override
