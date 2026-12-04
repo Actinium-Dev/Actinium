@@ -54,17 +54,17 @@ public final class GeometryVertexCompiler {
         /**
          * Writes into the supplied slice. For indexed draws, vertexIds contains distinct effective IDs
          * (after restart removal and baseVertex addition). For arrays, pass null and the original first.
-         * The returned view spans exactly the metadata to upload.
+         * groupsX is the actual width of the two-dimensional vertex dispatch.
          */
         public Metadata(ByteBuffer destination, int vertexCount, int instanceCount, int first, int baseVertex,
-                        int baseInstance, int drawId, int[] vertexIds) {
-            if (vertexCount < 0 || instanceCount < 0 || vertexIds != null && vertexIds.length != vertexCount)
+                        int baseInstance, int drawId, int groupsX, int[] vertexIds) {
+            if (vertexCount < 0 || instanceCount < 0 || groupsX <= 0 || vertexIds != null && vertexIds.length != vertexCount)
                 throw new IllegalArgumentException("Invalid vertex compute draw dimensions");
             Math.multiplyExact(vertexCount, instanceCount);
             int size = byteSize(vertexIds == null ? 0 : vertexIds.length);
             bytes = destination.slice(destination.position(), size).order(ByteOrder.nativeOrder());
             bytes.putInt(vertexCount).putInt(instanceCount).putInt(first).putInt(baseVertex);
-            bytes.putInt(baseInstance).putInt(drawId).putInt(vertexIds == null ? 0 : 1).putInt(0);
+            bytes.putInt(baseInstance).putInt(drawId).putInt(vertexIds == null ? 0 : 1).putInt(groupsX);
             while (bytes.position() < IDS_OFFSET) bytes.putInt(0);
             if (vertexIds != null) bytes.asIntBuffer().put(vertexIds);
             bytes.position(0);
@@ -221,7 +221,7 @@ public final class GeometryVertexCompiler {
         if (needsDouble) wrapper.append(DOUBLE_INPUT);
         wrapper.append("""
             void main() {
-                uint @group = gl_WorkGroupID.x + gl_NumWorkGroups.x * (gl_WorkGroupID.y + gl_NumWorkGroups.y * gl_WorkGroupID.z);
+                uint @group = gl_WorkGroupID.x + @parameters.w * gl_WorkGroupID.y;
                 uint @record = @group * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
                 if (@record >= @draw.x * @draw.y) return;
                 uint @slot = @record % @draw.x;

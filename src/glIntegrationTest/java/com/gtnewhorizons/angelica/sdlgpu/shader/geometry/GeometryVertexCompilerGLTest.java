@@ -71,7 +71,8 @@ class GeometryVertexCompilerGLTest extends GLStateManagerIntegrationFixture {
         """;
     private static final GeometryShaderCompiler.Bindings GS_BINDINGS = new GeometryShaderCompiler.Bindings(0, 0, 0, 1, 0, 2, 0, 3);
     private static final GeometryVertexCompiler.Bindings VS_BINDINGS = new GeometryVertexCompiler.Bindings(0, 0, 0, 1, 0, 2);
-    private static final int INSTANCES = 4;
+    private static final int INSTANCES = 45;
+    private static final int MATERIAL_DIVISOR = 16;
     private static final int OBSERVED_BYTES = INSTANCES * 16 * 5 * 16;
     private static final int MATERIAL_OFFSET = 96;
     private static final int DEPTH_OFFSET = 160;
@@ -105,7 +106,7 @@ class GeometryVertexCompilerGLTest extends GLStateManagerIntegrationFixture {
             GL20.glVertexAttribPointer(2, 3, GL11.GL_UNSIGNED_BYTE, true, 9, 1L);
             GL20.glEnableVertexAttribArray(4);
             GL30.glVertexAttribIPointer(4, 1, GL11.GL_UNSIGNED_INT, 7, (long) MATERIAL_OFFSET);
-            GL33.glVertexAttribDivisor(4, 2);
+            GL33.glVertexAttribDivisor(4, MATERIAL_DIVISOR);
             GL20.glEnableVertexAttribArray(8);
             GL20.glVertexAttribPointer(8, 1, GL11.GL_DOUBLE, false, 9, (long) DEPTH_OFFSET);
             GL30.glVertexAttribI2i(offsetLocation, 0x71234567, 11);
@@ -136,11 +137,13 @@ class GeometryVertexCompilerGLTest extends GLStateManagerIntegrationFixture {
             }
             ByteBuffer nativeVS = read(buffers[4], OBSERVED_BYTES);
             allocate(4, buffers[4], OBSERVED_BYTES);
+            int groupsX = 2;
+            int groupsY = Math.ceilDiv(count * INSTANCES, groupsX * GeometryVertexCompiler.LOCAL_SIZE);
             var meta = new GeometryVertexCompiler.Metadata(BufferUtils.createByteBuffer(
                 GeometryVertexCompiler.Metadata.byteSize(ids == null ? 0 : count)), count, INSTANCES, first, baseVertex,
-                baseInstance, 0, ids);
+                baseInstance, 0, groupsX, ids);
             meta.array(2, GL11.GL_UNSIGNED_BYTE, 3, true, false, 1, 9, 0);
-            meta.array(4, GL11.GL_UNSIGNED_INT, 1, false, true, MATERIAL_OFFSET, 7, 2);
+            meta.array(4, GL11.GL_UNSIGNED_INT, 1, false, true, MATERIAL_OFFSET, 7, MATERIAL_DIVISOR);
             meta.array(8, GL11.GL_DOUBLE, 1, false, false, DEPTH_OFFSET, 9, 0);
             meta.constant(offsetLocation, 0x71234567, 11, 0, 1);
             for (int i = 10; i < 14; i++)
@@ -151,7 +154,7 @@ class GeometryVertexCompilerGLTest extends GLStateManagerIntegrationFixture {
             int recordBytes = count * INSTANCES * plan.inputRecord().stride();
             allocate(2, buffers[2], recordBytes);
             GL20.glUseProgram(compute);
-            GL43.glDispatchCompute(1, 1, 1);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
             ByteBuffer records = read(buffers[2], recordBytes);
             ByteBuffer counts = read(buffers[4], OBSERVED_BYTES);
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());

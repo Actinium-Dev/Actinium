@@ -92,7 +92,10 @@ public final class GeometryDispatcher implements AutoCloseable {
         int primitives = corners.length / arity;
         int invocations = Math.multiplyExact(Math.multiplyExact(primitives, instances), plan.invocations());
         int slots = Math.multiplyExact(invocations, plan.slotsPerPrimitive());
-        int recordBytes = Math.multiplyExact(Math.multiplyExact(unique, instances), plan.inputRecord().stride());
+        int recordCount = Math.multiplyExact(unique, instances);
+        int recordBytes = Math.multiplyExact(recordCount, plan.inputRecord().stride());
+        int vertexGroups = Math.ceilDiv(recordCount, GeometryVertexCompiler.LOCAL_SIZE);
+        int groupsX = Math.min(vertexGroups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH);
         int outputBytes = Math.multiplyExact(slots, plan.outputRecord().stride());
         int indexBytes = Math.multiplyExact(Math.multiplyExact(corners.length, instances), Integer.BYTES);
         ProgramObject graphics = st.boundProgramObj;
@@ -107,7 +110,7 @@ public final class GeometryDispatcher implements AutoCloseable {
         Scratch scratch = workspace(st);
         int metadataBytes = Metadata.byteSize(unique);
         ByteBuffer staging = scratch.staging(Math.max(metadataBytes, indexBytes)).clear();
-        Metadata metadata = new Metadata(staging, unique, instances, 0, baseVertex, baseInstance, drawId, batch.vertexIds());
+        Metadata metadata = new Metadata(staging, unique, instances, 0, baseVertex, baseInstance, drawId, groupsX, batch.vertexIds());
         GeometryVertexInputs inputs = new GeometryVertexInputs(st, graphics, resources, metadata, batch.vertexIds(), instances, baseInstance);
         int metadataBuffer = scratch.metadata.reserve(metadataBytes);
         int fetch = scratch.fetch.reserve(inputs.bytes);
@@ -137,9 +140,7 @@ public final class GeometryDispatcher implements AutoCloseable {
                 beginStage(st, geometry, geometry.vertexComputeProgram(), vs, bindings);
                 long pass = beginPass(st, bindings);
                 try {
-                    int groups = Math.ceilDiv(Math.multiplyExact(unique, instances), GeometryVertexCompiler.LOCAL_SIZE);
-                    int x = Math.min(groups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH);
-                    compute.dispatchInBatch(pass, x, Math.ceilDiv(groups, x), 1);
+                    compute.dispatchInBatch(pass, groupsX, Math.ceilDiv(vertexGroups, groupsX), 1);
                 } finally {
                     compute.endBatchedComputeDispatch(pass);
                 }
