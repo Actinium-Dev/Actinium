@@ -90,8 +90,9 @@ public final class SDLGPUGate {
             LOG.warn("SDL GPU is unavailable: {}", missingRequirement() == null ? "device creation failed" : missingRequirement());
             return;
         }
+        // Compat formatting and qualifier rewrites invalidate the original token offsets.
         CompatShaderTransformer.setPostTransformListener((source, tree, headerLength, fragment) ->
-            prewarmSpirv(source, tree, headerLength, fragment ? ShaderType.FRAGMENT.id : ShaderType.VERTEX.id));
+            prewarmSpirv(source, fragment ? ShaderType.FRAGMENT.id : ShaderType.VERTEX.id));
         RenderBackend backend = new OutlandsBackend();
         RenderBackends.register(backend);
         RenderBackendSelection.register(new RenderBackendSelection.Candidate(backend, () -> Boolean.TRUE.equals(deviceReady), 100));
