@@ -3,9 +3,11 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +33,7 @@ class NativeComputeImagesTest {
     private ResourceManager resources;
     private ShaderManager shaders;
     private ComputeBinder compute;
+    private SampledTextureViews sampledViews;
 
     @BeforeEach
     void start() {
@@ -40,14 +43,21 @@ class NativeComputeImagesTest {
         resources = new ResourceManager(device, frames);
         frames.setResourceManager(resources);
         shaders = new ShaderManager(device);
-        compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
+        var samplers = new SamplerBinder(device, resources, shaders);
+        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders));
+        samplers.setSampledViews(sampledViews);
+        compute = new ComputeBinder(frames, resources, shaders, samplers);
         frames.beginFrame();
         frames.frame().swapchainUnavailable = true;
     }
 
     private ShaderManager.ProgramObject program(String source) {
+        return program(1, source);
+    }
+
+    private ShaderManager.ProgramObject program(int localX, String source) {
         int shader = shaders.createShader(GL43.GL_COMPUTE_SHADER);
-        shaders.shaderSource(shader, "#version 460 core\nlayout(local_size_x=1) in;\n" + source);
+        shaders.shaderSource(shader, "#version 460 core\nlayout(local_size_x=" + localX + ") in;\n" + source);
         shaders.compileShader(shader);
         int program = shaders.createProgram();
         shaders.attachShader(program, shader);
@@ -130,6 +140,191 @@ class NativeComputeImagesTest {
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(31, 1, 9f);
         expect(31, 0, 8f, 8.5f);
+    }
+
+    @Test
+    void filteredHelperReadsCurrentDispatchInput() {
+        var p = program("""
+            uniform sampler2D previous;
+            layout(r32f) writeonly uniform image2D dst;
+            vec4 readHistory(sampler2D src, vec2 uv) { return textureLod(src, uv, 0.0); }
+            void saveHistory(writeonly image2D target, vec4 value) { imageStore(target, ivec2(0), value); }
+            void main() {
+                vec2 uv = vec2(gl_GlobalInvocationID.xy) + vec2(0.5);
+                saveHistory(dst, readHistory(previous, uv) + vec4(2));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(51, 2f);
+        var params = resources.getOrCreateTexSamplerState(51);
+        params.minFilter = GL11.GL_LINEAR;
+        params.magFilter = GL11.GL_LINEAR;
+        params.maxLevel = 0;
+        sampledViews.parametersChanged(51);
+        state.computeBatchRequested = true;
+        state.boundTextures[0] = 51;
+        bind(0, 51, 0);
+        state.boundStorageTextureAccess[0] = GL15.GL_WRITE_ONLY;
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        compute.endBatchPassIfOpen(state);
+        expect(51, 0, 6.5f, 4f);
+    }
+
+    @Test
+    void dynamicNeighbourFetchBeforeWorkgroupBarrierReadsBothOriginalTexels() {
+        var p = program(2, """
+            uniform sampler2D src;
+            layout(r32f) writeonly uniform image2D dst;
+            layout(binding=1, r32f) writeonly uniform image2D completion;
+            vec4 readOther(sampler2D s, int x, int lod) { return texelFetch(s, ivec2(1-x, 0), lod); }
+            void main() {
+                int x = int(gl_LocalInvocationID.x);
+                vec4 prior = readOther(src, x, int(gl_WorkGroupID.y));
+                memoryBarrier();
+                barrier();
+                imageStore(dst, ivec2(x, 0), prior);
+                if (x == 0) imageStore(completion, ivec2(gl_WorkGroupID.xy), vec4(gl_NumWorkGroups.x));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(52, 3f);
+        texture(58, 17f);
+        state.boundTextures[0] = 52;
+        bind(0, 52, 0);
+        bind(1, 58, 0);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(52, 0, 5f, 3f);
+        expect(58, 0, 1f, 19f);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(52, 0, 5f, 3f);
+        expect(58, 0, 1f, 19f);
+    }
+
+    @Test
+    void orderedFetchAtRelativeLodZeroReadsLiveBaseMip() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(r32f) coherent uniform image2D dst;
+            void main() {
+                imageStore(dst, ivec2(0), vec4(11));
+                memoryBarrier();
+                imageStore(dst, ivec2(0), texelFetch(src, ivec2(0), 0) + vec4(2));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(53, 5f);
+        try (var stack = MemoryStack.stackPush()) {
+            TextureTransfers.upload(device, frames, resources, 53, 1, 0, 0, 0, 1, 1, 1, stack.malloc(4).putFloat(3f).flip());
+        }
+        resources.getOrCreateTexSamplerState(53).baseLevel = 1;
+        sampledViews.parametersChanged(53);
+        state.boundTextures[0] = 53;
+        bind(0, 53, 1);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(53, 1, 13f);
+        expect(53, 0, 5f, 7f);
+    }
+
+    @Test
+    void filteredReadsAfterStoreAreSafeOnlyOutsideTheWritableRange() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(r32f) coherent uniform image2D dst;
+            void writeFirst(ivec2 xy) { imageStore(dst, xy, vec4(11)); }
+            void main() {
+                ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+                writeFirst(xy);
+                memoryBarrier();
+                imageStore(dst, xy, textureLod(src, vec2(0.5), float(xy.y)) + vec4(2));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(54, 1f);
+        try (var stack = MemoryStack.stackPush()) {
+            TextureTransfers.upload(device, frames, resources, 54, 1, 0, 0, 0, 1, 1, 1, stack.malloc(4).putFloat(7f).flip());
+        }
+        state.boundTextures[0] = 54;
+        bind(0, 54, 0);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(54, 0, 1f, 3f);
+        resources.getOrCreateTexSamplerState(54).baseLevel = 1;
+        sampledViews.parametersChanged(54);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(54, 0, 9f, 9f);
+        expect(54, 1, 7f);
+    }
+
+    @Test
+    void samplingBaseLevelThroughAHelperCanFollowAWriteToAnotherMip() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(r32f) coherent uniform image2D dst;
+            vec4 readBase(sampler2D s, vec2 uv) {
+                return textureLod(s, uv, float(gl_NumWorkGroups.x)) + texelFetch(s, ivec2(0), 0);
+            }
+            void main() {
+                imageStore(dst, ivec2(0), vec4(11));
+                memoryBarrier();
+                imageStore(dst, ivec2(0), readBase(src, vec2(0.5)));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(56, 2f);
+        var params = resources.getOrCreateTexSamplerState(56);
+        params.minFilter = GL11.GL_LINEAR;
+        params.magFilter = GL11.GL_LINEAR;
+        state.boundTextures[0] = 56;
+        bind(0, 56, 1);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(56, 1, 5f);
+        expect(56, 0, 2f, 4f);
+    }
+
+    @Test
+    void fractionalLodCanOverlapEitherNeighbouringMip() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(r32f) coherent uniform image2D dst;
+            void main() {
+                imageStore(dst, ivec2(0), vec4(11));
+                memoryBarrier();
+                imageStore(dst, ivec2(0), textureLod(src, vec2(0.5), 0.5));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        assertNotEquals(0L, resources.createTexture(57, GL11.GL_TEXTURE_2D, GL30.GL_R32F, 4, 1, 1, 3));
+        try (var stack = MemoryStack.stackPush()) {
+            var base = stack.malloc(16);
+            for (int x = 0; x < 4; x++) base.putFloat(2f);
+            TextureTransfers.upload(device, frames, resources, 57, 0, 0, 0, 0, 4, 1, 1, base.flip());
+            TextureTransfers.upload(device, frames, resources, 57, 1, 0, 0, 0, 2, 1, 1,
+                stack.malloc(8).putFloat(6f).putFloat(6f).flip());
+        }
+        resources.getOrCreateTexSamplerState(57).minFilter = GL11.GL_LINEAR_MIPMAP_LINEAR;
+        state.boundTextures[0] = 57;
+        bind(0, 57, 2);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(57, 2, 4f);
+        bind(0, 57, 1);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(57, 1, 6f, 6f);
+    }
+
+    @Test
+    void pendingClearPrecedesHistoryReadAndPartialWriteback() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(r32f) writeonly uniform image2D dst;
+            void main() { imageStore(dst, ivec2(0), textureLod(src, vec2(0.5), 0.0) + vec4(2)); }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(55, 1f);
+        FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(55), 7f, 0f, 0f, 0f);
+        state.boundTextures[0] = 55;
+        bind(0, 55, 0);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(55, 0, 9f, 7f);
     }
 
     @Test
@@ -247,6 +442,7 @@ class NativeComputeImagesTest {
             frames.endFrame();
             SDL_WaitForGPUIdle(device.getDevice());
             frames.releaseAllRegisteredFrames();
+            sampledViews.shutdown();
             shaders.shutdown();
             resources.shutdown();
             device.shutdown();

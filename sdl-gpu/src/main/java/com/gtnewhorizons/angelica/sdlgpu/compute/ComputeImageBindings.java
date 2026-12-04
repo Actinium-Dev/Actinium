@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
@@ -52,7 +53,7 @@ final class ComputeImageBindings {
         writeLayers = new int[writers.length];
     }
 
-    void prepare(ContextState st, ProgramObject prog) {
+    void prepare(ContextState st, ProgramObject prog, boolean oneGroup, FBOClearTracker clears, long[] samplerOverrides) {
         final var map = prog.computeBindingMap;
         for (int i = 0; i < readers.length; i++) {
             int unit = unit(prog.imageTextureUnits, map.roStorageTextureNames(), map.roStorageTextureGlSlots(), i, ContextState.MAX_IMAGE_UNITS);
@@ -78,9 +79,22 @@ final class ComputeImageBindings {
                 if (writer == null || texture != writer.texture) continue;
                 sampled[j] = true;
                 if ((prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) == 0) continue;
-                if (writer.target != resources.getTextureMeta(texture).glTarget())
-                    throw new IllegalArgumentException("Sampler and writable image have different dimensions on texture " + texture);
-                aliases.add(new Alias(i, j, writer.mip));
+                for (View other : writers) checkSampledOverlap(writer, other);
+                for (View other : readers) checkSampledOverlap(writer, other);
+                final var meta = resources.getTextureMeta(texture);
+                final var params = resources.getTexSamplerState(texture);
+                final int base = params == null ? 0 : Math.clamp(params.baseLevel, 0, meta.levels() - 1);
+                final int last = params == null || params.maxLevel < 0 ? meta.levels() - 1
+                    : Math.clamp(params.maxLevel, base, meta.levels() - 1);
+                if (writer.mip < base || writer.mip > last || oneGroup && prog.computeImageAccess.readsDispatchInputInOneGroup()) continue;
+                final int relativeMip = writer.mip - base;
+                final int sampler = st.boundSamplerObjects[unit];
+                final boolean overridden = samplerOverrides != null && unit < samplerOverrides.length && samplerOverrides[unit] != 0;
+                final var samplerState = sampler == 0 ? params : resources.getSamplerObject(sampler);
+                if (!prog.computeImageAccess.maySampleMip(relativeMip, last - base, overridden ? null : samplerState)) continue;
+                if (writer.target != meta.glTarget())
+                    throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
+                aliases.add(new Alias(i, j, relativeMip));
             }
         }
         for (int i = 0; i < readers.length; i++) {
@@ -93,6 +107,13 @@ final class ComputeImageBindings {
         for (var entry : usage.int2IntEntrySet()) {
             final int id = entry.getIntKey();
             final int required = entry.getIntValue();
+            final long original = resources.getTextureHandle(id);
+            if (st.pendingColorTextures.contains(original) || st.pendingDepthTextures.contains(original)
+                || st.pendingStencilTextures.contains(original)) {
+                frames.endCopyPassIfActive();
+                clears.materializePendingClearForTexture(st, original);
+                resources.markTextureWritten(original);
+            }
             final long handle = resources.ensureTextureUsage(id, required);
             if (handle == 0 || (resources.getTextureMeta(id).usage() & required) != required)
                 throw new IllegalArgumentException("Texture " + id + " cannot supply compute usage 0x" + Integer.toHexString(required));
@@ -122,6 +143,12 @@ final class ComputeImageBindings {
                 writeLayers[i] = view.layer;
             }
         }
+    }
+
+    private static void checkSampledOverlap(View writer, View other) {
+        if (other == null || writer.texture != other.texture || writer.mip != other.mip || writer.target == other.target) return;
+        throw new IllegalArgumentException("Sampled texture " + writer.texture + " at mip " + writer.mip
+            + " has overlapping whole-image and single-layer storage views; separate writable copies cannot preserve their updates");
     }
 
     static int unit(Object2IntOpenHashMap<String> byName, String[] names, int[] initial, int slot, int limit) {

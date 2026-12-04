@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
@@ -60,6 +61,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
     private final SamplerBinder samplerBinder;
+    private final FBOClearTracker imageClears;
 
     public void setReadWriteStorageBufferOverrides(long[] byGlSlot) {
         rwBufferOverrides = byGlSlot;
@@ -69,12 +71,12 @@ public final class ComputeBinder implements ComputeDispatchSink {
         uniformBlockOverrides = byIndex;
     }
 
-    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks) {
-        return beginComputePass(st, cycleRwBuffers, bindRoBuffers, blocks, null);
+    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks, boolean oneGroup) {
+        return beginComputePass(st, cycleRwBuffers, bindRoBuffers, blocks, oneGroup, null);
     }
 
     private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks,
-                                  ComputeStorageAliases storage) {
+                                  boolean oneGroup, ComputeStorageAliases storage) {
         final int programId = st.boundProgram;
         if (programId == 0) return 0;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
@@ -94,7 +96,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         boolean opened = false;
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (images != null) images.prepare(st, prog);
+            if (images != null) images.prepare(st, prog, oneGroup, imageClears, samplerOverrides);
             prepareSamplers(st, prog);
             final long pipeline = images == null || storage != null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
             if (pipeline == 0) return 0;
@@ -163,6 +165,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         this.resourceManager = resourceManager;
         this.shaderManager = shaderManager;
         this.samplerBinder = samplerBinder;
+        imageClears = new FBOClearTracker(frameManager, resourceManager, shaderManager);
     }
 
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect) {
@@ -176,7 +179,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
                 return;
             }
-            final long pass = beginBatchedComputeDispatch(st, false);
+            final long pass = beginComputePass(st, false, true, uniformBlockOverrides, !indirect && gx == 1 && gy == 1 && gz == 1);
             if (pass == 0) return;
             if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
@@ -189,7 +192,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private void executeInBatchScope(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         final long cb = frameManager.getCommandBuffer();
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
-        if (st.computeBatchPass != 0 && prog != null && prog.computeBindingMap != null) prepareSamplers(st, prog);
+        if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) prepareSamplers(st, prog);
         if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) {
             frameManager.noteComputeBatchJoin();
             final long pass = st.computeBatchPass;
@@ -206,7 +209,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
 
         endBatchPassIfOpen(st);
-        final long pass = beginBatchedComputeDispatch(st, false);
+        final long pass = beginComputePass(st, false, true, uniformBlockOverrides, !indirect && gx == 1 && gy == 1 && gz == 1);
         if (pass == 0) return;
         st.computeBatchPass = pass;
         frameManager.onComputeBatchInterrupt(() -> endBatchPassIfOpen(st));
@@ -251,15 +254,15 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public long beginBatchedComputeDispatch(ContextState st, boolean cycleRwBuffers) {
-        return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides);
+        return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides, false);
     }
 
     long beginComputePassWithUniformBlocks(ContextState st, ByteBuffer[] blocks, ComputeStorageAliases storage) {
-        return beginComputePass(st, false, true, blocks, storage);
+        return beginComputePass(st, false, true, blocks, false, storage);
     }
 
     public long beginComputePassWithoutStorageBuffers(ContextState st) {
-        return beginComputePass(st, false, false, uniformBlockOverrides);
+        return beginComputePass(st, false, false, uniformBlockOverrides, false);
     }
 
     public boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot) {

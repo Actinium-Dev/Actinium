@@ -1,7 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
@@ -14,6 +17,8 @@ import static org.lwjgl.system.MemoryUtil.memAlloc;
 public final class ComputeImageAccess {
     public static final int READ = 1;
     public static final int WRITE = 2;
+    private static final int READ_AFTER_WRITE = 4;
+    private static final int GROUP_BARRIER = 8;
 
     /** A texel fetch and a storage descriptor currently refer to the same GL texture. */
     public record Alias(int readBinding, int writeBinding, int writeMip) {}
@@ -24,6 +29,11 @@ public final class ComputeImageAccess {
     private final int[] root;
     private final Int2IntOpenHashMap readBindings = new Int2IntOpenHashMap();
     private final Int2IntOpenHashMap constants = new Int2IntOpenHashMap();
+    private final boolean readsDispatchInputInOneGroup;
+    private final IntOpenHashSet fetchedMips = new IntOpenHashSet();
+    private final IntOpenHashSet explicitLods = new IntOpenHashSet();
+    private boolean dynamicFetch;
+    private boolean dynamicFilter;
 
     ComputeImageAccess(ByteBuffer module, int readers, int writers) {
         final IntBuffer words = module.asIntBuffer();
@@ -39,12 +49,43 @@ public final class ComputeImageAccess {
         readBindings.defaultReturnValue(-1);
         constants.defaultReturnValue(-1);
         final int[] pointee = new int[count];
+        final Int2IntOpenHashMap prohibitedAccess = new Int2IntOpenHashMap();
+        final Int2IntOpenHashMap functions = new Int2IntOpenHashMap();
+        final Int2IntOpenHashMap labels = new Int2IntOpenHashMap();
+        int entry = 0;
+        boolean oneLocalInvocation = false;
+        boolean extended = false;
         for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
             final int n = words.get(o) >>> 16;
-            switch (words.get(o) & 0xffff) {
+            final int op = words.get(o) & 0xffff;
+            if (op == Spv.SpvOpImageFetch) {
+                if (n == 7 && words.get(o + 5) == Spv.SpvImageOperandsLodMask && constants.containsKey(words.get(o + 6)))
+                    fetchedMips.add(constants.get(words.get(o + 6)));
+                else dynamicFetch = true;
+            } else if (op >= Spv.SpvOpImageSampleImplicitLod && op <= Spv.SpvOpImageDrefGather) {
+                if (op == Spv.SpvOpImageSampleExplicitLod && n == 7 && words.get(o + 5) == Spv.SpvImageOperandsLodMask
+                    && constants.containsKey(words.get(o + 6))) explicitLods.add(constants.get(words.get(o + 6)));
+                else dynamicFilter = true;
+            } else if (readsTexels(op) && op != Spv.SpvOpImageRead) {
+                dynamicFetch = true;
+            }
+            switch (op) {
+                case Spv.SpvOpEntryPoint -> entry = words.get(o + 2);
+                case Spv.SpvOpExecutionMode -> {
+                    if (words.get(o + 2) == Spv.SpvExecutionModeLocalSize)
+                        oneLocalInvocation = words.get(o + 3) == 1 && words.get(o + 4) == 1 && words.get(o + 5) == 1;
+                }
+                case Spv.SpvOpExtension -> extended = true;
+                case Spv.SpvOpFunction -> functions.put(words.get(o + 2), o);
+                case Spv.SpvOpLabel -> labels.put(words.get(o + 1), o);
                 case Spv.SpvOpDecorate -> {
-                    if (words.get(o + 2) == Spv.SpvDecorationDescriptorSet) sets.put(words.get(o + 1), words.get(o + 3));
-                    if (words.get(o + 2) == Spv.SpvDecorationBinding) bindings.put(words.get(o + 1), words.get(o + 3));
+                    int id = words.get(o + 1);
+                    switch (words.get(o + 2)) {
+                        case Spv.SpvDecorationDescriptorSet -> sets.put(id, words.get(o + 3));
+                        case Spv.SpvDecorationBinding -> bindings.put(id, words.get(o + 3));
+                        case Spv.SpvDecorationNonReadable -> prohibitedAccess.mergeInt(id, READ, (a, b) -> a | b);
+                        case Spv.SpvDecorationNonWritable -> prohibitedAccess.mergeInt(id, WRITE, (a, b) -> a | b);
+                    }
                 }
                 case Spv.SpvOpConstant -> {
                     if (n == 4) constants.put(words.get(o + 2), words.get(o + 3));
@@ -68,11 +109,102 @@ public final class ComputeImageAccess {
                 case Spv.SpvOpImageWrite -> note(writable, words.get(o + 1), WRITE);
                 case Spv.SpvOpImageTexelPointer -> note(writable, words.get(o + 3), READ | WRITE);
                 case Spv.SpvOpFunctionCall -> {
-                    for (int i = 4; i < n; i++) note(writable, words.get(o + i), READ | WRITE);
+                    for (int i = 4; i < n; i++) {
+                        int argument = words.get(o + i);
+                        note(writable, argument, (READ | WRITE) & ~prohibitedAccess.get(root[argument]));
+                    }
                 }
                 default -> { }
             }
         }
+        dynamicFetch |= extended;
+        int effects = readers == 0 || writers == 0 || extended ? READ_AFTER_WRITE
+            : functionEffects(words, entry, functions, labels, new Int2IntOpenHashMap());
+        readsDispatchInputInOneGroup = (effects & GROUP_BARRIER) != 0
+            || oneLocalInvocation && (effects & READ_AFTER_WRITE) == 0;
+    }
+
+    /** True when an entire one-workgroup dispatch samples before its first possible image write. */
+    public boolean readsDispatchInputInOneGroup() {
+        return readsDispatchInputInOneGroup;
+    }
+
+    /** Includes sampler parameters in callees whose actual descriptor can vary between calls. */
+    public boolean maySampleMip(int relativeMip, int lastMip, TextureSamplerState sampler) {
+        if (dynamicFetch || fetchedMips.contains(relativeMip)) return true;
+        if (!dynamicFilter && explicitLods.isEmpty()) return false;
+        if (sampler == null) return true;
+        if (sampler.minFilter == GL11.GL_LINEAR || sampler.minFilter == GL11.GL_NEAREST) return relativeMip == 0;
+        if (dynamicFilter || sampler.lodBias != 0 || sampler.maxAnisotropy > 1 || !(sampler.minLod <= sampler.maxLod)) return true;
+        for (int bits : explicitLods) {
+            float lod = Float.intBitsToFloat(bits);
+            if (!Float.isFinite(lod)) return true;
+            float level = Math.clamp(Math.clamp(lod, sampler.minLod, sampler.maxLod), 0f, (float) lastMip);
+            if (relativeMip >= Math.floor(level) && relativeMip <= Math.ceil(level)) return true;
+        }
+        return false;
+    }
+
+    private static boolean readsTexels(int op) {
+        return op >= Spv.SpvOpImageSampleImplicitLod && op <= Spv.SpvOpImageRead
+            || op >= Spv.SpvOpImageSparseSampleImplicitLod && op <= Spv.SpvOpImageSparseDrefGather
+            || op == Spv.SpvOpImageSparseRead;
+    }
+
+    private static int appendEffects(int before, int after) {
+        int effects = (before | after) & ~GROUP_BARRIER;
+        if ((before & WRITE) != 0 && (after & READ) != 0) effects |= READ_AFTER_WRITE;
+        if ((before & GROUP_BARRIER) != 0 && (after & READ) == 0
+            || (after & GROUP_BARRIER) != 0 && (before & WRITE) == 0) effects |= GROUP_BARRIER;
+        return effects;
+    }
+
+    // Only an entry-block barrier is unconditional. A back edge can reorder accesses across iterations.
+    private int functionEffects(IntBuffer words, int id, Int2IntOpenHashMap functions, Int2IntOpenHashMap labelOffsets,
+                                Int2IntOpenHashMap memo) {
+        if (memo.containsKey(id)) return memo.get(id);
+        int prefix = 0;
+        int tail = 0;
+        int labels = 0;
+        boolean forward = true;
+        boolean orderedImageAccess = false;
+        for (int o = functions.get(id); ; o += words.get(o) >>> 16) {
+            int op = words.get(o) & 0xffff;
+            int effect = 0;
+            if (op == Spv.SpvOpFunctionEnd) break;
+            if (op == Spv.SpvOpLabel) labels++;
+            if (op == Spv.SpvOpFunctionCall) {
+                effect = functionEffects(words, words.get(o + 3), functions, labelOffsets, memo);
+            } else if (op == Spv.SpvOpControlBarrier && constants.get(words.get(o + 1)) == Spv.SpvScopeWorkgroup
+                && (orderedImageAccess || ordersWorkgroupImages(words, o + 2))) {
+                effect = GROUP_BARRIER;
+            } else if (readsTexels(op)) {
+                effect = READ;
+            } else if (op == Spv.SpvOpImageWrite || op == Spv.SpvOpImageTexelPointer
+                || op >= Spv.SpvOpAtomicLoad && op <= Spv.SpvOpAtomicXor
+                || op == Spv.SpvOpAtomicFlagTestAndSet || op == Spv.SpvOpAtomicFlagClear) {
+                effect = WRITE;
+            }
+            if (labels <= 1) prefix = appendEffects(prefix, effect);
+            else tail = appendEffects(tail, effect & ~GROUP_BARRIER);
+            if (op != Spv.SpvOpLine && op != Spv.SpvOpNoLine)
+                orderedImageAccess = op == Spv.SpvOpMemoryBarrier && ordersWorkgroupImages(words, o + 1);
+            if (op == Spv.SpvOpSwitch || op == Spv.SpvOpBranch && labelOffsets.get(words.get(o + 1)) < o
+                || op == Spv.SpvOpBranchConditional && (labelOffsets.get(words.get(o + 2)) < o || labelOffsets.get(words.get(o + 3)) < o))
+                forward = false;
+        }
+        if (!forward && (tail & (READ | WRITE)) == (READ | WRITE)) tail |= READ_AFTER_WRITE;
+        int effects = appendEffects(prefix, tail);
+        memo.put(id, effects);
+        return effects;
+    }
+
+    private boolean ordersWorkgroupImages(IntBuffer words, int scopeOperand) {
+        int scope = constants.get(words.get(scopeOperand));
+        int semantics = constants.get(words.get(scopeOperand + 1));
+        return (scope == Spv.SpvScopeWorkgroup || scope == Spv.SpvScopeDevice) && semantics >= 0
+            && (semantics & Spv.SpvMemorySemanticsImageMemoryMask) != 0
+            && (semantics & (Spv.SpvMemorySemanticsAcquireReleaseMask | Spv.SpvMemorySemanticsSequentiallyConsistentMask)) != 0;
     }
 
     private void note(Int2IntOpenHashMap writable, int value, int flags) {
@@ -99,15 +231,17 @@ public final class ComputeImageAccess {
             }
             if (op == Spv.SpvOpFunctionCall) {
                 for (int i = 4; i < n; i++) {
-                    if (hasAlias(aliases, w.get(o + i))) throw new IllegalArgumentException("Aliased sampled image passed to a function");
+                    if (hasAlias(aliases, w.get(o + i))) throw new IllegalArgumentException(
+                        "Aliased sampler function argument may observe image writes during this dispatch; a live sampled view is required");
                 }
             }
-            if (op >= Spv.SpvOpImageSampleImplicitLod && op <= Spv.SpvOpImageRead) {
+            if (readsTexels(op)) {
                 final int source = w.get(o + 3);
                 if (hasAlias(aliases, source)) {
                     if (op != Spv.SpvOpImageFetch || n != 7 || w.get(o + 5) != Spv.SpvImageOperandsLodMask
                         || !constants.containsKey(w.get(o + 6))) {
-                        throw new IllegalArgumentException("Aliased texture access requires an unfiltered texel fetch with a known mip");
+                        throw new IllegalArgumentException("Aliased texture access (SPIR-V opcode " + op
+                            + ") may observe image writes during this dispatch; only a direct constant-LOD texel fetch can read the live image");
                     }
                     final int binding = readBindings.get(root[source]);
                     final int mip = constants.get(w.get(o + 6));
