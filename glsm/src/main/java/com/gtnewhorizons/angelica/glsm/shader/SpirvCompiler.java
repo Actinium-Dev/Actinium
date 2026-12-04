@@ -51,6 +51,10 @@ public final class SpirvCompiler {
         public static Options vulkanForced460Core() {
             return new Options(Shaderc.shaderc_target_env_vulkan, Shaderc.shaderc_env_version_vulkan_1_0, true, true, true, false, 460, Shaderc.shaderc_profile_core);
         }
+
+        private Options withEnvVersion(int version) {
+            return new Options(targetEnv, version, vulkanRulesRelaxed, autoBindUniforms, autoMapLocations, autoCombinedImageSampler, forcedVersion, forcedProfile);
+        }
     }
 
     public record Result(@Nullable ByteBuffer spirv, @Nullable String error, @Nullable Path dumpPath) {}
@@ -100,6 +104,13 @@ public final class SpirvCompiler {
         boolean triedTranspose = false;
         boolean triedRename = false;
         while (result.spirv() == null) {
+            if (opts.targetEnv() == Shaderc.shaderc_target_env_vulkan && opts.envVersion() == Shaderc.shaderc_env_version_vulkan_1_0
+                && result.error().contains("'subgroup op' : requires SPIR-V 1.3")) {
+                opts = opts.withEnvVersion(Shaderc.shaderc_env_version_vulkan_1_1);
+                result = compileUncached(source, shaderKind, debugName, opts);
+                LOGGER.debug("Retried '{}' with Vulkan 1.1 for subgroup operations", debugName);
+                continue;
+            }
             if (!triedTranspose && result.error().contains("global const initializers must be constant")) {
                 triedTranspose = true;
                 final String preprocessed = preprocess(source, shaderKind, debugName, opts);

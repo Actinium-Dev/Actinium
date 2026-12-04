@@ -6,8 +6,10 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
+import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -53,9 +55,11 @@ final class ComputeImageBindings {
         writeLayers = new int[writers.length];
     }
 
-    void prepare(ContextState st, ProgramObject prog, boolean oneGroup, FBOClearTracker clears, long[] samplerOverrides) {
+    void prepare(ContextState st, ProgramObject prog, boolean oneGroup, FBOClearTracker clears,
+                 long[] samplerOverrides, MovedSamplerCopies movedSamplerCopies) {
         final var map = prog.computeBindingMap;
         for (int i = 0; i < readers.length; i++) {
+            if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) continue;
             int unit = unit(prog.imageTextureUnits, map.roStorageTextureNames(), map.roStorageTextureGlSlots(), i, ContextState.MAX_IMAGE_UNITS);
             readers[i] = view(st, unit, map.roStorageTextureTargets()[i], ComputeImageAccess.READ);
             require(readers[i], SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ);
@@ -73,31 +77,18 @@ final class ComputeImageBindings {
         }
         for (int i = 0; i < map.samplerNames().length; i++) {
             final int unit = unit(prog.samplerTextureUnits, map.samplerNames(), map.samplerGlSlots(), i, st.boundTextures.length);
-            final int texture = st.boundTextures[unit];
-            for (int j = 0; j < writers.length; j++) {
-                final View writer = writers[j];
-                if (writer == null || texture != writer.texture) continue;
-                sampled[j] = true;
-                if ((prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) == 0) continue;
-                for (View other : writers) checkSampledOverlap(writer, other);
-                for (View other : readers) checkSampledOverlap(writer, other);
-                final var meta = resources.getTextureMeta(texture);
-                final var params = resources.getTexSamplerState(texture);
-                final int base = params == null ? 0 : Math.clamp(params.baseLevel, 0, meta.levels() - 1);
-                final int last = params == null || params.maxLevel < 0 ? meta.levels() - 1
-                    : Math.clamp(params.maxLevel, base, meta.levels() - 1);
-                if (writer.mip < base || writer.mip > last || prog.computeImageAccess.samplesDispatchInput(oneGroup)) continue;
-                final int relativeMip = writer.mip - base;
-                final int sampler = st.boundSamplerObjects[unit];
-                final boolean overridden = samplerOverrides != null && unit < samplerOverrides.length && samplerOverrides[unit] != 0;
-                final var samplerState = sampler == 0 ? params : resources.getSamplerObject(sampler);
-                if (!prog.computeImageAccess.maySampleMip(relativeMip, last - base, overridden ? null : samplerState)) continue;
-                if (writer.target != meta.glTarget())
-                    throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
-                aliases.add(new Alias(i, j, relativeMip));
+            if (prog.computeImageAccess.supportsLiveImageRead()
+                && (prog.computeIntegerSamplers & 1 << i) == 0) {
+                trackSampledWriters(st, prog.computeImageAccess, unit, i, oneGroup, false, samplerOverrides);
             }
         }
         for (int i = 0; i < readers.length; i++) {
+            if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {
+                if (prog.computeImageAccess.supportsLiveImageRead()) {
+                    trackSampledWriters(st, prog.computeImageAccess, movedSamplerUnit(st, prog, i),
+                        map.samplerNames().length + i, oneGroup, true, null);
+                }
+            }
             if (readers[i] == null) continue;
             for (int j = 0; j < writers.length; j++) {
                 if (readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
@@ -119,6 +110,11 @@ final class ComputeImageBindings {
                 throw new IllegalArgumentException("Texture " + id + " cannot supply compute usage 0x" + Integer.toHexString(required));
         }
         for (int i = 0; i < readers.length; i++) {
+            if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {
+                if (movedSamplerCopies == null) throw new IllegalArgumentException("Compute sampler copies are unavailable");
+                readHandles[i] = movedSamplerCopies.prepareComputeTexture(st, st.boundTextures[movedSamplerUnit(st, prog, i)], clears);
+                continue;
+            }
             final View view = readers[i];
             if (view == null) continue;
             final var meta = resources.getTextureMeta(view.texture);
@@ -145,6 +141,39 @@ final class ComputeImageBindings {
         }
     }
 
+    private void trackSampledWriters(ContextState st, ComputeImageAccess access, int unit, int binding,
+                                     boolean oneGroup, boolean moved, long[] samplerOverrides) {
+        final int texture = st.boundTextures[unit];
+        for (int j = 0; j < writers.length; j++) {
+            final View writer = writers[j];
+            if (writer == null || texture != writer.texture) continue;
+            sampled[j] = true;
+            if ((access.access(j) & ComputeImageAccess.WRITE) == 0) continue;
+            for (View other : writers) checkSampledOverlap(writer, other);
+            for (View other : readers) checkSampledOverlap(writer, other);
+            final var meta = resources.getTextureMeta(texture);
+            final var params = resources.getTexSamplerState(texture);
+            final int base = params == null ? 0 : Math.clamp(params.baseLevel, 0, meta.levels() - 1);
+            final int last = params == null || params.maxLevel < 0 ? meta.levels() - 1
+                : Math.clamp(params.maxLevel, base, meta.levels() - 1);
+            if (writer.mip < base || writer.mip > last || access.samplesDispatchInput(oneGroup)) continue;
+            final int relativeMip = writer.mip - base;
+            final int sampler = st.boundSamplerObjects[unit];
+            final boolean overridden = samplerOverrides != null && unit < samplerOverrides.length && samplerOverrides[unit] != 0;
+            final var samplerState = sampler == 0 ? params : resources.getSamplerObject(sampler);
+            if (!access.maySampleMip(relativeMip, last - base, moved || overridden ? null : samplerState)) continue;
+            if (writer.target != meta.glTarget())
+                throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
+            aliases.add(new Alias(binding, j, relativeMip));
+        }
+    }
+
+    static int movedSamplerUnit(ContextState st, ProgramObject prog, int slot) {
+        final var map = prog.computeBindingMap;
+        final String name = SamplerOverflow.originalName(map.roStorageTextureNames()[slot]);
+        return unit(prog.samplerTextureUnits, name, map.roStorageTextureGlSlots()[slot], st.boundTextures.length);
+    }
+
     private static void checkSampledOverlap(View writer, View other) {
         if (other == null || writer.texture != other.texture || writer.mip != other.mip || writer.target == other.target) return;
         throw new IllegalArgumentException("Sampled texture " + writer.texture + " at mip " + writer.mip
@@ -152,8 +181,12 @@ final class ComputeImageBindings {
     }
 
     static int unit(Object2IntOpenHashMap<String> byName, String[] names, int[] initial, int slot, int limit) {
-        int unit = byName.getOrDefault(names[slot], initial[slot]);
-        if (unit < 0 || unit >= limit) throw new IllegalArgumentException("Uniform " + names[slot] + " selects unit " + unit + " outside [0," + limit + ")");
+        return unit(byName, names[slot], initial[slot], limit);
+    }
+
+    private static int unit(Object2IntOpenHashMap<String> byName, String name, int initial, int limit) {
+        int unit = byName.getOrDefault(name, initial);
+        if (unit < 0 || unit >= limit) throw new IllegalArgumentException("Uniform " + name + " selects unit " + unit + " outside [0," + limit + ")");
         return unit;
     }
 

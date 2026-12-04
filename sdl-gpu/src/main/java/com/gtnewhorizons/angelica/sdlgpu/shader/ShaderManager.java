@@ -134,7 +134,9 @@ public final class ShaderManager {
         }
         final List<TextureDeclarations.Declaration> textureDeclarations = TextureDeclarations.collect(index);
         final Set<String> strippedSamplers = SamplerStripper.collectEdits(index, textureDeclarations, edits);
-        final boolean movedSamplers = isGraphics(glShaderType) && SamplerOverflow.collectEdits(index, textureDeclarations, strippedSamplers, debugName, edits);
+        final boolean compute = glShaderType == GL43.GL_COMPUTE_SHADER;
+        final boolean movedSamplers = (compute || isGraphics(glShaderType))
+            && SamplerOverflow.collectEdits(index, textureDeclarations, strippedSamplers, compute, debugName, edits);
         if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
             DerivativeHoisting.collectEdits(index, edits);
         }
@@ -168,15 +170,15 @@ public final class ShaderManager {
     }
 
     static ShaderDiskCache.Key stageKey(String source, int glShaderType) {
-        return ShaderDiskCache.key("sdl-stage-v2").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId()).str(source).i(glShaderType);
+        return ShaderDiskCache.key(glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-stage-v3" : "sdl-stage-v2").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId()).str(source).i(glShaderType);
     }
 
     static ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return appendBlocks(ShaderDiskCache.key("sdl-prewarm-v2").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId()).str(source).i(glShaderType), perFrame, perPass);
+        return appendBlocks(ShaderDiskCache.key(glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-prewarm-v3" : "sdl-prewarm-v2").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId()).str(source).i(glShaderType), perFrame, perPass);
     }
 
     static ShaderDiskCache.Key transformDiskKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        final String namespace = glShaderType == GL43.GL_COMPUTE_SHADER ? "sdl-compute-transform-v2" : "sdl-transform-v2";
+        final String namespace = glShaderType == GL43.GL_COMPUTE_SHADER ? "sdl-compute-transform-v3" : "sdl-transform-v2";
         return appendBlocks(ShaderDiskCache.key(namespace).str(source).i(glShaderType), perFrame, perPass);
     }
 
@@ -721,14 +723,7 @@ public final class ShaderManager {
             if (Spvc.spvc_resources_get_resource_list_for_type(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, pInList, pInCount) == Spvc.SPVC_SUCCESS) {
                 final int n = (int) pInCount.get(0);
                 if (n > 0) {
-                    final PointerBuffer active = stack.mallocPointer(1);
-                    final PointerBuffer activeResources = stack.mallocPointer(1);
-                    if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
-                        || Spvc.spvc_compiler_create_shader_resources_for_active_variables(compiler, activeResources, active.get(0)) != Spvc.SPVC_SUCCESS) {
-                        throw new IllegalStateException("Could not reflect active vertex inputs");
-                    }
-                    final IntOpenHashSet activeIds = new IntOpenHashSet();
-                    forEachResource(activeResources.get(0), Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> activeIds.add(input.id()));
+                    final IntOpenHashSet activeIds = activeStageInputs(compiler, stack);
                     final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pInList.get(0), n);
                     for (int i = 0; i < n; i++) {
                         final SpvcReflectedResource it = items.get(i);
@@ -771,9 +766,11 @@ public final class ShaderManager {
             if (Spvc.spvc_resources_get_resource_list_for_type(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, pInList, pInCount) == Spvc.SPVC_SUCCESS) {
                 final int n = (int) pInCount.get(0);
                 if (n > 0) {
+                    final IntOpenHashSet activeIds = activeStageInputs(compiler, stack);
                     final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pInList.get(0), n);
                     for (int i = 0; i < n; i++) {
                         final SpvcReflectedResource it = items.get(i);
+                        if (!activeIds.contains(it.id())) continue;
                         final String name = it.nameString();
                         if (name == null || name.isEmpty()) continue;
                         final int loc = Spvc.spvc_compiler_get_decoration(compiler, it.id(), Spv.SpvDecorationLocation);
@@ -812,6 +809,18 @@ public final class ShaderManager {
             roRwBuf[0], roRwBuf[1],
             roRwImg[0], roRwImg[1],
             blocks);
+    }
+
+    private static IntOpenHashSet activeStageInputs(long compiler, MemoryStack stack) {
+        final PointerBuffer active = stack.mallocPointer(1);
+        final PointerBuffer resources = stack.mallocPointer(1);
+        if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
+            || Spvc.spvc_compiler_create_shader_resources_for_active_variables(compiler, resources, active.get(0)) != Spvc.SPVC_SUCCESS) {
+            throw new IllegalStateException("Could not reflect active shader inputs");
+        }
+        final IntOpenHashSet ids = new IntOpenHashSet();
+        forEachResource(resources.get(0), Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> ids.add(input.id()));
+        return ids;
     }
 
     private static List<String> unusedSamplerNames(long compiler, long resources, MemoryStack stack) {
@@ -912,6 +921,7 @@ public final class ShaderManager {
         }
         registerExtraNames(prog, refl);
         registerSamplerLocations(prog, refl);
+        registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
         for (final String name : prog.allImageNames) ensureLocation(prog, name);
         prog.buildUniformSlotArrays();
 
@@ -1159,7 +1169,7 @@ public final class ShaderManager {
             Arrays.fill(baseTypes, location, end, input.baseType());
             if (names != null) Arrays.fill(names, location, end, input.name());
         }
-        if (!inactive.isEmpty()) removeInactiveVertexInputs(spirv, inactive);
+        if (!inactive.isEmpty()) removeInactiveInputs(spirv, Spv.SpvExecutionModelVertex, inactive);
         return mask;
     }
 
@@ -1194,14 +1204,13 @@ public final class ShaderManager {
         return new IllegalArgumentException("Cannot place active vertex inputs " + active + " (" + required + " slots required, " + limit + " available)");
     }
 
-    // shaderc includes unused declarations in the entry point. They must leave its interface before
-    // an active input can reuse their location, even when no buffer is bound for the unused input.
-    private static void removeInactiveVertexInputs(ByteBuffer spirv, IntOpenHashSet inactive) {
+    // shaderc keeps unused declarations in the entry point, where they can alias a linked input.
+    private static void removeInactiveInputs(ByteBuffer spirv, int executionModel, IntOpenHashSet inactive) {
         final IntBuffer words = spirv.asIntBuffer();
         for (int offset = 5; offset < words.limit(); ) {
             final int instruction = words.get(offset);
             final int end = offset + (instruction >>> 16);
-            if ((instruction & 0xffff) == Spv.SpvOpEntryPoint && words.get(offset + 1) == Spv.SpvExecutionModelVertex) {
+            if ((instruction & 0xffff) == Spv.SpvOpEntryPoint && words.get(offset + 1) == executionModel) {
                 int nameEnd = offset + 3;
                 while ((words.get(nameEnd) & 0xff000000) != 0) nameEnd++;
                 final int firstId = nameEnd + 1;
@@ -1217,7 +1226,7 @@ public final class ShaderManager {
             }
             offset = end;
         }
-        throw new IllegalArgumentException("Missing SPIR-V vertex entry point");
+        throw new IllegalArgumentException("Missing SPIR-V entry point for execution model " + executionModel);
     }
 
     public VertexVariant getOrBuildVertexVariant(int program, long key, List<UscaledRetype.Attrib> attribs) {
@@ -1664,6 +1673,14 @@ public final class ShaderManager {
         final IntArrayList roSsboGlSlots = new IntArrayList();
 
         withSpvc(spirv, null, (compiler, resources, stack) -> {
+            if (isFragment) {
+                final IntOpenHashSet inactive = new IntOpenHashSet();
+                forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> inactive.add(input.id()));
+                if (!inactive.isEmpty()) {
+                    inactive.removeAll(activeStageInputs(compiler, stack));
+                    if (!inactive.isEmpty()) removeInactiveInputs(spirv, Spv.SpvExecutionModelFragment, inactive);
+                }
+            }
             int n = 0;
             n = collectResourceIds(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,    idToNewSet, idToNewBinding, resourceSet, n, stack);
             n = collectGraphicsStorageImages(resources, compiler, idToNewSet, idToNewBinding, resourceSet, n, roStorageTextureGlSlots, rwStorageTextureGlSlots, stack);

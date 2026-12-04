@@ -248,6 +248,10 @@ public final class GeometryVertexCompiler {
     }
 
     private void lowerDeclaration(GLSLParser.DeclarationContext decl) {
+        if (decl.type_qualifier() != null && decl.type_qualifier().getText().equals("invariant")) {
+            edits.add(GeometryInterface.edit(decl, ""));
+            return;
+        }
         var list = decl.init_declarator_list();
         if (list == null || list.single_declaration() == null) {
             if (ShaderIndex.hasStorageQualifier(decl.type_qualifier(), "out") && decl.struct_declaration_list() != null)

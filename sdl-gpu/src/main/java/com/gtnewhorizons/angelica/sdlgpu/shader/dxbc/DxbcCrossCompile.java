@@ -113,6 +113,13 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "create_compiler(HLSL)");
                 }
                 final long compiler = pCompiler.get(0);
+                if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
+                    final PointerBuffer active = stack.mallocPointer(1);
+                    if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
+                        || Spvc.spvc_compiler_set_enabled_interface_variables(compiler, active.get(0)) != Spvc.SPVC_SUCCESS) {
+                        throw CrossCompileUtil.spvcError(ctx, BACKEND, "select active fragment interface");
+                    }
+                }
                 if (lod != null) lod.nameHelpers(compiler);
 
                 final PointerBuffer pOpts = stack.pointers(0);

@@ -6,8 +6,11 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
+import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
+import org.lwjgl.opengl.GL11;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
@@ -61,6 +64,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
     private final SamplerBinder samplerBinder;
+    private final MovedSamplerCopies movedSamplerCopies;
     private final FBOClearTracker imageClears;
 
     public void setReadWriteStorageBufferOverrides(long[] byGlSlot) {
@@ -96,7 +100,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         boolean opened = false;
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (images != null) images.prepare(st, prog, oneGroup, imageClears, samplerOverrides);
+            if (images != null) images.prepare(st, prog, oneGroup, imageClears, samplerOverrides, movedSamplerCopies);
             prepareSamplers(st, prog);
             final long pipeline = images == null || storage != null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
             if (pipeline == 0) return 0;
@@ -161,10 +165,16 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     public ComputeBinder(FrameManager frameManager, ResourceManager resourceManager, ShaderManager shaderManager, SamplerBinder samplerBinder) {
+        this(frameManager, resourceManager, shaderManager, samplerBinder, null);
+    }
+
+    public ComputeBinder(FrameManager frameManager, ResourceManager resourceManager, ShaderManager shaderManager,
+                         SamplerBinder samplerBinder, MovedSamplerCopies movedSamplerCopies) {
         this.frameManager = frameManager;
         this.resourceManager = resourceManager;
         this.shaderManager = shaderManager;
         this.samplerBinder = samplerBinder;
+        this.movedSamplerCopies = movedSamplerCopies;
         imageClears = new FBOClearTracker(frameManager, resourceManager, shaderManager);
     }
 
@@ -501,12 +511,16 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (units.length == 0) return true;
         final PointerBuffer ptrs = stack.mallocPointer(units.length);
         for (int i = 0; i < units.length; i++) {
-            final int unit = resolveUnit(prog.imageTextureUnits, map.roStorageTextureNames(), i, units[i]);
             long handle = images.readHandles[i];
             if (handle == 0) {
-                handle = standInStorageTex(st, map, i, unit, false);
-                if (handle == 0) { warnMissingBinding(st, 4, "RO storage image unit", unit, true); return false; }
-                warnMissingBinding(st, 4, "RO storage image unit", unit, false);
+                final boolean moved = SamplerOverflow.isMoved(map.roStorageTextureNames()[i]);
+                final int unit = moved ? ComputeImageBindings.movedSamplerUnit(st, prog, i)
+                    : resolveUnit(prog.imageTextureUnits, map.roStorageTextureNames(), i, units[i]);
+                final String kind = moved ? "sampler texture unit" : "RO storage image unit";
+                handle = moved ? resourceManager.getOrCreateComputeStandInTexture(GL11.GL_RGBA8, GL11.GL_TEXTURE_2D, false)
+                    : standInStorageTex(st, map, i, unit, false);
+                warnMissingBinding(st, moved ? 2 : 4, kind, unit, handle == 0);
+                if (handle == 0) return false;
             }
             ptrs.put(i, handle);
         }

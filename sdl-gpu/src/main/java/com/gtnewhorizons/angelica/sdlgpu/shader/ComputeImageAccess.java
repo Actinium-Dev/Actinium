@@ -33,6 +33,7 @@ public final class ComputeImageAccess {
     private final Int2IntOpenHashMap constants = new Int2IntOpenHashMap();
     private final boolean readsDispatchInputInOneGroup;
     private final boolean samplesBeforeFinalStores;
+    private boolean liveReadCompatible = true;
     private final IntOpenHashSet fetchedMips = new IntOpenHashSet();
     private final IntOpenHashSet explicitLods = new IntOpenHashSet();
     private boolean dynamicFetch;
@@ -72,6 +73,10 @@ public final class ComputeImageAccess {
                 else dynamicFilter = true;
             } else if (readsTexels(op) && op != Spv.SpvOpImageRead) {
                 dynamicFetch = true;
+                if (op != Spv.SpvOpImageFetch || n != 7 || words.get(o + 5) != Spv.SpvImageOperandsLodMask
+                    || !constants.containsKey(words.get(o + 6))) {
+                    liveReadCompatible = false;
+                }
             }
             switch (op) {
                 case Spv.SpvOpEntryPoint -> entry = words.get(o + 2);
@@ -139,6 +144,11 @@ public final class ComputeImageAccess {
     /** Unordered final stores can publish to a separate image after all invocations sample the dispatch input. */
     public boolean samplesDispatchInput(boolean oneGroup) {
         return samplesBeforeFinalStores || oneGroup && readsDispatchInputInOneGroup;
+    }
+
+    /** Returns true when sampler reads can be replaced by direct reads from the writable image view. */
+    public boolean supportsLiveImageRead() {
+        return liveReadCompatible;
     }
 
     private static boolean returnsImmediately(IntBuffer words, int offset, Int2IntOpenHashMap labels) {

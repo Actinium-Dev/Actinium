@@ -3,9 +3,13 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.FullscreenPass;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineStore;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -34,6 +38,9 @@ class NativeComputeImagesTest {
     private ShaderManager shaders;
     private ComputeBinder compute;
     private SampledTextureViews sampledViews;
+    private FullscreenPass fullscreen;
+    private PipelineStore pipelines;
+    private MovedSamplerCopies movedSamplerCopies;
 
     @BeforeEach
     void start() {
@@ -46,7 +53,11 @@ class NativeComputeImagesTest {
         var samplers = new SamplerBinder(device, resources, shaders);
         sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders), null);
         samplers.setSampledViews(sampledViews);
-        compute = new ComputeBinder(frames, resources, shaders, samplers);
+        fullscreen = new FullscreenPass(shaders, device);
+        pipelines = new PipelineStore(device);
+        movedSamplerCopies = new MovedSamplerCopies(device, frames, resources,
+            new MovedSamplerConversion(frames, pipelines, fullscreen), sampledViews);
+        compute = new ComputeBinder(frames, resources, shaders, samplers, movedSamplerCopies);
         frames.beginFrame();
         frames.frame().swapchainUnavailable = true;
     }
@@ -198,6 +209,45 @@ class NativeComputeImagesTest {
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         compute.endBatchPassIfOpen(state);
         expect(51, 0, 6.5f, 4f);
+    }
+
+    @Test
+    void overflowSamplerUsesExplicitUnitAndReadsTheLatestDispatchOutput() {
+        var source = new StringBuilder("""
+            layout(binding=19) uniform sampler2D history;
+            layout(binding=2, r32f) readonly uniform image2D increment;
+            layout(binding=3, r32f) writeonly uniform image2D outputField;
+            """);
+        for (int i = 0; i < ContextState.MAX_SAMPLERS; i++) {
+            source.append("uniform sampler2D filtered").append(i).append(";\n");
+        }
+        source.append("""
+            void main() {
+                ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+                float value = texelFetch(history, pixel, 0).r + imageLoad(increment, pixel).r;
+            """);
+        for (int i = 0; i < ContextState.MAX_SAMPLERS; i++) {
+            source.append("value += textureLod(filtered").append(i).append(", vec2(0.25, 0.5), 0.0).r;\n");
+        }
+        var p = program(source.append("imageStore(outputField, pixel, vec4(value));\n}").toString());
+        assertTrue(p.linked, p.infoLog);
+        assertTrue(p.nameToLocation.containsKey("history"));
+        assertTrue(p.allSamplerNames.contains("history"));
+        texture(71, 5f);
+        texture(72, 0f);
+        texture(73, 2f);
+        texture(74, 10f);
+        state.boundTextures[0] = 72;
+        state.boundTextures[19] = 71;
+        bind(2, 73, 0);
+        bind(3, 71, 0);
+        p.samplerTextureUnits.put("history", 4);
+        state.boundTextures[4] = 74;
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        p.samplerTextureUnits.removeInt("history");
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(71, 0, 16f, 24f);
     }
 
     @Test
@@ -554,7 +604,10 @@ class NativeComputeImagesTest {
             frames.endFrame();
             SDL_WaitForGPUIdle(device.getDevice());
             frames.releaseAllRegisteredFrames();
+            movedSamplerCopies.releaseAll();
             sampledViews.shutdown();
+            pipelines.shutdown();
+            fullscreen.shutdown();
             shaders.shutdown();
             resources.shutdown();
             device.shutdown();

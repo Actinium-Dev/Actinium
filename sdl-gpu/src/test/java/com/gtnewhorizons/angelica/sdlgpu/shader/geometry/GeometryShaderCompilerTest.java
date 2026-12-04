@@ -105,6 +105,22 @@ class GeometryShaderCompilerTest {
     }
 
     @Test
+    void standaloneInvariantDeclarationIsRemovedFromVertexComputeStage() {
+        var plan = GeometryShaderCompiler.compile("""
+            #version 460
+            invariant gl_Position;
+            void main() { gl_Position = vec4(0, 0, 0, 1); }
+            """, """
+            #version 460
+            layout(points) in;
+            layout(points, max_vertices=1) out;
+            void main() { gl_Position = gl_in[0].gl_Position; EmitVertex(); }
+            """, BINDINGS);
+        assertFalse(plan.computeSource().contains("invariant"));
+        compileStages(plan);
+    }
+
+    @Test
     void unusedSlotsCanBeZeroWhileStorageSideEffectsRemainExecutable() {
         var plan = GeometryShaderCompiler.compile("#version 450\nvoid main(){}", """
             #version 450

@@ -4,6 +4,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.SPV;
 import org.lwjgl.util.shaderc.SPVBinary;
+import org.lwjgl.util.shaderc.SPVMessageConsumer;
 import org.lwjgl.util.shaderc.SPVOptimizer;
 import org.lwjgl.util.spvc.Spv;
 
@@ -57,14 +58,25 @@ public final class IntegerSampledImages {
 
     static ByteBuffer split(ByteBuffer module, int mask, int resourceSet, int firstStorageBinding) {
         if (mask == 0) return module;
-        long optimizer = SPVOptimizer.spvOptimizerCreate(SPV.SPV_ENV_VULKAN_1_0);
+        long optimizer = SPVOptimizer.spvOptimizerCreate(optimizerEnvironment(module));
         long options = SPV.spvOptimizerOptionsCreate();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        var errors = new StringBuilder();
+        try (MemoryStack stack = MemoryStack.stackPush();
+             var consumer = SPVMessageConsumer.create((level, source, position, message) -> {
+                 if (message != 0L) {
+                     if (!errors.isEmpty()) errors.append('\n');
+                     errors.append(MemoryUtil.memUTF8(message));
+                 }
+             })) {
+            SPVOptimizer.spvOptimizerSetMessageConsumer(optimizer, consumer);
             if (!SPVOptimizer.spvOptimizerRegisterPassFromFlag(optimizer, "--split-combined-image-sampler"))
                 throw new IllegalStateException("SPIRV-Tools cannot separate integer images from their samplers");
             var result = stack.callocPointer(1);
-            if (SPVOptimizer.spvOptimizerRun(optimizer, module.asIntBuffer(), result, options) != SPV.SPV_SUCCESS)
-                throw new IllegalStateException("SPIRV-Tools failed to separate integer images from their samplers");
+            int status = SPVOptimizer.spvOptimizerRun(optimizer, module.asIntBuffer(), result, options);
+            if (status != SPV.SPV_SUCCESS) {
+                throw new IllegalArgumentException("SPIRV-Tools failed to separate integer images from their samplers ("
+                    + status + "): " + errors);
+            }
             var binary = SPVBinary.create(result.get(0));
             try {
                 IntBuffer words = binary.code();
@@ -80,6 +92,22 @@ public final class IntegerSampledImages {
             SPV.spvOptimizerOptionsDestroy(options);
             SPVOptimizer.spvOptimizerDestroy(optimizer);
         }
+    }
+
+    private static int optimizerEnvironment(ByteBuffer module) {
+        int version = module.asIntBuffer().get(1);
+        if ((version & 0x00ff0000) != 0x00010000) {
+            throw new IllegalArgumentException("Unsupported SPIR-V version 0x" + Integer.toHexString(version));
+        }
+        int minor = version >>> 8 & 0xff;
+        return switch (minor) {
+            case 0 -> SPV.SPV_ENV_VULKAN_1_0;
+            case 1, 2, 3 -> SPV.SPV_ENV_VULKAN_1_1;
+            case 4 -> SPV.SPV_ENV_VULKAN_1_1_SPIRV_1_4;
+            case 5 -> SPV.SPV_ENV_VULKAN_1_2;
+            case 6 -> SPV.SPV_ENV_VULKAN_1_3;
+            default -> throw new IllegalArgumentException("Unsupported SPIR-V version 1." + minor);
+        };
     }
 
     /** The split pass can reuse a pointer declared after the combined sampler it replaces. */

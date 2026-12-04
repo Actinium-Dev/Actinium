@@ -10,7 +10,7 @@ final class TextureDeclarations {
     private TextureDeclarations() {}
 
     record Declaration(List<String> names, List<GLSLParser.Typeless_declarationContext> declarators,
-                       GLSLParser.Type_specifier_nonarrayContext type, boolean sampler, boolean array, int start, int stop) {}
+                       GLSLParser.Type_specifier_nonarrayContext type, boolean sampler, boolean readOnly, boolean array, int start, int stop) {}
 
     static List<Declaration> collect(ShaderIndex index) {
         final List<Declaration> declarations = new ObjectArrayList<>();
@@ -30,7 +30,8 @@ final class TextureDeclarations {
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() != null) names.add(td.IDENTIFIER().getText());
             }
-            if (!names.isEmpty()) declarations.add(new Declaration(names, declarators, type, sampler,
+            final boolean readOnly = text.contains("texture") || ShaderIndex.hasStorageQualifier(fst.type_qualifier(), "readonly");
+            if (!names.isEmpty()) declarations.add(new Declaration(names, declarators, type, sampler, readOnly,
                 fst.type_specifier().array_specifier() != null, ctx.getStart().getStartIndex(), ctx.getStop().getStopIndex()));
         }
         return declarations;
