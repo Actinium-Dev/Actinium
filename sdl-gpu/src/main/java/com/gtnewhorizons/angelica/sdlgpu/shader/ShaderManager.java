@@ -32,6 +32,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -896,44 +897,54 @@ public final class ShaderManager {
         for (final String name : prog.allImageNames) ensureLocation(prog, name);
         prog.buildUniformSlotArrays();
 
-        prog.computeImageAccess = new ComputeImageAccess(prog.computeSpirv, bindings.rwStorageTextureNames().length);
-        final int[] localSize = CrossCompileUtil.parseLocalSize(prog.computeSpirv);
-        final CrossCompiled cc = crossCompile(prog.computeSpirv, GL43.GL_COMPUTE_SHADER);
+        prog.computeImageAccess = new ComputeImageAccess(prog.computeSpirv,
+            bindings.samplerNames().length + bindings.roStorageTextureNames().length, bindings.rwStorageTextureNames().length);
+        prog.sdlComputePipeline = createComputePipeline(prog.computeSpirv, bindings);
+        prog.linked = prog.sdlComputePipeline != 0;
+        prog.infoLog = prog.linked ? "" : "Compute pipeline creation failed: " + SDLError.SDL_GetError();
+        if (!prog.linked) LOG.error("Compute program {}: {}", program, prog.infoLog);
+    }
 
+    public long computePipeline(ProgramObject prog, List<ComputeImageAccess.Alias> aliases) {
+        if (aliases.isEmpty()) return prog.sdlComputePipeline;
+        if (prog.computeAliasPipelines == null) prog.computeAliasPipelines = new Object2LongOpenHashMap<>();
+        if (prog.computeAliasPipelines.containsKey(aliases)) return prog.computeAliasPipelines.getLong(aliases);
+        long pipeline = 0;
+        try {
+            final ByteBuffer module = prog.computeImageAccess.specialize(prog.computeSpirv, aliases);
+            try {
+                pipeline = createComputePipeline(module, prog.computeBindingMap);
+                if (pipeline == 0) LOG.error("Compute image aliases {}: {}", aliases, SDLError.SDL_GetError());
+            } finally {
+                memFree(module);
+            }
+        } catch (IllegalArgumentException ex) {
+            LOG.error("Cannot bind compute image aliases {}: {}", aliases, ex.getMessage());
+        }
+        prog.computeAliasPipelines.put(List.copyOf(aliases), pipeline);
+        return pipeline;
+    }
+
+    private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings) {
+        final int[] localSize = CrossCompileUtil.parseLocalSize(module);
+        final CrossCompiled cc = crossCompile(module, GL43.GL_COMPUTE_SHADER);
         try (var stack = stackPush()) {
             final SDL_GPUComputePipelineCreateInfo ci = SDL_GPUComputePipelineCreateInfo.calloc(stack)
                 .code(cc.code())
                 .entrypoint(stack.ASCII(cc.entrypoint()))
                 .format(cc.targetFormat())
-                .num_samplers(counts.numSamplers())
-                .num_readonly_storage_textures(refl.numReadonlyStorageTextures())
-                .num_readonly_storage_buffers(refl.numReadonlyStorageBuffers())
-                .num_readwrite_storage_textures(refl.numReadwriteStorageTextures())
-                .num_readwrite_storage_buffers(refl.numReadwriteStorageBuffers())
-                .num_uniform_buffers(counts.numUBOs())
+                .num_samplers(bindings.samplerNames().length)
+                .num_readonly_storage_textures(bindings.roStorageTextureNames().length)
+                .num_readonly_storage_buffers(bindings.roSsboGlSlots().length)
+                .num_readwrite_storage_textures(bindings.rwStorageTextureNames().length)
+                .num_readwrite_storage_buffers(bindings.rwSsboGlSlots().length)
+                .num_uniform_buffers(bindings.uboGlSlots().length)
                 .threadcount_x(localSize[0]).threadcount_y(localSize[1]).threadcount_z(localSize[2]);
-
-            LOG.debug("Creating SDL compute pipeline: program={} fmt=0x{} entry={} samplers={} ubos={} ssbo(ro/rw)={}/{} storTex(ro/rw)={}/{} localSize={}x{}x{}",
-                program, Integer.toHexString(cc.targetFormat()), cc.entrypoint(),
-                counts.numSamplers(), counts.numUBOs(),
-                refl.numReadonlyStorageBuffers(), refl.numReadwriteStorageBuffers(),
-                refl.numReadonlyStorageTextures(), refl.numReadwriteStorageTextures(),
-                localSize[0], localSize[1], localSize[2]);
-
-            final long handle = SDL_CreateGPUComputePipeline(device.getDevice(), ci);
-            if (handle == 0) {
-                LOG.error("Failed to create SDL GPU compute pipeline for program {}: {}", program, SDLError.SDL_GetError());
-                prog.linked = false;
-                prog.infoLog = "Compute pipeline creation failed: " + SDLError.SDL_GetError();
-                return;
-            }
-            prog.sdlComputePipeline = handle;
+            return SDL_CreateGPUComputePipeline(device.getDevice(), ci);
         } finally {
             if (cc.ownsCode()) memFree(cc.code());
         }
 
-        prog.linked = true;
-        prog.infoLog = "";
     }
 
     private static void failUniformLink(int program, ProgramObject prog, UniformDeclarationConflict conflict) {
@@ -1380,6 +1391,10 @@ public final class ShaderManager {
         if (prog.sdlVertexShader   != 0) { SDL_ReleaseGPUShader(dev, prog.sdlVertexShader);   prog.sdlVertexShader   = 0; }
         if (prog.sdlFragmentShader != 0) { SDL_ReleaseGPUShader(dev, prog.sdlFragmentShader); prog.sdlFragmentShader = 0; }
         if (prog.sdlComputePipeline != 0) { SDL_ReleaseGPUComputePipeline(dev, prog.sdlComputePipeline); prog.sdlComputePipeline = 0; }
+        if (prog.computeAliasPipelines != null) {
+            for (long variant : prog.computeAliasPipelines.values()) if (variant != 0) SDL_ReleaseGPUComputePipeline(dev, variant);
+            prog.computeAliasPipelines = null;
+        }
         if (prog.vertexSpirv   != null) { memFree(prog.vertexSpirv);   prog.vertexSpirv   = null; }
         if (prog.fragmentSpirv != null) { memFree(prog.fragmentSpirv); prog.fragmentSpirv = null; }
         if (prog.geometrySpirv != null) { memFree(prog.geometrySpirv); prog.geometrySpirv = null; }
@@ -2221,6 +2236,7 @@ public final class ShaderManager {
         public ByteBuffer vertexSpirv;
         public ComputeBindingMap computeBindingMap = ComputeBindingMap.EMPTY;
         public ComputeImageAccess computeImageAccess;
+        private Object2LongOpenHashMap<List<ComputeImageAccess.Alias>> computeAliasPipelines;
         public GraphicsBindingMap vertexGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public GraphicsBindingMap fragmentGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public List<String> fragmentSamplerNames = List.of();

@@ -110,6 +110,29 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void textureFetchAndImageStoreUseCurrentHistoryAndRespectMip() {
+        var p = program("""
+            uniform sampler2D previous;
+            layout(r32f) uniform image2D updated;
+            void main() {
+                ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+                imageStore(updated, xy, mix(vec4(10), texelFetch(previous, xy, 0), 0.5));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(31, 2f);
+        state.boundTextures[0] = 31;
+        bind(0, 31, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(31, 0, 8f, 8.5f);
+        bind(0, 31, 1);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(31, 1, 9f);
+        expect(31, 0, 8f, 8.5f);
+    }
+
+    @Test
     void orderedImageReadSeesWriteInSameInvocation() {
         var p = program("""
             layout(r32f) coherent uniform image2D field;
@@ -125,6 +148,26 @@ class NativeComputeImagesTest {
         bind(0, 41, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(41, 0, 9f, 9f);
+    }
+
+    @Test
+    void orderedFetchUsesLiveImageAfterStoreAndBarrier() {
+        var p = program("""
+            uniform sampler2D reader;
+            layout(r32f) coherent uniform image2D writer;
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                imageStore(writer, p, vec4(4));
+                memoryBarrier();
+                imageStore(writer, p, texelFetch(reader, p, 0) + vec4(7));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(42, -3f);
+        state.boundTextures[0] = 42;
+        bind(0, 42, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(42, 0, 11f, 11f);
     }
 
     @Test

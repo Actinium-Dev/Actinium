@@ -88,6 +88,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (images != null) images.prepare(st, prog);
+            final long pipeline = images == null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
+            if (pipeline == 0) return 0;
             final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
             if (rwTexSlots.length == 0) {
                 rwTex = null;
@@ -125,7 +127,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             if (!ok) return 0;
             pushComputeUboData(st, cb, prog, uboSlots);
 
-            SDL_BindGPUComputePipeline(pass, prog.sdlComputePipeline);
+            SDL_BindGPUComputePipeline(pass, pipeline);
             if (images != null) activeImages.set(images);
             opened = true;
             return pass;

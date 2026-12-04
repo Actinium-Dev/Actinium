@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -27,6 +28,7 @@ final class ComputeImageBindings {
 
     private final FrameManager frames;
     private final ResourceManager resources;
+    final List<Alias> aliases = new ArrayList<>();
     private final List<Copy> copies = new ArrayList<>();
     private final Int2IntOpenHashMap usage = new Int2IntOpenHashMap();
     private final View[] readers;
@@ -76,14 +78,16 @@ final class ComputeImageBindings {
                 if (writer == null || texture != writer.texture) continue;
                 sampled[j] = true;
                 if ((prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) == 0) continue;
-                throw new IllegalArgumentException("Sampler aliases a writable compute image on texture " + texture);
+                if (writer.target != resources.getTextureMeta(texture).glTarget())
+                    throw new IllegalArgumentException("Sampler and writable image have different dimensions on texture " + texture);
+                aliases.add(new Alias(i, j, writer.mip));
             }
         }
         for (int i = 0; i < readers.length; i++) {
             if (readers[i] == null) continue;
             for (int j = 0; j < writers.length; j++) {
                 if (readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
-                    throw new IllegalArgumentException("Overlapping readonly and writable image views on texture " + readers[i].texture);
+                    aliases.add(new Alias(map.samplerNames().length + i, j, 0));
             }
         }
         for (var entry : usage.int2IntEntrySet()) {
