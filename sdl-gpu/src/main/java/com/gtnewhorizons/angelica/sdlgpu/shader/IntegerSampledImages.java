@@ -68,9 +68,10 @@ public final class IntegerSampledImages {
             var binary = SPVBinary.create(result.get(0));
             try {
                 IntBuffer words = binary.code();
-                moveImages(words, mask, resourceSet, firstStorageBinding);
                 ByteBuffer copy = MemoryUtil.memAlloc(words.remaining() * Integer.BYTES);
-                copy.asIntBuffer().put(words);
+                IntBuffer output = copy.asIntBuffer();
+                copyWithResourceTypesFirst(words, output);
+                moveImages(output, mask, resourceSet, firstStorageBinding);
                 return copy;
             } finally {
                 SPV.spvBinaryDestroy(binary);
@@ -79,6 +80,27 @@ public final class IntegerSampledImages {
             SPV.spvOptimizerOptionsDestroy(options);
             SPVOptimizer.spvOptimizerDestroy(optimizer);
         }
+    }
+
+    /** The split pass can reuse a pointer declared after the combined sampler it replaces. */
+    private static void copyWithResourceTypesFirst(IntBuffer words, IntBuffer output) {
+        int firstFunction = 5;
+        while ((words.get(firstFunction) & 0xffff) != Spv.SpvOpFunction) {
+            firstFunction += words.get(firstFunction) >>> 16;
+        }
+        output.put(words.slice(0, 5));
+        for (boolean resources : new boolean[]{false, true}) {
+            for (int offset = 5; offset < firstFunction; ) {
+                int instruction = words.get(offset);
+                int length = instruction >>> 16;
+                boolean resource = (instruction & 0xffff) == Spv.SpvOpVariable
+                    && words.get(offset + 3) == Spv.SpvStorageClassUniformConstant;
+                if (resource == resources) output.put(words.slice(offset, length));
+                offset += length;
+            }
+        }
+        output.put(words.slice(firstFunction, words.limit() - firstFunction));
+        output.flip();
     }
 
     private static void moveImages(IntBuffer words, int mask, int resourceSet, int firstStorageBinding) {
