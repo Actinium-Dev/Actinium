@@ -119,6 +119,8 @@ class GeometryVertexInputsSDLTest {
             gpu.bufferData(GL40.GL_DRAW_INDIRECT_BUFFER, commands, GL15.GL_STATIC_DRAW);
             int largeDivisor = 0x10002;
             gpu.vertexAttribDivisor(4, largeDivisor);
+            gpu.vertexAttribBinding(4, 1);
+            gpu.vertexAttribDivisor(4, largeDivisor);
             gpu.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_SHORT, 0, 2, 0);
             check(gpu, values, new int[]{5, 3, 5}, instanceCount, -1, 2, 1, largeDivisor);
         } finally {

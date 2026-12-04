@@ -4695,20 +4695,17 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribDivisor(int index, int divisor) {
-        final ContextState cs = s();
-        if (index >= ContextState.MAX_VERTEX_ATTRIBS) return;
-        final ContextState st = cs;
+        if (index < 0 || index >= ContextState.MAX_VERTEX_ATTRIBS) return;
+        final ContextState st = s();
         final ContextState.VAOState vao = st.currentVao;
-        final int b = vao.attribBinding[index];
-        if (b < 0 || b >= ContextState.MAX_VERTEX_ATTRIBS) return;
         if (!hasGeometry(st) && Integer.compareUnsigned(divisor, 1) > 0)
             vertexAttribs.warnDivisorClamp(st.boundProgram, index, divisor);
-        if (vao.bindingDivisor[b] != divisor) {
-            vao.bindingDivisor[b] = divisor;
-            st.bumpAttribStateGen();
-            cs.pipeline.markInputDirty();
-            vao.invalidateInputHash();
-        }
+        if (vao.attribBinding[index] == index && vao.bindingDivisor[index] == divisor) return;
+        vao.attribBinding[index] = index;
+        vao.bindingDivisor[index] = divisor;
+        st.bumpAttribStateGen();
+        st.pipeline.markInputDirty();
+        vao.invalidateInputHash();
     }
 
     @Override
