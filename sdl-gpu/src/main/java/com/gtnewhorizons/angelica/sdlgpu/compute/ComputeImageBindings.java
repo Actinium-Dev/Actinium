@@ -86,7 +86,7 @@ final class ComputeImageBindings {
                 final int base = params == null ? 0 : Math.clamp(params.baseLevel, 0, meta.levels() - 1);
                 final int last = params == null || params.maxLevel < 0 ? meta.levels() - 1
                     : Math.clamp(params.maxLevel, base, meta.levels() - 1);
-                if (writer.mip < base || writer.mip > last || oneGroup && prog.computeImageAccess.readsDispatchInputInOneGroup()) continue;
+                if (writer.mip < base || writer.mip > last || prog.computeImageAccess.samplesDispatchInput(oneGroup)) continue;
                 final int relativeMip = writer.mip - base;
                 final int sampler = st.boundSamplerObjects[unit];
                 final boolean overridden = samplerOverrides != null && unit < samplerOverrides.length && samplerOverrides[unit] != 0;

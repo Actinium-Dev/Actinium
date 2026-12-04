@@ -201,6 +201,31 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void multipleGroupsReprojectFilteredHistoryBeforeTheirFinalStore() {
+        var p = program("""
+            uniform sampler2D history;
+            layout(r32f) writeonly uniform image2D dst;
+            void main() {
+                ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+                if (pixel.x < imageSize(dst).x) {
+                    float previous = textureLod(history, vec2(0.5), 0.0).r;
+                    imageStore(dst, pixel, vec4(previous + float(pixel.x)));
+                }
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(51, 2f);
+        var params = resources.getOrCreateTexSamplerState(51);
+        params.minFilter = GL11.GL_LINEAR;
+        params.magFilter = GL11.GL_LINEAR;
+        sampledViews.parametersChanged(51);
+        state.boundTextures[0] = 51;
+        bind(0, 51, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(51, 0, 3f, 4f);
+    }
+
+    @Test
     void dynamicNeighbourFetchBeforeWorkgroupBarrierReadsBothOriginalTexels() {
         var p = program(2, """
             uniform sampler2D src;

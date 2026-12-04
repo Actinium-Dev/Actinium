@@ -30,6 +30,7 @@ public final class ComputeImageAccess {
     private final Int2IntOpenHashMap readBindings = new Int2IntOpenHashMap();
     private final Int2IntOpenHashMap constants = new Int2IntOpenHashMap();
     private final boolean readsDispatchInputInOneGroup;
+    private final boolean samplesBeforeFinalStores;
     private final IntOpenHashSet fetchedMips = new IntOpenHashSet();
     private final IntOpenHashSet explicitLods = new IntOpenHashSet();
     private boolean dynamicFetch;
@@ -53,6 +54,9 @@ public final class ComputeImageAccess {
         final Int2IntOpenHashMap functions = new Int2IntOpenHashMap();
         final Int2IntOpenHashMap labels = new Int2IntOpenHashMap();
         int entry = 0;
+        int function = 0;
+        boolean unorderedStores = true;
+        final IntArrayList finalStores = new IntArrayList();
         boolean oneLocalInvocation = false;
         boolean extended = false;
         for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
@@ -76,7 +80,14 @@ public final class ComputeImageAccess {
                         oneLocalInvocation = words.get(o + 3) == 1 && words.get(o + 4) == 1 && words.get(o + 5) == 1;
                 }
                 case Spv.SpvOpExtension -> extended = true;
-                case Spv.SpvOpFunction -> functions.put(words.get(o + 2), o);
+                case Spv.SpvOpFunction -> {
+                    function = words.get(o + 2);
+                    functions.put(function, o);
+                }
+                case Spv.SpvOpMemoryBarrier, Spv.SpvOpControlBarrier, Spv.SpvOpImageTexelPointer -> {
+                    unorderedStores = false;
+                    if (op == Spv.SpvOpImageTexelPointer) note(writable, words.get(o + 3), READ | WRITE);
+                }
                 case Spv.SpvOpLabel -> labels.put(words.get(o + 1), o);
                 case Spv.SpvOpDecorate -> {
                     int id = words.get(o + 1);
@@ -85,6 +96,7 @@ public final class ComputeImageAccess {
                         case Spv.SpvDecorationBinding -> bindings.put(id, words.get(o + 3));
                         case Spv.SpvDecorationNonReadable -> prohibitedAccess.mergeInt(id, READ, (a, b) -> a | b);
                         case Spv.SpvDecorationNonWritable -> prohibitedAccess.mergeInt(id, WRITE, (a, b) -> a | b);
+                        case Spv.SpvDecorationCoherent, Spv.SpvDecorationVolatile -> unorderedStores = false;
                     }
                 }
                 case Spv.SpvOpConstant -> {
@@ -106,8 +118,11 @@ public final class ComputeImageAccess {
                 case Spv.SpvOpLoad, Spv.SpvOpImage, Spv.SpvOpCopyObject, Spv.SpvOpAccessChain ->
                     root[words.get(o + 2)] = root[words.get(o + 3)];
                 case Spv.SpvOpImageRead -> note(writable, words.get(o + 3), READ);
-                case Spv.SpvOpImageWrite -> note(writable, words.get(o + 1), WRITE);
-                case Spv.SpvOpImageTexelPointer -> note(writable, words.get(o + 3), READ | WRITE);
+                case Spv.SpvOpImageWrite -> {
+                    note(writable, words.get(o + 1), WRITE);
+                    if (function == entry && n == 4) finalStores.add(o + n);
+                    else unorderedStores = false;
+                }
                 case Spv.SpvOpFunctionCall -> {
                     for (int i = 4; i < n; i++) {
                         int argument = words.get(o + i);
@@ -118,15 +133,34 @@ public final class ComputeImageAccess {
             }
         }
         dynamicFetch |= extended;
+        samplesBeforeFinalStores = !extended && unorderedStores && !finalStores.isEmpty()
+            && finalStores.intStream().allMatch(offset -> returnsAfterStore(words, offset, labels));
         int effects = readers == 0 || writers == 0 || extended ? READ_AFTER_WRITE
             : functionEffects(words, entry, functions, labels, new Int2IntOpenHashMap());
         readsDispatchInputInOneGroup = (effects & GROUP_BARRIER) != 0
             || oneLocalInvocation && (effects & READ_AFTER_WRITE) == 0;
     }
 
-    /** True when an entire one-workgroup dispatch samples before its first possible image write. */
-    public boolean readsDispatchInputInOneGroup() {
-        return readsDispatchInputInOneGroup;
+    /** Unordered final stores can publish to a separate image after all invocations sample the dispatch input. */
+    public boolean samplesDispatchInput(boolean oneGroup) {
+        return samplesBeforeFinalStores || oneGroup && readsDispatchInputInOneGroup;
+    }
+
+    private static boolean returnsAfterStore(IntBuffer words, int offset, Int2IntOpenHashMap labels) {
+        while (offset < words.limit()) {
+            int header = words.get(offset);
+            switch (header & 0xffff) {
+                case Spv.SpvOpReturn -> { return true; }
+                case Spv.SpvOpLabel, Spv.SpvOpLine, Spv.SpvOpNoLine, Spv.SpvOpNop -> offset += header >>> 16;
+                case Spv.SpvOpBranch -> {
+                    int target = labels.get(words.get(offset + 1));
+                    if (target <= offset) return false;
+                    offset = target;
+                }
+                default -> { return false; }
+            }
+        }
+        return false;
     }
 
     /** Includes sampler parameters in callees whose actual descriptor can vary between calls. */
