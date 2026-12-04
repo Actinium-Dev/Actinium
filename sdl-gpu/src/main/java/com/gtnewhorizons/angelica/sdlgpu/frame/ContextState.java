@@ -366,6 +366,14 @@ public final class ContextState {
     public int lastVertStorageBufProgram;
 
     public boolean deferUploads;
+    public final LongOpenHashSet frameUses = new LongOpenHashSet();
+    public final LongOpenHashSet transferUses = new LongOpenHashSet();
+
+    public void clearBufferUses() {
+        frameUses.clear();
+        transferUses.clear();
+    }
+
     public int drawsSincePersistentDrain;
 
     public boolean needsSeed = true;

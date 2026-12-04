@@ -9,7 +9,9 @@ import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
+import com.gtnewhorizons.angelica.sdlgpu.resource.ByteRegionCopy;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
+import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.UploadArena;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
@@ -18,6 +20,8 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import org.lwjgl.opengl.GL30;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -80,6 +84,7 @@ public final class FrameManager {
     public static final int PASS_END_CAUSE_COUNT = 8;
 
     private boolean submitTracked(FrameState f, long cb) {
+        interruptComputeBatch(f);
         if (!f.wantFenceOnNextSubmit) return Submits.submit(cb);
         f.wantFenceOnNextSubmit = false;
         if (f.lastAcquiredFence != 0) device.fenceReleaser().release(f.lastAcquiredFence);
@@ -87,18 +92,48 @@ public final class FrameManager {
         return f.lastAcquiredFence != 0;
     }
 
-    public ByteBuffer getUboPushView(int bufferGlId, ByteBuffer shadow) {
-        final FrameState f = frame();
-        final ByteBuffer existing = f.uboPushViews.get(bufferGlId);
-        if (existing != null && f.uboPushViewSource.get(bufferGlId) == shadow) {
-            existing.position(0).limit(shadow.capacity());
-            return existing;
+    public ByteBuffer uniformBlockView(ContextState st, int binding, int declaredSize) {
+        final int glId = st.boundUboByIndex[binding];
+        final int offset = st.uboRangeOffset[binding];
+        if (glId == 0 || offset < 0) return null;
+        long length = resourceManager.getBufferSize(glId) - offset;
+        if (declaredSize > 0) length = Math.min(length, declaredSize);
+        if (st.uboRangeSize[binding] > 0) length = Math.min(length, st.uboRangeSize[binding]);
+        if (length <= 0 || length > Integer.MAX_VALUE) return null;
+        final int size = (int) length;
+        final PersistentMapping mapping = resourceManager.getPersistentMapping(glId);
+        final ByteBuffer shadow = resourceManager.getUboShadow(glId);
+        if (shadow != null && mapping != null && (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0) {
+            return getUboPushView(glId, shadow, offset, size);
         }
-        final ByteBuffer view = shadow.duplicate();
-        view.position(0).limit(shadow.capacity());
-        f.uboPushViews.put(bufferGlId, view);
-        f.uboPushViewSource.put(bufferGlId, shadow);
-        return view;
+        if (mapping != null && mapping.covers(offset, size)) {
+            return getUboPushView(glId, mapping.staging, (int) mapping.stagingIndex(offset), size);
+        }
+        if (shadow == null || size > shadow.capacity() - offset) return null;
+        if (mapping == null) return getUboPushView(glId, shadow, offset, size);
+        final long start = Math.max(offset, mapping.offset);
+        final long end = Math.min(offset + length, mapping.offset + mapping.length);
+        if (end <= start) return getUboPushView(glId, shadow, offset, size);
+
+        // A block crossing the mapping boundary needs both sources in a contiguous SDL push.
+        final FrameState f = frame();
+        if (f.uboScratch == null || f.uboScratch.capacity() < size) f.uboScratch = ByteBuffer.allocateDirect(size);
+        final ByteBuffer scratch = f.uboScratch.clear().limit(size);
+        ByteRegionCopy.copyByteRegion(shadow, offset, scratch, 0, size);
+        final int overlap = (int) (end - start);
+        ByteRegionCopy.copyByteRegion(mapping.staging, (int) mapping.stagingIndex(start), scratch, (int) (start - offset), overlap);
+        return scratch;
+    }
+
+    private ByteBuffer getUboPushView(int bufferGlId, ByteBuffer source, int offset, int size) {
+        final FrameState f = frame();
+        ByteBuffer view = f.uboPushViews.get(bufferGlId);
+        if (view == null || f.uboPushViewSource.get(bufferGlId) != source) {
+            view = source.duplicate().order(source.order());
+            f.uboPushViews.put(bufferGlId, view);
+            f.uboPushViewSource.put(bufferGlId, source);
+        }
+        return view.limit(offset + size).position(offset);
     }
 
     private volatile boolean globalSyncAtNextBeginFrame;
@@ -336,7 +371,19 @@ public final class FrameManager {
         f.computePassOpen = true;
     }
 
-    public void noteComputePassEnded() { frame().computePassOpen = false; }
+    public void noteComputePassEnded() {
+        final FrameState f = frame();
+        f.computePassOpen = false;
+        f.interruptComputeBatch = null;
+    }
+
+    public void onComputeBatchInterrupt(Runnable endPass) {
+        frame().interruptComputeBatch = endPass;
+    }
+
+    private static void interruptComputeBatch(FrameState f) {
+        if (f.interruptComputeBatch != null) f.interruptComputeBatch.run();
+    }
 
     public void noteComputeBatchJoin() { frame().computeBatchJoinsThisFrame++; }
 
@@ -417,6 +464,7 @@ public final class FrameManager {
     }
 
     public void endRenderPassIfActive(FrameState f, int cause) {
+        interruptComputeBatch(f);
         if (f.renderPass != 0) {
             f.passEndCauseCountsThisFrame[cause]++;
             SDL_EndGPURenderPass(f.renderPass);
@@ -960,6 +1008,8 @@ public final class FrameManager {
         public long renderPass;
         public long copyPass;
         public boolean computePassOpen;
+        private Runnable interruptComputeBatch;
+        private ByteBuffer uboScratch;
         public boolean frameActive;
         public long currentColorTarget;
         public long currentDepthTarget;
@@ -1016,6 +1066,7 @@ public final class FrameManager {
         public ByteBuffer arenaMapped;
         public long arenaCommandBuffer;
         public long arenaCopyPass;
+        public final LongOpenHashSet arenaWrites = new LongOpenHashSet();
         public volatile boolean flushRequested;
         public volatile boolean syncOnNextFlush;
     }

@@ -1,0 +1,634 @@
+package com.gtnewhorizons.angelica.sdlgpu;
+
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
+import org.lwjgl.sdl.SDLError;
+import org.lwjgl.sdl.SDLHints;
+import org.lwjgl.sdl.SDLInit;
+import org.lwjgl.system.MemoryUtil;
+import top.outlands.foundation.boot.MainThreadExecutor;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("sdl-gpu-device")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class NativeBufferOrderTest {
+    private static final int WIDTH = 8;
+    private static final int HEIGHT = 4;
+    private static final int VBO = GL15.GL_ARRAY_BUFFER;
+    private static final int EBO = GL15.GL_ELEMENT_ARRAY_BUFFER;
+    private static final int SSBO = GL43.GL_SHADER_STORAGE_BUFFER;
+    private static final int COPY = GL31.GL_COPY_READ_BUFFER;
+    private static final int UBO = GL31.GL_UNIFORM_BUFFER;
+    private static final int GREEN = 0x00ff00ff;
+    private static final int BLUE = 0x0000ffff;
+    private static final int BLACK = 0x000000ff;
+    private static final String VERTEX = """
+        #version 430 core
+        layout(location = 0) in vec4 tint;
+        out vec4 color;
+        void main() {
+            vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+            gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+            color = tint;
+        }
+        """;
+    private static final String FRAGMENT = """
+        #version 430 core
+        in vec4 color;
+        layout(location = 0) out vec4 pixel;
+        void main() { pixel = color; }
+        """;
+    private static final String ADD = """
+        #version 430 core
+        layout(local_size_x = 1) in;
+        layout(std430, binding = 2) buffer Result { uint sum; };
+        layout(std430, binding = 3) readonly buffer InputValue { uint addend; };
+        void main() { atomicAdd(sum, addend); }
+        """;
+
+    private final List<Integer> buffers = new ArrayList<>();
+    private SDLGPURenderBackend backend;
+    private int graphics, storageGraphics, compute, texture, framebuffer, vao;
+
+    @BeforeAll
+    void startDevice() {
+        MainThreadExecutor.init();
+        assertTrue(SDLHints.SDL_SetHintWithPriority(SDLHints.SDL_HINT_ASSERT, "abort", SDLHints.SDL_HINT_OVERRIDE));
+        assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
+        assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
+        ClientRenderThread.bind(Thread.currentThread());
+        GLSMConfig.sdlGpuPresenterThread = false;
+        backend = new SDLGPURenderBackend() {
+            @Override
+            public boolean isAvailable() { return true; }
+        };
+        RenderBackendCandidates.register(() -> backend);
+        assertSame(backend, BackendManager.RENDER_BACKEND);
+        backend.onPostWindowCreate(0);
+        backend.init();
+        backend.onFrameBegin();
+        texture = backend.genTextures();
+        backend.bindTexture(GL11.GL_TEXTURE_2D, texture);
+        backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, WIDTH, HEIGHT);
+        framebuffer = backend.genFramebuffers();
+        backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0);
+        graphics = backend.createProgram();
+        attach(graphics, GL20.GL_VERTEX_SHADER, VERTEX);
+        attach(graphics, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+        link(graphics);
+        storageGraphics = backend.createProgram();
+        attach(storageGraphics, GL20.GL_VERTEX_SHADER, VERTEX);
+        attach(storageGraphics, GL20.GL_FRAGMENT_SHADER, """
+            #version 430 core
+            layout(std430, binding = 3) readonly buffer Tint { uint blue; };
+            layout(location = 0) out vec4 pixel;
+            void main() { pixel = blue == 1u ? vec4(0,0,1,1) : vec4(0,1,0,1); }
+            """);
+        link(storageGraphics);
+        compute = backend.createProgram();
+        attach(compute, GL43.GL_COMPUTE_SHADER, ADD);
+        link(compute);
+        backend.onFrameEnd();
+    }
+
+    private void attach(int program, int stage, String source) {
+        int shader = backend.createShader(stage);
+        backend.shaderSource(shader, source);
+        backend.compileShader(shader);
+        assertEquals(GL11.GL_TRUE, backend.getShaderi(shader, GL20.GL_COMPILE_STATUS),
+            () -> backend.getShaderInfoLog(shader, 4096));
+        backend.attachShader(program, shader);
+        backend.deleteShader(shader);
+    }
+
+    private void link(int program) {
+        backend.linkProgram(program);
+        assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS),
+            () -> backend.getProgramInfoLog(program, 4096));
+    }
+
+    @BeforeEach
+    void beginFrame() {
+        backend.onFrameBegin();
+        backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+        backend.viewport(0, 0, WIDTH, HEIGHT);
+        backend.disable(GL11.GL_SCISSOR_TEST);
+        backend.clearColor(1f, 0f, 0f, 1f);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        backend.enable(GL11.GL_SCISSOR_TEST);
+        vao = backend.genVertexArrays();
+        backend.bindVertexArray(vao);
+    }
+
+    @AfterEach
+    void endFrame() {
+        backend.onFrameEnd();
+        backend.useProgram(0);
+        backend.bindVertexArray(0);
+        backend.deleteVertexArrays(vao);
+        for (int buffer : buffers) backend.deleteBuffers(buffer);
+        buffers.clear();
+    }
+
+    @AfterAll
+    void stopDevice() {
+        try {
+            if (backend != null) {
+                backend.deleteProgram(graphics);
+                backend.deleteProgram(storageGraphics);
+                backend.deleteProgram(compute);
+                backend.deleteFramebuffers(framebuffer);
+                backend.deleteTextures(texture);
+                backend.shutdown();
+            } else {
+                SDLGPUGate.device().shutdown();
+            }
+        } finally {
+            ClientRenderThread.bind(null);
+            SDLInit.SDL_QuitSubSystem(SDLInit.SDL_INIT_VIDEO);
+        }
+    }
+
+    private int newBuffer(int target) {
+        int buffer = backend.genBuffers();
+        buffers.add(buffer);
+        backend.bindBuffer(target, buffer);
+        return buffer;
+    }
+
+    private int store(int target, ByteBuffer initial) {
+        int buffer = newBuffer(target);
+        backend.bufferData(target, initial, GL15.GL_DYNAMIC_DRAW);
+        return buffer;
+    }
+
+    private static ByteBuffer words(int... values) {
+        ByteBuffer data = BufferUtils.createByteBuffer(values.length * Integer.BYTES);
+        data.asIntBuffer().put(values);
+        return data;
+    }
+
+    private static ByteBuffer colors(int... values) {
+        ByteBuffer data = BufferUtils.createByteBuffer(values.length * 4);
+        for (int rgba : values) {
+            data.put((byte) (rgba >>> 24)).put((byte) (rgba >>> 16)).put((byte) (rgba >>> 8)).put((byte) rgba);
+        }
+        return data.flip();
+    }
+
+    private int colorBuffer(int... values) {
+        int buffer = store(VBO, colors(values));
+        backend.enableVertexAttribArray(0);
+        backend.vertexAttribPointer(0, 4, GL11.GL_UNSIGNED_BYTE, true, 4, 0);
+        backend.useProgram(graphics);
+        return buffer;
+    }
+
+    private void half(int x) {
+        backend.scissor(x, 0, WIDTH / 2, HEIGHT);
+    }
+
+    private void draw(int x) {
+        half(x);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+    }
+
+    private void assertHalves(int left, int right) {
+        ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
+        backend.readPixels(0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int offset = (y * WIDTH + x) * 4;
+                int rgba = (Byte.toUnsignedInt(pixels.get(offset)) << 24)
+                    | (Byte.toUnsignedInt(pixels.get(offset + 1)) << 16)
+                    | (Byte.toUnsignedInt(pixels.get(offset + 2)) << 8)
+                    | Byte.toUnsignedInt(pixels.get(offset + 3));
+                assertEquals(x < WIDTH / 2 ? left : right, rgba, "pixel (" + x + ", " + y + ")");
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "Revelation R8I frame index, attach to {0}")
+    @ValueSource(ints = {GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_READ_FRAMEBUFFER})
+    void revelationCloudFrameIndexSurvivesAttachmentAndPartialDraw(int attachTarget) {
+        if ("vulkan".equalsIgnoreCase(System.getProperty("angelica.sdlgpu.driver"))) {
+            assertEquals("vulkan", SDLGPUGate.device().getDriverName());
+        }
+        int cloud = backend.genTextures();
+        int frameIndex = backend.genTextures();
+        int cloudsFbo = backend.genFramebuffers();
+        int program = backend.createProgram();
+        try {
+            assertHalves(0xff0000ff, 0xff0000ff);
+            backend.bindTexture(GL11.GL_TEXTURE_2D, cloud);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, WIDTH, HEIGHT);
+            backend.texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL30.GL_HALF_FLOAT,
+                BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4 * Short.BYTES));
+            backend.bindTexture(GL11.GL_TEXTURE_2D, frameIndex);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R8I, WIDTH, HEIGHT);
+            ByteBuffer history = BufferUtils.createByteBuffer(WIDTH * HEIGHT);
+            for (int i = 0; i < history.capacity(); i++) history.put((byte) (-1 - i));
+            backend.texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT,
+                GL30.GL_RED_INTEGER, GL11.GL_BYTE, history.flip());
+
+            backend.bindFramebuffer(attachTarget, cloudsFbo);
+            backend.framebufferTexture2D(attachTarget, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, cloud, 0);
+            backend.framebufferTexture2D(attachTarget, GL30.GL_COLOR_ATTACHMENT1, GL11.GL_TEXTURE_2D, frameIndex, 0);
+            assertEquals(history, readCloudFrameIndices(cloudsFbo), "R8I history after attachment");
+            backend.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, cloudsFbo);
+            backend.drawBuffers(words(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT1).asIntBuffer());
+            assertEquals(history, readCloudFrameIndices(cloudsFbo), "R8I history after draw binding, before draw");
+
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                layout(location = 0) in vec2 position;
+                void main() { gl_Position = vec4(position, 0.0, 1.0); }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location = 0) out vec4 cloudOut;
+                layout(location = 1) out int frameOut;
+                void main() {
+                    cloudOut = vec4(0, 1, 0, 1);
+                    frameOut = 1 + int(gl_FragCoord.x);
+                }
+                """);
+            link(program);
+            backend.bindVertexArray(vao);
+            newBuffer(VBO);
+            backend.bufferData(VBO, new float[]{-1f, -1f, 3f, -1f, -1f, 3f}, GL15.GL_STATIC_DRAW);
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 2 * Float.BYTES, 0);
+            backend.useProgram(program);
+            backend.viewport(0, 0, WIDTH, HEIGHT);
+            backend.enable(GL11.GL_SCISSOR_TEST);
+            backend.scissor(WIDTH / 2, 0, WIDTH / 2, HEIGHT);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+
+            ByteBuffer result = readCloudFrameIndices(cloudsFbo);
+            backend.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, cloudsFbo);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            assertAll("deferred3 outputs",
+                () -> assertHalves(0, GREEN),
+                () -> assertFrameIndexHalf(result, history, 0),
+                () -> assertFrameIndexHalf(result, history, WIDTH / 2));
+        } finally {
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+            backend.deleteFramebuffers(cloudsFbo);
+            backend.deleteTextures(frameIndex);
+            backend.deleteTextures(cloud);
+        }
+    }
+
+    private ByteBuffer readCloudFrameIndices(int fbo) {
+        backend.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
+        backend.readBuffer(GL30.GL_COLOR_ATTACHMENT1);
+        ByteBuffer indices = BufferUtils.createByteBuffer(WIDTH * HEIGHT);
+        backend.readPixels(0, 0, WIDTH, HEIGHT, GL30.GL_RED_INTEGER, GL11.GL_BYTE, indices);
+        return indices;
+    }
+
+    private static void assertFrameIndexHalf(ByteBuffer result, ByteBuffer history, int startX) {
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = startX; x < startX + WIDTH / 2; x++) {
+                int i = y * WIDTH + x;
+                int expected = startX == 0 ? history.get(i) : 1 + x;
+                assertEquals(expected, result.get(i), "R8I pixel (" + x + ", " + y + ")");
+            }
+        }
+    }
+
+    private enum Write { SUB_DATA, NAMED, MAP, UNPACK_MAP, CLEAR, COPY_BUFFER, UNIFORM_COPY }
+
+    private void writeColor(Write write, int buffer, int rgba) {
+        ByteBuffer data = colors(rgba, rgba, rgba);
+        switch (write) {
+            case SUB_DATA -> backend.bufferSubData(VBO, 0, data);
+            case NAMED -> backend.namedBufferSubData(buffer, 0, data);
+            case MAP, UNPACK_MAP -> {
+                int target = write == Write.MAP ? VBO : GL21.GL_PIXEL_UNPACK_BUFFER;
+                backend.bindBuffer(target, buffer);
+                ByteBuffer mapped = backend.mapBufferRange(target, 0, data.remaining(),
+                    GL30.GL_MAP_WRITE_BIT | GL30.GL_MAP_INVALIDATE_RANGE_BIT);
+                assertNotNull(mapped);
+                mapped.put(data);
+                assertTrue(backend.unmapBuffer(target));
+            }
+            case CLEAR -> backend.clearBufferSubData(VBO, GL11.GL_RGBA8, 0, data.remaining(),
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, colors(rgba));
+            case COPY_BUFFER, UNIFORM_COPY -> {
+                int target = write == Write.COPY_BUFFER ? COPY : UBO;
+                store(target, data);
+                backend.copyBufferSubData(target, VBO, 0, 0, data.capacity());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Write.class)
+    void drawsReadPrecedingVertexWrites(Write write) {
+        int buffer = colorBuffer(BLACK, BLACK, BLACK);
+        writeColor(write, buffer, GREEN);
+        draw(0);
+        writeColor(write, buffer, BLUE);
+        draw(WIDTH / 2);
+        assertHalves(GREEN, BLUE);
+    }
+
+    @Test
+    void indexedDrawsReadPrecedingIndexWrites() {
+        colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
+        store(EBO, words(0, 1, 2));
+        half(0);
+        backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
+        backend.bufferSubData(EBO, 0, words(4, 5, 6));
+        half(WIDTH / 2);
+        backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
+        assertHalves(GREEN, BLUE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fragmentShaderReadsPrecedingStorageWrites(boolean replaceStore) {
+        colorBuffer(BLACK, BLACK, BLACK);
+        backend.useProgram(storageGraphics);
+        ssbo(3, 0);
+        draw(0);
+        if (replaceStore) backend.bufferData(SSBO, words(1), GL15.GL_DYNAMIC_DRAW);
+        else backend.bufferSubData(SSBO, 0, words(1));
+        draw(WIDTH / 2);
+        assertHalves(GREEN, BLUE);
+    }
+
+    @Test
+    void largeUploadAfterSmallWritePreservesUntouchedVertices() {
+        int size = 128 * 1024;
+        colorBuffer(BLACK, BLACK, BLACK);
+        backend.bufferData(VBO, (long) size + 16, GL15.GL_DYNAMIC_DRAW);
+        backend.bufferSubData(VBO, 0, colors(GREEN, GREEN, GREEN));
+        backend.bufferSubData(VBO, 16, colors(GREEN, GREEN, GREEN));
+        ByteBuffer large = BufferUtils.createByteBuffer(size);
+        large.put(colors(BLUE, BLUE, BLUE)).clear();
+        backend.bufferSubData(VBO, 16, large);
+        draw(0);
+        half(WIDTH / 2);
+        backend.drawArrays(GL11.GL_TRIANGLES, 4, 3);
+        assertHalves(GREEN, BLUE);
+    }
+
+    @Test
+    void indirectDrawsReadPrecedingCommandWrites() {
+        colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
+        store(EBO, words(0, 1, 2, 4, 5, 6));
+        ByteBuffer commands = words(3, 1, 0, 0, 0, 3, 1, 0, 0, 0);
+        int stride = 5 * Integer.BYTES;
+        store(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
+        half(0);
+        backend.multiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, stride, 1, 0);
+        backend.bufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, stride + 2 * Integer.BYTES, words(3));
+        half(WIDTH / 2);
+        backend.multiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, stride, 1, 0);
+        assertHalves(GREEN, BLUE);
+        ByteBuffer actual = BufferUtils.createByteBuffer(commands.capacity());
+        backend.getBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0, actual);
+        assertEquals(words(3, 1, 0, 0, 0, 3, 1, 3, 0, 0), actual.clear());
+    }
+
+    private int ssbo(int binding, int value) {
+        int buffer = store(SSBO, words(value));
+        backend.bindBufferBase(SSBO, binding, buffer);
+        return buffer;
+    }
+
+    private int readWord(int buffer) {
+        backend.bindBuffer(SSBO, buffer);
+        ByteBuffer data = words(-1);
+        backend.getBufferSubData(SSBO, 0, data);
+        return data.getInt(0);
+    }
+
+    @Test
+    void dispatchReadsEarlierInputAndCompletesBeforeOutputRewrite() {
+        backend.useProgram(compute);
+        int sum = ssbo(2, 1);
+        int add = ssbo(3, 10);
+        backend.dispatchCompute(1, 1, 1);
+        backend.bindBuffer(SSBO, add);
+        backend.bufferSubData(SSBO, 0, words(100));
+        backend.dispatchCompute(1, 1, 1);
+        assertEquals(111, readWord(sum));
+        backend.dispatchCompute(1, 1, 1);
+        backend.bufferSubData(SSBO, 0, words(5));
+        assertEquals(5, readWord(sum));
+    }
+
+    @Test
+    void indirectDispatchReadsPrecedingGroupCounts() {
+        backend.useProgram(compute);
+        int sum = ssbo(2, 0);
+        ssbo(3, 1);
+        store(GL43.GL_DISPATCH_INDIRECT_BUFFER, words(1, 1, 1));
+        backend.dispatchComputeIndirect(0);
+        backend.bufferSubData(GL43.GL_DISPATCH_INDIRECT_BUFFER, 0, words(3));
+        backend.dispatchComputeIndirect(0);
+        assertEquals(4, readWord(sum));
+    }
+
+    @Test
+    void batchedDispatchesReadTheInputAtEachDispatch() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                layout(std430, binding = 2) writeonly buffer Result { uint value; };
+                layout(std430, binding = 3) readonly buffer InputValue { uint addend; };
+                void main() { value = addend + 1u; }
+                """);
+            link(program);
+            backend.useProgram(program);
+            int second = ssbo(2, 0);
+            int first = ssbo(2, 0);
+            int input = ssbo(3, 10);
+            backend.beginComputeDispatchBatch();
+            try {
+                backend.dispatchCompute(1, 1, 1);
+                backend.bindBuffer(SSBO, input);
+                backend.bufferSubData(SSBO, 0, words(100));
+                backend.bindBufferBase(SSBO, 2, second);
+                backend.dispatchCompute(1, 1, 1);
+            } finally {
+                backend.endComputeDispatchBatch();
+            }
+            assertEquals(11, readWord(first));
+            assertEquals(101, readWord(second));
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void copyFromMappedComputeOutputReadsTheGpuResult(boolean submitBeforeDispatch) {
+        int result = store(GL31.GL_COPY_WRITE_BUFFER, words(-1));
+        int source = newBuffer(SSBO);
+        int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(SSBO, words(1), access);
+        ByteBuffer mapped = backend.mapBufferRange(SSBO, 0, Integer.BYTES, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(0, 7);
+        backend.flushMappedBufferRange(SSBO, 0, Integer.BYTES);
+        if (submitBeforeDispatch) assertEquals(7, readWord(source), "initial GPU value after flushing the mapping");
+        backend.bindBufferBase(SSBO, 2, source);
+        ssbo(3, 10);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.bindBuffer(COPY, source);
+        backend.copyBufferSubData(COPY, GL31.GL_COPY_WRITE_BUFFER, 0, 0, Integer.BYTES);
+        int copied = readWord(result);
+        assertEquals(17, readWord(source), "compute output on the GPU");
+        assertEquals(17, copied, "copy of compute output while the source is mapped");
+        assertTrue(backend.unmapBuffer(COPY));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 4})
+    void immediatelyUnmappingPreservesTheFlushedSubrange(int mapOffset) {
+        int buffer = newBuffer(SSBO);
+        int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(SSBO, words(11, 22, 33, 44), access);
+        ByteBuffer mapped = backend.mapBufferRange(SSBO, mapOffset, 8, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(4, 99);
+        backend.flushMappedBufferRange(SSBO, 4, Integer.BYTES);
+        assertTrue(backend.unmapBuffer(SSBO));
+        ByteBuffer expected = words(11, 22, 33, 44);
+        expected.putInt(mapOffset + 4, 99);
+        ByteBuffer actual = words(-1, -1, -1, -1);
+        backend.bindBuffer(SSBO, buffer);
+        backend.getBufferSubData(SSBO, 0, actual);
+        assertEquals(expected, actual.clear());
+    }
+
+    @Test
+    void mappedUpdateFollowsEarlierWritesAndDrawsInTheFrame() {
+        colorBuffer(BLACK, BLACK, BLACK);
+        int vertices = newBuffer(VBO);
+        int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(VBO, colors(BLACK, BLACK, BLACK), access | GL44.GL_DYNAMIC_STORAGE_BIT);
+        backend.vertexAttribPointer(0, 4, GL11.GL_UNSIGNED_BYTE, true, 4, 0);
+        ByteBuffer mapped = backend.mapBufferRange(VBO, 0, 12, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        backend.namedBufferSubData(vertices, 0, colors(GREEN, GREEN, GREEN));
+        draw(0);
+        mapped.put(colors(BLUE, BLUE, BLUE));
+        backend.flushMappedBufferRange(VBO, 0, 12);
+        draw(WIDTH / 2);
+        assertHalves(GREEN, BLUE);
+        assertTrue(backend.unmapBuffer(VBO));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void copyPreservesTheSourceAtCopyTime(boolean rewriteSource) {
+        colorBuffer(BLACK, BLACK, BLACK);
+        store(COPY, colors(GREEN, GREEN, GREEN));
+        backend.copyBufferSubData(COPY, VBO, 0, 0, 12);
+        backend.bufferSubData(rewriteSource ? COPY : VBO, 0, colors(BLUE, BLUE, BLUE));
+        draw(0);
+        draw(WIDTH / 2);
+        assertHalves(rewriteSource ? GREEN : BLUE, rewriteSource ? GREEN : BLUE);
+    }
+
+    @Test
+    void copyReadsBothTheFlushedMappedRangeAndTheRestOfTheStore() {
+        colorBuffer(BLACK, BLACK, BLACK, BLACK, BLACK, BLACK, BLACK);
+        newBuffer(COPY);
+        int flags = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(COPY, colors(BLACK, BLACK, BLACK, BLACK, BLUE, BLUE, BLUE), flags);
+        ByteBuffer mapped = backend.mapBufferRange(COPY, 0, 12, flags | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        mapped.put(colors(GREEN, GREEN, GREEN));
+        backend.flushMappedBufferRange(COPY, 0, 12);
+        backend.copyBufferSubData(COPY, VBO, 0, 0, 28);
+        draw(0);
+        half(WIDTH / 2);
+        backend.drawArrays(GL11.GL_TRIANGLES, 4, 3);
+        assertHalves(GREEN, BLUE);
+        assertTrue(backend.unmapBuffer(COPY));
+    }
+
+    @Test
+    void copyBeforeDrawReadsTheCommittedInstanceRange() {
+        int copy = colorBuffer(BLACK, BLACK, BLACK);
+        InstanceUploadBuffer instances = backend.createInstanceUploadBuffer(12);
+        assertNotNull(instances);
+        try {
+            long offset = instances.reserve(12, 4);
+            assertTrue(offset >= 0);
+            MemoryUtil.memByteBuffer(instances.address(offset), 12).put(colors(GREEN, GREEN, GREEN));
+            instances.commit(offset, 12);
+            backend.bindBuffer(COPY, instances.getBufferId());
+            backend.bindBuffer(VBO, copy);
+            backend.copyBufferSubData(COPY, VBO, offset, 0, 12);
+            backend.bufferSubData(COPY, offset, colors(BLUE, BLUE, BLUE));
+            draw(0);
+            backend.bindBuffer(VBO, instances.getBufferId());
+            backend.vertexAttribPointer(0, 4, GL11.GL_UNSIGNED_BYTE, true, 4, offset);
+            draw(WIDTH / 2);
+            assertHalves(GREEN, BLUE);
+        } finally {
+            instances.destroy();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3, 4, 9, 12, 16, 20})
+    void sizeOnlyUniformStoreClearsEveryByte(int size) {
+        store(UBO, words(-1, -1, -1, -1, -1, -1, -1, -1));
+        backend.bufferData(UBO, (long) size, GL15.GL_DYNAMIC_DRAW);
+        ByteBuffer initial = words(-1, -1, -1, -1, -1);
+        store(SSBO, initial);
+        backend.copyBufferSubData(UBO, SSBO, 0, 0, size);
+        ByteBuffer result = words(-2, -2, -2, -2, -2);
+        backend.getBufferSubData(SSBO, 0, result);
+        for (int offset = 0; offset < result.capacity(); offset++)
+            assertEquals(offset < size ? 0 : -1, result.get(offset), "UBO copy at byte " + offset);
+    }
+}

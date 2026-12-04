@@ -78,6 +78,7 @@ public final class StorageBufferBinder {
                 bufHandle = fallback;
             }
             ptrs.put(i, bufHandle);
+            st.frameUses.add(bufHandle);
             if (bufHandle != lastBuf[i]) {
                 anyChanged = true;
                 lastBuf[i] = bufHandle;
