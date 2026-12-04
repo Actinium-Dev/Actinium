@@ -68,8 +68,17 @@ public final class FpsReducer {
      */
     public static int effectiveCap(int userLimit, boolean inMenu) {
         final SodiumGameOptions.ReducerSettings settings = settings();
-        final int stateCap = ReducerStateMachine.stateCap(MACHINE.state(), settings.unfocusedFpsLimit, settings.idleFpsLimit);
+        final int stateCap = MACHINE.state() == State.IDLE && guiWorldFrameLimit(Minecraft.getMinecraft()) > 0
+            ? 0 : ReducerStateMachine.stateCap(MACHINE.state(), settings.unfocusedFpsLimit, settings.idleFpsLimit);
         return ReducerStateMachine.mergeCap(userLimit, stateCap, inMenu, settings.limitMenuFrameRate);
+    }
+
+    static int guiWorldFrameLimit(Minecraft minecraft) {
+        final SodiumGameOptions.ReducerSettings options = settings();
+        if (!options.enabled || options.guiWorldFpsLimit <= 0 || MACHINE.keybindDisabled() || MACHINE.forced()
+            || minecraft.currentScreen == null || minecraft.world == null || minecraft.skipRenderWorld
+            || !Display.isActive() || !Display.isVisible()) return 0;
+        return options.guiWorldFpsLimit;
     }
 
     /** Scales a master volume the user set, so transitions never touch the stored value. */
@@ -128,6 +137,12 @@ public final class FpsReducer {
         final SoundHandler handler = minecraft.getSoundHandler();
         if (handler == null || minecraft.gameSettings == null) return;
         handler.setSoundLevel(SoundCategory.MASTER, scaleVolume(minecraft.gameSettings.getSoundLevel(SoundCategory.MASTER)));
+    }
+
+    @SubscribeEvent
+    public void onDebugText(RenderGameOverlayEvent.Text event) {
+        String sample = GuiWorldFrames.debugSample();
+        if (sample != null && Minecraft.getMinecraft().gameSettings.showDebugInfo) event.getRight().add(sample);
     }
 
     @SubscribeEvent

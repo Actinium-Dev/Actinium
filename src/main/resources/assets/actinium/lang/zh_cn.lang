@@ -238,6 +238,8 @@ actinium.dynamic_lights.max_wait_ticks=最长重建等待时间
 actinium.dynamic_lights.max_wait_ticks.desc=视锥外区块段因动态光变化等待重建的最长时间。
 actinium.dynamic_lights.blocks=%s 格
 actinium.dynamic_lights.ticks=%s 刻
+options.actinium.fpsReducer.guiWorldLimit=界面背景世界帧率上限
+options.actinium.fpsReducer.guiWorldLimit.tooltip=打开游戏内界面时，限制背景世界的绘制频率。界面使用显示帧率上限。设为 0 可关闭。
 
 sodium.options.actinium.model_face_culling.name=静态模型透明面裁减
 sodium.options.actinium.model_face_culling.tooltip=缓存标准静态 cutout 模型的纹理相关几何，移除采样完全透明的面。会增加缓存占用，仅用于无光影包且符合采样条件的静态纹理。默认关闭。

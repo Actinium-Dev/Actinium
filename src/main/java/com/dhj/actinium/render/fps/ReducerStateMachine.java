@@ -65,6 +65,10 @@ final class ReducerStateMachine {
         return keybindDisabled;
     }
 
+    boolean forced() {
+        return forced;
+    }
+
     State state() {
         return state;
     }

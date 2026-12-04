@@ -320,6 +320,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enabled = false;
         public int unfocusedFpsLimit = 10;
         public int idleFpsLimit = 30;
+        public int guiWorldFpsLimit = 15;
         public int idleTimeoutMinutes = 5;
         public boolean limitMenuFrameRate = true;
         public int unfocusedVolume = 100;

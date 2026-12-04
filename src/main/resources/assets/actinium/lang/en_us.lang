@@ -238,6 +238,8 @@ actinium.dynamic_lights.max_wait_ticks=Maximum Rebuild Delay
 actinium.dynamic_lights.max_wait_ticks.desc=Maximum time a dynamic light rebuild can wait outside the camera view.
 actinium.dynamic_lights.blocks=%s blocks
 actinium.dynamic_lights.ticks=%s ticks
+options.actinium.fpsReducer.guiWorldLimit=World FPS behind menus
+options.actinium.fpsReducer.guiWorldLimit.tooltip=Limits background world rendering while an in-game screen is open. The interface follows the display frame limit. Set to 0 to disable.
 
 sodium.options.actinium.model_face_culling.name=Static Model Transparent Faces
 sodium.options.actinium.model_face_culling.tooltip=Cache texture-dependent geometry for standard static cutout models and remove fully transparent faces. Uses additional cache memory. Requires eligible static sampling without a shader pack. Disabled by default.
