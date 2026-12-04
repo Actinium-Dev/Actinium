@@ -940,7 +940,7 @@ public final class ShaderManager {
 
     private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings) {
         final int[] localSize = CrossCompileUtil.parseLocalSize(module);
-        final CrossCompiled cc = crossCompile(module, GL43.GL_COMPUTE_SHADER);
+        final CrossCompiled cc = crossCompile(module, GL43.GL_COMPUTE_SHADER, false);
         try (var stack = stackPush()) {
             final SDL_GPUComputePipelineCreateInfo ci = SDL_GPUComputePipelineCreateInfo.calloc(stack)
                 .code(cc.code())
@@ -1230,7 +1230,7 @@ public final class ShaderManager {
                 program, Integer.toHexString(v.inputMask), Integer.toHexString(prog.vertexInputMask));
             return null;
         }
-        v.sdlShader = createSDLShader(v.spirv, SDL_GPU_SHADERSTAGE_VERTEX, prog.vertexResources.numSamplers(), prog.vertexResources.numUBOs(), prog.vertexResources.numStorageBuffers(), prog.vertexResources.numStorageTextures());
+        v.sdlShader = createSDLShader(v.spirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, prog.vertexResources.numSamplers(), prog.vertexResources.numUBOs(), prog.vertexResources.numStorageBuffers(), prog.vertexResources.numStorageTextures());
         if (v.sdlShader == 0) {
             memFree(v.spirv);
             LOG.error("Vertex attribute conversion: program {} variant shader creation failed: {}", program, SDLError.SDL_GetError());
@@ -1320,7 +1320,7 @@ public final class ShaderManager {
                 dstLocation[i] = (byte) loc;
             }
             applyVaryingMatch(r.spirv(), prog.vertexReflection, refl);
-            final long shader = createSDLShader(r.spirv(), SDL_GPU_SHADERSTAGE_FRAGMENT, counts.numSamplers(), counts.numUBOs(), counts.numStorageBuffers(), counts.numStorageTextures());
+            final long shader = createSDLShader(r.spirv(), prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, counts.numSamplers(), counts.numUBOs(), counts.numStorageBuffers(), counts.numStorageTextures());
             if (shader == 0) throw new IllegalStateException("glLogicOp variant: program " + program + " shader creation failed: " + SDLError.SDL_GetError());
             final LogicOpVariant v = new LogicOpVariant();
             v.sdlShader = shader;
@@ -1476,12 +1476,17 @@ public final class ShaderManager {
     }
 
     public long createSDLShader(ByteBuffer spirv, int stage, int numSamplers, int numUniformBuffers, int numStorageBuffers, int numStorageTextures) {
+        return createSDLShader(spirv, false, stage, numSamplers, numUniformBuffers, numStorageBuffers, numStorageTextures);
+    }
+
+    public long createSDLShader(ByteBuffer spirv, boolean dxil, int stage, int numSamplers, int numUniformBuffers,
+                                int numStorageBuffers, int numStorageTextures) {
         final int shaderType = glShaderTypeForSdlStage(stage);
         final ByteBuffer shaderSpirv = shaderType == GL20.GL_FRAGMENT_SHADER && GLSMConfig.sdlGpuInitializeFragmentOutputs
             ? FragmentOutputInitializer.initialize(spirv) : spirv;
         CrossCompiled cc = null;
         try (var stack = stackPush()) {
-            cc = crossCompile(shaderSpirv, shaderType);
+            cc = crossCompile(shaderSpirv, shaderType, dxil);
             final SDL_GPUShaderCreateInfo ci = SDL_GPUShaderCreateInfo.calloc(stack)
                 .code(cc.code())
                 .entrypoint(stack.ASCII(cc.entrypoint()))
@@ -1510,13 +1515,18 @@ public final class ShaderManager {
 
     private record CrossCompiled(int targetFormat, ByteBuffer code, String entrypoint, boolean ownsCode) {}
 
-    private CrossCompiled crossCompile(ByteBuffer spirv, int glShaderType) {
+    private CrossCompiled crossCompile(ByteBuffer spirv, int glShaderType, boolean dxil) {
         if (device.supportsSpirv()) {
             return new CrossCompiled(SDL_GPU_SHADERFORMAT_SPIRV, spirv, "main", false);
         }
         if (device.supportsMsl()) {
             final CrossCompileCache.Output out = MslCrossCompile.compile(spirv, glShaderType, device.metalTextureAtomics());
             return new CrossCompiled(SDL_GPU_SHADERFORMAT_MSL, out.code(), out.entrypoint(), true);
+        }
+        if (dxil || DxbcCrossCompile.requiresAdvancedTextures(spirv)) {
+            if (!device.supportsDxil()) throw new UnsupportedOperationException("D3D12 texture sampling requires DXIL Shader Model 6.7");
+            final var out = DxbcCrossCompile.compileAdvancedTextures(spirv, glShaderType);
+            return new CrossCompiled(SDL_GPU_SHADERFORMAT_DXIL, out.code(), out.entrypoint(), true);
         }
         if (device.supportsDxbc()) {
             final CrossCompileCache.Output out = DxbcCrossCompile.compile(spirv, glShaderType);
@@ -2137,6 +2147,8 @@ public final class ShaderManager {
         registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
 
         prog.buildUniformSlotArrays();
+        prog.advancedD3DTextures = device.supportsDxbc() && (DxbcCrossCompile.requiresAdvancedTextures(prog.vertexSpirv)
+            || DxbcCrossCompile.requiresAdvancedTextures(prog.fragmentSpirv));
         prog.linked = true;
         prog.infoLog = "";
     }
@@ -2516,6 +2528,7 @@ public final class ShaderManager {
         public int vertexUboSize;
         public long sdlComputePipeline;
         public VertexWriteReplayer.Replay vertexWriteReplay;
+        public boolean advancedD3DTextures;
         public long sdlFragmentShader;
         public long sdlVertexShader;
         public long lastComputeCb;

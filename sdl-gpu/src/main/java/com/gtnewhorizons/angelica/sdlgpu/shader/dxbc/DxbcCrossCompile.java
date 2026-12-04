@@ -31,7 +31,32 @@ public final class DxbcCrossCompile {
 
     private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture", () ->
+        CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
+
     private DxbcCrossCompile() {}
+
+    public static boolean requiresAdvancedTextures(ByteBuffer spirv) {
+        try (var lod = new ComparisonLod(spirv)) {
+            return lod.requiresDxil();
+        }
+    }
+
+    public static Output compileAdvancedTextures(ByteBuffer spirv, int stage) {
+        try {
+            return DXIL.compile(spirv, stage);
+        } catch (LinkageError error) {
+            throw new IllegalStateException("D3D12 nonzero explicit comparison LOD requires dxcompiler.dll with Shader Model 6.7 support", error);
+        }
+    }
+
+    private static Output compileDxilUncached(ByteBuffer spirv, int stage) {
+        try (var lod = new ComparisonLod(spirv)) {
+            String hlsl = compileToHlsl(lod.module(spirv), stage, lod);
+            String target = targetFor(stage).replace("5_1", "6_7");
+            return new Output(DxilCompiler.compile(hlsl, target), "main");
+        }
+    }
 
     public static Output compile(ByteBuffer spirv, int glShaderType) {
         return CACHE.compile(spirv, glShaderType);
@@ -63,7 +88,10 @@ public final class DxbcCrossCompile {
     }
 
     static String compileToHlsl(ByteBuffer spirv, int glShaderType) {
-        final boolean isCompute = (glShaderType == GL43.GL_COMPUTE_SHADER);
+        return compileToHlsl(spirv, glShaderType, null);
+    }
+
+    private static String compileToHlsl(ByteBuffer spirv, int glShaderType, ComparisonLod lod) {
         try (MemoryStack stack = stackPush()) {
             final PointerBuffer pContext = stack.pointers(0);
             if (Spvc.spvc_context_create(pContext) != Spvc.SPVC_SUCCESS) {
@@ -82,13 +110,14 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "create_compiler(HLSL)");
                 }
                 final long compiler = pCompiler.get(0);
+                if (lod != null) lod.nameHelpers(compiler);
 
                 final PointerBuffer pOpts = stack.pointers(0);
                 if (Spvc.spvc_compiler_create_compiler_options(compiler, pOpts) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "create_compiler_options");
                 }
                 final long opts = pOpts.get(0);
-                Spvc.spvc_compiler_options_set_uint(opts, Spvc.SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 51);
+                Spvc.spvc_compiler_options_set_uint(opts, Spvc.SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, lod == null ? 51 : 67);
                 Spvc.spvc_compiler_options_set_uint(opts, Spvc.SPVC_COMPILER_OPTION_HLSL_POINT_COORD_COMPAT, 1);
                 Spvc.spvc_compiler_options_set_uint(opts, Spvc.SPVC_COMPILER_OPTION_HLSL_POINT_SIZE_COMPAT, 1);
                 Spvc.spvc_compiler_options_set_uint(opts, Spvc.SPVC_COMPILER_OPTION_HLSL_USE_ENTRY_POINT_NAME, 1);
@@ -109,7 +138,8 @@ public final class DxbcCrossCompile {
                 if (Spvc.spvc_compiler_compile(compiler, pSrc) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "compile");
                 }
-                return memUTF8(memByteBufferNT1(pSrc.get(0)));
+                String source = memUTF8(memByteBufferNT1(pSrc.get(0)));
+                return lod == null ? source : lod.restoreLod(compiler, source);
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }

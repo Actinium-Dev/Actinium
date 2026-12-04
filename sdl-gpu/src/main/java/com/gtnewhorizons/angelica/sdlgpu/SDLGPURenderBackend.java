@@ -3153,11 +3153,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         if (prog.sdlVertexShader == 0 && prog.vertexSpirv != null) {
             final var vr = prog.vertexResources;
-            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
+            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
         }
         if (prog.sdlFragmentShader == 0 && prog.fragmentSpirv != null) {
             final var fr = prog.fragmentResources;
-            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
+            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
         }
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
@@ -3208,11 +3208,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.boundProgramObj = prog;
         if (prog.sdlVertexShader == 0 && prog.vertexSpirv != null) {
             final var vr = prog.vertexResources;
-            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
+            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
         }
         if (prog.sdlFragmentShader == 0 && prog.fragmentSpirv != null) {
             final var fr = prog.fragmentResources;
-            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
+            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
         }
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
