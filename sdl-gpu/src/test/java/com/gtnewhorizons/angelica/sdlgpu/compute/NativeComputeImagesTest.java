@@ -143,6 +143,35 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void nestedHelpersWriteScalarAndVectorImages() {
+        var p = program("""
+            layout(r32f, binding=1) writeonly uniform image2D scalarImage;
+            layout(rgba32f, binding=2) writeonly uniform image2D vectorImage;
+            void save(writeonly image2D dst, vec4 value) { imageStore(dst, ivec2(0), value); }
+            void writePair(writeonly image2D a, writeonly image2D b) {
+                save(a, vec4(9, 8, 7, 6));
+                save(b, vec4(1, 2, 3, 4));
+            }
+            void main() { writePair(scalarImage, vectorImage); }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(61, 0f);
+        assertNotEquals(0L, resources.createTexture(62, GL11.GL_TEXTURE_2D, GL30.GL_RGBA32F, 1, 1, 1, 1));
+        bind(1, 61, 0);
+        bind(2, 62, 0);
+        state.boundStorageTextureFormat[2] = GL30.GL_RGBA32F;
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        expect(61, 0, 9f, 2f);
+        try (var stack = MemoryStack.stackPush()) {
+            var pixel = stack.malloc(4 * Float.BYTES);
+            TextureTransfers.download(device, resources, 62, 0, 0, 1, 1, 1, pixel);
+            float[] channels = new float[4];
+            pixel.asFloatBuffer().get(channels);
+            assertArrayEquals(new float[]{1, 2, 3, 4}, channels);
+        }
+    }
+
+    @Test
     void filteredHelperReadsCurrentDispatchInput() {
         var p = program("""
             uniform sampler2D previous;

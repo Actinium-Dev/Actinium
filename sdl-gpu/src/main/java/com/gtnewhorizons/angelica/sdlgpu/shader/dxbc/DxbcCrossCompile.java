@@ -137,11 +137,14 @@ public final class DxbcCrossCompile {
 
                 addStageBindings(compiler, resources, layoutFor(glShaderType), stack);
 
+                if (glShaderType == GL43.GL_COMPUTE_SHADER) WriteOnlyImageHelpers.nameFunctions(compiler, spirvWords);
                 final PointerBuffer pSrc = stack.pointers(0);
                 if (Spvc.spvc_compiler_compile(compiler, pSrc) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "compile");
                 }
                 String source = mergeStorageAliases(memUTF8(memByteBufferNT1(pSrc.get(0))));
+                if (glShaderType == GL43.GL_COMPUTE_SHADER && source.contains("writeonly RWTexture"))
+                    source = WriteOnlyImageHelpers.specialize(compiler, spirvWords, source);
                 return lod == null ? source : lod.restoreLod(compiler, source);
             } finally {
                 Spvc.spvc_context_destroy(ctx);
