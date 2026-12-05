@@ -101,35 +101,93 @@ final class BlendModeStorageTest {
     }
 
     @Test
-    void indexedOverrideSurvivesLockedFlushUntilGlobalRestore() {
-        int index = 3;
-        BlendState indexedOverride = new BlendState(
-            GL11.GL_SRC_ALPHA,
-            GL11.GL_ONE,
-            GL11.GL_ONE,
-            GL11.GL_ONE_MINUS_SRC_ALPHA
-        );
+    void indexedOverrideLetsGlintBlendingReachOtherBuffers() {
+        int index = 1;
+        BlendState indexedOverride = new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO);
         BlendModeStorage.overrideBufferBlend(index, indexedOverride);
-        BlendModeStorage.deferBlendModeToggle(false);
-        BlendModeStorage.deferBlendFunc(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO);
+        BlendModeStorage.deferBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
 
         BlendModeStorage.flushDeferredBlend();
 
         assertTrue(stateAccess.enabled);
-        assertEquals(GL11.GL_SRC_ALPHA, stateAccess.blend.getSrcRgb());
+        assertBlend(stateAccess.blend, GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
         assertTrue(stateAccess.bufferEnabled.get(index));
-        assertEquals(GL11.GL_SRC_ALPHA, stateAccess.bufferBlend.get(index).getSrcRgb());
-        assertEquals(GL11.GL_ONE, stateAccess.bufferBlend.get(index).getDstRgb());
+        assertBlend(stateAccess.bufferBlend.get(index), GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO);
+        assertTrue(BlendModeStorage.isBlendLocked());
+        assertFalse(BlendModeStorage.isHasDeferredChanges());
+    }
+
+    @Test
+    void indexedEnableAndDisableOverridesSurviveVanillaChanges() {
+        BlendModeStorage.overrideBufferBlend(0, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+        BlendModeStorage.overrideBufferBlend(2, null);
+
+        for (boolean enabled : new boolean[] {false, true}) {
+            BlendModeStorage.deferBlendModeToggle(enabled);
+            BlendModeStorage.deferBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+            BlendModeStorage.flushDeferredBlend();
+
+            assertEquals(enabled, stateAccess.enabled);
+            assertBlend(stateAccess.blend, GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+            assertTrue(stateAccess.bufferEnabled.get(0));
+            assertBlend(stateAccess.bufferBlend.get(0), GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            assertFalse(stateAccess.bufferEnabled.get(2));
+        }
+    }
+
+    @Test
+    void globalOverrideStillWinsAlongsideIndexedOverrides() {
+        BlendModeOverride.OFF.apply();
+        BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+        BlendModeStorage.deferBlendModeToggle(true);
+        BlendModeStorage.deferBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+
+        BlendModeStorage.flushDeferredBlend();
+
+        assertFalse(stateAccess.enabled);
+        assertEquals(GL11.GL_SRC_ALPHA, stateAccess.blend.getSrcRgb());
+        assertTrue(stateAccess.bufferEnabled.get(1));
+        assertBlend(stateAccess.bufferBlend.get(1), GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        assertTrue(BlendModeStorage.isHasDeferredChanges());
 
         BlendModeOverride.restore();
 
+        assertTrue(stateAccess.enabled);
+        assertBlend(stateAccess.blend, GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+        assertTrue(stateAccess.bufferEnabled.isEmpty());
+        assertTrue(stateAccess.bufferBlend.isEmpty());
+    }
+
+    @Test
+    void restoredIndexedOverridesDoNotReturnInTheNextPass() {
+        BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO));
+        BlendModeStorage.deferBlendModeToggle(false);
+        BlendModeStorage.deferBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+        BlendModeStorage.flushDeferredBlend();
+        BlendModeOverride.restore();
+
         assertFalse(stateAccess.enabled);
-        assertEquals(GL11.GL_ONE, stateAccess.blend.getSrcRgb());
-        assertEquals(GL11.GL_ONE, stateAccess.blend.getDstRgb());
-        assertTrue(stateAccess.bufferEnabled.get(index));
-        assertEquals(GL11.GL_SRC_ALPHA, stateAccess.bufferBlend.get(index).getSrcRgb());
+        assertBlend(stateAccess.blend, GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+        assertTrue(stateAccess.bufferEnabled.isEmpty());
+        assertTrue(stateAccess.bufferBlend.isEmpty());
         assertFalse(BlendModeStorage.isBlendLocked());
         assertFalse(BlendModeStorage.isHasDeferredChanges());
+
+        BlendModeStorage.overrideBufferBlend(2, null);
+        BlendModeStorage.deferBlendModeToggle(true);
+        BlendModeStorage.flushDeferredBlend();
+
+        assertTrue(stateAccess.enabled);
+        assertFalse(stateAccess.bufferEnabled.containsKey(1));
+        assertFalse(stateAccess.bufferBlend.containsKey(1));
+        assertFalse(stateAccess.bufferEnabled.get(2));
+    }
+
+    private static void assertBlend(BlendState state, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+        assertEquals(srcRgb, state.getSrcRgb());
+        assertEquals(dstRgb, state.getDstRgb());
+        assertEquals(srcAlpha, state.getSrcAlpha());
+        assertEquals(dstAlpha, state.getDstAlpha());
     }
 
     private static final class FakeBlendStateAccess implements BlendModeStorage.BlendStateAccess {
@@ -151,11 +209,13 @@ final class BlendModeStorageTest {
         @Override
         public void setBlendEnabled(boolean enabled) {
             this.enabled = enabled;
+            bufferEnabled.clear();
         }
 
         @Override
         public void setBlendFunction(BlendState state) {
             blend.set(state);
+            bufferBlend.clear();
         }
 
         @Override
