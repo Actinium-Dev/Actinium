@@ -7,8 +7,11 @@ import org.lwjgl.opengl.GL32;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GeometryPrimitivesTest {
     @Test
@@ -35,6 +38,76 @@ class GeometryPrimitivesTest {
         assertArrayEquals(new int[]{3, 7, 3, 3, 3, 5}, inputs(fan));
         var loop = GeometryPrimitives.indexed(GL11.GL_LINE_LOOP, indices.rewind(), GL11.GL_UNSIGNED_BYTE, 7, 0, true, 255);
         assertArrayEquals(new int[]{3, 7, 7, 3, 3, 5, 5, 3, 1, 0, 0, 1}, inputs(loop));
+    }
+
+    @Test
+    void denseIndicesKeepEncounterOrderAcrossRestartAndBaseVertexOverflow() {
+        var data = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN);
+        data.position(3);
+        int[] indices = {1003, 1001, 1002, 1003, -1, 1002, 1001, 1004, 1000};
+        for (int index : indices) data.putInt(index);
+        data.flip().position(3);
+        int base = Integer.MAX_VALUE - 1001;
+        var batch = GeometryPrimitives.indexed(GL11.GL_TRIANGLE_STRIP, data, GL11.GL_UNSIGNED_INT,
+            indices.length, base, true, -1);
+        assertArrayEquals(new int[]{1003 + base, 1001 + base, 1002 + base, 1004 + base, 1000 + base}, batch.vertexIds());
+        assertArrayEquals(new int[]{0, 1, 2, 2, 1, 0, 2, 1, 3, 3, 1, 4}, batch.corners());
+        assertEquals(3 + indices.length * Integer.BYTES, data.position());
+    }
+
+    @Test
+    void sparseUnsignedIndicesKeepDistinctVerticesAndRestartBeforeBaseAddition() {
+        var data = ByteBuffer.allocate(28).order(ByteOrder.BIG_ENDIAN);
+        int[] indices = {Integer.MIN_VALUE, 0, Integer.MAX_VALUE, -1, 0, -2, Integer.MIN_VALUE};
+        for (int index : indices) data.putInt(index);
+        var batch = GeometryPrimitives.indexed(GL11.GL_TRIANGLES, data.flip(), GL11.GL_UNSIGNED_INT,
+            indices.length, 2, true, -1);
+        assertArrayEquals(new int[]{Integer.MIN_VALUE + 2, 2, Integer.MIN_VALUE + 1, 0}, batch.vertexIds());
+        assertArrayEquals(new int[]{0, 1, 2, 1, 3, 0}, batch.corners());
+    }
+
+    @Test
+    void restartOnlyDrawAndIncompletePrimitiveKeepTheirVertexSideEffects() {
+        var empty = GeometryPrimitives.indexed(GL11.GL_TRIANGLES, ByteBuffer.wrap(new byte[]{-1, -1}),
+            GL11.GL_UNSIGNED_BYTE, 2, 17, true, 255);
+        assertArrayEquals(new int[0], empty.vertexIds());
+        assertArrayEquals(new int[0], empty.corners());
+        var incomplete = GeometryPrimitives.indexed(GL11.GL_TRIANGLES, ByteBuffer.wrap(new byte[]{4, 3}),
+            GL11.GL_UNSIGNED_BYTE, 2, 17, false, 255);
+        assertArrayEquals(new int[]{21, 20}, incomplete.vertexIds());
+        assertArrayEquals(new int[0], incomplete.corners());
+    }
+
+    @Test
+    void denseAndSparsePointDrawsMatchEncounterOrderForAllIndexWidths() {
+        var random = new Random(75631);
+        for (int type : new int[]{GL11.GL_UNSIGNED_BYTE, GL11.GL_UNSIGNED_SHORT, GL11.GL_UNSIGNED_INT}) {
+            int width = type == GL11.GL_UNSIGNED_BYTE ? 1 : type == GL11.GL_UNSIGNED_SHORT ? 2 : 4;
+            int sentinel = width == 1 ? 255 : width == 2 ? 65535 : -1;
+            for (int trial = 0; trial < 100; trial++) {
+                int count = 1 + random.nextInt(200);
+                int base = random.nextInt();
+                var expected = new LinkedHashMap<Integer, Integer>();
+                int[] corners = new int[count];
+                int used = 0;
+                var data = ByteBuffer.allocate(count * width);
+                for (int i = 0; i < count; i++) {
+                    int index = i % 7 == 0 ? sentinel : trial % 2 == 0 ? random.nextInt(16) : random.nextInt();
+                    if (width == 1) {
+                        data.put((byte) index);
+                        index &= 255;
+                    } else if (width == 2) {
+                        data.putShort((short) index);
+                        index &= 65535;
+                    } else data.putInt(index);
+                    if (index != sentinel) corners[used++] = expected.computeIfAbsent(index + base, ignored -> expected.size());
+                }
+                var batch = GeometryPrimitives.indexed(GL11.GL_POINTS, data.flip(), type, count, base, true, sentinel);
+                assertArrayEquals(expected.keySet().stream().mapToInt(Integer::intValue).toArray(), batch.vertexIds());
+                assertArrayEquals(Arrays.copyOf(corners, used), batch.corners());
+                assertEquals(count * width, data.position());
+            }
+        }
     }
 
     private static int[] inputs(GeometryPrimitives.Batch batch) {

@@ -38,12 +38,9 @@ public final class GeometryPrimitives {
 
     public static Batch indexed(int mode, ByteBuffer data, int type, int count, int baseVertex,
                                 boolean restart, int sentinel) {
-        var distinct = new Int2IntOpenHashMap();
-        distinct.defaultReturnValue(-1);
-        var vertices = new IntArrayList();
-        var corners = new IntArrayList(count);
         int[] segment = new int[count];
-        int length = 0;
+        int minimum = Integer.MAX_VALUE;
+        int maximum = Integer.MIN_VALUE;
         for (int i = 0; i < count; i++) {
             int index = switch (type) {
                 case GL11.GL_UNSIGNED_BYTE -> Byte.toUnsignedInt(data.get());
@@ -51,12 +48,35 @@ public final class GeometryPrimitives {
                 case GL11.GL_UNSIGNED_INT -> data.getInt();
                 default -> throw new IllegalArgumentException("Invalid geometry index type " + type);
             };
+            segment[i] = index;
+            if (!restart || index != sentinel) {
+                minimum = Math.min(minimum, index);
+                maximum = Math.max(maximum, index);
+            }
+        }
+        long span = (long) maximum - minimum + 1;
+        // Dense draws need at most one ordinal slot per input index, independent of baseVertex.
+        int[] ordinals = span > 0 && span <= count ? new int[(int) span] : null;
+        var distinct = ordinals == null ? new Int2IntOpenHashMap(count) : null;
+        if (distinct != null) distinct.defaultReturnValue(-1);
+        var vertices = new IntArrayList(ordinals == null ? count : ordinals.length);
+        var corners = new IntArrayList(count);
+        int length = 0;
+        for (int i = 0; i < count; i++) {
+            int index = segment[i];
             if (restart && index == sentinel) {
                 assemble(mode, segment, length, corners);
                 length = 0;
             } else {
                 int vertex = index + baseVertex;
-                int ordinal = distinct.putIfAbsent(vertex, vertices.size());
+                int ordinal;
+                if (ordinals != null) {
+                    int slot = index - minimum;
+                    ordinal = ordinals[slot] - 1;
+                    if (ordinal < 0) ordinals[slot] = vertices.size() + 1;
+                } else {
+                    ordinal = distinct.putIfAbsent(vertex, vertices.size());
+                }
                 if (ordinal < 0) {
                     ordinal = vertices.size();
                     vertices.add(vertex);
