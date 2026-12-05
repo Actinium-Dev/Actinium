@@ -516,9 +516,10 @@ public final class FrameManager {
     public long ensureCopyPass(int cause) {
         final FrameState f = frame();
         if (f.copyPass != 0) {
-            if (f.commandBuffer == 0 && shouldAutoSubmitPendingUpload(f)) {
+            if (shouldAutoSubmitPendingUpload(f)) {
                 endCopyPassIfActive(f);
-                flushPendingUploadCommandBuffer(f);
+                if (f.pendingUploadCommandBuffer != 0) flushPendingUploadCommandBuffer(f);
+                else if (f.commandBuffer != 0) submitMidFrame();
             } else {
                 return f.copyPass;
             }
