@@ -53,7 +53,6 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
 import com.gtnewhorizons.angelica.sdlgpu.resource.Image3DClear;
-import com.gtnewhorizons.angelica.sdlgpu.resource.IndirectReadbackSnapshots;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentBufferSync;
@@ -216,7 +215,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final VertexAttribs vertexAttribs = new VertexAttribs();
     private final TextureOps textureOps = new TextureOps(device, frameManager, resourceManager, fboClearTracker);
     private final ReadbackShadows readbackShadows = new ReadbackShadows(device, resourceManager, fenceTracker);
-    private final IndirectReadbackSnapshots geometryCommands = new IndirectReadbackSnapshots(this::downloadBufferBlocking);
     private final PersistentBufferSync persistentSync = new PersistentBufferSync(frameManager, resourceManager, this::writeMappedSnapshot);
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
     private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
@@ -346,7 +344,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         samplerBinder.setSampledViews(sampledViews);
         textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
         geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
-        computeBinder.setBufferWrittenListener(geometryCommands::invalidateHandle);
         geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
@@ -592,7 +589,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         frameManager.endFrame();
         geometryDispatcher.close();
         readbackShadows.dispose();
-        geometryCommands.close();
         frameSyncs.clear();
         fenceTracker.dispose();
         frameManager.releaseAllRegisteredFrames();
@@ -1617,14 +1613,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
             throw new IllegalArgumentException("Geometry draw reads outside buffer " + buffer);
         drainMappedWrites(st, buffer);
+        // A shader may have overwritten the indices or indirect commands since their upload.
         if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
-            if (target == GL40.GL_DRAW_INDIRECT_BUFFER && resourceManager.getPersistentMapping(buffer) == null) {
-                if (vertexWriteReplayer.hasPending()) frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
-                geometryCommands.read(buffer, resourceManager.getBufferHandle(buffer),
-                    Math.toIntExact(resourceManager.getBufferSize(buffer)), Math.toIntExact(offset), data);
-            } else {
-                downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
-            }
+            downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
         } else {
             getBufferSubData(target, offset, data);
         }
@@ -3707,7 +3698,6 @@ public class SDLGPURenderBackend extends RenderBackend {
             unbindDeletedBuffer(s(), buffer);
         }
         readbackShadows.release(buffer);
-        geometryCommands.release(buffer);
         resourceManager.deleteBuffer(buffer);
     }
 
@@ -3898,7 +3888,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         final int sdlUsage = storeUsage(target, glId);
         readbackShadows.release(glId);
-        geometryCommands.release(glId);
         resourceManager.deleteBuffer(glId);
         resourceManager.createBuffer(glId, sdlUsage, size);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
@@ -3918,7 +3907,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private ByteBuffer replaceUniformStore(ContextState cs, int glId, long size, int usage) {
         final int bytes = Math.toIntExact(size);
         readbackShadows.release(glId);
-        geometryCommands.release(glId);
         resourceManager.deleteBuffer(glId);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         resourceManager.recordBufferSizeOnly(glId, size);
@@ -3972,7 +3960,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         final int sdlUsage = storeUsage(target, glId);
         readbackShadows.release(glId);
-        geometryCommands.release(glId);
         resourceManager.deleteBuffer(glId);
         final long handle = resourceManager.createBuffer(glId, sdlUsage, dataSize);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
@@ -4403,7 +4390,6 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void onBufferContentsWritten(int buffer) {
         readbackShadows.invalidateAll(buffer);
-        geometryCommands.invalidate(buffer);
         resourceManager.dropIndirectShadow(buffer);
         resourceManager.markBufferContentsDefined(buffer);
     }

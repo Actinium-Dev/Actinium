@@ -28,7 +28,6 @@ import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.function.LongConsumer;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUComputePass;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUComputePipeline;
@@ -51,7 +50,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private long[] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
-    private LongConsumer bufferWritten;
 
 
     private void warnMissingBinding(ContextState st, int kindId, String kind, int slotOrUnit, boolean dropped) {
@@ -77,11 +75,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public void setUniformBlockOverrides(ByteBuffer[] byIndex) {
         uniformBlockOverrides = byIndex;
-    }
-
-    /** Reports native writable storage handles so captured binding overrides also invalidate CPU snapshots. */
-    public void setBufferWrittenListener(LongConsumer listener) {
-        bufferWritten = listener;
     }
 
     private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks, boolean oneGroup) {
@@ -138,11 +131,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
             pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
             if (pass == 0) return 0;
             frameManager.noteComputePassBegun();
-            if (rwBuf != null && bufferWritten != null) {
-                for (int i = 0; i < rwBuf.limit(); i++) {
-                    bufferWritten.accept(MemoryAccess.getAddress(rwBuf.address(i) + SDL_GPUStorageBufferReadWriteBinding.BUFFER));
-                }
-            }
             if (rwTex != null) {
                 for (int i = 0; i < rwTex.limit(); i++) {
                     resourceManager.markTextureWritten(MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE));
