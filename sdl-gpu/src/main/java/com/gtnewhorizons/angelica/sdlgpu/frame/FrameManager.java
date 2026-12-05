@@ -516,9 +516,10 @@ public final class FrameManager {
     public long ensureCopyPass(int cause) {
         final FrameState f = frame();
         if (f.copyPass != 0) {
-            if (f.commandBuffer == 0 && shouldAutoSubmitPendingUpload(f)) {
+            if (shouldAutoSubmitPendingUpload(f)) {
                 endCopyPassIfActive(f);
-                flushPendingUploadCommandBuffer(f);
+                if (f.pendingUploadCommandBuffer != 0) flushPendingUploadCommandBuffer(f);
+                else if (f.commandBuffer != 0) submitMidFrame();
             } else {
                 return f.copyPass;
             }
@@ -595,6 +596,8 @@ public final class FrameManager {
             }
             f.submitsThisFrame++;
             f.commandBuffer = 0;
+            f.pendingUploadBytes = 0;
+            f.pendingUploadCommands = 0;
         }
 
         drainWindowPresentCounters(f);
@@ -664,6 +667,8 @@ public final class FrameManager {
         f.submitsThisFrame++;
         f.midFrameSubmitsThisFrame++;
         f.commandBuffer = 0;
+        f.pendingUploadBytes = 0;
+        f.pendingUploadCommands = 0;
         if (f.frameActive) {
             reacquireCommandBuffer();
         }

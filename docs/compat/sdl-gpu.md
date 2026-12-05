@@ -31,3 +31,91 @@ LWJGL Java 绑定和 shaderc、SPIRV-Cross native 版本统一为 `3.4.3`。普�
 根项目全部源码替换为 CRL 0.6.12-alpha 编译 classpath 后再次编译通过。真实 CRL 0.6.13-alpha 配置测试确认 Outlands 宿主检查关闭、core 请求及恢复保存成功。完整客户端场景由用户验收。
 
 用户实机检查：Outlands 安装本地宿主产物后启用 SDL GPU，检查启动与加载画面、无光影世界、目标光影包、资源重载、维度切换、窗口缩放/全屏和退出。CRL 使用同一个 Actinium 分发 jar，验证默认 OpenGL 与原有光影路径。Vulkan、Direct3D 12 与 Metal 的实际支持取决于操作系统和驱动。
+
+## CPU 间接命令副本与性能验证（2026-12-05）
+
+SDL 几何着色器模拟通过 `drawGeometryIndirect` 在 CPU 上解析间接绘制命令。原有
+`readBufferRangeCpuFirst` 只为顶点和索引缓冲提供 CPU 副本，CPU 上传的间接命令在读取时
+仍需提交 GPU 命令并等待回读。现在 `GL_DRAW_INDIRECT_BUFFER` 完整上传时保留命令副本，
+按读取范围直接复制到调用方。内容更新、GPU 复制、SSBO 绑定和持久映射使副本失效；
+删除和存储重建释放副本。具有 compute-write usage 或持久映射的缓冲继续读取 GPU 数据。
+
+基于 `20a3931ff` 的实现通过 `IndirectShadowTest`，覆盖无 GPU device 时的范围读取、
+源数据修改后的副本独立性和删除后失效。Vulkan `NativeBufferOrderTest` 的 40 项测试全部
+通过，包括跨绑定目标更新、普通及持久映射写入、GPU 复制、compute 写入，以及几何间接
+绘制的实例属性、`baseInstance` 和命令步长。
+`check build --no-daemon --no-parallel --max-workers=1` 通过。
+
+2026-12-05 13:48 至 13:49，用户在 Windows `crl_t` 生产实例运行
+`Eclipse-Shader-Unstable-2026-10-10.zip` 和 `iterationT 3.2.0.zip`。
+实测包基于 `20a3931ff` 加本改动及临时计时，SHA-256 为
+`896C5687C4A28209E72068E54755AE72E0CA64EFCAB2DA580DF0413EE50E71B9`。
+本轮间接副本读取的命中和未命中次数均为零，GPU 回读仍在每个约一秒统计窗口两百余次，
+ITT3.2 和 Eclipse 的低帧率继续定位。临时计时代码留在本地工作区。
+
+## 几何索引组装性能（2026-12-05）
+
+用户在上述实例关闭 GLDEBUG 后再次运行两个光影包，启动日志确认 Vulkan 设备
+`debug=false`。ITT3.2 的 17:19:24～17:20:08 区间共 437 帧，平均帧耗时
+100.67 ms，CPU 索引组装耗时 19.62 ms/帧；Eclipse 的 17:18:55～17:19:17
+区间共 194 帧，分别为 118.31 ms 和 21.59 ms。两个区间的 geometry draw 数量
+分别约为 1221 和 1393 次/帧。视角与可见区块数量会变化，统计排除了光影加载和退出窗口。
+
+`GeometryPrimitives.indexed` 原来为每次 draw 新建默认容量的哈希表和顶点数组，
+逐索引去重。区块共享索引的顶点编号集中，大量 draw 重复支付哈希查找与扩容成本。
+现在先读取本次索引并计算非 restart 索引的范围；范围长度不超过索引数量时使用
+直接寻址数组记录首次出现的顶点编号，其余输入使用哈希表。顶点输出保持首次遇到的
+顺序，restart 在加入 baseVertex 前判断，每段图元独立组装，未组成完整图元的顶点
+继续保留，供顶点阶段执行。范围计算使用 long，避免 32 位索引跨度溢出。
+
+本机临时基准以区块四边形的三角形索引为输入，每轮组装 1200 个 draw，预热后
+交替测量旧实现、预分配哈希表和直接寻址实现。每个 draw 含 128 个四边形时，
+旧实现与直接寻址实现的耗时中位数为 7.97 ms 和 3.22 ms；含 1024 个四边形时
+为 76.77 ms 和 26.75 ms。这些结果对应 CPU 索引组装。
+
+逻辑测试覆盖三种索引宽度、字节序、非零 buffer position、restart、稀疏无符号
+索引、baseVertex 溢出以及不完整图元。临时差分测试遍历 11 种图元拓扑，
+以固定随机种子比较新旧实现的 6600 组输入，顶点表和图元编号全部一致。
+临时基准、差分对照源码与性能探针保留在本地，不纳入提交。
+
+Vulkan `NativeBufferOrderTest` 40 项、`NativeGeometryDispatchTest` 7 项全部通过；
+`build --no-daemon --no-parallel --max-workers=1`（含 `check`）通过。实测包基于
+`486639fd7` 加本改动及临时计时，SHA-256 为
+`83540A0329BAF46246BF7411D419DEBE2449DA97D0DD489A4D32E8D50D4AE767`，
+用户确认显示恢复正常，帧率仍只有十几帧。17:46:05～17:46:35 的 ITT3.2
+区间共 279 帧，平均帧耗时 109.65 ms，索引组装 5.60 ms/帧，geometry draw
+约 1639 次/帧；17:46:42～17:46:57 的 Eclipse 区间共 196 帧，分别为
+79.70 ms、4.45 ms 和 1117 次/帧。两轮视角及绘制数量不同，索引组装的
+每次 draw 平均耗时分别从 16.07、15.50 微秒降至 3.41、3.99 微秒。
+本轮 GPU fence 等待仍占 31.96、27.50 ms/帧，对应约 26、21 次同步回读。
+ITT3.2 的 compute 绑定另占 16.03 ms/帧，继续跟踪这些开销。
+
+## Compute 采样器类型解析（2026-12-05）
+
+`ComputeBinder.bindComputeSamplers` 在每次 compute pass 绑定采样器时调用
+`IntegerSampledImages.signedBindings`，遍历完整 SPIR-V 并分配五个按 ID 上界
+长度创建的数组。即使程序没有整数采样器也会执行。本轮 ITT3.2 每帧约
+1639 次几何 draw，每次分别执行顶点和几何 compute 阶段。
+
+本机从实例缓存提取两份 50344、45424 字节的 compute 模块，预热后各做
+1200 次类型解析，耗时中位数分别为 8.14、7.76 ms，两份结果均为零。
+现在在程序链接并完成 SDL binding 重映射后计算掩码；每次绑定直接读取
+该可执行程序的字段。重新链接重新计算，未使用整数采样器时直接记录零。
+
+Vulkan `NativeComputeImagesTest` 21 项及 `NativeGeometryDispatchTest` 7 项通过。
+新增测试对同一个程序依次链接有符号整数、无符号整数、浮点采样器，验证
+类型掩码刷新及 GPU 输出值。串行完整 `build`（含 `check`）通过，耗时
+3 分 12 秒。临时性能探针和缓存模块重放基准保留在本地工作区。
+
+用户于 18:31～18:32 完成生产实例实测。ITT3.2 的 18:31:50～18:32:04
+区间共 198 帧，平均帧耗时 73.02 ms，compute 绑定总耗时 4.29 ms/帧，
+geometry draw 约 1217 次/帧；上一轮对应值为 109.65 ms、18.33 ms、
+1639 次/帧。Eclipse 的 18:31:26～18:31:45 区间共 244 帧，分别为
+79.45 ms、5.73 ms、1219 次/帧；上一轮为 79.70 ms、5.47 ms、1117 次/帧。
+两轮绘制数量不同。光影加载后的日志没有 ERROR，实体与手持物品显示
+等待用户确认。
+
+本轮间接命令回读总耗时分别为 30.73、36.32 ms/帧，其中 fence 等待
+24.74、29.69 ms/帧。完整回读栈中 9583 次来自
+`GpuTerrainCuller.drawRegionRange`，42 次来自阴影统计。实例以同一测试包
+将地形裁剪从 `COMPUTE` 切到 `CPU_ONLY`，用于下一轮单变量对照。

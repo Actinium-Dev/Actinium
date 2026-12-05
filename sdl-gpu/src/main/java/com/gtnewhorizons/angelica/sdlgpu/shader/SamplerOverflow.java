@@ -48,22 +48,26 @@ public final class SamplerOverflow {
      * Returns true when it moved a sampler, which then needs {@link GlslVulkanPreprocess#SAMPLERLESS_EXTENSION}.
      * Every declared texture, image and sampler {@link SamplerStripper} kept reaches SPIR-V and takes a slot, used or not.
      */
-    static boolean collectEdits(ShaderIndex index, List<TextureDeclarations.Declaration> declarations, Set<String> strippedSamplers, String debugName, List<Edit> edits) {
+    static boolean collectEdits(ShaderIndex index, List<TextureDeclarations.Declaration> declarations, Set<String> strippedSamplers,
+                                boolean compute, String debugName, List<Edit> edits) {
         final ObjectArrayList<SamplerDecl> samplers = new ObjectArrayList<>();
         int textureSlotsTaken = 0;
         for (TextureDeclarations.Declaration decl : declarations) {
             if (!decl.sampler()) {
-                textureSlotsTaken += decl.names().size();
+                if (!compute || decl.readOnly()) textureSlotsTaken += decl.names().size();
                 continue;
             }
             final GLSLParser.Type_specifier_nonarrayContext type = decl.type();
             final List<GLSLParser.Typeless_declarationContext> declarators = decl.declarators();
             // Conversion and the missing-texture fallback both require a float 2D view.
-            final boolean movable = declarators.size() == 1 && !decl.array() && "sampler2D".equals(type.getText());
+            final String samplerType = type.getText();
+            final boolean movable = declarators.size() == 1 && !decl.array() && "sampler2D".equals(samplerType);
+            final boolean integerSampler = samplerType.startsWith("isampler") || samplerType.startsWith("usampler");
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
                 if (strippedSamplers.contains(name)) continue;
+                if (compute && integerSampler) textureSlotsTaken++;
                 samplers.add(new SamplerDecl(name, type, movable && td.array_specifier() == null));
             }
         }

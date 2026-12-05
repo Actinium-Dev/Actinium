@@ -22,6 +22,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
@@ -224,6 +225,197 @@ class NativeBufferOrderTest {
     private void draw(int x) {
         half(x);
         backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+    }
+
+    @Test
+    void sparseDrawBuffersPreserveAttachmentSizeAndOutputLocations() {
+        int program = backend.createProgram();
+        int second = backend.genTextures();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                in vec4 color;
+                layout(location = 0) out vec4 unused;
+                layout(location = 1) out vec4 visible;
+                layout(location = 2) out vec4 outsideDrawBuffers;
+                void main() {
+                    unused = vec4(1,0,0,1);
+                    visible = color;
+                    outsideDrawBuffers = vec4(0,0,1,1);
+                }
+                """);
+            link(program);
+            colorBuffer(GREEN, GREEN, GREEN);
+            backend.useProgram(program);
+            backend.drawBuffers(BufferUtils.createIntBuffer(2).put(GL11.GL_NONE).put(GL30.GL_COLOR_ATTACHMENT0).flip());
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            assertHalves(GREEN, GREEN);
+
+            backend.bindTexture(GL11.GL_TEXTURE_2D, second);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, WIDTH, HEIGHT);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, second, 0);
+            backend.drawBuffers(BufferUtils.createIntBuffer(3)
+                .put(GL11.GL_NONE).put(GL30.GL_COLOR_ATTACHMENT0).put(GL30.GL_COLOR_ATTACHMENT3).flip());
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            assertHalves(BLUE, BLUE);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            assertHalves(GREEN, GREEN);
+            backend.drawBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT3);
+            assertHalves(0xff0000ff, 0xff0000ff);
+        } finally {
+            backend.readBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, 0, 0);
+            backend.deleteTextures(second);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryShaderExpandsAnIndexedPrimitiveIntoSeparateStrips() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 430 core
+                layout(triangles) in;
+                layout(triangle_strip, max_vertices=8) out;
+                in vec4 color[];
+                flat out vec4 stripColor;
+                void main() {
+                    for (int strip = 0; strip < 2; strip++) {
+                        for (int corner = 0; corner < 4; corner++) {
+                            stripColor = color[strip];
+                            gl_Position = vec4(float(strip + (corner >> 1)) - 1.0,
+                                float(corner & 1) * 2.0 - 1.0, 0, 1);
+                            EmitVertex();
+                        }
+                        EndPrimitive();
+                    }
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                flat in vec4 stripColor;
+                layout(location=0) out vec4 pixel;
+                void main() { pixel = stripColor; }
+                """);
+            link(program);
+            colorBuffer(BLUE, BLACK, GREEN);
+            store(EBO, words(2, 0, 1));
+            backend.useProgram(program);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
+            assertHalves(GREEN, BLUE);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryStorageWritesSurviveDiscardRestartAndInstancing() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                flat out int stamp;
+                void main() {
+                    stamp = gl_VertexID + 10 * gl_InstanceID;
+                    gl_Position = vec4(0, 0, 0, 1);
+                }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 430 core
+                layout(lines) in;
+                layout(points, max_vertices=1) out;
+                flat in int stamp[];
+                layout(std430, binding=2) buffer Counter { int total; };
+                uniform int scale;
+                void main() {
+                    atomicAdd(total, (10 * stamp[0] + stamp[1]) * scale + gl_PrimitiveIDIn);
+                    gl_Position = gl_in[0].gl_Position;
+                    EmitVertex();
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location=0) out vec4 pixel;
+                void main() { pixel = vec4(1); }
+                """);
+            link(program);
+            int counter = ssbo(2, 11);
+            store(EBO, words(99, 2, 0, -1, 1, 2));
+            backend.useProgram(program);
+            backend.uniform1i(backend.getUniformLocation(program, "scale"), 2);
+            backend.enable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            backend.enable(GL30.GL_RASTERIZER_DISCARD);
+            backend.drawElementsInstanced(GL11.GL_LINE_STRIP, 5, GL11.GL_UNSIGNED_INT, Integer.BYTES, 2);
+            backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            // Per instance the two lines use vertices (2,0) and (1,2). Restart preserves primitive IDs.
+            assertEquals(11 + 2 * (20 + 12 + 130 + 122) + 2, readWord(counter));
+            assertHalves(0xff0000ff, 0xff0000ff);
+        } finally {
+            backend.disable(GL30.GL_RASTERIZER_DISCARD);
+            backend.disable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void geometryIndirectDrawUsesBaseInstanceDivisorAndExplicitZeroStride() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 460 core
+                layout(location=0) in uint instanceValue;
+                layout(location=1) in uint constantStream;
+                flat out uint value;
+                void main() {
+                    value = instanceValue + constantStream + uint(100 * gl_DrawID + gl_BaseInstance);
+                    gl_Position = vec4(0, 0, 0, 1);
+                }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 460 core
+                layout(points) in;
+                layout(points, max_vertices=1) out;
+                flat in uint value[];
+                layout(std430, binding=2) buffer Counter { uint total; };
+                void main() {
+                    atomicAdd(total, value[0]);
+                    gl_Position = gl_in[0].gl_Position;
+                    EmitVertex();
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT.replace("pixel = color", "pixel = vec4(1)"));
+            link(program);
+            backend.useProgram(program);
+            int counter = ssbo(2, 0);
+            store(VBO, words(1000, 2, 7, 9, 1100, 1200));
+            backend.vertexAttribIPointer(0, 1, GL11.GL_UNSIGNED_INT, 0, 0);
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribDivisor(0, 2);
+            int fixed = store(VBO, words(3, 600, 900, 1200));
+            backend.vertexAttribIPointer(1, 1, GL11.GL_UNSIGNED_INT, 0, 0);
+            backend.bindVertexBuffer(1, fixed, 0, 0);
+            backend.enableVertexAttribArray(1);
+            store(GL40.GL_DRAW_INDIRECT_BUFFER, words(1, 3, 1, 1, 0, 1, 1, 2, 3));
+            backend.enable(GL30.GL_RASTERIZER_DISCARD);
+            backend.multiDrawArraysIndirect(GL11.GL_POINTS, 0L, 2, 20);
+            assertEquals((2 + 2 + 7) + 3 * (3 + 1) + (9 + 3 + 3 + 100), readWord(counter));
+        } finally {
+            backend.disable(GL30.GL_RASTERIZER_DISCARD);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
     }
 
     private void assertHalves(int left, int right) {
@@ -433,6 +625,71 @@ class NativeBufferOrderTest {
         int buffer = store(SSBO, words(value));
         backend.bindBufferBase(SSBO, binding, buffer);
         return buffer;
+    }
+
+    @Test
+    void indirectCommandShadowsObserveWritesThroughOtherTargetsAndStoreReplacement() {
+        final int target = GL40.GL_DRAW_INDIRECT_BUFFER;
+        final int commands = store(target, words(3, 1, 0, 0, 0));
+        assertIndirectWords(3, 1, 0, 0, 0);
+        backend.bindBuffer(COPY, commands);
+        backend.bufferSubData(COPY, 8, words(7));
+        assertIndirectWords(3, 1, 7, 0, 0);
+
+        backend.bufferData(target, words(6, 1, 2, 0, 0), GL15.GL_STATIC_DRAW);
+        assertIndirectWords(6, 1, 2, 0, 0);
+        ByteBuffer mapped = backend.mapBufferRange(COPY, 8, 4, GL30.GL_MAP_WRITE_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(0, 9);
+        assertTrue(backend.unmapBuffer(COPY));
+        assertIndirectWords(6, 1, 9, 0, 0);
+
+        backend.bufferData(target, words(3, 1, 4, 0, 0), GL15.GL_STATIC_DRAW);
+        store(COPY, words(12));
+        backend.bindBuffer(GL31.GL_COPY_WRITE_BUFFER, commands);
+        backend.copyBufferSubData(COPY, GL31.GL_COPY_WRITE_BUFFER, 0, 8, 4);
+        assertIndirectWords(3, 1, 12, 0, 0);
+        backend.bufferData(target, 20L, GL15.GL_STATIC_DRAW);
+        backend.bufferSubData(target, 0, words(9, 2, 1, 4, 5));
+        assertIndirectWords(9, 2, 1, 4, 5);
+    }
+
+    @Test
+    void persistentIndirectCommandsObserveExplicitFlushes() {
+        final int target = GL40.GL_DRAW_INDIRECT_BUFFER;
+        newBuffer(target);
+        final int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(target, words(3, 1, 0, 0, 0), access);
+        assertIndirectWords(3, 1, 0, 0, 0);
+        ByteBuffer mapped = backend.mapBufferRange(target, 8, 4, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(0, 7);
+        backend.flushMappedBufferRange(target, 0, 4);
+        assertIndirectWords(3, 1, 7, 0, 0);
+        mapped.putInt(0, 13);
+        backend.flushMappedBufferRange(target, 0, 4);
+        assertIndirectWords(3, 1, 13, 0, 0);
+        assertTrue(backend.unmapBuffer(target));
+    }
+
+    @Test
+    void gpuWrittenIndirectCommandsReadTheComputeResult() {
+        final int commands = store(SSBO, words(3, 1, 0, 0, 0));
+        backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
+        assertIndirectWords(3, 1, 0, 0, 0);
+        backend.bindBufferBase(SSBO, 2, commands);
+        ssbo(3, 6);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+        assertIndirectWords(9, 1, 0, 0, 0);
+    }
+
+    private void assertIndirectWords(int... expected) {
+        ByteBuffer actual = BufferUtils.createByteBuffer(expected.length * Integer.BYTES);
+        backend.getBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0, actual);
+        assertEquals(actual.capacity(), actual.position());
+        assertEquals(words(expected), actual.flip());
     }
 
     private int readWord(int buffer) {

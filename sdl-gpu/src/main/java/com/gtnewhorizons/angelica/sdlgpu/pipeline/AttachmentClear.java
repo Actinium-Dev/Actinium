@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
+import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilState;
 import org.lwjgl.system.MemoryStack;
 import org.taumc.glsl.ShaderParser;
@@ -20,6 +21,10 @@ import java.util.function.LongSupplier;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_ALWAYS;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STENCILOP_REPLACE;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
@@ -39,6 +44,7 @@ public final class AttachmentClear {
     public static final class Target {
         public int[] colorFormats;
         public int[] drawBuffers;
+        public int opaqueDrawSlots;
         public int depthFormat;
         public long depthTexture;
         public int width;
@@ -49,6 +55,7 @@ public final class AttachmentClear {
     private final FrameManager frameManager;
     private final PipelineStore pipelineStore;
 
+    private final Target rgb16fTarget = new Target();
     private final Target fboTarget = new Target();
     private final Target fbo0Target = new Target();
 
@@ -73,6 +80,7 @@ public final class AttachmentClear {
         this.frameManager = frameManager;
         this.pipelineStore = pipelineStore;
         this.fullscreen = fullscreen;
+        rgb16fTarget.colorFormats = new int[]{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT};
         for (int i = 0; i <= MAX_COLOR_TARGETS; i++) {
             final int count = i;
             fragments[i] = fullscreen.fragment(FRAGMENT_SOURCE + " COLOR_TARGETS=" + count, count > 0 ? 16 : -1, () -> {
@@ -90,6 +98,7 @@ public final class AttachmentClear {
         final Target t = fboTarget;
         t.colorFormats = fbo.cachedColorFormats;
         t.drawBuffers = fbo.drawBuffers;
+        t.opaqueDrawSlots = fbo.opaqueDrawSlots;
         t.depthFormat = fbo.depthTexture != 0 ? fbo.depthFormat : 0;
         t.depthTexture = fbo.depthTexture;
         t.width = fbo.width;
@@ -181,6 +190,28 @@ public final class AttachmentClear {
         return true;
     }
 
+    /** A native blit copies all four physical channels, including the source's alpha. */
+    public void restoreRgb16fAlpha(ContextState st, long texture, int level, int width, int height) {
+        final long pipeline = getOrCreatePipeline(rgb16fTarget, 1, false, false, 0, SDL_GPU_COLORCOMPONENT_A);
+        if (pipeline == 0) throw new IllegalStateException("Unable to restore implicit RGB16F alpha after a texture copy");
+        try (MemoryStack stack = stackPush()) {
+            final SDL_GPUColorTargetInfo.Buffer target = SDL_GPUColorTargetInfo.calloc(1, stack);
+            target.texture(texture).mip_level(level).load_op(SDL_GPU_LOADOP_LOAD).store_op(SDL_GPU_STOREOP_STORE);
+            final long pass = frameManager.beginRenderPass(target, null);
+            try {
+                SDL_BindGPUGraphicsPipeline(pass, pipeline);
+                FullscreenPass.setViewport(pass, st, width, height, 0f);
+                FullscreenPass.setScissor(pass, st, 0, 0, width, height);
+                SDL_PushGPUFragmentUniformData(frameManager.getCommandBuffer(), 0, stack.calloc(16).putFloat(12, 1f));
+                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                st.lastPushedProgramFs = -1;
+                FullscreenPass.markStateClobbered(st);
+            } finally {
+                frameManager.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+            }
+        }
+    }
+
     long getOrCreatePipeline(Target t, int colorTargets, boolean depth, boolean stencil, int stencilMask, int colorMask) {
         if (colorTargets < 0 || colorTargets > MAX_COLOR_TARGETS || fragments[colorTargets].shader() == 0) return 0;
 
@@ -188,6 +219,7 @@ public final class AttachmentClear {
         final int count = formats != null ? formats.length : 0;
         long key = KEY_SEED;
         key = Hashing.fmix64(key, count);
+        key = Hashing.fmix64(key, t.opaqueDrawSlots);
         for (int i = 0; i < count; i++) {
             key = Hashing.fmix64(key, formats[i]);
             key = Hashing.fmix64(key, enabled(t, i) ? 1 : 0);
@@ -226,7 +258,7 @@ public final class AttachmentClear {
                 final int mask = (buildColorTargets > 0 && enabled(t, i)) ? buildColorMask : 0;
                 desc.blend_state()
                     .enable_blend(false)
-                    .color_write_mask((byte) mask)
+                    .color_write_mask((byte) PixelOps.colorWriteMask(mask, t.opaqueDrawSlots, i))
                     .enable_color_write_mask(true);
             }
 

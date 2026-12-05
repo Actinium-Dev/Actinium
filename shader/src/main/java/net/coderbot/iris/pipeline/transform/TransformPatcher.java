@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
@@ -18,10 +19,12 @@ import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.DHParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import net.coderbot.iris.pipeline.transform.parameter.TextureStageParameters;
+import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -297,7 +300,31 @@ public class TransformPatcher {
     }
 
     public static String patchCompute(String name, String compute, TextureStage stage, Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
-        Map<PatchShaderType, String> result = transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap));
+        return patchCompute(name, compute, stage, textureMap, Map.of());
+    }
+
+    public static String patchCompute(String name, String compute, TextureStage stage,
+                                      Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
+                                      RenderTargets renderTargets) {
+        if (!BackendManager.RENDER_BACKEND.isSDLGPU()) {
+            return patchCompute(name, compute, stage, textureMap);
+        }
+
+        final Map<String, InternalTextureFormat> colorImageFormats = new HashMap<>();
+        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
+            final var target = renderTargets.get(i);
+            if (target != null) colorImageFormats.put("colorimg" + i, target.getInternalFormat());
+        }
+        for (ImageInformation image : RwImageStoreExtractor.activeCustomImages().values()) {
+            colorImageFormats.put(image.name(), image.internalTextureFormat());
+        }
+        return patchCompute(name, compute, stage, textureMap, colorImageFormats);
+    }
+
+    static String patchCompute(String name, String compute, TextureStage stage,
+                               Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
+                               Map<String, InternalTextureFormat> colorImageFormats) {
+        Map<PatchShaderType, String> result = transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap, colorImageFormats));
         return result != null ? result.get(PatchShaderType.COMPUTE) : null;
     }
 

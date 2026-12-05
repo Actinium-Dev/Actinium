@@ -19,9 +19,6 @@ import java.util.Map;
 class AttributeTransformer {
 	public static void transform(Transformer transformer, AttributeParameters parameters, int version) {
 		if (parameters.instancing == Instancing.SHARED_CUBE) CoreTransformHelper.checkSharedCubeBindings(transformer);
-		if (parameters.type == ShaderType.VERTEX && parameters.instancing == Instancing.TEMPLATE_ATLAS) {
-			CoreTransformHelper.checkTemplateAtlasInputs(transformer);
-		}
 		if (parameters.instancing == Instancing.PROJECTED_SHADOW) {
 			if (parameters.hasGeometry || parameters.hasTesselation) {
 				throw new IllegalStateException("Projected shadows require vertex and fragment stages only");
@@ -30,8 +27,10 @@ class AttributeTransformer {
 		}
 		CommonTransformer.transform(transformer, parameters, true, version);
 
-		// Entity ID and overlay color patching (uniform path)
 		EntityPatcher.patchEntityId(transformer, parameters);
+		if (parameters.type == ShaderType.VERTEX && parameters.instancing == Instancing.TEMPLATE_ATLAS) {
+			CoreTransformHelper.checkTemplateAtlasInputs(transformer);
+		}
 		EntityPatcher.patchOverlayColor(transformer, parameters);
 
 		transformCore(transformer, parameters);

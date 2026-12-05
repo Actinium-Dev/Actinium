@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.glsm.shader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -21,10 +20,12 @@ import org.taumc.glsl.grammar.GLSLParser;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class GlslVulkanPreprocess {
 
     private static final Logger LOGGER = LogManager.getLogger("GlslVulkanPreprocess");
+    private static final Pattern MATRIX_TYPE = Pattern.compile("d?mat[2-4](x[2-4])?");
 
     public static final String SAMPLER_RENAMED = "actinium_sampler_renamed";
 
@@ -49,8 +50,6 @@ public final class GlslVulkanPreprocess {
     }
 
     public static final String SAMPLERLESS_EXTENSION = "#extension GL_EXT_samplerless_texture_functions : require";
-
-    private static final int MAX_VS_INPUT_LOCATIONS = 16;
 
     private static final int CACHE_MAX = 256;
     private static final Object2ObjectLinkedOpenHashMap<CacheKey, Result> CACHE = new Object2ObjectLinkedOpenHashMap<>();
@@ -132,9 +131,6 @@ public final class GlslVulkanPreprocess {
         final Set<String> readOnlyImages = new ObjectOpenHashSet<>();
         boolean needsSamplerless = false;
 
-        int maxExplicitLoc = -1;
-        final IntArrayList unlocatedVsInputStarts = new IntArrayList();
-
         final var declarations = index.globalDeclarations();
         final var declarations1Size = declarations.size();
         final Object[] declarations1Array = ((ObjectArrayList<GLSLParser.DeclarationContext>) declarations).elements();
@@ -150,13 +146,12 @@ public final class GlslVulkanPreprocess {
             if (tq == null) continue;
 
             boolean hasUniform = false, hasIn = false, hasLocation = false, hasReadonly = false;
-            int locValue = -1;
-            int bindingValue = -1;
+            String bindingExpression = null;
             for (GLSLParser.Single_type_qualifierContext stq : tq.single_type_qualifier()) {
                 if (stq.storage_qualifier() != null) {
                     final String s = stq.storage_qualifier().getText();
                     if ("uniform".equals(s)) hasUniform = true;
-                    else if ("in".equals(s)) hasIn = true;
+                    else if ("in".equals(s) || "attribute".equals(s)) hasIn = true;
                     else if ("readonly".equals(s)) hasReadonly = true;
                 } else if (stq.layout_qualifier() != null) {
                     for (GLSLParser.Layout_qualifier_idContext id : stq.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
@@ -164,17 +159,15 @@ public final class GlslVulkanPreprocess {
                         final String qualifier = id.IDENTIFIER().getText();
                         if ("location".equals(qualifier)) {
                             hasLocation = true;
-                            if (id.constant_expression() != null) {
-                                try { locValue = Integer.parseInt(id.constant_expression().getText()); } catch (NumberFormatException ignored) {}
-                            }
                         } else if ("binding".equals(qualifier) && id.constant_expression() != null) {
-                            try { bindingValue = Integer.parseInt(id.constant_expression().getText()); } catch (NumberFormatException ignored) {}
+                            bindingExpression = index.source().substring(startIdx(id.constant_expression()), stopIdx(id.constant_expression()) + 1);
                         }
                     }
                 }
             }
 
             final boolean boolDecl = hasUniform && isBool(fst);
+            // Name bindings and active array sizes are known at link time. Preserve the pack's explicit locations.
             final boolean explicitInputDecl = isVertex && hasIn && hasLocation;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
             for (GLSLParser.Typeless_declarationContext td : declarators) {
@@ -192,17 +185,9 @@ public final class GlslVulkanPreprocess {
                         for (GLSLParser.Typeless_declarationContext td : declarators) {
                             if (td.IDENTIFIER() != null) readOnlyImages.add(td.IDENTIFIER().getText());
                         }
-                        final String binding = bindingValue >= 0 ? "layout(binding = " + bindingValue + ") " : "";
+                        final String binding = bindingExpression == null ? "" : "layout(binding = " + bindingExpression + ") ";
                         edits.add(new Edit(startIdx(fst), stopIdx(fst), binding + "uniform " + asTexture));
                     }
-                }
-            }
-
-            if (isVertex && hasIn) {
-                if (hasLocation && locValue >= 0) {
-                    if (locValue > maxExplicitLoc) maxExplicitLoc = locValue;
-                } else if (!hasLocation) {
-                    unlocatedVsInputStarts.add(list.getStart().getStartIndex());
                 }
             }
         }
@@ -218,22 +203,6 @@ public final class GlslVulkanPreprocess {
         for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
             final var rename = it.next();
             rename(index, rename.getKey(), rename.getValue(), edits);
-        }
-
-        if (maxExplicitLoc >= 0 && !unlocatedVsInputStarts.isEmpty()) {
-            int next = maxExplicitLoc + 1;
-            int dropped = 0;
-            final var inputCount = unlocatedVsInputStarts.size();
-            final var inputArray = unlocatedVsInputStarts.elements();
-            for (int i = 0; i < inputCount; i++) {
-                int start = inputArray[i];
-                if (next >= MAX_VS_INPUT_LOCATIONS) { dropped++; continue; }
-                edits.add(new Edit(start, start - 1, "layout(location = " + next + ") "));
-                next++;
-            }
-            if (dropped > 0) {
-                LOGGER.warn("'{}': dropped {} VS input location-conflict fixes (would exceed {} attribute slots)", debugName, dropped, MAX_VS_INPUT_LOCATIONS);
-            }
         }
 
         return new Metadata(bools, explicitInputs, needsSamplerless);
@@ -294,6 +263,58 @@ public final class GlslVulkanPreprocess {
         return edits.isEmpty() ? null : applyEdits(source, edits);
     }
 
+    /** shaderc accepts constant matrix component access even when it rejects a constant transpose. */
+    static @Nullable String expandConstantTransposes(String source) {
+        final ShaderIndex index;
+        try {
+            index = new ShaderIndex(GlslTransformUtils.parseFullQuiet(source), source);
+        } catch (RuntimeException e) {
+            LOGGER.debug("Could not parse shader for constant transpose expansion", e);
+            return null;
+        }
+        var calls = index.callsTo("transpose");
+        if (calls.isEmpty() || index.directives().hasConditionalOrMacro()) return null;
+        var matrices = new Object2ObjectLinkedOpenHashMap<String, String>();
+        var edits = new ObjectArrayList<Edit>();
+        for (var declaration : index.globalDeclarations()) {
+            var list = declaration.init_declarator_list();
+            if (list == null || list.single_declaration() == null) continue;
+            var type = list.single_declaration().fully_specified_type();
+            if (type == null || !ShaderIndex.hasStorageQualifier(type.type_qualifier(), "const")) continue;
+            String typeName = type.type_specifier().getText();
+            boolean isMatrix = MATRIX_TYPE.matcher(typeName).matches();
+            for (var variable : ShaderIndex.declarators(list)) {
+                if (variable.IDENTIFIER() == null || variable.array_specifier() != null || variable.initializer() == null) continue;
+                var initializer = variable.initializer();
+                for (var call : calls) {
+                    if (startIdx(call) < startIdx(initializer) || stopIdx(call) > stopIdx(initializer)) continue;
+                    var args = call.function_call_parameters();
+                    if (args == null || args.assignment_expression().size() != 1) continue;
+                    String operand = args.assignment_expression(0).getText();
+                    String operandType = matrices.get(operand);
+                    if (operandType == null) continue;
+                    edits.add(new Edit(startIdx(call), stopIdx(call), transposedMatrix(operandType, operand)));
+                }
+                if (isMatrix) matrices.put(variable.IDENTIFIER().getText(), typeName);
+            }
+        }
+        return edits.isEmpty() ? null : applyEdits(source, edits);
+    }
+
+    private static String transposedMatrix(String type, String operand) {
+        int dimensionStart = type.indexOf('t') + 1;
+        int columns = type.charAt(dimensionStart) - '0';
+        int rows = type.charAt(type.length() - 1) - '0';
+        var result = new StringBuilder(type.substring(0, dimensionStart)).append(rows).append('x').append(columns).append('(');
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                if (row != 0 || column != 0) result.append(", ");
+                result.append(operand).append('[').append(column).append("][").append(row).append(']');
+            }
+        }
+        return result.append(')').toString();
+    }
+
     private static void rewriteReadOnlyImageCalls(List<GLSLParser.Postfix_expressionContext> calls, String replacement, Set<String> readOnlyImages, List<Edit> edits) {
         final var calls1Size = calls.size();
         if (calls1Size == 0) return;
@@ -324,7 +345,9 @@ public final class GlslVulkanPreprocess {
             default -> null;
         };
         if (dim == null) return null;
-        return typeText.charAt(0) == 'i' ? "itexture" + dim : typeText.charAt(0) == 'u' ? "utexture" + dim : "texture" + dim;
+        if (typeText.startsWith("iimage")) return "itexture" + dim;
+        if (typeText.startsWith("uimage")) return "utexture" + dim;
+        return "texture" + dim;
     }
 
     private static @Nullable String separateTextureType(String typeText) {
@@ -340,7 +363,7 @@ public final class GlslVulkanPreprocess {
         if (td.IDENTIFIER() == null) return;
         final String name = td.IDENTIFIER().getText();
         if (asBool) bools.add(name);
-        if (asInput) inputs.add(name);
+        if (asInput) inputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
         if (hasUniform && td.EQUAL() != null && td.initializer() != null) {
             edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), td.initializer().getStop().getStopIndex(), ""));
         }

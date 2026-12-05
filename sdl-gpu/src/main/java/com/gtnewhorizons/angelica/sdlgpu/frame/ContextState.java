@@ -57,10 +57,15 @@ public final class ContextState {
         public int unpackRowLength = 0;
         public int unpackSkipPixels = 0;
         public int unpackSkipRows = 0;
+        public int unpackImageHeight;
+        public int unpackSkipImages;
+        public boolean unpackSwapBytes;
         public int packAlignment = 4;
         public int packRowLength = 0;
         public int packSkipPixels = 0;
         public int packSkipRows = 0;
+        public int packImageHeight;
+        public int packSkipImages;
         public boolean packSwapBytes;
         public boolean isDefault() {
             return unpackAlignment == 4 && unpackRowLength == 0 && unpackSkipPixels == 0 && unpackSkipRows == 0 && packAlignment == 4;
@@ -131,6 +136,7 @@ public final class ContextState {
     public boolean rasterizerDiscard;
     public int activeTextureUnit;
     public int boundProgram;
+    public int programUseError;
     public int autoPushedProgram;
 
     public final PipelineCache pipeline = new PipelineCache();
@@ -159,6 +165,8 @@ public final class ContextState {
     public float depthClearValue = 1.0f;
     public int stencilClearValue;
     public boolean primitiveRestartEnabled;
+    public boolean fixedIndexRestart;
+    public boolean firstProvoking;
     public int primitiveRestartSentinel;
 
     public boolean viewportDirty = true;

@@ -1,11 +1,20 @@
 package net.coderbot.iris.uniforms;
 
+import net.coderbot.iris.gl.shader.StandardMacros;
 import net.coderbot.iris.parsing.BiomeCategories;
+import net.coderbot.iris.shaderpack.StringPair;
+import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
+import net.minecraft.init.Biomes;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.biome.Biome;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.util.List;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -60,6 +69,24 @@ class BiomeUniformsTest {
             .setRainfall(0.5F));
 
         assertEquals(0.7F, BiomeUniforms.getBiomeTemperature(biome));
+    }
+
+    @Test
+    void resolvesModernBiomeConditionsUsingTheRegisteredLegacyBiome() throws IOException {
+        List<StringPair> defines = StandardMacros.getVanillaBiomeDefines().entrySet().stream()
+            .map(entry -> new StringPair(entry.getKey(), entry.getValue())).toList();
+        String conditions = """
+            #if defined(BIOME_MANGROVE_SWAMP) && defined(BIOME_DARK_FOREST) && defined(BIOME_CHERRY_GROVE)
+            #if BIOME_MANGROVE_SWAMP != BIOME_CHERRY_GROVE && BIOME_MANGROVE_SWAMP < -1 && !defined(BIOME_MANGROVE_SWAM)
+            forest.id=BIOME_DARK_FOREST
+            spikes.id=BIOME_ICE_SPIKES
+            #endif
+            #endif
+            """;
+        Properties resolved = new Properties();
+        resolved.load(new StringReader(PropertiesPreprocessor.preprocessSource(conditions, defines)));
+        assertEquals(String.valueOf(Biome.getIdForBiome(Biomes.ROOFED_FOREST)), resolved.getProperty("forest.id"));
+        assertEquals(String.valueOf(Biome.getIdForBiome(Biomes.MUTATED_ICE_FLATS)), resolved.getProperty("spikes.id"));
     }
 
     private static Biome biome(Biome.BiomeProperties properties) {

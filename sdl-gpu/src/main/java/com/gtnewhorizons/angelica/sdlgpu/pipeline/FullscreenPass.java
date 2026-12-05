@@ -212,7 +212,7 @@ public final class FullscreenPass {
         SDL_SetGPUScissor(renderPass, st.cachedScissor);
     }
 
-    static void markStateClobbered(ContextState st) {
+    public static void markStateClobbered(ContextState st) {
         st.lastBoundPipeline = 0;
         st.viewportDirty = true;
         st.scissorDirty = true;

@@ -164,33 +164,37 @@ public final class MslCrossCompile {
         return count;
     }
 
-    private static void addBufferBindings(long compiler, long resources, int resourceType, int executionModel, MemoryStack stack, BufferSlotFn slotFn) {
+    private static int addBufferBindings(long compiler, long resources, int resourceType, int executionModel, MemoryStack stack, BufferSlotFn slotFn) {
         final PointerBuffer pList = stack.pointers(0);
         final PointerBuffer pCount = stack.pointers(0);
         if (Spvc.spvc_resources_get_resource_list_for_type(resources, resourceType, pList, pCount) != Spvc.SPVC_SUCCESS) {
-            return;
+            return 0;
         }
         final int count = (int) pCount.get(0);
-        if (count == 0) return;
+        if (count == 0) return 0;
 
         final SpvcReflectedResource.Buffer list = SpvcReflectedResource.create(pList.get(0), count);
+        int end = 0;
         for (int i = 0; i < count; i++) {
             final SpvcReflectedResource res = list.get(i);
             final int spvId = res.id();
             final int set = Spvc.spvc_compiler_get_decoration(compiler, spvId, Spv.SpvDecorationDescriptorSet);
             final int binding = Spvc.spvc_compiler_get_decoration(compiler, spvId, Spv.SpvDecorationBinding);
 
+            int slot = slotFn.slot(set, binding);
+            end = Math.max(end, slot + 1);
             final SpvcMslResourceBinding2 b = SpvcMslResourceBinding2.calloc(stack);
             Spvc.spvc_msl_resource_binding_init_2(b);
             b.stage(executionModel)
              .desc_set(set)
              .binding(binding)
              .count(1)
-             .msl_buffer(slotFn.slot(set, binding));
+             .msl_buffer(slot);
             if (Spvc.spvc_compiler_msl_add_resource_binding_2(compiler, b) != Spvc.SPVC_SUCCESS) {
                 LOG.warn("spvc_compiler_msl_add_resource_binding_2 failed for buffer id={} set={} binding={}", spvId, set, binding);
             }
         }
+        return end;
     }
 
     private static void addComputeBindings(long compiler, long resources, MemoryStack stack) {
@@ -201,23 +205,22 @@ public final class MslCrossCompile {
         final int[] roRwBuf   = CrossCompileUtil.countStorageBuffersSplit(resources, compiler, stack);
         final int numROTex = roRwTex[0];
         final int numROBuf = roRwBuf[0];
-        final int numRWBuf = roRwBuf[1];
         final int numUBOs  = CrossCompileUtil.countResources(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack);
 
         addComputeTextureBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,  execModel, stack, binding -> binding, /*hasSampler*/ true);
         addComputeTextureBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, execModel, stack, binding -> binding, false);
 
-        final int auxBufStart = numUBOs + numROBuf + numRWBuf;
+        // Distinct block types may alias one SDL writable descriptor.
+        int storageEnd = addBufferBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, execModel, stack,
+            (set, binding) -> set == 0 ? numUBOs + binding - numSamplers - numROTex
+                : numUBOs + numROBuf + binding - roRwTex[1]);
+        final int auxBufStart = Math.max(numUBOs, storageEnd);
         addComputeStorageImageBindings(compiler, resources, execModel, stack,
             /*roSlot*/ binding -> binding,
             /*rwSlot*/ binding -> numSamplers + numROTex + binding,
             auxBufStart);
 
-        addComputeBufferBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, execModel, stack, (set, binding) -> binding);
-
-        final int[] roSsboIdx = {0};
-        final int[] rwSsboIdx = {0};
-        addComputeStorageBufferBindings(compiler, resources, execModel, stack, /*roSlot*/ binding -> numUBOs + roSsboIdx[0]++, /*rwSlot*/ binding -> numUBOs + numROBuf + rwSsboIdx[0]++);
+        addBufferBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, execModel, stack, (set, binding) -> binding);
     }
 
     private static void addComputeTextureBindings(long compiler, long resources, int resourceType, int executionModel, MemoryStack stack, IntSlotFn slotFn, boolean hasSampler) {
@@ -280,36 +283,4 @@ public final class MslCrossCompile {
         }
     }
 
-    private static void addComputeBufferBindings(long compiler, long resources, int resourceType, int executionModel, MemoryStack stack, BufferSlotFn slotFn) {
-        addBufferBindings(compiler, resources, resourceType, executionModel, stack, slotFn);
-    }
-
-    private static void addComputeStorageBufferBindings(long compiler, long resources, int executionModel, MemoryStack stack, IntSlotFn roSlot, IntSlotFn rwSlot) {
-        final PointerBuffer pList = stack.pointers(0);
-        final PointerBuffer pCount = stack.pointers(0);
-        if (Spvc.spvc_resources_get_resource_list_for_type(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, pList, pCount) != Spvc.SPVC_SUCCESS) return;
-        final int count = (int) pCount.get(0);
-        if (count == 0) return;
-
-        final SpvcReflectedResource.Buffer list = SpvcReflectedResource.create(pList.get(0), count);
-        for (int i = 0; i < count; i++) {
-            final SpvcReflectedResource res = list.get(i);
-            final int spvId = res.id();
-            final int set = Spvc.spvc_compiler_get_decoration(compiler, spvId, Spv.SpvDecorationDescriptorSet);
-            final int binding = Spvc.spvc_compiler_get_decoration(compiler, spvId, Spv.SpvDecorationBinding);
-            final boolean readOnly = CrossCompileUtil.isStorageBufferReadOnly(compiler, spvId, stack);
-            final int mslSlot = readOnly ? roSlot.slot(binding) : rwSlot.slot(binding);
-
-            final SpvcMslResourceBinding2 b = SpvcMslResourceBinding2.calloc(stack);
-            Spvc.spvc_msl_resource_binding_init_2(b);
-            b.stage(executionModel)
-             .desc_set(set)
-             .binding(binding)
-             .count(1)
-             .msl_buffer(mslSlot);
-            if (Spvc.spvc_compiler_msl_add_resource_binding_2(compiler, b) != Spvc.SPVC_SUCCESS) {
-                LOG.warn("spvc_compiler_msl_add_resource_binding_2 failed for compute storage buffer id={} set={} binding={} ro={}", spvId, set, binding, readOnly);
-            }
-        }
-    }
 }

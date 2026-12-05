@@ -20,6 +20,9 @@ import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
+import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryPrimitives;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VoxelizationDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
@@ -31,6 +34,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.OffscreenTarget;
 import com.gtnewhorizons.angelica.sdlgpu.frame.Presenter;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthStencilReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FFPTrace;
@@ -70,6 +74,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TransferThread;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
@@ -126,6 +131,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
@@ -151,7 +157,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
-import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_MapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
@@ -197,12 +202,14 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final FenceTracker fenceTracker = new FenceTracker(device, frameManager);
     private final LongArrayFIFOQueue frameSyncs = new LongArrayFIFOQueue();
     private final FBOClearTracker fboClearTracker = new FBOClearTracker(frameManager, resourceManager, shaderManager);
+    private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
+    private final SampledTextureViews sampledViews = new SampledTextureViews(resourceManager, frameManager, fboClearTracker, depthStencilReadback);
     private final SamplerBinder samplerBinder = new SamplerBinder(device, resourceManager, shaderManager);
     private final MovedSamplerConversion movedSamplerConversion = new MovedSamplerConversion(frameManager, pipelineStore, fullscreenPass);
-    private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion);
+    private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion, sampledViews);
     private final StorageTextureBinder storageTextureBinder = new StorageTextureBinder(resourceManager, shaderManager, movedSamplerCopies);
     private final StorageBufferBinder storageBufferBinder = new StorageBufferBinder(resourceManager, shaderManager);
-    private final ComputeBinder computeBinder = new ComputeBinder(frameManager, resourceManager, shaderManager, samplerBinder);
+    private final ComputeBinder computeBinder = new ComputeBinder(frameManager, resourceManager, shaderManager, samplerBinder, movedSamplerCopies);
     private final VoxelizationDispatcher voxelizationDispatcher =
         new VoxelizationDispatcher(computeBinder);
     private final VertexAttribs vertexAttribs = new VertexAttribs();
@@ -212,11 +219,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
     private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
-    private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
+    private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
+    private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
     private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
 
-    private final IntOpenHashSet missingProgramWarned = new IntOpenHashSet();
     private final LongOpenHashSet warnedBufferOps = new LongOpenHashSet();
 
     private boolean droppedCopyWarned;
@@ -334,6 +341,11 @@ public class SDLGPURenderBackend extends RenderBackend {
             LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
         }
         frameManager.setResourceManager(resourceManager);
+        samplerBinder.setSampledViews(sampledViews);
+        textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
+        geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
+        geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
+        textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
         frameManager.setBeforeSubmitCallback(() -> {
@@ -364,7 +376,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineApplier.setDeferredUploadSink(this::enqueuePreCopied);
         frameManager.setRenderPassEndHook(vertexWriteReplayer::flush);
         resourceManager.setTextureReplaceHook(this::flushVertexWritesBeforeTextureChange);
-        resourceManager.setTextureReleaseListener(movedSamplerCopies::releaseCopyOf);
+        resourceManager.setTextureReleaseListener(source -> {
+            sampledViews.release(source);
+            movedSamplerCopies.releaseCopyOf(source);
+        });
         frameManager.setPreRenderPassHook(() -> {
             final ContextState st = s();
             pipelineApplier.flushUniformBlocks(st);
@@ -572,12 +587,14 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         SDL_WaitForGPUIdle(dev);
         frameManager.endFrame();
+        geometryDispatcher.close();
         readbackShadows.dispose();
         frameSyncs.clear();
         fenceTracker.dispose();
         frameManager.releaseAllRegisteredFrames();
         resourceManager.shutdownTexSamplerStates();
         for (ContextState st : registeredStates.snapshot()) {
+            shaderManager.changeCurrentProgram(st, 0);
             st.pixelUploads.close();
             if (st.fanIndexBuffer != 0) {
                 resourceManager.releaseBufferHandle(st.fanIndexBuffer);
@@ -622,9 +639,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
+        depthMipmaps.shutdown();
         fullscreenPass.shutdown();
         textureOps.shutdown();
         pipelineStore.shutdown();
+        sampledViews.shutdown();
         movedSamplerCopies.releaseAll();
         shaderManager.shutdown();
         resourceManager.shutdown();
@@ -727,6 +746,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         frameManager.releaseThreadState();
         if (st != null) {
+            shaderManager.changeCurrentProgram(st, 0);
             st.pixelUploads.close();
             tlState.remove();
             registeredStates.remove(st);
@@ -833,6 +853,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void beginFrameInit() {
         if (!frameManager.isFrameActive()) return;
+        textureOps.drainPendingMipGen();
         final ContextState st = s();
         if (st.needsSeed) {
             st.needsSeed = false;
@@ -1133,6 +1154,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             case GL31.GL_PRIMITIVE_RESTART -> cs.primitiveRestartEnabled = on;
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> cs.fixedIndexRestart = on;
             case GL30.GL_RASTERIZER_DISCARD -> cs.rasterizerDiscard = on;
         }
     }
@@ -1362,7 +1384,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     present = i == 0;
                 }
                 if (!present) continue;
-                final int fm = PixelOps.colorComponentMask(formats[i]);
+                final int fm = PixelOps.colorWriteMask(PixelOps.colorComponentMask(formats[i]), target.opaqueDrawSlots, i);
                 final int m = colorWriteMask & fm;
                 if (m == 0) {
                     skipSlots |= 1 << i;
@@ -1422,16 +1444,27 @@ public class SDLGPURenderBackend extends RenderBackend {
                 if (db < 0 || db >= ContextState.MAX_COLOR_ATTACHMENTS) continue;
                 final long tex = fbo.colorTextures[db];
                 if (tex == 0) continue;
+                final float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
                 if (fbo.colorLevels[db] != 0) {
-                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, st.clearA);
+                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, alpha);
                     continue;
                 }
-                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, st.clearA);
+                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, alpha);
                 if (passActive && tex == activeColor) affectsActivePass = true;
             }
         }
         final boolean clearStencilAspect = wantStencil && fbo.depthTexture != 0 && PixelOps.isDepthStencilFormat(fbo.depthFormat);
-        if (fbo.depthTexture != 0 && fbo.depthLevel != 0) {
+        final ResourceManager.TextureMeta depthMeta = clearStencilAspect ? resourceManager.getTextureMeta(fbo.depthGlId) : null;
+        if (depthMeta != null && depthMeta.levels() > 1 && resourceManager.copiesStencilMipPlane()) {
+            fboClearTracker.materializePendingClearForTexture(st, fbo.depthTexture);
+            frameManager.endCopyPassIfActive();
+            frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
+            depthMipmaps.clearStencilLevel(frameManager.getCommandBuffer(), fbo.depthTexture, depthMeta, fbo.depthLevel, wantDepth,
+                st.depthClearValue, st.stencilClearValue);
+            resourceManager.markTextureContentDefined(fbo.depthTexture);
+            resourceManager.markTextureWritten(fbo.depthTexture);
+        } else if (fbo.depthTexture != 0 && fbo.depthLevel != 0) {
+            fboClearTracker.materializePendingClearForTexture(st, fbo.depthTexture);
             fboClearTracker.clearDepthStencilLevel(fbo.depthTexture, fbo.depthLevel, wantDepth, st.depthClearValue, clearStencilAspect, st.stencilClearValue);
         } else {
             if (wantDepth && fbo.depthTexture != 0) {
@@ -1500,10 +1533,109 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
+    private static boolean hasGeometry(ContextState state) {
+        return state.boundProgramObj != null && state.boundProgramObj.geometry != null;
+    }
+
+    private void drawGeometry(ContextState st, int mode, int first, int count, int type, long indices,
+                              int instances, int baseVertex, int baseInstance, int drawId) {
+        if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
+        var geometry = st.boundProgramObj.geometry;
+        if (GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
+            LOG.error("Program {} expects geometry input {}, draw mode was 0x{}", st.boundProgram,
+                geometry.plan().inputTopology(), Integer.toHexString(mode));
+            return;
+        }
+        GeometryPrimitives.Batch batch;
+        if (type == 0) {
+            batch = GeometryPrimitives.arrays(mode, first, count);
+        } else {
+            if (st.currentVao.elementBuffer == 0) {
+                LOG.error("Indexed geometry draw has no element buffer");
+                return;
+            }
+            int bytes = Math.multiplyExact(count, FormatMap.indexElementSize(type));
+            ByteBuffer data = MemoryUtil.memAlloc(bytes);
+            try {
+                readGeometryBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
+                boolean fixed = st.fixedIndexRestart;
+                int sentinel = fixed ? switch (type) {
+                    case GL11.GL_UNSIGNED_BYTE -> 0xff;
+                    case GL11.GL_UNSIGNED_SHORT -> 0xffff;
+                    case GL11.GL_UNSIGNED_INT -> -1;
+                    default -> throw new IllegalArgumentException("Invalid index type " + type);
+                } : st.primitiveRestartSentinel;
+                batch = GeometryPrimitives.indexed(mode, data, type, count, baseVertex,
+                    fixed || st.primitiveRestartEnabled, sentinel);
+            } finally {
+                MemoryUtil.memFree(data);
+            }
+        }
+        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
+            slots -> drawGeometryOutput(st, geometry, slots));
+    }
+
+    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots) {
+        int owner = st.boundProgram;
+        var ownerObject = st.boundProgramObj;
+        int raster = geometry.rasterProgram();
+        geometry.syncUniforms(st, pipelineApplier, raster);
+        try {
+            st.boundProgram = raster;
+            st.boundProgramObj = shaderManager.getProgram(raster);
+            refreshBoundProgramShaderHandles(raster);
+            int mode = switch (geometry.plan().outputTopology()) {
+                case POINTS -> GL11.GL_POINTS;
+                case LINES -> GL11.GL_LINES;
+                case TRIANGLES -> GL11.GL_TRIANGLES;
+                default -> throw new IllegalStateException("Invalid geometry output " + geometry.plan().outputTopology());
+            };
+            drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
+            pipelineApplier.ensureDrawRenderPass(st);
+            if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(st))
+                throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
+            SDL_DrawGPUPrimitives(frameManager.getRenderPass(), slots, 1, 0, 0);
+        } finally {
+            st.boundProgram = owner;
+            st.boundProgramObj = ownerObject;
+            refreshBoundProgramShaderHandles(owner);
+        }
+    }
+
+    private void readGeometryBuffer(ContextState st, int target, long offset, ByteBuffer data) {
+        int buffer = st.getBoundBuffer(target);
+        int size = data.remaining();
+        if (buffer == 0) {
+            if (offset == 0) throw new IllegalArgumentException("Missing geometry draw buffer or client pointer");
+            MemoryUtil.memCopy(offset, MemoryUtil.memAddress(data), size);
+            return;
+        }
+        if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
+            throw new IllegalArgumentException("Geometry draw reads outside buffer " + buffer);
+        drainMappedWrites(st, buffer);
+        // A shader may have overwritten the indices or indirect commands since their upload.
+        if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
+            downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
+        } else {
+            getBufferSubData(target, offset, data);
+        }
+        if (data.position() != size) throw new IllegalStateException("Incomplete geometry draw buffer read for " + buffer);
+        data.flip();
+    }
+
+    @Override
+    public void provokingVertex(int convention) {
+        s().firstProvoking = convention == GL32.GL_FIRST_VERTEX_CONVENTION;
+    }
+
     @Override
     public void drawArrays(int mode, int first, int count) {
         if (count <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, first, count, 0, 0, 1, 0, 0, 0);
+            return;
+        }
         if (st.rasterizerDiscard) return;
         final FrameState f = frameManager.frame();
         if (!f.frameActive) {
@@ -1539,6 +1671,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElements(int mode, int count, int type, long indices) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, 1, 0, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElements");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1550,6 +1686,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElementsInstanced(int mode, int count, int type, long indices, int primcount) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, primcount, 0, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsInstanced");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1563,6 +1703,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void drawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, 0, count, type, indices, 1, baseVertex, 0, 0);
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsBaseVertex");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
@@ -1590,6 +1734,15 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
         if (drawcount <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            for (int i = 0; i < drawcount; i++) {
+                long offset = (long) i * Integer.BYTES;
+                drawGeometry(st, mode, 0, MemoryUtil.memGetInt(pCount + offset), type,
+                    MemoryUtil.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE), 1,
+                    MemoryUtil.memGetInt(pBaseVertex + offset), 0, i);
+            }
+            return;
+        }
         final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsBaseVertex");
         if (rp == 0) return;
         final int elementSize = FormatMap.indexElementSize(type);
@@ -1612,6 +1765,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
         final ContextState cs = s();
         if (drawcount <= 0) return;
+        if (hasGeometry(cs)) {
+            drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
+            return;
+        }
         Tracy.beginZone(Z_SDL_INDIRECT_DRAW);
         try {
             final ContextState st = cs;
@@ -1641,7 +1798,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void drawBuffer(int mode) { /* render target config */ }
+    public void drawBuffer(int mode) {
+        if (mode == GL11.GL_NONE || classifyDrawBuffer(mode) >= 0) drawBuffers(mode);
+    }
 
     @Override
     public void dispatchCompute(int numGroupsX, int numGroupsY, int numGroupsZ) {
@@ -1789,8 +1948,10 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void deleteTextures(int texture) {
+        textureOps.clearPendingMipGen(texture);
         fboClearTracker.scrubPendingClearsForTexture(s(), texture);
         resourceManager.deleteTexture(texture);
+        sampledViews.parametersChanged(texture);
     }
 
     /**
@@ -1872,6 +2033,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
+    private static boolean isCubeFace(int target) {
+        return target >= GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    }
+
     private static int boundTextureFor(ContextState st, int target) {
         return isProxyTarget(target) ? 0 : st.boundTextures[st.activeTextureUnit];
     }
@@ -1882,7 +2047,8 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private int fullMipLevels(int glId, int width, int height) {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        final int full = PixelOps.defaultMipLevels(width, meta != null && meta.glTarget() == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height);
+        final int depth = meta != null && meta.glTarget() == GL12.GL_TEXTURE_3D ? meta.depth() : 1;
+        final int full = PixelOps.defaultMipLevels(Math.max(depth, width), meta != null && meta.glTarget() == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height);
         final int maxLevel = resourceManager.getOrCreateTexSamplerState(glId).maxLevel;
         return maxLevel >= 0 ? Math.min(full, maxLevel + 1) : full;
     }
@@ -1895,12 +2061,37 @@ public class SDLGPURenderBackend extends RenderBackend {
         return resourceManager.ensureTextureLevels(glId, wanted);
     }
 
+    private boolean defineMipImage(ContextState st, int texture, int target, int level, int internalFormat,
+                                   int width, int height, int depth, int format, boolean mipmapped) {
+        if (level < 0 || level >= Integer.SIZE - 1) return false;
+        textureOps.finishPendingMipGen(texture);
+        boolean face = isCubeFace(target);
+        int storageTarget = face ? GL13.GL_TEXTURE_CUBE_MAP : target;
+        long previous = resourceManager.getTextureHandle(texture);
+        if (level == 0 || previous == 0) {
+            int w = levelZeroEquivalentSize(width, level);
+            int h = target == GL11.GL_TEXTURE_1D || target == GL30.GL_TEXTURE_1D_ARRAY ? height : levelZeroEquivalentSize(height, level);
+            int d = target == GL12.GL_TEXTURE_3D ? levelZeroEquivalentSize(depth, level) : face ? 6 : depth;
+            if (w == 0 || h == 0 || d == 0) return false;
+            ensureLevel0Storage(st, texture, storageTarget, internalFormat, w, h, d, format, mipmapped);
+        }
+        TextureSamplerState state = resourceManager.getOrCreateTexSamplerState(texture);
+        if (previous != resourceManager.getTextureHandle(texture)) state.definedImageLevels = 0;
+        if (level > 0 && !growForLevel(texture, level)) return false;
+        state.definedImageLevels |= 1 << level;
+        return resourceManager.getTextureHandle(texture) != 0;
+    }
+
     private void ensureLevel0Storage(ContextState st, int glId, int target, int internalFormat, int width, int height, int depth, int format, boolean mipmapped) {
-        final int numLevels = mipmapped ? requestedMipLevels(glId, width, target == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height) : 1;
         final boolean bgraSwizzle = format == GL12.GL_BGRA && (internalFormat == GL11.GL_RGBA || internalFormat == GL11.GL_RGBA8);
         final int targetSdlFormat = bgraSwizzle
             ? SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
             : resourceManager.mapTextureFormat(internalFormat);
+        int mipHeight = target == GL30.GL_TEXTURE_1D_ARRAY ? 1 : height;
+        int numLevels = mipmapped ? requestedMipLevels(glId, width, mipHeight) : 1;
+        if (PixelOps.isDepthStencilFormat(targetSdlFormat) && !resourceManager.copiesStencilMipPlane()) {
+            numLevels = PixelOps.defaultMipLevels(width, mipHeight);
+        }
         if (canReuseTexture(resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId),
             target, internalFormat, targetSdlFormat, width, height, depth, numLevels)) {
             return;
@@ -1945,18 +2136,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, height, 1, format, true);
-        } else if (!growForLevel(glId, level)) {
-            return;
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, 1, format, true)) return;
 
-        if (target == GL30.GL_TEXTURE_1D_ARRAY) {
-            textureSubImage3D(glId, level, 0, 0, 0, width, 1, height, format, type, pixels);
-            return;
-        }
-
-        textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId), pixels, 0, 0, width, height, level, format, type);
+        texSubImage2D(target, level, 0, 0, width, height, format, type, pixels);
     }
 
     @Override
@@ -1984,16 +2166,19 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, depth)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, height, depth, GL11.GL_NONE, false);
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, depth, format, false)) return;
         if (pixels == null) return;
+        if (target == GL30.GL_TEXTURE_2D_ARRAY) {
+            textureSubImage3D(glId, level, 0, 0, 0, width, height, depth, format, type, pixels);
+            return;
+        }
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return;
+        fboClearTracker.materializePendingClearForTexture(st, texHandle);
         final long cp = frameManager.ensureCopyPass();
         if (cp == 0) return;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        final ByteBuffer prepped = st.pixelUploads.prepare(format, type, meta.sdlFormat(), pixels, width, height * depth, st.pixelStore);
+        final ByteBuffer prepped = st.pixelUploads.prepare(format, type, meta, pixels, width, height, depth, true, st.pixelStore);
         try {
             resourceManager.uploadToTexture3D(cp, prepped, texHandle, 0, 0, 0, width, height, depth, level);
         } finally {
@@ -2016,9 +2201,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, 1, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, 1, 1, GL11.GL_NONE, false);
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, 1, 1, format, false)) return;
         if (pixels == null) return;
         textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId),
             pixels, 0, 0, width, 1, level, format, type);
@@ -2034,26 +2217,18 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = st.boundTextures[st.activeTextureUnit];
         if (glId == 0 || dropStorageIfEmpty(st, glId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(st, glId, target, internalFormat, width, height, 1, format, true);
-        } else if (!growForLevel(glId, level)) {
-            return;
-        }
+        if (!defineMipImage(st, glId, target, level, internalFormat, width, height, 1, format, true)) return;
 
-        if (st.boundPixelUnpackBuffer == 0) return;
-        final ByteBuffer staging = resourceManager.getPboStaging(st.boundPixelUnpackBuffer);
-        if (staging == null) return;
-        final int offset = (int) pixelBufferOffset;
-        final int dataLen = width * height * PixelOps.glPixelSize(format, type);
-        if (offset + dataLen > staging.capacity()) return;
-        staging.position(offset).limit(offset + dataLen);
-        textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId),
-            resourceManager.getTextureHandle(glId),
-            staging.slice(), 0, 0, width, height, level, format, type);
+        texSubImage2D(target, level, 0, 0, width, height, format, type, pixelBufferOffset);
     }
 
     @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
+        if (isCubeFace(target)) {
+            uploadTextureSlices(boundTextureFor(s(), target), level, xoffset, yoffset, target - GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X,
+                width, height, 1, format, type, pixels, false);
+            return;
+        }
         if (target == GL30.GL_TEXTURE_1D_ARRAY) {
             textureSubImage3D(boundTextureFor(s(), target), level, xoffset, 0, yoffset, width, 1, height, format, type, pixels);
             return;
@@ -2076,15 +2251,28 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (st.boundPixelUnpackBuffer == 0) return;
         final int glId = boundTextureFor(st, target);
         if (glId == 0) return;
+        if (width <= 0 || height <= 0) return;
+        final ContextState.PixelStoreState store = st.pixelStore;
+        final int pixel = PixelOps.glPixelSize(format, type);
+        final int stride = PixelOps.alignedRowStride(store.unpackRowLength > 0 ? store.unpackRowLength : width, pixel, store.unpackAlignment);
+        final int size = Math.toIntExact((store.unpackSkipRows + height - 1L) * stride + (store.unpackSkipPixels + (long) width) * pixel);
+        final long capacity = resourceManager.getBufferSize(st.boundPixelUnpackBuffer);
+        if (pboOffset < 0 || pboOffset > capacity - size) throw new IllegalArgumentException("Pixel unpack exceeds buffer storage");
+        final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
+        if (meta == null) return;
         final ByteBuffer staging = resourceManager.getPboStaging(st.boundPixelUnpackBuffer);
-        if (staging == null) return;
-        final int offset = (int) pboOffset;
-        final int dataLen = width * height * PixelOps.glPixelSize(format, type);
-        if (offset + dataLen > staging.capacity()) return;
-        staging.position(offset).limit(offset + dataLen);
-        textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId),
-            resourceManager.getTextureHandle(glId),
-            staging.slice(), xoffset, yoffset, width, height, level, format, type);
+        if (meta.glFormat() != GL30.GL_RGB16F && meta.glFormat() != GL30.GL_RG16 && staging != null && staging.capacity() == capacity) {
+            texSubImage2D(target, level, xoffset, yoffset, width, height, format, type,
+                staging.duplicate().clear().slice(Math.toIntExact(pboOffset), size));
+            return;
+        }
+        final ByteBuffer bytes = MemoryUtil.memAlloc(size);
+        try {
+            getBufferSubData(GL21.GL_PIXEL_UNPACK_BUFFER, pboOffset, bytes.duplicate());
+            texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, bytes);
+        } finally {
+            MemoryUtil.memFree(bytes);
+        }
     }
 
     @Override
@@ -2092,7 +2280,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(s(), GL11.GL_TEXTURE_2D);
         if (glId == 0) return null;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        if (meta == null || level >= meta.levels()) return null;
+        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) return null;
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return null;
         return resourceManager.beginTextureStaging(glId, texHandle, PixelOps.isBgraSdlFormat(meta.sdlFormat()), level, x, y, width, height);
@@ -2124,7 +2312,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void copyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ContextState cs = s();
-        textureOps.copyTexSubImageImpl(cs, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
     }
 
     @Override
@@ -2133,13 +2321,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int destGlId = boundTextureFor(cs, target);
         if (destGlId == 0 || dropStorageIfEmpty(cs, destGlId, level, width, height, 1)) return;
 
-        if (level == 0) {
-            ensureLevel0Storage(cs, destGlId, target, internalFormat, width, height, 1, GL11.GL_NONE, true);
-        } else if (!growForLevel(destGlId, level)) {
-            return;
-        }
+        if (!defineMipImage(cs, destGlId, target, level, internalFormat, width, height, 1, GL11.GL_NONE, true)) return;
 
-        textureOps.copyTexSubImageImpl(cs, destGlId, level, 0, 0, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, destGlId, level, 0, 0, x, y, width, height);
     }
 
     @Override
@@ -2204,7 +2388,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void pixelStorei(int pname, int param) {
         final ContextState.PixelStoreState ps = s().pixelStore;
         switch (pname) {
-            case GL11.GL_UNPACK_ALIGNMENT -> ps.unpackAlignment = param;
+            case GL11.GL_UNPACK_ALIGNMENT -> {
+                if (param == 1 || param == 2 || param == 4 || param == 8) ps.unpackAlignment = param;
+            }
             case GL11.GL_PACK_ALIGNMENT -> {
                 if (param == 1 || param == 2 || param == 4 || param == 8) ps.packAlignment = param;
             }
@@ -2218,10 +2404,15 @@ public class SDLGPURenderBackend extends RenderBackend {
                 if (param >= 0) ps.packSkipRows = param;
             }
             case GL11.GL_PACK_SWAP_BYTES -> ps.packSwapBytes = param != 0;
-            case GL11.GL_UNPACK_ROW_LENGTH -> ps.unpackRowLength = param;
-            case GL11.GL_UNPACK_SKIP_PIXELS -> ps.unpackSkipPixels = param;
-            case GL11.GL_UNPACK_SKIP_ROWS -> ps.unpackSkipRows = param;
-            default -> { /* GL_UNPACK_SWAP_BYTES etc are ignored */ }
+            case GL11.GL_UNPACK_ROW_LENGTH -> { if (param >= 0) ps.unpackRowLength = param; }
+            case GL11.GL_UNPACK_SKIP_PIXELS -> { if (param >= 0) ps.unpackSkipPixels = param; }
+            case GL11.GL_UNPACK_SKIP_ROWS -> { if (param >= 0) ps.unpackSkipRows = param; }
+            case GL12.GL_PACK_IMAGE_HEIGHT -> { if (param >= 0) ps.packImageHeight = param; }
+            case GL12.GL_PACK_SKIP_IMAGES -> { if (param >= 0) ps.packSkipImages = param; }
+            case GL12.GL_UNPACK_IMAGE_HEIGHT -> { if (param >= 0) ps.unpackImageHeight = param; }
+            case GL12.GL_UNPACK_SKIP_IMAGES -> { if (param >= 0) ps.unpackSkipImages = param; }
+            case GL11.GL_UNPACK_SWAP_BYTES -> ps.unpackSwapBytes = param != 0;
+            default -> { }
         }
     }
 
@@ -2316,8 +2507,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (framebuffer == 0) {
             cs.pipeline.setColorTargetFormats(cachedSwapchainFormatArray);
             cs.pipeline.setDrawBuffers(null);
+            cs.pipeline.setFboDebug(0);
             cs.pipeline.setDepthTargetFormat(resourceManager.getSwapchainDepthStencilFormat());
-        } else if (drawing != null && drawing.getColorTexture() != 0) {
+        } else if (drawing != null) {
             fboClearTracker.updatePipelineCacheColorFormats(cs, drawing);
             cs.pipeline.setDepthTargetFormat(drawing.depthTexture != 0 ? drawing.depthFormat : 0);
         }
@@ -2367,6 +2559,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             fbo.colorTextures[colorIdx] = handle;
             fbo.colorGlIds[colorIdx] = texture;
             fbo.colorLevels[colorIdx] = level;
+            fbo.colorGlFormats[colorIdx] = meta == null ? 0 : meta.glFormat();
             if (drawTarget) {
                 resourceManager.markFboAttachment(texture);
             } else {
@@ -2414,6 +2607,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             fbo.targetsDirty = true;
             if (meta != null) {
                 fbo.depthFormat = meta.sdlFormat();
+                if (fbo.colorAttachmentCount == 0) {
+                    fbo.width = PixelOps.mipLevelSize(meta.width(), level);
+                    fbo.height = TextureTransfers.mipHeight(meta, level);
+                }
             }
             if (drawTarget) {
                 cs.pipeline.hasDepthTarget = true;
@@ -2607,6 +2804,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         ps.skipPixels = store.packSkipPixels;
         ps.skipRows = store.packSkipRows;
         ps.swapBytes = store.packSwapBytes;
+        ps.imageHeight = store.packImageHeight;
+        ps.skipImages = store.packSkipImages;
         return ps;
     }
 
@@ -2654,12 +2853,12 @@ public class SDLGPURenderBackend extends RenderBackend {
                 srcWidth = meta != null ? PixelOps.mipLevelSize(meta.width(), srcLevel) : fbo.width;
                 srcHeight = meta != null ? PixelOps.mipLevelSize(meta.height(), srcLevel) : fbo.height;
             } else {
-                if (fbo.depthLevel != 0)
-                    throw new UnsupportedOperationException("glReadPixels of a depth/stencil attachment at level " + fbo.depthLevel + " is not supported on SDL-GPU");
+                final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(fbo.depthGlId);
+                srcLevel = fbo.depthLevel;
                 depthTex = fbo.depthTexture;
                 depthFormat = fbo.depthFormat;
-                srcWidth = fbo.width;
-                srcHeight = fbo.height;
+                srcWidth = meta != null ? PixelOps.mipLevelSize(meta.width(), srcLevel) : fbo.width;
+                srcHeight = meta != null ? TextureTransfers.mipHeight(meta, srcLevel) : fbo.height;
             }
         }
         if (srcWidth <= 0 || srcHeight <= 0) return;
@@ -2702,6 +2901,15 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
             return;
         }
+        if (PixelOps.isDepthFormat(meta.sdlFormat()) && TextureTransfers.layered(meta.glTarget())) {
+            readDepthLayers(glId, meta, target, level, format, type, dst, capacity, pbo, pboOffset);
+            return;
+        }
+        if (readbackKind(format) == READBACK_COLOR && !PixelOps.isDepthFormat(meta.sdlFormat())
+            && (meta.glTarget() == GL12.GL_TEXTURE_3D || TextureTransfers.layered(meta.glTarget()))) {
+            readColorVolume(glId, meta, target, level, format, type, dst, capacity, pbo, pboOffset);
+            return;
+        }
         final int width = PixelOps.mipLevelSize(meta.width(), level);
         final int height = PixelOps.mipLevelSize(meta.height(), level);
         if (width <= 0 || height <= 0) return;
@@ -2710,8 +2918,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long texHandle = resourceManager.getTextureHandle(glId);
         final int sdlFormat = meta.sdlFormat();
         if ((kind == READBACK_COLOR) == PixelOps.isDepthFormat(sdlFormat)) return;
-        if (kind != READBACK_COLOR && level != 0)
-            throw new UnsupportedOperationException("glGetTexImage of depth/stencil level " + level + " is not supported on SDL-GPU");
         readback(cs, false, kind, kind == READBACK_COLOR ? texHandle : 0L, sdlFormat, PixelPack.glBaseFormat(meta.glFormat()), kind == READBACK_COLOR ? 0L : texHandle, sdlFormat, level, width, height,
             0, 0, width, height, false, width, 0, 0, format, type, dst, pbo, pboOffset);
     }
@@ -2752,20 +2958,20 @@ public class SDLGPURenderBackend extends RenderBackend {
                 PixelPack.packColor(base, colorFormat, colorBase, w * texelBytes, w, h, flipRows, readPixels, format, type, ps, packDst);
             }
             case READBACK_DEPTH -> {
-                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, depthFormat, srcWidth, srcHeight), "depth");
+                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, level, srcWidth, srcHeight), "depth");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(depth, sx, sy, w, h, 0, 0, primaryBytes);
                 PixelPack.packDepth(base, w * 4, w, h, flipRows, type, ps, packDst);
             }
             case READBACK_STENCIL -> {
-                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, srcWidth, srcHeight), "stencil");
+                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, level, srcWidth, srcHeight), "stencil");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(stencil, sx, sy, w, h, 0, 0, primaryBytes);
                 PixelPack.packStencil(base, w, w, h, flipRows, type, ps, packDst);
             }
             default -> {
-                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, depthFormat, srcWidth, srcHeight), "depth");
-                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, srcWidth, srcHeight), "stencil");
+                final long depth = requireReadbackScratch(depthStencilReadback.renderDepth(cs, depthTex, level, srcWidth, srcHeight), "depth");
+                final long stencil = requireReadbackScratch(depthStencilReadback.renderStencil(cs, depthTex, depthFormat, level, srcWidth, srcHeight), "stencil");
                 flushAndSubmitMidFrame();
                 textureOps.readbackTextureToStaging(depth, sx, sy, w, h, 0, 0, primaryBytes);
                 textureOps.readbackTextureToStaging(stencil, sx, sy, w, h, 0, stencilOffset, w * h);
@@ -2773,7 +2979,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
         }
         if (pbo != 0)
-            uploadReadbackToPixelPackBuffer(pbo, pboOffset, (int) (downloadEnd + firstByte), (int) (endByte - firstByte), firstByte);
+            uploadReadbackToPixelPackBuffer(pbo, pboOffset + firstByte, Math.toIntExact(downloadEnd + firstByte),
+                Math.multiplyExact(w, pixelBytes), Math.toIntExact(stride), h);
     }
 
     private static long requireReadbackScratch(long scratch, String what) {
@@ -2786,14 +2993,20 @@ public class SDLGPURenderBackend extends RenderBackend {
         return (bytes + 15) & ~15;
     }
 
-    private void uploadReadbackToPixelPackBuffer(int pbo, long pboOffset, int stagingOffset, int size, long firstByte) {
+    private void uploadReadbackToPixelPackBuffer(int pbo, long pboOffset, int stagingOffset, int rowBytes, int stride, int height) {
         final long handle = resourceManager.getBufferHandle(pbo);
         if (handle == 0 || frameManager.getCommandBuffer() == 0) return;
-        final ByteBuffer region = textureOps.readbackStagingRegion(stagingOffset, size);
-        try {
-            resourceManager.uploadToBuffer(frameManager.ensureCopyPass(), region, handle, pboOffset + firstByte, false);
-        } finally {
-            region.clear();
+        final int rows = stride == rowBytes ? 1 : height;
+        final int bytes = rows == 1 ? Math.multiplyExact(rowBytes, height) : rowBytes;
+        final long pass = frameManager.ensureCopyPass();
+        for (int row = 0; row < rows; row++) {
+            final int offset = Math.multiplyExact(row, stride);
+            final ByteBuffer region = textureOps.readbackStagingRegion(stagingOffset + offset, bytes);
+            try {
+                resourceManager.uploadToBuffer(pass, region, handle, pboOffset + offset, false);
+            } finally {
+                region.clear();
+            }
         }
         onBufferContentsWritten(pbo);
         flushAndSubmitMidFrame();
@@ -2831,7 +3044,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL) {
             return colorPresent ? fbo.colorLevels[colorIdx] : depthPresent ? fbo.depthLevel : 0;
         }
-        if (colorPresent) return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+        if (colorPresent) {
+            if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE && fbo.hasImplicitAlpha(colorIdx)) return 0;
+            return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+        }
         if (depthPresent) return depthAttachmentSize(fbo.depthFormat, pname);
         return 0;
     }
@@ -2853,6 +3069,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private static int colorAttachmentSize(int sdlFormat, int pname) {
         return switch (pname) {
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE -> PixelPack.colorComponentType(sdlFormat);
             case GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE -> PixelOps.colorChannelBits(sdlFormat, 0);
             case GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE -> PixelOps.colorChannelBits(sdlFormat, 1);
             case GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE -> PixelOps.colorChannelBits(sdlFormat, 2);
@@ -2908,11 +3125,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void deleteProgram(int program) {
         debugLabels.onProgramDeleted(program);
         uniformEntriesCache.remove(program);
-        if (s().boundProgram == program) {
-            shaderManager.markProgramForDeletion(program);
-            return;
-        }
-        shaderManager.releaseProgramFinal(program);
+        shaderManager.deleteProgram(program);
     }
 
     @Override
@@ -2921,7 +3134,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void detachShader(int program, int shader) { /* No-op: SDL GPU shaders only needed at link time */ }
+    public void detachShader(int program, int shader) {
+        shaderManager.detachShader(program, shader);
+    }
 
     @Override
     public void linkProgram(int program) {
@@ -2929,13 +3144,14 @@ public class SDLGPURenderBackend extends RenderBackend {
         shaderManager.linkProgram(program);
         final ContextState st = s();
         if (st.boundProgram == program) {
+            if (shaderManager.isLinked(program)) shaderManager.changeCurrentProgram(st, program);
             refreshBoundProgramShaderHandles(program);
         }
     }
 
     private void refreshBoundProgramShaderHandles(int program) {
         final ContextState cs = s();
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
+        final ShaderManager.ProgramObject prog = cs.boundProgramObj;
         if (prog == null) {
             cs.pipeline.invalidateShaderHandles();
             cs.appliedLogicOpKey = 0;
@@ -2944,16 +3160,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         if (prog.sdlVertexShader == 0 && prog.vertexSpirv != null) {
             final var vr = prog.vertexResources;
-            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
+            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
         }
         if (prog.sdlFragmentShader == 0 && prog.fragmentSpirv != null) {
             final var fr = prog.fragmentResources;
-            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
+            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
         }
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
         cs.pipeline.programId = program;
-        cs.pipeline.maxFragOutputLocation = prog.maxFragOutputLocation;
         cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
         cs.pipeline.markInputDirty();
         cs.pipeline.markShaderDirty();
@@ -2964,54 +3179,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void useProgram(int program) {
         final ContextState cs = s();
-        final int prevBoundProgram = cs.boundProgram;
-        if (prevBoundProgram == program) return;
+        if (!shaderManager.changeCurrentProgram(cs, program)) return;
         debugLabels.updateAutoDebugGroup(cs, program);
-
-        if (prevBoundProgram != 0) {
-            final ShaderManager.ProgramObject prevProg = shaderManager.getProgram(prevBoundProgram);
-            if (prevProg != null && prevProg.deletePending) {
-                shaderManager.releaseProgramFinal(prevBoundProgram);
-            }
-        }
-        cs.boundProgram = program;
-        cs.appliedLogicOpKey = 0;
-        cs.activeLogicOpVariant = null;
-        if (program == 0) {
-            cs.boundProgramObj = null;
-            cs.pipeline.vertexShader = 0;
-            cs.pipeline.fragmentShader = 0;
-            cs.pipeline.programId = 0;
-            cs.pipeline.markShaderDirty();
-            return;
-        }
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog == null) {
-            cs.boundProgramObj = null;
-            if (missingProgramWarned.add(program)) {
-                LOG.warn("useProgram({}): program object missing from shaderManager (was it deleted?); zeroing pipeline shaders, draws will silently skip", program);
-            }
-            cs.pipeline.vertexShader = 0;
-            cs.pipeline.fragmentShader = 0;
-            cs.pipeline.programId = 0;
-            cs.pipeline.markShaderDirty();
-            return;
-        }
-        cs.boundProgramObj = prog;
-        if (prog.sdlVertexShader == 0 && prog.vertexSpirv != null) {
-            final var vr = prog.vertexResources;
-            prog.sdlVertexShader = shaderManager.createSDLShader(prog.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX, vr.numSamplers(), vr.numUBOs(), vr.numStorageBuffers(), vr.numStorageTextures());
-        }
-        if (prog.sdlFragmentShader == 0 && prog.fragmentSpirv != null) {
-            final var fr = prog.fragmentResources;
-            prog.sdlFragmentShader = shaderManager.createSDLShader(prog.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT, fr.numSamplers(), fr.numUBOs(), fr.numStorageBuffers(), fr.numStorageTextures());
-        }
-        cs.pipeline.vertexShader = prog.sdlVertexShader;
-        cs.pipeline.fragmentShader = prog.sdlFragmentShader;
-        cs.pipeline.programId = program;
-        cs.pipeline.maxFragOutputLocation = prog.maxFragOutputLocation;
-        cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
-        cs.pipeline.markShaderDirty();
+        refreshBoundProgramShaderHandles(program);
     }
 
     @Override
@@ -3794,8 +3964,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long handle = resourceManager.createBuffer(glId, sdlUsage, dataSize);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         rebindReplacedStore(cs, glId);
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER && dataSize > 0
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER && dataSize > 0) {
             persistentSync.mirrorEboShadow(glId, data, 0, (int) dataSize);
         }
         if (target == GL15.GL_ARRAY_BUFFER && dataSize > 0 && resourceManager.hasArrayShadow(glId)) {
@@ -3804,6 +3973,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (handle != 0) {
             writeStore(cs, data, handle, 0, false);
             onBufferContentsWritten(glId);
+            if (target == GL40.GL_DRAW_INDIRECT_BUFFER && dataSize > 0 && !isBoundAsSsbo(cs, glId)) {
+                resourceManager.retainIndirectShadow(glId, data);
+            }
         }
     }
 
@@ -3886,8 +4058,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             cs.uboRangeGen++;
             return;
         }
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
             persistentSync.mirrorEboShadow(glId, data, (int) offset, data.remaining());
         }
         if (target == GL15.GL_ARRAY_BUFFER && resourceManager.hasArrayShadow(glId)) {
@@ -4021,8 +4192,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else {
             gpuHandle = resourceManager.getBufferHandle(glId);
         }
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
             final int len = (int) m.length;
             staging.position(0).limit(len);
             persistentSync.mirrorEboShadow(glId, staging, (int) m.offset, len);
@@ -4065,6 +4235,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return null;
             }
             if (target == GL15.GL_ARRAY_BUFFER) resourceManager.dropArrayShadow(glId);
+            resourceManager.dropIndirectShadow(glId);
             return staging;
         }
 
@@ -4122,6 +4293,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private boolean readBufferRangeCpuFirst(int target, int glId, long handle, long offset, ByteBuffer dst, int rem) {
+        if (target == GL40.GL_DRAW_INDIRECT_BUFFER) {
+            return resourceManager.readIndirectShadow(glId, offset, dst);
+        }
         if (target == GL15.GL_ARRAY_BUFFER) {
             final ByteBuffer shadow = resourceManager.getArrayShadow(glId);
             if (shadow != null && offset >= 0 && offset + rem <= shadow.capacity()) {
@@ -4216,6 +4390,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void onBufferContentsWritten(int buffer) {
         readbackShadows.invalidateAll(buffer);
+        resourceManager.dropIndirectShadow(buffer);
         resourceManager.markBufferContentsDefined(buffer);
     }
 
@@ -4488,23 +4663,17 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribDivisor(int index, int divisor) {
-        final ContextState cs = s();
-        if (index >= ContextState.MAX_VERTEX_ATTRIBS) return;
-        final ContextState st = cs;
+        if (index < 0 || index >= ContextState.MAX_VERTEX_ATTRIBS) return;
+        final ContextState st = s();
         final ContextState.VAOState vao = st.currentVao;
-        final int b = vao.attribBinding[index];
-        if (b < 0 || b >= ContextState.MAX_VERTEX_ATTRIBS) return;
-        int effective = divisor;
-        if (divisor > 1) {
+        if (!hasGeometry(st) && Integer.compareUnsigned(divisor, 1) > 0)
             vertexAttribs.warnDivisorClamp(st.boundProgram, index, divisor);
-            effective = 1;
-        }
-        if (vao.bindingDivisor[b] != effective) {
-            vao.bindingDivisor[b] = effective;
-            st.bumpAttribStateGen();
-            cs.pipeline.markInputDirty();
-            vao.invalidateInputHash();
-        }
+        if (vao.attribBinding[index] == index && vao.bindingDivisor[index] == divisor) return;
+        vao.attribBinding[index] = index;
+        vao.bindingDivisor[index] = divisor;
+        st.bumpAttribStateGen();
+        st.pipeline.markInputDirty();
+        vao.invalidateInputHash();
     }
 
     @Override
@@ -4629,30 +4798,47 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (glId == 0) return;
         textureOps.releaseTextureForRealloc(st, glId);
         resourceManager.createTexture(glId, target, internalFormat, w, h, d, levels);
+        final TextureSamplerState params = resourceManager.getOrCreateTexSamplerState(glId);
+        params.immutableLevels = levels;
+        params.definedImageLevels = -1;
         resourceManager.refreshTextureReferences(glId);
     }
 
     @Override
     public void generateTextureMipmap(int texture) {
-        if (resourceManager.getTextureHandle(texture) == 0 || frameManager.getCommandBuffer() == 0) return;
+        textureOps.clearPendingMipGen(texture);
         ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
         if (meta == null) return;
-        // The texture was created with only the levels GL had defined, so grow it to the chain glGenerateMipmap fills.
-        final int wanted = fullMipLevels(texture, meta.width(), meta.height());
-        if (wanted > meta.levels()) {
-            if (!resourceManager.ensureTextureLevels(texture, wanted)) return;
-            meta = resourceManager.getTextureMeta(texture);
-            if (meta == null) return;
+        final TextureSamplerState params = resourceManager.getOrCreateTexSamplerState(texture);
+        final int base = params.immutableLevels == 0 ? params.baseLevel : Math.min(params.baseLevel, params.immutableLevels - 1);
+        int levels = fullMipLevels(texture, meta.width(), meta.height());
+        if (params.immutableLevels > 0) levels = Math.min(levels, params.immutableLevels);
+        if (base < 0 || base >= meta.levels() || levels - 1 <= base || frameManager.getCommandBuffer() == 0) return;
+        if ((params.definedImageLevels & (1 << base)) == 0) return;
+        if (PixelOps.isDepthStencilFormat(meta.sdlFormat()) && !resourceManager.copiesStencilMipPlane()
+            && TextureTransfers.mipDepth(meta, base) > 255) {
+            LOG.error("Cannot generate stencil mipmaps for texture {}: SDL limits depth attachments to 255 layers and the driver copies only the depth plane", texture);
+            return;
         }
-        if (meta.levels() <= 1) return;
-        // SDL asserts if any pass (render or copy) is active when generating mipmaps.
+        final ContextState st = s();
+        awaitUploadFlush();
+        fboClearTracker.materializePendingClearForTexture(st, resourceManager.getTextureHandle(texture));
+        if (levels > meta.levels()) {
+            if (!resourceManager.ensureTextureLevels(texture, levels)) return;
+            meta = resourceManager.getTextureMeta(texture);
+            st.samplerBindGen++;
+        }
         frameManager.endCopyPassIfActive();
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+        final long handle = resourceManager.getTextureHandle(texture);
+        if (PixelOps.isDepthFormat(meta.sdlFormat())) {
+            depthMipmaps.generate(st, frameManager.getCommandBuffer(), handle, meta, base, levels - 1);
+        } else if (!resourceManager.generateColorMips(handle, meta, base, levels - 1)) {
+            return;
+        }
+        resourceManager.markTextureWritten(handle);
+        params.definedImageLevels |= ((1 << levels) - 1) & (-1 << base);
         frameManager.noteMipGen();
-        textureOps.clearPendingMipGen(texture);
-        final long texHandle = resourceManager.getTextureHandle(texture);
-        SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), texHandle);
-        resourceManager.markTextureWritten(texHandle);
     }
 
     @Override
@@ -4660,11 +4846,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (texture == 0) return;
         final ContextState st = s();
         if (dropStorageIfEmpty(st, texture, level, width, height, 1)) return;
-        if (level == 0) {
-            ensureLevel0Storage(st, texture, target, internalformat, width, height, 1, format, true);
-        } else if (!growForLevel(texture, level)) {
-            return;
-        }
+        if (!defineMipImage(st, texture, target, level, internalformat, width, height, 1, format, true)) return;
         textureOps.uploadTextureRegion(st, texture, resourceManager.getTextureMeta(texture), resourceManager.getTextureHandle(texture), pixels, 0, 0, width, height, level, format, type);
     }
 
@@ -4820,6 +5002,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ResourceManager.TextureMeta dstMeta = resourceManager.getTextureMeta(dstGlId);
         if (flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh)) {
             copyClipped(cs, srcTex, srcMeta, srcLevel, sx, sy, dstTex, dstMeta, dstLevel, dx, dy, sw, sh, true);
+            TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
             return;
         }
         final boolean flipH = (flipMode & SDL_FLIP_HORIZONTAL) != 0;
@@ -4839,6 +5022,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         resolveBlitClears(cs, srcTex, dstTex, dstMeta, dstLevel, r[4], r[5], r[6], r[7], true);
         textureOps.blitTexture(srcTex, srcLevel, r[0], r[1], r[2], r[3], dstTex, dstLevel, r[4], r[5], r[6], r[7], filter, flipMode);
+        TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
     }
 
     static boolean clipScaled(int[] r, int a, int limW, int limH, boolean flipH, boolean flipV) {
@@ -4917,7 +5101,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void copyTextureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
-        textureOps.copyTexSubImageImpl(s(), texture, level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(s(), attachmentClear, texture, level, xoffset, yoffset, x, y, width, height);
     }
 
 
@@ -4930,6 +5114,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 case GL11.GL_TEXTURE_MAG_FILTER -> GL11.GL_LINEAR;
                 case GL11.GL_TEXTURE_WRAP_S, GL11.GL_TEXTURE_WRAP_T, GL12.GL_TEXTURE_WRAP_R -> GL11.GL_REPEAT;
                 case GL12.GL_TEXTURE_MAX_LEVEL -> 1000;
+                case GL43.GL_DEPTH_STENCIL_TEXTURE_MODE -> GL11.GL_DEPTH_COMPONENT;
                 default -> 0;
             };
         }
@@ -4940,6 +5125,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_TEXTURE_WRAP_T -> ss.wrapT;
             case GL12.GL_TEXTURE_WRAP_R -> ss.wrapR;
             case GL12.GL_TEXTURE_MAX_LEVEL -> ss.maxLevel < 0 ? 1000 : ss.maxLevel;
+            case GL12.GL_TEXTURE_BASE_LEVEL -> ss.baseLevel;
+            case GL43.GL_DEPTH_STENCIL_TEXTURE_MODE -> ss.depthStencilMode;
+            case GL14.GL_GENERATE_MIPMAP -> ss.generateMipmap ? GL11.GL_TRUE : GL11.GL_FALSE;
             default -> 0;
         };
     }
@@ -4968,7 +5156,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getTextureLevelParameteri(int texture, int level, int pname) {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
-        if (meta == null) return 0;
+        if (meta == null || level < 0 || level >= meta.levels()) return 0;
+        final TextureSamplerState params = resourceManager.getTexSamplerState(texture);
+        if (params != null && (params.definedImageLevels & (1 << level)) == 0) return 0;
         return switch (pname) {
             case GL11.GL_TEXTURE_WIDTH -> PixelOps.mipLevelSize(meta.width(), level);
             case GL11.GL_TEXTURE_HEIGHT ->
@@ -4979,6 +5169,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 CompressedTextureFormats.isCompressedSdl(meta.sdlFormat()) ? GL11.GL_TRUE : GL11.GL_FALSE;
             case GL13.GL_TEXTURE_COMPRESSED_IMAGE_SIZE -> CompressedTextureFormats.isCompressedSdl(meta.sdlFormat())
                 ? CompressedTextureFormats.byteSize(meta.glFormat(), PixelOps.mipLevelSize(meta.width(), level), TextureTransfers.mipHeight(meta, level), TextureTransfers.mipDepth(meta, level)) : 0;
+            case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 0);
+            case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 1);
+            case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 2);
+            case GL11.GL_TEXTURE_ALPHA_SIZE -> meta.glFormat() == GL30.GL_RGB16F ? 0 : PixelOps.colorChannelBits(meta.sdlFormat(), 3);
             case GL11.GL_TEXTURE_INTERNAL_FORMAT -> {
                 final int stored = meta.glFormat();
                 yield TextureInfoCache.isGenericCompressedInternalFormat(stored) ? GL11.GL_RGBA8 : stored;
@@ -5025,6 +5219,15 @@ public class SDLGPURenderBackend extends RenderBackend {
                 getFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL11.GL_DEPTH, GL30.GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
             case GL11.GL_STENCIL_BITS ->
                 getFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL11.GL_STENCIL, GL30.GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
+            case GL12.GL_PACK_IMAGE_HEIGHT -> cs.pixelStore.packImageHeight;
+            case GL12.GL_PACK_SKIP_IMAGES -> cs.pixelStore.packSkipImages;
+            case GL12.GL_UNPACK_IMAGE_HEIGHT -> cs.pixelStore.unpackImageHeight;
+            case GL12.GL_UNPACK_SKIP_IMAGES -> cs.pixelStore.unpackSkipImages;
+            case GL11.GL_UNPACK_SWAP_BYTES -> cs.pixelStore.unpackSwapBytes ? GL11.GL_TRUE : GL11.GL_FALSE;
+            case GL11.GL_UNPACK_ALIGNMENT -> cs.pixelStore.unpackAlignment;
+            case GL11.GL_UNPACK_ROW_LENGTH -> cs.pixelStore.unpackRowLength;
+            case GL11.GL_UNPACK_SKIP_PIXELS -> cs.pixelStore.unpackSkipPixels;
+            case GL11.GL_UNPACK_SKIP_ROWS -> cs.pixelStore.unpackSkipRows;
             case GL11.GL_PACK_ALIGNMENT -> cs.pixelStore.packAlignment;
             case GL11.GL_PACK_ROW_LENGTH -> cs.pixelStore.packRowLength;
             case GL11.GL_PACK_SKIP_PIXELS -> cs.pixelStore.packSkipPixels;
@@ -5141,7 +5344,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_STENCIL_TEST -> cs.pipeline.stencilTestEnabled;
             case GL11.GL_DEPTH_WRITEMASK -> cs.pipeline.depthWriteEnabled;
             case GL30.GL_RASTERIZER_DISCARD -> cs.rasterizerDiscard;
+            case GL31.GL_PRIMITIVE_RESTART -> cs.primitiveRestartEnabled;
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> cs.fixedIndexRestart;
             case GL11.GL_COLOR_LOGIC_OP -> cs.logicOpEnabled;
+            case GL11.GL_UNPACK_SWAP_BYTES -> cs.pixelStore.unpackSwapBytes;
             case GL11.GL_PACK_SWAP_BYTES -> cs.pixelStore.packSwapBytes;
             default -> false;
         };
@@ -5172,7 +5378,10 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getError() {
-        return 0;
+        final ContextState state = s();
+        final int error = state.programUseError;
+        state.programUseError = GL11.GL_NO_ERROR;
+        return error;
     }
 
     @Override
@@ -5312,16 +5521,24 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void textureSubImage3D(int texture, int level, int x, int y, int z, int width, int height, int depth, int format, int type, ByteBuffer pixels) {
+        uploadTextureSlices(texture, level, x, y, z, width, height, depth, format, type, pixels, true);
+    }
+
+    private void uploadTextureSlices(int texture, int level, int x, int y, int z, int width, int height, int depth,
+        int format, int type, ByteBuffer pixels, boolean volume) {
         if (pixels == null || width == 0 || height == 0 || depth == 0) return;
+        textureOps.finishPendingMipGen(texture);
         final ResourceManager.TextureMeta meta = requireTextureRegion(texture, level, x, y, z, width, height, depth);
         final ContextState state = s();
-        final ByteBuffer converted = state.pixelUploads.prepare(format, type, meta.sdlFormat(), pixels, width, height * depth, state.pixelStore);
+        final ByteBuffer converted = state.pixelUploads.prepare(format, type, meta, pixels, width, height, depth,
+            volume && meta.glTarget() != GL30.GL_TEXTURE_1D_ARRAY, state.pixelStore);
         try {
             fboClearTracker.materializePendingClearForTexture(state, resourceManager.getTextureHandle(texture));
             TextureTransfers.upload(device, frameManager, resourceManager, texture, level, x, y, z, width, height, depth, converted);
         } finally {
             state.pixelUploads.release(converted, pixels);
         }
+        textureOps.trackMipUploadForTexture(texture, level, meta.levels());
     }
 
     @Override
@@ -5475,24 +5692,12 @@ public class SDLGPURenderBackend extends RenderBackend {
             sampledTextureImage(texture, level, 0, depth, format, type, pixels);
             return;
         }
-        if (depth > 1) {
-            final int width = PixelOps.mipLevelSize(meta.width(), level);
-            final int height = TextureTransfers.mipHeight(meta, level);
-            final int rows = Math.multiplyExact(height, depth);
-            final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
-            PixelPack.validate(format, type);
-            final PackState pack = loadPackState(s());
-            checkReadbackCapacity(format, type, width, rows, pack, pixels.remaining());
-            final ByteBuffer nativeBytes = MemoryUtil.memAlloc(Math.multiplyExact(Math.multiplyExact(width, rows), bpp));
-            try {
-                fboClearTracker.materializePendingClearForRead(s(), frameManager.frame(), resourceManager.getTextureHandle(texture));
-                flushAndSubmitMidFrame();
-                TextureTransfers.download(device, resourceManager, texture, level, 0, width, height, depth, nativeBytes);
-                PixelPack.packColor(MemoryUtil.memAddress(nativeBytes), meta.sdlFormat(), PixelPack.glBaseFormat(meta.glFormat()), width * bpp,
-                    width, rows, false, false, format, type, pack, MemoryUtil.memAddress(pixels));
-            } finally {
-                MemoryUtil.memFree(nativeBytes);
-            }
+        if (!PixelOps.isDepthFormat(meta.sdlFormat()) && (meta.glTarget() == GL12.GL_TEXTURE_3D || TextureTransfers.layered(meta.glTarget()))) {
+            readColorVolume(texture, meta, meta.glTarget(), level, format, type, MemoryUtil.memAddress(pixels), pixels.remaining(), 0, 0);
+            return;
+        }
+        if (PixelOps.isDepthFormat(meta.sdlFormat()) && TextureTransfers.layered(meta.glTarget())) {
+            readDepthLayers(texture, meta, meta.glTarget(), level, format, type, MemoryUtil.memAddress(pixels), pixels.remaining(), 0, 0);
             return;
         }
         final ContextState state = s();
@@ -5503,6 +5708,81 @@ public class SDLGPURenderBackend extends RenderBackend {
             getTexImage(resourceManager.textureTarget(texture), level, format, type, pixels);
         } finally {
             state.boundTextures[unit] = previous;
+        }
+    }
+
+    private void readDepthLayers(int texture, ResourceManager.TextureMeta meta, int target, int level, int format, int type,
+                                 long dst, long capacity, int pbo, long pboOffset) {
+        PixelPack.validate(format, type);
+        int kind = readbackKind(format);
+        if (kind == READBACK_COLOR) return;
+        ContextState state = s();
+        int width = PixelOps.mipLevelSize(meta.width(), level);
+        int height = TextureTransfers.mipHeight(meta, level);
+        boolean face = isCubeFace(target);
+        int first = face ? target - GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X : 0;
+        int layers = face ? 1 : TextureTransfers.mipDepth(meta, level);
+        PackState pack = loadPackState(state);
+        if (face || target == GL30.GL_TEXTURE_1D_ARRAY) {
+            pack.imageHeight = 0;
+            pack.skipImages = 0;
+        }
+        if (PixelPack.volumeSize(format, type, width, height, layers, pack) > capacity)
+            throw new IllegalArgumentException("Depth texture readback exceeds destination capacity");
+        long sliceBytes = Math.multiplyExact((long) PixelPack.rowStride(format, type, width, pack),
+            pack.imageHeight > 0 ? pack.imageHeight : height);
+        long offset = pack.skipImages * sliceBytes;
+        long handle = resourceManager.getTextureHandle(texture);
+        awaitUploadFlush();
+        fboClearTracker.materializePendingClearForTexture(state, handle);
+        long scratch = resourceManager.createScratchTexture(meta.sdlFormat(), width, height,
+            SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        try {
+            for (int i = 0; i < layers; i++, offset += sliceBytes) {
+                frameManager.endCopyPassIfActive();
+                frameManager.endRenderPassIfActive(FrameManager.PASS_END_READBACK);
+                DepthMipmapPass.copyLevel(frameManager.getCommandBuffer(), handle, level, first + i, scratch, width, height);
+                readback(state, false, kind, 0, 0, 0, scratch, meta.sdlFormat(), 0, width, height,
+                    0, 0, width, height, false, width, 0, 0, format, type, dst + offset, pbo, pboOffset + offset);
+            }
+        } finally {
+            resourceManager.releaseTextureHandle(scratch);
+        }
+    }
+
+    private void readColorVolume(int texture, ResourceManager.TextureMeta meta, int target, int level, int format, int type,
+        long dst, long capacity, int pbo, long pboOffset) {
+        final int width = PixelOps.mipLevelSize(meta.width(), level);
+        final int height = TextureTransfers.mipHeight(meta, level);
+        final boolean face = target >= GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+        final int depth = face ? 1 : TextureTransfers.mipDepth(meta, level);
+        final int firstSlice = face ? target - GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X : 0;
+        PixelPack.validate(format, type);
+        final PackState pack = loadPackState(s());
+        if (face || target == GL30.GL_TEXTURE_1D_ARRAY) {
+            pack.imageHeight = 0;
+            pack.skipImages = 0;
+        }
+        final int size = Math.toIntExact(PixelPack.volumeSize(format, type, width, height, depth, pack));
+        if (size > capacity) throw new IllegalArgumentException("Texture readback requires " + size + " bytes");
+        final int bytes = Math.multiplyExact(Math.multiplyExact(width, height),
+            Math.multiplyExact(depth, PixelOps.sdlFormatTexelBytes(meta.sdlFormat())));
+        final ByteBuffer nativeBytes = MemoryUtil.memAlloc(bytes);
+        try {
+            fboClearTracker.materializePendingClearForRead(s(), frameManager.frame(), resourceManager.getTextureHandle(texture));
+            flushAndSubmitMidFrame();
+            TextureTransfers.download(device, resourceManager, texture, level, firstSlice, width, height, depth, nativeBytes);
+            final ByteBuffer packed = pbo == 0 ? null : MemoryUtil.memAlloc(size);
+            try {
+                if (packed != null) getBufferSubData(GL21.GL_PIXEL_PACK_BUFFER, pboOffset, packed.duplicate());
+                PixelPack.packVolume(MemoryUtil.memAddress(nativeBytes), meta.sdlFormat(), PixelPack.glBaseFormat(meta.glFormat()),
+                    width, height, depth, format, type, pack, packed == null ? dst : MemoryUtil.memAddress(packed));
+                if (packed != null) namedBufferSubData(pbo, pboOffset, packed);
+            } finally {
+                MemoryUtil.memFree(packed);
+            }
+        } finally {
+            MemoryUtil.memFree(nativeBytes);
         }
     }
 
@@ -5536,16 +5816,23 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ContextState state = s();
         final ContextState.PixelStoreState store = state.pixelStore;
         final int oldPackBuffer = state.boundPixelPackBuffer;
+        final int unpackSkipImages = store.unpackSkipImages;
+        final boolean packSwap = store.packSwapBytes, unpackSwap = store.unpackSwapBytes;
         final int packAlignment = store.packAlignment, packRowLength = store.packRowLength, packRows = store.packSkipRows, packPixels = store.packSkipPixels;
         final int unpackAlignment = store.unpackAlignment, unpackRowLength = store.unpackRowLength, unpackRows = store.unpackSkipRows, unpackPixels = store.unpackSkipPixels;
         try {
             state.boundPixelPackBuffer = 0;
             store.packAlignment = store.unpackAlignment = 1;
+            store.packSwapBytes = store.unpackSwapBytes = false;
+            store.unpackSkipImages = 0;
             store.packRowLength = store.unpackRowLength = store.packSkipRows = store.unpackSkipRows = store.packSkipPixels = store.unpackSkipPixels = 0;
             readPixels(sourceX, sourceY, width, height, format, type, bytes);
             textureSubImage3D(texture, level, x, y, z, width, height, 1, format, type, bytes);
         } finally {
             state.boundPixelPackBuffer = oldPackBuffer;
+            store.packSwapBytes = packSwap;
+            store.unpackSwapBytes = unpackSwap;
+            store.unpackSkipImages = unpackSkipImages;
             store.packAlignment = packAlignment;
             store.packRowLength = packRowLength;
             store.packSkipRows = packRows;
@@ -5571,7 +5858,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     throw new IllegalArgumentException("Texture clear pixel is incomplete");
                 MemoryUtil.memCopy(data.slice(data.position(), sourceBytes), pixel);
             }
-            converted = PixelOps.prepareUploadBuffer(format, type, meta.sdlFormat(), pixel, 1, 1);
+            converted = s().pixelUploads.prepare(format, type, meta, pixel, 1, 1, 1, false, null);
             final int texelBytes = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
             final int rowBytes = Math.multiplyExact(width, texelBytes);
             final int rows = Math.min(height, Math.max(1, 65536 / rowBytes));
@@ -5586,7 +5873,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 MemoryUtil.memFree(stripe);
             }
         } finally {
-            if (converted != null && converted != pixel) MemoryUtil.memFree(converted);
+            if (converted != null) s().pixelUploads.release(converted, pixel);
             MemoryUtil.memFree(pixel);
         }
     }
@@ -5646,6 +5933,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void multiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
         if (drawcount <= 0) return;
+        if (hasGeometry(s())) {
+            drawGeometryIndirect(s(), mode, 0, indirect, drawcount, stride);
+            return;
+        }
         if (stride < 0 || (stride & 3) != 0)
             throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
         final int commandStride = stride == 0 ? 16 : stride;
@@ -5658,6 +5949,30 @@ public class SDLGPURenderBackend extends RenderBackend {
                 final int offset = draw * commandStride;
                 final int count = commands.getInt(offset), instances = commands.getInt(offset + 4), first = commands.getInt(offset + 8), baseInstance = commands.getInt(offset + 12);
                 drawArraysWithBaseInstance(mode, first, count, instances, baseInstance);
+            }
+        } finally {
+            MemoryUtil.memFree(commands);
+        }
+    }
+
+    private void drawGeometryIndirect(ContextState st, int mode, int type, long indirect, int drawCount, int stride) {
+        if (stride < 0 || (stride & 3) != 0)
+            throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
+        int commandBytes = type == 0 ? 16 : 20;
+        int spacing = stride == 0 ? commandBytes : stride;
+        int size = Math.addExact(Math.multiplyExact(drawCount - 1, spacing), commandBytes);
+        ByteBuffer commands = MemoryUtil.memAlloc(size);
+        try {
+            readGeometryBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
+            for (int i = 0; i < drawCount; i++) {
+                int offset = i * spacing;
+                int count = commands.getInt(offset);
+                int instances = commands.getInt(offset + 4);
+                int first = commands.getInt(offset + 8);
+                int baseInstance = commands.getInt(offset + commandBytes - 4);
+                long indexOffset = type == 0 ? 0 : Integer.toUnsignedLong(first) * FormatMap.indexElementSize(type);
+                int baseVertex = type == 0 ? 0 : commands.getInt(offset + 12);
+                drawGeometry(st, mode, first, count, type, indexOffset, instances, baseVertex, baseInstance, i);
             }
         } finally {
             MemoryUtil.memFree(commands);
@@ -5686,11 +6001,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (meta == null || level >= meta.levels()) return;
         final int mipW = PixelOps.mipLevelSize(meta.width(), level);
         final int mipH = PixelOps.mipLevelSize(meta.height(), level);
-        final int mipD = PixelOps.mipLevelSize(meta.depth(), level);
+        final int mipD = TextureTransfers.mipDepth(meta, level);
+        if (meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
+            clearTexSubImage(texture, level, 0, 0, 0, mipW, TextureTransfers.mipHeight(meta, level), mipD, format, type, null);
+            return;
+        }
         final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
         if (mipW <= 0 || mipH <= 0 || bpp <= 0) return;
 
-        if (mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
+        if (level == 0 && mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
             && image3DClear.clear(texture, mipW, mipH, mipD)) {
             return;
         }
@@ -5719,9 +6038,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
         final ContextState cs = s();
         if (unit < 0 || unit >= ContextState.MAX_IMAGE_UNITS) return;
-        if (texture != 0) {
-            resourceManager.ensureTextureUsage(texture, imageUsageForAccess(access));
-        }
         cs.boundStorageTextureByUnit[unit] = texture;
         cs.boundStorageTextureLevel[unit] = level;
         cs.boundStorageTextureLayered[unit] = layered;
@@ -5731,14 +6047,20 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     public static int imageUsageForAccess(int access) {
-        return access == GL15.GL_READ_ONLY ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ : SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        return switch (access) {
+            case GL15.GL_READ_ONLY -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+            case GL15.GL_WRITE_ONLY -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+            case GL15.GL_READ_WRITE -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+            default -> throw new IllegalArgumentException("Unknown image access 0x" + Integer.toHexString(access));
+        };
     }
 
     @Override
     public void memoryBarrier(int barriers) {
-        // Graphics storage bindings are read-only on SDL_GPU; RW is compute-pass only
+        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0) {
+            computeBinder.endBatchPassIfOpen(s());
+        }
         frameManager.endCopyPassIfActive();
-        // Replayed vertex image writes land when the render pass ends, and a barrier promises them to the draws after it
         if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0 && vertexWriteReplayer.hasPending()) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         }
@@ -5944,6 +6266,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void drawArraysInstanced(int mode, int first, int count, int primcount) {
         if (count <= 0 || primcount <= 0) return;
         final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometry(st, mode, first, count, 0, 0, primcount, 0, 0, 0);
+            return;
+        }
         if (st.rasterizerDiscard) return;
         if (!frameManager.isFrameActive()) return;
         prepareVertexWrites(st);
@@ -5962,6 +6288,12 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
         if (firsts == null || counts == null) return;
         final int n = Math.min(firsts.remaining(), counts.remaining());
+        if (hasGeometry(s())) {
+            for (int i = 0; i < n; i++)
+                drawGeometry(s(), mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i),
+                    0, 0, 1, 0, 0, i);
+            return;
+        }
         for (int i = 0; i < n; i++) {
             drawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i));
         }

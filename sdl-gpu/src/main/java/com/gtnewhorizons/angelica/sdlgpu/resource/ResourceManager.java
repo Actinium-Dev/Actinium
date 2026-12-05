@@ -17,6 +17,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -72,7 +73,9 @@ import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_DownloadFromGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPUTextureSupportsFormat;
+import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
@@ -94,6 +97,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_INT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_INT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_UINT;
@@ -169,6 +173,7 @@ public final class ResourceManager {
     private final Int2IntOpenHashMap bufferGlUsages = new Int2IntOpenHashMap();
     private final Int2IntOpenHashMap bufferStorageFlags = new Int2IntOpenHashMap();
     private final IntOpenHashSet undefinedContentBuffers = new IntOpenHashSet();
+    private final IntOpenHashSet exactStorageBuffers = new IntOpenHashSet();
     private final Int2LongOpenHashMap samplerHandles = new Int2LongOpenHashMap();
 
     private final LongOpenHashSet liveBufferHandles = new LongOpenHashSet();
@@ -189,6 +194,7 @@ public final class ResourceManager {
     private final IntOpenHashSet eboShadowWanted = new IntOpenHashSet();
     private static final int MAX_ARRAY_SHADOW_BUFFER_BYTES = 8 << 20;
     private final Int2ObjectOpenHashMap<ByteBuffer> arrayShadows = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<ByteBuffer> indirectShadows = new Int2ObjectOpenHashMap<>();
     private final IntOpenHashSet arrayShadowWanted = new IntOpenHashSet();
     private final ObjectArrayFIFOQueue<ByteBuffer> pendingFreeShadows = new ObjectArrayFIFOQueue<>();
     private final Int2LongOpenHashMap eboShadowVersions = new Int2LongOpenHashMap();
@@ -362,6 +368,7 @@ public final class ResourceManager {
                 sdlFormat = fallback;
             } else {
                 LOG.error("No supported format found for GL format 0x{} usage 0x{}", Integer.toHexString(glFormat), Integer.toHexString(usage));
+                if (glFormat == GL30.GL_RGB16F || glFormat == GL30.GL_RG16) return 0;
             }
         }
 
@@ -388,12 +395,21 @@ public final class ResourceManager {
                 device.reportGpuFailure("createTexture " + width + "x" + height + " fmt=0x" + Integer.toHexString(glFormat) + " sdlFmt=0x" + Integer.toHexString(sdlFormat) + " usage=0x" + Integer.toHexString(usage));
                 return 0;
             }
+            final TextureMeta meta = new TextureMeta(glTarget, glFormat, sdlFormat, width, height, dCount, lCount, usage);
+            if (glFormat == GL30.GL_RGB16F) {
+                try {
+                    TextureTransfers.initializeRgb16f(device, handle, meta);
+                } catch (RuntimeException failure) {
+                    SDL_ReleaseGPUTexture(device.getDevice(), handle);
+                    throw failure;
+                }
+            }
             wLock.lock();
             try {
                 textureHandles.put(glId, handle);
                 textureTargets.put(glId, glTarget);
                 liveTextureHandles.add(handle);
-                textureMetas.put(glId, new TextureMeta(glTarget, glFormat, sdlFormat, width, height, dCount, lCount, usage));
+                textureMetas.put(glId, meta);
             } finally {
                 wLock.unlock();
             }
@@ -494,6 +510,8 @@ public final class ResourceManager {
     private volatile Long2ObjectOpenHashMap<AtomicLong> textureWriteVersions = new Long2ObjectOpenHashMap<>();
     private final AtomicLong textureWriteGeneration = new AtomicLong();
 
+    private final Long2IntOpenHashMap writeObservers = new Long2IntOpenHashMap();
+
     public void trackTextureWrites(long handle) {
         if (handle != 0) setWriteTracking(handle, true);
     }
@@ -505,7 +523,12 @@ public final class ResourceManager {
     private void setWriteTracking(long handle, boolean track) {
         wLock.lock();
         try {
-            if (textureWriteVersions.containsKey(handle) == track) return;
+            if (track) {
+                if (writeObservers.addTo(handle, 1) != 0) return;
+            } else {
+                if (writeObservers.addTo(handle, -1) > 1) return;
+                writeObservers.remove(handle);
+            }
             final Long2ObjectOpenHashMap<AtomicLong> versions = new Long2ObjectOpenHashMap<>(textureWriteVersions);
             if (track) versions.put(handle, new AtomicLong());
             else versions.remove(handle);
@@ -616,6 +639,7 @@ public final class ResourceManager {
                         fbo.colorTextures[i] = newHandle;
                         fbo.targetsDirty = true;
                         fbo.cachedFormatsDirty = true;
+                        fbo.colorGlFormats[i] = meta == null ? 0 : meta.glFormat();
                         if (meta != null) {
                             fbo.colorFormats[i] = meta.sdlFormat();
                             if (i == 0) {
@@ -696,6 +720,13 @@ public final class ResourceManager {
 
         final int newUsage = reconcileUsageAndWarn(glId, meta.usage | requiredUsage);
         if ((meta.usage & newUsage) == newUsage) return oldHandle;
+        final int computeUsage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+            | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+        if ((requiredUsage & computeUsage) != 0
+            && !SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, mapTextureType(meta.glTarget), newUsage)) {
+            LOG.error("Texture {} format 0x{} does not support compute usage 0x{}", glId, Integer.toHexString(meta.sdlFormat), Integer.toHexString(newUsage));
+            return oldHandle;
+        }
 
         final long newHandle = createTextureWithSdlFormat(glId, meta.glTarget, meta.sdlFormat, meta.glFormat, meta.width, meta.height, meta.depth, meta.levels, newUsage);
         if (newHandle == 0) return oldHandle;
@@ -706,7 +737,6 @@ public final class ResourceManager {
             return oldHandle;
         }
 
-        frameManager.frame().pendingMipGen.remove(glId);
         releaseTextureDeferred(oldHandle);
         refreshTextureReferences(glId);
         LOG.debug("Recreated texture {} with usage 0x{} -> 0x{} ({}x{})", glId,
@@ -753,6 +783,14 @@ public final class ResourceManager {
         final long cp = frameManager.ensureCopyPass();
         if (cp == 0) return false;
         flushBatchedUploads(cp);
+        copyMipRange(cp, srcTex, 0, dstTex, 0, glTarget, width, height, depth, levels);
+        if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
+        markTextureWritten(dstTex);
+        return true;
+    }
+
+    public static void copyMipRange(long cp, long srcTex, int srcBase, long dstTex, int dstBase,
+                                     int glTarget, int width, int height, int depth, int levels) {
         final boolean volume = glTarget == GL12.GL_TEXTURE_3D;
         final boolean array1D = glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         final int layers = volume ? 1 : Math.max(1, array1D ? height : depth);
@@ -764,15 +802,59 @@ public final class ResourceManager {
                 final int h = array1D ? 1 : Math.max(1, height >> level);
                 final int d = volume ? Math.max(1, depth >> level) : 1;
                 for (int layer = 0; layer < layers; layer++) {
-                    src.texture(srcTex).mip_level(level).layer(layer).x(0).y(0).z(0);
-                    dst.texture(dstTex).mip_level(level).layer(layer).x(0).y(0).z(0);
+                    src.texture(srcTex).mip_level(srcBase + level).layer(layer);
+                    dst.texture(dstTex).mip_level(dstBase + level).layer(layer);
                     SDL_CopyGPUTextureToTexture(cp, src, dst, w, h, d, false);
                 }
             }
         }
-        if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
-        markTextureWritten(dstTex);
+    }
+
+    public long createSampledMipRange(TextureMeta meta) {
+        final int type = mapTextureType(meta.glTarget);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, type, meta.usage)) {
+            throw new IllegalArgumentException("SDL " + device.getDriverName() + " cannot sample GL format 0x"
+                + Integer.toHexString(meta.glFormat) + " with texture type " + type + " and SDL usage " + meta.usage);
+        }
+        return createMipScratch(type, meta.sdlFormat, meta.width, TextureTransfers.mipHeight(meta, 0),
+            TextureTransfers.mipDepth(meta, 0), meta.levels, meta.usage);
+    }
+
+    public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
+        final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        if (base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
+            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), texture);
+            return true;
+        }
+        final int type = mapTextureType(meta.glTarget);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, type, usage)) {
+            LOG.error("Cannot generate color mipmaps for GL format 0x{} with SDL sampler and color target usage", Integer.toHexString(meta.glFormat));
+            return false;
+        }
+        final int width = PixelOps.mipLevelSize(meta.width, base);
+        final int height = TextureTransfers.mipHeight(meta, base);
+        final int layers = TextureTransfers.mipDepth(meta, base);
+        final int levels = last - base + 1;
+        final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
+        final long scratch = createMipScratch(type, meta.sdlFormat, width, height, layers, levels, usage);
+        try {
+            copyMipRange(frameManager.ensureCopyPass(), texture, base, scratch, 0, meta.glTarget,
+                width, array1D ? layers : height, layers, 1);
+            frameManager.endCopyPassIfActive();
+            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), scratch);
+            copyMipRange(frameManager.ensureCopyPass(), scratch, 1, texture, base + 1, meta.glTarget,
+                Math.max(1, width / 2), array1D ? layers : Math.max(1, height / 2),
+                meta.glTarget == GL12.GL_TEXTURE_3D ? Math.max(1, layers / 2) : layers, levels - 1);
+            frameManager.endCopyPassIfActive();
+        } finally {
+            releaseTextureHandle(scratch);
+        }
         return true;
+    }
+
+    /** SDL's D3D12 texture copy addresses plane zero of packed depth/stencil resources. */
+    public boolean copiesStencilMipPlane() {
+        return !"direct3d12".equals(device.getDriverName());
     }
 
     private void restoreTextureHandle(int glId, long handle, TextureMeta meta) {
@@ -878,9 +960,18 @@ public final class ResourceManager {
     }
 
     public long createBuffer(int glId, int usage, long size) {
+        return createBuffer(glId, usage, size, false);
+    }
+
+    /** Preserves the byte count visible to shader runtime arrays in whole-buffer SDL bindings. */
+    public long createExactStorageBuffer(int glId, int usage, int bytes) {
+        return createBuffer(glId, usage, bytes, true);
+    }
+
+    private long createBuffer(int glId, int usage, long size, boolean exact) {
         wLock.lock();
         try {
-            final long pooled = acquirePooledBuffer(usage, size);
+            final long pooled = exact ? 0 : acquirePooledBuffer(usage, size);
             if (pooled != 0) {
                 if (Tracy.ENABLED) bufferPoolHits.incrementAndGet();
                 bufferHandles.put(glId, pooled);
@@ -890,7 +981,7 @@ public final class ResourceManager {
                 notifyBufferLiveness();
                 return pooled;
             }
-            final int bucket = findGpuBucketIndex(size);
+            final int bucket = exact ? -1 : findGpuBucketIndex(size);
             final long allocSize = bucket >= 0 ? GPU_BUFFER_BUCKET_SIZES[bucket] : size;
             try (var stack = stackPush()) {
                 final SDL_GPUBufferCreateInfo ci = SDL_GPUBufferCreateInfo.calloc(stack)
@@ -903,6 +994,7 @@ public final class ResourceManager {
                     return 0;
                 }
                 if (Tracy.ENABLED) bufferCreates.incrementAndGet();
+                if (exact) exactStorageBuffers.add(glId);
                 bufferHandles.put(glId, handle);
                 liveBufferHandles.add(handle);
                 bufferSizes.put(glId, size);
@@ -940,8 +1032,10 @@ public final class ResourceManager {
             deleteUboShadow(glId);
             hadEboShadow = deleteEboShadow(glId);
             deleteArrayShadow(glId);
+            dropIndirectShadow(glId);
             if (handle != 0) {
-                returnBufferToPool(handle, usage, size);
+                if (exactStorageBuffers.remove(glId)) deferredBufferReleases.add(handle);
+                else returnBufferToPool(handle, usage, size);
                 notifyBufferLiveness();
             }
         } finally {
@@ -1427,6 +1521,40 @@ public final class ResourceManager {
         eboShadowVersions.remove(bufferGlId);
         eboShadowWanted.remove(bufferGlId);
         return existing != null;
+    }
+
+    /** Retains CPU-authored draw commands for geometry emulation. */
+    public void retainIndirectShadow(int glId, ByteBuffer data) {
+        wLock.lock();
+        try {
+            dropIndirectShadow(glId);
+            final ByteBuffer shadow = memAlloc(data.remaining());
+            shadow.put(data.duplicate()).flip();
+            indirectShadows.put(glId, shadow);
+        } finally { wLock.unlock(); }
+    }
+
+    /** Copies an unchanged command range without submitting GPU work. */
+    public boolean readIndirectShadow(int glId, long offset, ByteBuffer destination) {
+        rLock.lock();
+        try {
+            if ((bufferUsages.get(glId) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0
+                || persistentMappings.containsKey(glId)) return false;
+            final ByteBuffer shadow = indirectShadows.get(glId);
+            final int length = destination.remaining();
+            if (shadow == null || offset < 0 || offset > shadow.limit() - length) return false;
+            destination.put(shadow.slice((int) offset, length));
+            return true;
+        } finally { rLock.unlock(); }
+    }
+
+    /** Invalidates commands when their backing storage changes. */
+    public void dropIndirectShadow(int glId) {
+        wLock.lock();
+        try {
+            final ByteBuffer shadow = indirectShadows.remove(glId);
+            if (shadow != null) memFree(shadow);
+        } finally { wLock.unlock(); }
     }
 
     public boolean canShadowArrayBuffer(int size) {
@@ -2386,6 +2514,21 @@ public final class ResourceManager {
         return fallbackTexture;
     }
 
+    public long createComputeImageView(int target, int format, int width, int height, int depth, int usage) {
+        final int type = mapTextureType(target);
+        if (!SDL_GPUTextureSupportsFormat(device.getDevice(), format, type, usage)) {
+            throw new IllegalArgumentException("Unsupported SDL compute image format " + format + " with usage 0x" + Integer.toHexString(usage));
+        }
+        try (var stack = stackPush()) {
+            final var info = SDL_GPUTextureCreateInfo.calloc(stack).type(type).format(format).width(width).height(height)
+                .layer_count_or_depth(depth).num_levels(1).usage(usage);
+            final long texture = SDL_CreateGPUTexture(device.getDevice(), info);
+            if (texture == 0) throw new IllegalStateException("Failed to allocate compute image view: " + SDLError.SDL_GetError());
+            trackTextureHandle(texture);
+            return texture;
+        }
+    }
+
     public long createStorageReadTexture(TextureMeta meta, int sdlFormat, int extraUsage) {
         final int type = mapTextureType(meta.glTarget());
         final int usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | extraUsage;
@@ -2566,19 +2709,32 @@ public final class ResourceManager {
         releaseTransferBuffer(xfer);
     }
 
-    private long dummyColorTarget;
-    public long getOrCreateDummyColorTarget() {
-        if (dummyColorTarget != 0) return dummyColorTarget;
+    private final long[] discardColorTargets = new long[ContextState.MAX_COLOR_ATTACHMENTS];
+    private final int[] discardWidths = new int[ContextState.MAX_COLOR_ATTACHMENTS];
+    private final int[] discardHeights = new int[ContextState.MAX_COLOR_ATTACHMENTS];
+
+    /** SDL requires a distinct attachment for each hole inside a GL draw-buffer list. */
+    public long discardColorTarget(int slot, int width, int height) {
+        if (discardColorTargets[slot] != 0 && discardWidths[slot] == width && discardHeights[slot] == height) {
+            return discardColorTargets[slot];
+        }
         try (var stack = stackPush()) {
             final SDL_GPUTextureCreateInfo ci = SDL_GPUTextureCreateInfo.calloc(stack)
                 .type(SDL_GPU_TEXTURETYPE_2D)
                 .format(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
                 .usage(SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)
-                .width(1).height(1).layer_count_or_depth(1).num_levels(1);
-            dummyColorTarget = SDL_CreateGPUTexture(device.getDevice(), ci);
+                .width(width).height(height).layer_count_or_depth(1).num_levels(1);
+            final long handle = SDL_CreateGPUTexture(device.getDevice(), ci);
+            if (handle == 0L) {
+                throw new IllegalStateException("Failed to allocate discard color target: " + SDLError.SDL_GetError());
+            }
+            trackTextureHandle(handle);
+            releaseTextureHandle(discardColorTargets[slot]);
+            discardColorTargets[slot] = handle;
+            discardWidths[slot] = width;
+            discardHeights[slot] = height;
+            return handle;
         }
-        trackTextureHandle(dummyColorTarget);
-        return dummyColorTarget;
     }
 
     public long getOrCreateSwapchainDepthStencil(int width, int height) {
@@ -2614,13 +2770,17 @@ public final class ResourceManager {
     }
 
     public long createScratchTexture(int sdlFormat, int width, int height, int usage) {
+        return createMipScratch(SDL_GPU_TEXTURETYPE_2D, sdlFormat, width, height, 1, 1, usage);
+    }
+
+    private long createMipScratch(int type, int sdlFormat, int width, int height, int layers, int levels, int usage) {
         final long handle;
         try (var stack = stackPush()) {
             final SDL_GPUTextureCreateInfo ci = SDL_GPUTextureCreateInfo.calloc(stack)
-                .type(SDL_GPU_TEXTURETYPE_2D)
+                .type(type)
                 .format(sdlFormat)
                 .usage(usage)
-                .width(width).height(height).layer_count_or_depth(1).num_levels(1);
+                .width(width).height(height).layer_count_or_depth(layers).num_levels(levels);
             handle = SDL_CreateGPUTexture(device.getDevice(), ci);
         }
         if (handle == 0) {
@@ -2766,7 +2926,8 @@ public final class ResourceManager {
             case GL21.GL_SRGB8_ALPHA8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
             case GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
             case GL11.GL_RGBA16 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
-            case GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            case GL30.GL_RGB16F, GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            case GL30.GL_RG16 -> SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
             case GL30.GL_R8 -> SDL_GPU_TEXTUREFORMAT_R8_UNORM;
             case GL30.GL_RG8 -> SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
             case GL30.GL_R16F -> SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
@@ -2887,9 +3048,9 @@ public final class ResourceManager {
             releaseBufferHandle(fallbackStorageBuffer);
             fallbackStorageBuffer = 0;
         }
-        if (dummyColorTarget != 0) {
-            releaseTextureHandle(dummyColorTarget);
-            dummyColorTarget = 0;
+        for (int slot = 0; slot < discardColorTargets.length; slot++) {
+            releaseTextureHandle(discardColorTargets[slot]);
+            discardColorTargets[slot] = 0;
         }
         if (swapchainDepthStencil != 0) {
             releaseTextureHandle(swapchainDepthStencil);
@@ -2914,6 +3075,7 @@ public final class ResourceManager {
         releaseAllAndClear(bufferHandles, this::releaseBufferHandle);
         releaseAllAndClear(samplerHandles, h -> SDL_ReleaseGPUSampler(dev, h));
         bufferSizes.clear();
+        exactStorageBuffers.clear();
         bufferUsages.clear();
         bufferGlUsages.clear();
         bufferStorageFlags.clear();
@@ -2928,6 +3090,8 @@ public final class ResourceManager {
         eboShadowWanted.clear();
         for (ByteBuffer bb : arrayShadows.values()) memFree(bb);
         arrayShadows.clear();
+        for (ByteBuffer bb : indirectShadows.values()) memFree(bb);
+        indirectShadows.clear();
         arrayShadowWanted.clear();
         for (ByteBuffer bb : pboStagingData.values()) memFree(bb);
         pboStagingData.clear();

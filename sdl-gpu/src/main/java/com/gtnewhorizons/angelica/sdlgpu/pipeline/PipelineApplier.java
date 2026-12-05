@@ -44,6 +44,7 @@ import java.util.Arrays;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_DONT_CARE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_DONT_CARE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
@@ -155,6 +156,7 @@ public final class PipelineApplier {
         if (!f.frameActive) return;
 
         fboClearTracker.flushPendingClearsForBoundSamplers(st);
+        if (draw) samplerBinder.prepareGraphics(st);
 
         if (!st.deferUploads) {
             persistentSync.uploadDirtyPersistentRegion();
@@ -187,6 +189,10 @@ public final class PipelineApplier {
         }
 
         if (fbo.targetsDirty) fbo.recomputeTargets();
+        if (fbo.cachedFormatsDirty) {
+            fboClearTracker.updatePipelineCacheColorFormats(st, fbo);
+            st.pipeline.markOutputDirty();
+        }
         if (!fbo.hasAnyColor && fbo.depthTexture == 0) return;
 
         final long primaryTarget = fbo.primaryTarget;
@@ -200,24 +206,19 @@ public final class PipelineApplier {
         fboClearTracker.materializePendingClearsForMipTargets(st, fbo);
 
         final int totalTargets = fbo.drawBuffers.length;
-        final long dummyTex = totalTargets > 0 ? resourceManager.getOrCreateDummyColorTarget() : 0L;
-
+        fbo.cachedColorTargets.position(0).limit(totalTargets);
         int proposedClearOps = 0;
         long layoutHash = Hashing.fmix64(0xA5A5A5A5A5A5A5A5L, totalTargets);
         for (int i = 0; i < totalTargets; i++) {
             final int db = fbo.drawBuffers[i];
-            final long tex;
-            final int level;
-            if (db >= 0 && db < ContextState.MAX_COLOR_ATTACHMENTS && fbo.colorTextures[db] != 0) {
-                tex = fbo.colorTextures[db];
-                level = fbo.colorLevels[db];
-            } else {
-                tex = dummyTex;
-                level = 0;
-            }
-            final boolean pendingClear = tex != dummyTex && st.pendingColorTextures.contains(tex);
-            final boolean defined = tex != dummyTex && resourceManager.isTextureContentDefined(tex);
-            final boolean firstUse = !pendingClear && tex != dummyTex && !defined && level == 0;
+            final boolean attached = db >= 0 && fbo.colorTextures[db] != 0;
+            final long tex = attached ? fbo.colorTextures[db] : discardColorTarget(fbo, i);
+            final int level = attached ? fbo.colorLevels[db] : 0;
+            final long ctAddr = fbo.cachedColorTargets.address() + (long) i * SDL_GPUColorTargetInfo.SIZEOF;
+            MemoryAccess.putAddress(ctAddr + SDL_GPUColorTargetInfo.TEXTURE, tex);
+            MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.MIP_LEVEL, level);
+            final boolean pendingClear = attached && st.pendingColorTextures.contains(tex);
+            final boolean firstUse = attached && !pendingClear && level == 0 && !resourceManager.isTextureContentDefined(tex);
             if (pendingClear || firstUse) proposedClearOps |= 1 << i;
             layoutHash = Hashing.fmix64(layoutHash, tex);
             layoutHash = Hashing.fmix64(layoutHash, db);
@@ -265,22 +266,13 @@ public final class PipelineApplier {
                 colorTargets = fbo.cachedColorTargets.position(0).limit(totalTargets);
                 for (int i = 0; i < totalTargets; i++) {
                     final int db = fbo.drawBuffers[i];
-                    final long tex;
-                    final int level;
-                    if (db >= 0 && db < ContextState.MAX_COLOR_ATTACHMENTS && fbo.colorTextures[db] != 0) {
-                        tex = fbo.colorTextures[db];
-                        level = fbo.colorLevels[db];
-                    } else {
-                        tex = dummyTex;
-                        level = 0;
-                    }
-                    final boolean pendingClear = tex != dummyTex && st.pendingColorTextures.contains(tex);
+                    final boolean attached = db >= 0 && fbo.colorTextures[db] != 0;
+                    final long tex = colorTargets.get(i).texture();
+                    final boolean pendingClear = attached && st.pendingColorTextures.contains(tex);
                     final boolean clearThis = (proposedClearOps & (1 << i)) != 0;
                     final long ctAddr = colorTargets.address() + (long) i * SDL_GPUColorTargetInfo.SIZEOF;
-                    MemoryAccess.putAddress(ctAddr + SDL_GPUColorTargetInfo.TEXTURE, tex);
-                    MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.MIP_LEVEL, level);
-                    MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.LOAD_OP, clearThis ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD);
-                    MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.STORE_OP, db >= 0 ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE);
+                    MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.LOAD_OP, clearThis ? SDL_GPU_LOADOP_CLEAR : attached ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE);
+                    MemoryAccess.putInt(ctAddr + SDL_GPUColorTargetInfo.STORE_OP, attached ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE);
                     if (clearThis) {
                         final long ccAddr = ctAddr + SDL_GPUColorTargetInfo.CLEAR_COLOR;
                         if (pendingClear) {
@@ -293,7 +285,7 @@ public final class PipelineApplier {
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.R, st.clearR);
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.G, st.clearG);
                             MemoryAccess.putFloat(ccAddr + SDL_FColor.B, st.clearB);
-                            MemoryAccess.putFloat(ccAddr + SDL_FColor.A, st.clearA);
+                            MemoryAccess.putFloat(ccAddr + SDL_FColor.A, fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA);
                         }
                     }
                 }
@@ -331,17 +323,33 @@ public final class PipelineApplier {
             fbo.cachedTargetsValid = true;
         }
 
-        consumeClears(resourceManager, st, fbo, dummyTex, proposedClearOps, proposedDepthClear, proposedStencilClear, depthHasStencil);
+        consumeClears(resourceManager, st, fbo, proposedClearOps, proposedDepthClear, proposedStencilClear, depthHasStencil);
 
         frameManager.beginRenderPass(colorTargets, depthTarget);
         frameManager.setActiveLayoutHash(fbo.structuralLayoutHash);
     }
 
-    static void consumeClears(ResourceManager rm, ContextState st, FboState fbo, long dummyTex, int clearOps, boolean depthClear, boolean stencilClear, boolean depthHasStencil) {
+    private long discardColorTarget(FboState fbo, int slot) {
+        int texture = fbo.depthGlId;
+        int level = fbo.depthLevel;
+        for (int db : fbo.drawBuffers) {
+            if (db >= 0 && fbo.colorTextures[db] != 0) {
+                texture = fbo.colorGlIds[db];
+                level = fbo.colorLevels[db];
+                break;
+            }
+        }
+        final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
+        int width = meta != null ? PixelOps.mipLevelSize(meta.width(), level) : fbo.width;
+        int height = meta != null ? PixelOps.mipLevelSize(meta.height(), level) : fbo.height;
+        return resourceManager.discardColorTarget(slot, width, height);
+    }
+
+    static void consumeClears(ResourceManager rm, ContextState st, FboState fbo, int clearOps, boolean depthClear, boolean stencilClear, boolean depthHasStencil) {
         for (int i = 0, n = fbo.drawBuffers.length; i < n; i++) {
             final int db = fbo.drawBuffers[i];
             final long tex = (db >= 0 && db < ContextState.MAX_COLOR_ATTACHMENTS) ? fbo.colorTextures[db] : 0L;
-            if (tex == 0 || tex == dummyTex) continue;
+            if (tex == 0) continue;
             st.pendingColorTextures.remove(tex);
             if ((clearOps & (1 << i)) != 0) rm.markTextureContentDefined(tex);
         }

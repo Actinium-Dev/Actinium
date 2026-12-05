@@ -15,6 +15,7 @@ import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
+import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
@@ -224,6 +225,9 @@ public class ShaderTransformer {
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(computeTypes, parameters);
         }
+        if (parameters instanceof ComputeParameters computeParameters) {
+            SdlComputeImageFormats.transform(transformer, computeParameters.getColorImageFormats());
+        }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);
         }
@@ -382,9 +386,13 @@ public class ShaderTransformer {
             return;
         }
 
-        final String vsh = result.get(PatchShaderType.VERTEX);
+        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
         final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.RwExtractMode vertexMode = patchType == Patch.COMPOSITE ? RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH : null;
+        final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
+            case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
+            case COMPOSITE -> RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH;
+            default -> null;
+        };
         final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtract(vsh, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
 
@@ -417,7 +425,7 @@ public class ShaderTransformer {
             Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
         }
 
-        final String vsh = result.get(PatchShaderType.VERTEX);
+        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
         final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtractVertexReplay(vsh) : null;
         if (vshResult == null) return;
         result.put(PatchShaderType.VERTEX, vshResult.strippedSource());

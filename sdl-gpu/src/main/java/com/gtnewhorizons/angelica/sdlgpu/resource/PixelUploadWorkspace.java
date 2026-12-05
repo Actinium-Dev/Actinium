@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -22,6 +23,15 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
                               ContextState.PixelStoreState pixelStore) {
         return PixelOps.prepareUploadBuffer(format, type, destinationFormat, source, width, height,
             pixelStore, inputView, this);
+    }
+
+    /** Uses the GL internal format to discard alpha when the SDL allocation has an extra channel. */
+    public ByteBuffer prepare(int format, int type, ResourceManager.TextureMeta meta, ByteBuffer source,
+        int width, int height, int depth, boolean volume, ContextState.PixelStoreState store) {
+        if (source != null && Color16Upload.supports(meta.sdlFormat()))
+            return Color16Upload.convert(format, type, meta.sdlFormat(), meta.glFormat() == GL30.GL_RGB16F,
+                source, width, height, depth, volume, store, this);
+        return prepare(format, type, meta.sdlFormat(), source, width, Math.multiplyExact(height, depth), store);
     }
 
     /** Supplies reusable destination memory after the pixel converter determines its exact output size. */

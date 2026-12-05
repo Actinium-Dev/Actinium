@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 
@@ -11,6 +12,7 @@ public final class FboState {
     public final long[] colorTextures = new long[MAX_COLOR_ATTACHMENTS];
     public final int[] colorGlIds = new int[MAX_COLOR_ATTACHMENTS];
     public final int[] colorFormats = new int[MAX_COLOR_ATTACHMENTS];
+    public final int[] colorGlFormats = new int[MAX_COLOR_ATTACHMENTS];
     public final int[] colorLevels = new int[MAX_COLOR_ATTACHMENTS];
     public int colorAttachmentCount;
     public boolean readOnlyColor;
@@ -25,6 +27,7 @@ public final class FboState {
     public int width, height;
 
     public int[] cachedColorFormats;
+    public int opaqueDrawSlots;
     public boolean cachedFormatsDirty = true;
 
     public long primaryTarget;
@@ -73,11 +76,16 @@ public final class FboState {
         structuralLayoutHash = h;
     }
 
+    public boolean hasImplicitAlpha(int attachment) {
+        return attachment >= 0 && attachment < colorGlFormats.length && colorGlFormats[attachment] == GL30.GL_RGB16F;
+    }
+
     public void detachColor(int colorIdx) {
         if (colorIdx < 0 || colorIdx >= MAX_COLOR_ATTACHMENTS) return;
         colorTextures[colorIdx] = 0L;
         colorGlIds[colorIdx] = 0;
         colorFormats[colorIdx] = 0;
+        colorGlFormats[colorIdx] = 0;
         colorLevels[colorIdx] = 0;
         int newCount = 0;
         for (int i = 0; i < MAX_COLOR_ATTACHMENTS; i++) {

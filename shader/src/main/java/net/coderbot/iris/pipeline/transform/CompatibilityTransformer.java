@@ -104,7 +104,7 @@ public class CompatibilityTransformer {
                     : length(%s) < maxdist ? length(%s) - 1.0 : 100000000.0;
                 """.formatted(position, position, position);
         }
-        return referenceMatcher.replaceAll(matchResult -> replacement);
+        return referenceMatcher.replaceAll(Matcher.quoteReplacement(replacement));
     }
 
     static String patchCloudMovementTime(String fragment) {

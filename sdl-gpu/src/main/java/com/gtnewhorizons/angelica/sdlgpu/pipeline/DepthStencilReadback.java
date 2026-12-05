@@ -38,6 +38,7 @@ public final class DepthStencilReadback {
 
     private final FullscreenPass.Fragment depthFragment;
     private final FullscreenPass.Fragment stencilFragment;
+    private final FullscreenPass.Fragment stencilIntegerFragment;
 
     private long depthPipeline;
     private final long[] stencilPipelines = new long[STENCIL_BITS];
@@ -53,15 +54,16 @@ public final class DepthStencilReadback {
         this.pipelineStore = pipelineStore;
         this.fboClearTracker = fboClearTracker;
         this.fullscreen = fullscreen;
-        depthFragment = fullscreen.fragment(DEPTH_FRAGMENT_SOURCE, -1);
+        depthFragment = fullscreen.fragment(DEPTH_FRAGMENT_SOURCE, 16);
         stencilFragment = fullscreen.fragment(STENCIL_FRAGMENT_SOURCE, 16);
+        stencilIntegerFragment = fullscreen.fragment("angelica:sdlgpu/stencil_uint.fsh", -1);
     }
 
     private final class Builder implements LongSupplier {
         @Override public long getAsLong() { return buildBit < 0 ? createDepthPipeline() : createStencilPipeline(buildBit, buildDepthFormat); }
     }
 
-    public long renderDepth(ContextState st, long depthTexture, int depthSdlFormat, int width, int height) {
+    public long renderDepth(ContextState st, long depthTexture, int level, int width, int height) {
         final FrameState f = frameManager.frame();
         if (!canRender(f, depthTexture, width, height)) return 0L;
         if (depthTexture == resourceManager.getSwapchainDepthStencil() && !resourceManager.isSwapchainDepthStencilSampleable()) return 0L;
@@ -81,35 +83,54 @@ public final class DepthStencilReadback {
             final SDL_GPUTextureSamplerBinding.Buffer binding = SDL_GPUTextureSamplerBinding.calloc(1, stack);
             binding.get(0).texture(depthTexture).sampler(sampler);
             SDL_BindGPUFragmentSamplers(rp, 0, binding);
+            SDL_PushGPUFragmentUniformData(f.commandBuffer, 0, stack.calloc(16).putInt(0, level));
             SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
             frameManager.endRenderPassIfActive(f, FrameManager.PASS_END_READBACK);
         }
         FullscreenPass.markStateClobbered(st);
+        st.lastPushedProgramFs = -1;
         return scratch;
     }
 
-    public long renderStencil(ContextState st, long depthStencilTexture, int depthSdlFormat, int width, int height) {
+    public long renderStencil(ContextState st, long depthStencilTexture, int depthSdlFormat, int level, int width, int height) {
         final FrameState f = frameManager.frame();
         if (!canRender(f, depthStencilTexture, width, height)) return 0L;
-        if (!ensureStencilPipelines(depthSdlFormat)) return 0L;
         applyPendingClears(st, f, depthStencilTexture);
         final long scratch = ensureStencilScratch(st, width, height);
 
+        frameManager.endCopyPassIfActive();
         frameManager.endRenderPassIfActive(f, FrameManager.PASS_END_READBACK);
+        if (level == 0 || !resourceManager.copiesStencilMipPlane()) {
+            encodeStencil(f.commandBuffer, depthStencilTexture, depthSdlFormat, level, 0, scratch);
+        } else {
+            long source = resourceManager.createScratchTexture(depthSdlFormat, width, height, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+            try {
+                DepthMipmapPass.copyLevel(f.commandBuffer, depthStencilTexture, level, 0, source, width, height);
+                encodeStencil(f.commandBuffer, source, depthSdlFormat, 0, 0, scratch);
+            } finally {
+                resourceManager.releaseTextureHandle(source);
+            }
+        }
+        FullscreenPass.markStateClobbered(st);
+        st.lastPushedProgramFs = -1;
+        return scratch;
+    }
+
+    synchronized void encodeStencil(long cb, long depthStencilTexture, int format, int level, int layer, long scratch) {
+        if (!ensureStencilPipelines(format)) throw new IllegalStateException("Failed to create SDL stencil extraction pipelines");
         try (MemoryStack stack = stackPush()) {
             final SDL_GPUColorTargetInfo.Buffer color = colorTarget(stack, scratch, SDL_GPU_LOADOP_CLEAR);
             final SDL_GPUDepthStencilTargetInfo ds = SDL_GPUDepthStencilTargetInfo.calloc(stack);
             final long dsAddr = ds.address();
             MemoryAccess.putAddress(dsAddr + SDL_GPUDepthStencilTargetInfo.TEXTURE, depthStencilTexture);
+            ds.mip_level((byte) level).layer((byte) layer);
             MemoryAccess.putInt(dsAddr + SDL_GPUDepthStencilTargetInfo.LOAD_OP, SDL_GPU_LOADOP_LOAD);
             MemoryAccess.putInt(dsAddr + SDL_GPUDepthStencilTargetInfo.STORE_OP, SDL_GPU_STOREOP_STORE);
             MemoryAccess.putInt(dsAddr + SDL_GPUDepthStencilTargetInfo.STENCIL_LOAD_OP, SDL_GPU_LOADOP_LOAD);
             MemoryAccess.putInt(dsAddr + SDL_GPUDepthStencilTargetInfo.STENCIL_STORE_OP, SDL_GPU_STOREOP_STORE);
 
-            final long rp = frameManager.beginRenderPass(color, ds);
-            final long cb = frameManager.getCommandBuffer(f);
-            FullscreenPass.setViewport(rp, st, width, height, 0f);
-            FullscreenPass.setScissor(rp, st, 0, 0, width, height);
+            final long rp = SDL_BeginGPURenderPass(cb, color, ds);
+            if (rp == 0) throw new IllegalStateException("Failed to begin SDL stencil extraction pass");
             final ByteBuffer bitValue = stack.calloc(16);
             for (int b = 0; b < STENCIL_BITS; b++) {
                 SDL_BindGPUGraphicsPipeline(rp, stencilPipelines[b]);
@@ -118,11 +139,43 @@ public final class DepthStencilReadback {
                 SDL_PushGPUFragmentUniformData(cb, 0, bitValue);
                 SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
             }
-            frameManager.endRenderPassIfActive(f, FrameManager.PASS_END_READBACK);
+            SDL_EndGPURenderPass(rp);
         }
-        FullscreenPass.markStateClobbered(st);
-        st.lastPushedProgramFs = -1;
-        return scratch;
+    }
+
+    public void sampleStencilLevel(ContextState st, long source, ResourceManager.TextureMeta meta, int level, int layer,
+                                   long target, int targetLevel, int width, int height) {
+        final long cb = frameManager.getCommandBuffer();
+        final long encoded = ensureStencilScratch(st, width, height);
+        if (resourceManager.copiesStencilMipPlane() && (level != 0 || layer != 0)) {
+            long isolated = resourceManager.createScratchTexture(meta.sdlFormat(), width, height, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+            try {
+                DepthMipmapPass.copyLevel(cb, source, level, layer, isolated, width, height);
+                encodeStencil(cb, isolated, meta.sdlFormat(), 0, 0, encoded);
+            } finally {
+                resourceManager.releaseTextureHandle(isolated);
+            }
+        } else {
+            encodeStencil(cb, source, meta.sdlFormat(), level, layer, encoded);
+        }
+        final long pipeline = pipelineStore.getOrBuild(Hashing.fmix64(KEY_SEED, -2), () -> {
+            try (MemoryStack stack = stackPush()) {
+                var colors = SDL_GPUColorTargetDescription.calloc(1, stack).format(SDL_GPU_TEXTUREFORMAT_R8_UINT);
+                return fullscreen.createPipeline(pipelineStore, stack, stencilIntegerFragment.shader(), colors, 1,
+                    SDL_GPUDepthStencilState.calloc(stack).compare_op(SDL_GPU_COMPAREOP_ALWAYS), 0, "stencil sampling");
+            }
+        });
+        if (pipeline == 0) throw new IllegalStateException("Failed to create SDL integer stencil sampling pipeline");
+        try (MemoryStack stack = stackPush()) {
+            var color = colorTarget(stack, target, SDL_GPU_LOADOP_DONT_CARE).mip_level(targetLevel).layer_or_depth_plane(layer);
+            long pass = SDL_BeginGPURenderPass(cb, color, null);
+            if (pass == 0) throw new IllegalStateException("Failed to begin SDL integer stencil conversion");
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            var binding = SDL_GPUTextureSamplerBinding.calloc(1, stack).texture(encoded).sampler(fullscreen.getNearestSampler());
+            SDL_BindGPUFragmentSamplers(pass, 0, binding);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        }
     }
 
     private static boolean canRender(FrameState f, long texture, int width, int height) {
@@ -160,7 +213,7 @@ public final class DepthStencilReadback {
     private long ensureStencilScratch(ContextState st, int width, int height) {
         if (st.readbackStencilScratch == 0L || st.readbackStencilScratchWidth != width || st.readbackStencilScratchHeight != height) {
             if (st.readbackStencilScratch != 0L) resourceManager.releaseTextureDeferred(st.readbackStencilScratch);
-            st.readbackStencilScratch = resourceManager.createScratchTexture(STENCIL_TARGET_FORMAT, width, height, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+            st.readbackStencilScratch = resourceManager.createScratchTexture(STENCIL_TARGET_FORMAT, width, height, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
             st.readbackStencilScratchWidth = width;
             st.readbackStencilScratchHeight = height;
         }

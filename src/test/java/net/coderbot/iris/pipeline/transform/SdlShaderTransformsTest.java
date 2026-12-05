@@ -1,12 +1,21 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.gl.shader.StandardMacros;
+import net.coderbot.iris.pipeline.HandRenderer;
+import net.coderbot.iris.shaderpack.ShaderPackWorkarounds;
+import net.coderbot.iris.shaderpack.StringPair;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shaderpack.include.IncludeGraph;
+import net.coderbot.iris.shaderpack.include.IncludeProcessor;
+import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -19,6 +28,9 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.io.IOException;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -209,15 +221,106 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void chunkImageWritesUseTheCompleteLocalVertexFormat() {
+    void fragmentDiscardSkipsTheComputeImageWrite() {
+        String fragment = """
+            #version 460 core
+            layout(rgba16f) writeonly uniform image2D marks;
+            void main() {
+                if (gl_FragCoord.x < 2.0) discard;
+                imageStore(marks, ivec2(gl_FragCoord.xy), vec4(1.0));
+            }
+            """;
+        var result = RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, "composite");
+        var raster = ShaderParser.parseShader(result.strippedSource()).full();
+        var compute = ShaderParser.parseShader(result.computeSource()).full();
+        var body = GlslAstHelpers.collectAll(compute, GLSLParser.Function_definitionContext.class).stream()
+            .filter(function -> function.function_prototype().IDENTIFIER().getText().equals("_vg_body"))
+            .findFirst().orElseThrow();
+        var branch = GlslAstHelpers.collectAll(body, GLSLParser.Selection_statementContext.class).getFirst();
+        assertNotNull(GlslAstHelpers.collectAll(branch, GLSLParser.Jump_statementContext.class).getFirst().RETURN());
+        assertNotNull(GlslAstHelpers.collectAll(raster, GLSLParser.Jump_statementContext.class).getFirst().DISCARD());
+        assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+        assertCompiles(result.strippedSource(), GL20.GL_FRAGMENT_SHADER);
+    }
+
+    @Test
+    void namedFragmentOutputFeedsImageStoreInTheComputePrepass() {
+        String fragment = """
+            #version 460 core
+            layout(location = 0) invariant out vec4 framebuffer1;
+            layout(rgba16f) writeonly uniform image2D colorimg4;
+            void shade(out vec4 color, float value) { color = vec4(value); }
+            void main() {
+                ivec2 pixel = ivec2(gl_FragCoord.xy);
+                if (pixel.x > 0) shade(framebuffer1, 1.0);
+                else framebuffer1 = vec4(0.0);
+                imageStore(colorimg4, pixel, framebuffer1);
+            }
+            """;
+        EnumMap<PatchShaderType, String> stages = new EnumMap<>(PatchShaderType.class);
+        stages.put(PatchShaderType.FRAGMENT, fragment);
+
+        ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> true);
+
+        String raster = stages.get(PatchShaderType.FRAGMENT);
+        String compute = stages.get(PatchShaderType.COMPUTE);
+        assertEquals(RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH, RwImageStoreExtractor.parseSentinel(compute));
+        var computeTree = ShaderParser.parseShader(compute).full();
+        var output = GlslAstHelpers.enclosingOfType(declarator(computeTree, "framebuffer1"), GLSLParser.Single_declarationContext.class);
+        assertEquals("vec4", output.fully_specified_type().getText());
+        assertTrue(GlslAstHelpers.collectAll(computeTree, GLSLParser.Parameter_declarationContext.class).stream()
+            .anyMatch(parameter -> parameter.getText().equals("outvec4color")));
+        var rasterOutput = GlslAstHelpers.enclosingOfType(declarator(ShaderParser.parseShader(raster).full(), "framebuffer1"), GLSLParser.Single_declarationContext.class);
+        assertEquals("layout(location=0)invariantoutvec4", rasterOutput.fully_specified_type().getText());
+        assertFalse(calls(raster).contains("imageStore"));
+        assertTrue(calls(compute).contains("imageStore"));
+        assertCompiles(raster, GL20.GL_FRAGMENT_SHADER);
+        assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ITERATION_RP_087_ZIP", matches = ".+")
+    void iterationRpDeferred15GeneratesACompilableComputePrepass() throws IOException {
+        RenderSystem.initializeGlslCapabilityForTesting(460);
+        try (var pack = FileSystems.newFileSystem(Path.of(System.getenv("ITERATION_RP_087_ZIP")))) {
+            var vertex = AbsolutePackPath.fromAbsolutePath("/deferred15.vsh");
+            var fragment = AbsolutePackPath.fromAbsolutePath("/deferred15.fsh");
+            var graph = new IncludeGraph(pack.getPath("/shaders"), ImmutableList.of(vertex, fragment));
+            assertTrue(graph.getFailures().isEmpty(), () -> graph.getFailures().toString());
+            var includes = new IncludeProcessor(graph);
+            var stages = new EnumMap<>(TransformPatcher.patchComposite(
+                preprocessPackShader(includes, vertex), null, preprocessPackShader(includes, fragment)));
+
+            ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, RwImageStoreExtractor::supportsAtomics);
+
+            String compute = stages.get(PatchShaderType.COMPUTE);
+            assertEquals(RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH, RwImageStoreExtractor.parseSentinel(compute));
+            var expressions = GlslAstHelpers.collectAll(ShaderParser.parseShader(compute).full(), GLSLParser.Postfix_expressionContext.class);
+            assertTrue(expressions.stream().anyMatch(expression -> "imageStore".equals(GlslAstHelpers.extractCallName(expression))
+                && "colorimg4".equals(GlslAstHelpers.firstArgIdentifier(expression))));
+            assertFalse(calls(stages.get(PatchShaderType.FRAGMENT)).contains("imageStore"));
+            assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+            assertCompiles(stages.get(PatchShaderType.FRAGMENT), GL20.GL_FRAGMENT_SHADER);
+        }
+    }
+
+    private static String preprocessPackShader(IncludeProcessor includes, AbsolutePackPath path) {
+        String source = String.join("\n", includes.getIncludedFile(path)) + "\n";
+        return JcppProcessor.glslPreprocessSource(ShaderPackWorkarounds.apply(source), List.of(
+            new StringPair("MC_VERSION", StandardMacros.getMcVersion()), new StringPair("MC_HAND_DEPTH", Float.toString(HandRenderer.DEPTH))));
+    }
+
+    @Test
+    void chunkImageWritesKeepTheVertexInputTypesAndSlots() {
         String source = """
             #version 460 core
             in vec3 a_PosId;
             in uint mc_Entity;
+            layout(location = 5) in vec3 at_midBlock;
             layout(r32ui) uniform uimage2D marks;
             vec3 _vert_position;
             void main() {
-                imageStore(marks, ivec2(a_PosId.xy), uvec4(mc_Entity));
+                imageStore(marks, ivec2((a_PosId + at_midBlock / 64).xy), uvec4(mc_Entity));
                 gl_Position = vec4(a_PosId, 1.0);
             }
             """;
@@ -228,10 +331,10 @@ class SdlShaderTransformsTest {
 
         String compute = stages.get(PatchShaderType.COMPUTE);
         assertEquals(RwImageStoreExtractor.RwExtractMode.CHUNK, RwImageStoreExtractor.parseSentinel(compute));
-        int entityOffset = new ExtendedChunkVertexType().getVertexFormat().getAttribute("mc_Entity").getPointer();
-        var assignments = GlslAstHelpers.collectAll(ShaderParser.parseShader(compute).full(), GLSLParser.Assignment_expressionContext.class);
-        String expected = "mc_Entity=_vg_vbuf.data[base+" + (entityOffset / Integer.BYTES) + "u]";
-        assertTrue(assignments.stream().anyMatch(assignment -> expected.equals(assignment.getText())));
+        assertEquals(List.of(new RwImageStoreExtractor.VertexInput("a_PosId", "vec3", -1),
+            new RwImageStoreExtractor.VertexInput("mc_Entity", "uint", -1),
+            new RwImageStoreExtractor.VertexInput("at_midBlock", "vec3", 5)),
+            RwImageStoreExtractor.parseVertexReplayInputs(compute));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
@@ -259,7 +362,6 @@ class SdlShaderTransformsTest {
         String compute = stages.get(PatchShaderType.COMPUTE);
         assertEquals(RwImageStoreExtractor.RwExtractMode.CHUNK, RwImageStoreExtractor.parseSentinel(compute));
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
-        assertFalse(calls(compute).stream().anyMatch(name -> name.equals("_vert_init")));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
@@ -318,7 +420,7 @@ class SdlShaderTransformsTest {
         return out.toString();
     }
 
-    private static void assertCompiles(String source, int stage) {
+    static void assertCompiles(String source, int stage) {
         String transformed = ShaderManager.applyPrewarmTransformsFull(source, stage, null, null).source();
         int kind = stage == GL43.GL_COMPUTE_SHADER ? Shaderc.shaderc_compute_shader
             : stage == GL20.GL_VERTEX_SHADER ? Shaderc.shaderc_vertex_shader : Shaderc.shaderc_fragment_shader;

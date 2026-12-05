@@ -13,3 +13,9 @@
 三个 Mixin 通过 `avaritia` 模组存在性检查在 late 阶段加载。普通物品栏渲染沿用 Avaritia 原入口。
 
 `gradlew.bat check build --no-daemon --no-parallel --max-workers=1` 已通过，并核对分发包中的 Mixin 目标签名。用户实测覆盖剑身星空、无尽套装飞行光环和星空物品栏图标。
+
+## SDL GPU 下星空物品格出现黑底
+
+SDL GPU 后端分别给 shader 和 program 编号，导致顶点着色器和星空程序同时取得编号 `1`。Avaritia 通过 ARB 接口查询程序链接状态时，GLSM 将该编号识别为 shader 并返回失败。模组随后按普通纹理绘制遮罩，原本由星空程序按红色通道控制透明度的黑色像素覆盖了物品格。
+
+`ShaderManager` 改为给两类对象统一编号。使用 Avaritia `3.3.0.48-hotfix7` 的 `cosmic.vert` 和 `cosmic.frag` 在 Vulkan 上回放，ARB 链接与验证查询均从 `0` 变为 `1`。2026-12-04，用户在 crl_t 实例使用 `b45e4107a-sdl-cosmic-cloud-test` 测试包确认，物品栏中的星空图标恢复正常，黑底消失。

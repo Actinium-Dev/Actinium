@@ -82,6 +82,25 @@ public final class PixelPack {
         return (ps.skipRows + height - 1L) * stride + (ps.skipPixels + (long) width) * pixelBytes;
     }
 
+    private static long sliceStride(int format, int type, int width, int height, PackState ps) {
+        return (long) rowStride(format, type, width, ps) * (ps.imageHeight > 0 ? ps.imageHeight : height);
+    }
+
+    public static long volumeSize(int format, int type, int width, int height, int depth, PackState ps) {
+        return Math.addExact(imageSize(format, type, width, height, ps),
+            Math.multiplyExact(ps.skipImages + depth - 1L, sliceStride(format, type, width, height, ps)));
+    }
+
+    public static void packVolume(long src, int storage, int baseFormat, int width, int height, int depth,
+        int format, int type, PackState ps, long dst) {
+        final int srcRow = Math.multiplyExact(width, PixelOps.sdlFormatTexelBytes(storage));
+        final long srcSlice = (long) srcRow * height;
+        final long dstSlice = sliceStride(format, type, width, height, ps);
+        for (int z = 0; z < depth; z++)
+            packColor(src + z * srcSlice, storage, baseFormat, srcRow, width, height, false, false,
+                format, type, ps, dst + (ps.skipImages + (long) z) * dstSlice);
+    }
+
     public static void packColor(long src, int srcSdlFormat, int srcBaseFormat, int srcRowBytes, int width, int height, boolean flipRows, boolean readPixels, int format, int type, PackState ps, long dst) {
         validate(format, type);
         if (!isColorFormat(format)) {
@@ -226,7 +245,7 @@ public final class PixelPack {
         }
     }
 
-    private static float halfToFloat(int h) {
+    static float halfToFloat(int h) {
         final int sign = (h & 0x8000) << 16;
         final int exp = (h >>> 10) & 0x1F;
         final int mant = h & 0x3FF;
@@ -238,7 +257,7 @@ public final class PixelPack {
         return Float.intBitsToFloat(sign | ((exp - 15 + 127) << 23) | (mant << 13));
     }
 
-    private static int floatToHalf(float f) {
+    static int floatToHalf(float f) {
         final int x = Float.floatToRawIntBits(f);
         final int sign = (x >>> 16) & 0x8000;
         final int exp = (x >>> 23) & 0xFF;
@@ -262,11 +281,11 @@ public final class PixelPack {
         return out;
     }
 
-    private static float uf11ToFloat(int v) {
+    static float uf11ToFloat(int v) {
         return packedUfloatToFloat(v, 6);
     }
 
-    private static float uf10ToFloat(int v) {
+    static float uf10ToFloat(int v) {
         return packedUfloatToFloat(v, 5);
     }
 
@@ -427,6 +446,8 @@ public final class PixelPack {
         if (ch == CH_L || ch == CH_L_RG) return encodeFloat(channelFloat(t, fmt, kind, ch, clamp), type);
         final int bits = PixelOps.colorChannelBits(fmt, ch);
         if (bits == 0) return encodeFloat((ch == CH_A || ch == CH_ONE) ? 1.0f : 0.0f, type);
+        if (!clamp && fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT && type == GL30.GL_HALF_FLOAT)
+            return MemoryUtil.memGetShort(t + (long) ch * Short.BYTES);
         if (direct) {
             return encodeDirect(rawChannel(t, fmt, ch), bits, kind == K_SNORM, type);
         }
@@ -567,6 +588,17 @@ public final class PixelPack {
             case GL11.GL_FLOAT -> Float.floatToRawIntBits((float) s);
             case GL30.GL_HALF_FLOAT -> floatToHalf((float) s);
             default -> s;
+        };
+    }
+
+    public static int colorComponentType(int format) {
+        if (format == SDL_GPU_TEXTUREFORMAT_INVALID) return GL11.GL_NONE;
+        return switch (sourceKind(format)) {
+            case K_UNORM -> GL30.GL_UNSIGNED_NORMALIZED;
+            case K_SNORM -> GL31.GL_SIGNED_NORMALIZED;
+            case K_FLOAT -> GL11.GL_FLOAT;
+            case K_UINT -> GL11.GL_UNSIGNED_INT;
+            default -> GL11.GL_INT;
         };
     }
 
@@ -740,7 +772,7 @@ public final class PixelPack {
         };
     }
 
-    private static int packedBits(int type, int i) {
+    static int packedBits(int type, int i) {
         return switch (type) {
             case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 2 ? 2 : 3;
             case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i == 2 ? 2 : 3;
@@ -752,7 +784,7 @@ public final class PixelPack {
         };
     }
 
-    private static int packedShift(int type, int i) {
+    static int packedShift(int type, int i) {
         return switch (type) {
             case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 0 ? 5 : (i == 1 ? 2 : 0);
             case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i * 3;

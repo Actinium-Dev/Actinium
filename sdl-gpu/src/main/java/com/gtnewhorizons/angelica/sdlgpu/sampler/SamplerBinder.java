@@ -18,7 +18,9 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUFragmentSamplers;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUFragmentStorageTextures;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUVertexSamplers;
+import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUVertexStorageTextures;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_INVALID;
 
@@ -36,6 +38,24 @@ public final class SamplerBinder {
         this.device = device;
         this.resourceManager = resourceManager;
         this.shaderManager = shaderManager;
+    }
+
+    private SampledTextureViews views;
+
+    public void setSampledViews(SampledTextureViews views) {
+        this.views = views;
+    }
+
+    public void prepareGraphics(ContextState st) {
+        if (views != null) views.prepareGraphics(st, st.boundProgramObj);
+    }
+
+    public void prepareTexture(ContextState st, int id) {
+        if (views != null) views.prepare(st, id);
+    }
+
+    public long textureHandle(int id) {
+        return views == null ? resourceManager.getTextureHandle(id) : views.handle(id);
     }
 
     public long getSamplerForTexture(int glTexId) {
@@ -131,6 +151,19 @@ public final class SamplerBinder {
         final SDL_GPUTextureSamplerBinding.Buffer bindings = (fragment ? st.fragSamplerBindings : st.vertSamplerBindings).position(0).limit(raw);
         final long bindingsBase = MemoryUtil.memAddress(bindings);
         final int[] samplerUnits = SamplerLookup.resolvedUnits(prog, fragment);
+        final int integerSamplers = fragment ? prog.fragmentIntegerSamplers : prog.vertexIntegerSamplers;
+        if (integerSamplers != 0) {
+            try (var stack = MemoryStack.stackPush()) {
+                var textures = stack.mallocPointer(Integer.bitCount(integerSamplers));
+                for (int bits = integerSamplers; bits != 0; bits &= bits - 1) {
+                    int slot = Integer.numberOfTrailingZeros(bits);
+                    textures.put(integerTexture(st.boundTexture(samplerUnits[slot])));
+                }
+                textures.flip();
+                if (fragment) SDL_BindGPUFragmentStorageTextures(renderPass, prog.fragmentResources.numStorageTextures(), textures);
+                else SDL_BindGPUVertexStorageTextures(renderPass, prog.vertexResources.numStorageTextures(), textures);
+            }
+        }
         final long[] lastTex = fragment ? st.lastFragSamplerTex : st.lastVertSamplerTex;
         final long[] lastSmp = fragment ? st.lastFragSamplerSmp : st.lastVertSamplerSmp;
         final int lastProg = fragment ? st.lastFragSamplerProgram : st.lastVertSamplerProgram;
@@ -152,7 +185,7 @@ public final class SamplerBinder {
             }
             final int glUnit = samplerUnits[i];
             final int glTexId = st.boundTexture(glUnit);
-            long texHandle = (glTexId != 0) ? resourceManager.getTextureHandle(glTexId) : 0;
+            long texHandle = (integerSamplers & 1 << i) != 0 ? fallbackTexture : glTexId != 0 ? textureHandle(glTexId) : 0;
             if (texHandle == 0) {
                 texHandle = fallbackTexture;
                 if (loggedFallbackSubs.add(((long) st.boundProgram << 32) | (glUnit & 0xFFFFFFFFL))) {
@@ -179,6 +212,13 @@ public final class SamplerBinder {
                 st.lastVertSamplerProgram = st.boundProgram;
             }
         }
+    }
+
+    public long integerTexture(int texture) {
+        var meta = views == null ? resourceManager.getTextureMeta(texture) : views.sampledMeta(texture);
+        if (meta == null || !ResourceManager.isIntegerFormat(meta.sdlFormat()))
+            throw new IllegalArgumentException("Integer sampler has no integer color or stencil view for GL texture " + texture);
+        return textureHandle(texture);
     }
 
     private void bindFallbackForStage(long renderPass, ContextState st, long fallbackTexture, boolean fragment) {

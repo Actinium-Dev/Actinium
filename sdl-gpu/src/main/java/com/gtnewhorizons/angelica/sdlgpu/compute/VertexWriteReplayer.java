@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizons.angelica.glsm.backend.VertexFetchFormat;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -15,9 +16,6 @@ import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL33;
-import org.lwjgl.opengl.GL41;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -41,7 +39,6 @@ public final class VertexWriteReplayer {
     private static final int FIRST_PACKED_TYPE = 9;
     private static final int PACKED_10F_11F_11F = 11;
 
-    private static final int ENABLED = 0x2000;
     private static final int BGRA = 0x4000;
     private static final int NO_ELEMENT = 0x8000;
     private static final int MAX_DIVISOR = 0xFFFF;
@@ -131,6 +128,9 @@ public final class VertexWriteReplayer {
                 st.boundStorageTextureByUnit[i] = imageTextures[i];
                 st.boundStorageTextureLevel[i] = 0;
                 st.boundStorageTextureAccess[i] = imageAccess(i, written);
+            }
+            for (int i = start; i < end; i++) {
+                for (int id : captures.get(i).samplerTextures) computeBinder.prepareTexture(st, id);
             }
             applySamplerTextures(st, replay, captures.get(start));
 
@@ -280,7 +280,7 @@ public final class VertexWriteReplayer {
             if (loc >= 0 && loc < ContextState.MAX_VERTEX_ATTRIBS) {
                 System.arraycopy(st.attribDefaults, loc * 4, c.attrDefault, k * 4, 4);
                 if (vao.attribEnabled[loc]) {
-                    final int type = componentType(vao.attribType[loc]);
+                    final int type = VertexFetchFormat.componentType(vao.attribType[loc]);
                     final int binding = vao.attribBinding[loc];
                     final int buffer = vao.bindingBuffer[binding];
                     final long handle = type >= 0 ? resourceManager.getBufferHandle(buffer) : 0;
@@ -299,8 +299,8 @@ public final class VertexWriteReplayer {
                         final int divisor = Math.min(vao.bindingDivisor[binding], MAX_DIVISOR);
                         final long bufferSize = resourceManager.getBufferSize(buffer);
                         final boolean noElement = bufferSize > 0 && bufferSize < offset + elementBytes;
-                        x = slot | type << 4 | size << 8 | (vao.attribNormalized[loc] ? 0x800 : 0) | (vao.attribIsInteger[loc] ? 0x1000 : 0)
-                            | ENABLED | (bgra ? BGRA : 0) | (noElement ? NO_ELEMENT : 0) | divisor << 16;
+                        x = slot | VertexFetchFormat.enabled(type, size, vao.attribNormalized[loc], vao.attribIsInteger[loc])
+                            | (bgra ? BGRA : 0) | (noElement ? NO_ELEMENT : 0) | divisor << 16;
                         y = (int) offset;
                         z = stride;
                         w = lastElement(bufferSize, offset, elementBytes, stride);
@@ -334,24 +334,6 @@ public final class VertexWriteReplayer {
         if (c.bufferCount == c.buffers.length) return -1;
         c.buffers[c.bufferCount] = handle;
         return c.bufferCount++;
-    }
-
-    static int componentType(int glType) {
-        return switch (glType) {
-            case GL11.GL_FLOAT -> 0;
-            case GL30.GL_HALF_FLOAT -> 1;
-            case GL11.GL_BYTE -> 2;
-            case GL11.GL_UNSIGNED_BYTE -> 3;
-            case GL11.GL_SHORT -> 4;
-            case GL11.GL_UNSIGNED_SHORT -> 5;
-            case GL11.GL_INT -> 6;
-            case GL11.GL_UNSIGNED_INT -> 7;
-            case GL41.GL_FIXED -> 8;
-            case GL33.GL_INT_2_10_10_10_REV -> 9;
-            case GL12.GL_UNSIGNED_INT_2_10_10_10_REV -> 10;
-            case GL30.GL_UNSIGNED_INT_10F_11F_11F_REV -> PACKED_10F_11F_11F;
-            default -> -1;
-        };
     }
 
     private void captureUniformBlocks(ContextState st, ShaderManager.ProgramObject twin, Replay replay, Capture c) {

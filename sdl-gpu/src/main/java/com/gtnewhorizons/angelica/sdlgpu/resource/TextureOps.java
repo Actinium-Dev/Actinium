@@ -1,35 +1,47 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.util.function.IntConsumer;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_BlitGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_NEAREST;
-import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_NONE;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_VERTICAL;
 
 public final class TextureOps {
-    private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-
     private final Device device;
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
     private final FBOClearTracker fboClearTracker;
+    private IntConsumer mipmapGenerator;
+    private IntConsumer sampledRangeChanged;
+
+    public void setSampledRangeChanged(IntConsumer changed) {
+        sampledRangeChanged = changed;
+    }
+
+    private void updateSampledRange(ContextState st, int glId, int pname) {
+        if (pname == GL12.GL_TEXTURE_MAX_LEVEL || pname == GL12.GL_TEXTURE_BASE_LEVEL || pname == GL43.GL_DEPTH_STENCIL_TEXTURE_MODE) {
+            st.samplerBindGen++;
+            sampledRangeChanged.accept(glId);
+        }
+    }
     private ByteBuffer readbackStaging;
     private long readbackStagingAddress;
 
@@ -41,17 +53,25 @@ public final class TextureOps {
     }
 
     public void releaseTextureForRealloc(ContextState st, int glId) {
+        clearPendingMipGen(glId);
         fboClearTracker.scrubPendingClearsForTexture(st, glId);
         resourceManager.releaseTextureHandleForRealloc(glId);
     }
 
     public boolean uploadTextureRegion(ContextState st, int glId, ResourceManager.TextureMeta meta, long texHandle, ByteBuffer src, int x, int y, int w, int h, int level, int srcFormat, int srcType) {
+        if (frameManager.frame().pendingMipGen.contains(glId)) {
+            finishPendingMipGen(glId);
+            meta = resourceManager.getTextureMeta(glId);
+            texHandle = resourceManager.getTextureHandle(glId);
+        }
         if (meta == null || level >= meta.levels()) return false;
         if (src == null || texHandle == 0 || frameManager.getCommandBuffer() == 0) return false;
+        if (meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL30.GL_RGB16F)
+            fboClearTracker.materializePendingClearForTexture(st, texHandle);
         final boolean defer = resourceManager.shouldDeferTextureUpload(st, glId);
         final long cp = defer ? 0L : frameManager.ensureCopyPass();
         if (!defer && cp == 0) return false;
-        final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta.sdlFormat(), src, w, h, st.pixelStore);
+        final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta, src, w, h, 1, false, st.pixelStore);
         try {
             final boolean handled = defer && resourceManager.enqueueDeferredTextureUpload(st, prepped, texHandle, x, y, w, h, level);
             if (!handled) {
@@ -68,14 +88,18 @@ public final class TextureOps {
 
     public void texParameteri(ContextState st, int pname, int param, int glId) {
         if (glId == 0) return;
+        finishPendingMipGen(glId);
         final TextureSamplerState ss = resourceManager.getOrCreateTexSamplerState(glId);
         if (ss.invalidate(ss.seti(pname, param))) st.samplerBindGen++;
+        updateSampledRange(st, glId, pname);
     }
 
     public void texParameterf(ContextState st, int pname, float param, int glId) {
         if (glId == 0) return;
+        finishPendingMipGen(glId);
         final TextureSamplerState ss = resourceManager.getOrCreateTexSamplerState(glId);
         if (ss.invalidate(ss.setf(pname, param))) st.samplerBindGen++;
+        updateSampledRange(st, glId, pname);
     }
 
     /// requires a flush + submit to not read stale data
@@ -116,13 +140,13 @@ public final class TextureOps {
         }
     }
 
-    public void copyTexSubImageImpl(ContextState st, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+    public void copyTexSubImageImpl(ContextState st, AttachmentClear clear, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         if (destGlId == 0) return;
         final long destTex = resourceManager.getTextureHandle(destGlId);
         if (destTex == 0) return;
 
         if (st.boundReadFboId == 0) {
-            copyFromDefaultFramebuffer(st, destGlId, destTex, level, xoffset, yoffset, x, y, width, height);
+            copyFromDefaultFramebuffer(st, clear, destGlId, destTex, level, xoffset, yoffset, x, y, width, height);
             return;
         }
 
@@ -154,6 +178,13 @@ public final class TextureOps {
         } else {
             blitTexture(srcTex, srcLevel, sx, sy, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST);
         }
+        restoreCopiedAlpha(st, clear, srcMeta, destMeta, destTex, level);
+    }
+
+    public static void restoreCopiedAlpha(ContextState st, AttachmentClear clear, ResourceManager.TextureMeta src,
+        ResourceManager.TextureMeta dst, long handle, int level) {
+        if (dst != null && dst.glFormat() == GL30.GL_RGB16F && (src == null || src.glFormat() != GL30.GL_RGB16F))
+            clear.restoreRgb16fAlpha(st, handle, level, levelWidth(dst, level), levelHeight(dst, level));
     }
 
     public static int levelWidth(ResourceManager.TextureMeta meta, int level) {
@@ -164,7 +195,7 @@ public final class TextureOps {
         return meta != null ? PixelOps.mipLevelSize(meta.height(), level) : 0;
     }
 
-    private void copyFromDefaultFramebuffer(ContextState st, int destGlId, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+    private void copyFromDefaultFramebuffer(ContextState st, AttachmentClear clear, int destGlId, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
         if (destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat())) return;
 
@@ -189,6 +220,7 @@ public final class TextureOps {
         fboClearTracker.resolveDestinationForWrite(st, destTex, destMeta, level, dx, dy, 0, w, h, true);
 
         blitTexture(srcTex, 0, sx, srcFullH - sy - h, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST, SDL_FLIP_VERTICAL);
+        restoreCopiedAlpha(st, clear, null, destMeta, destTex, level);
     }
 
     public static boolean canCopyInsteadOfBlit(ResourceManager.TextureMeta src, ResourceManager.TextureMeta dst, int srcW, int srcH, int dstW, int dstH) {
@@ -234,12 +266,15 @@ public final class TextureOps {
         }
     }
 
+    public void setMipmapGenerator(IntConsumer generator) {
+        mipmapGenerator = generator;
+    }
+
     public void trackMipUploadForTexture(int glId, int level, int levels) {
-        final FrameManager.FrameState f = frameManager.frame();
-        if (level > 0) {
-            f.pendingMipGen.remove(glId);
-        } else if (levels > 1) {
-            f.pendingMipGen.add(glId);
+        final TextureSamplerState state = resourceManager.getTexSamplerState(glId);
+        if (state != null && state.generateMipmap && level == state.baseLevel && level < levels) {
+            frameManager.frame().pendingMipGen.add(glId);
+            if (frameManager.isFrameActive() && mipmapGenerator != null) mipmapGenerator.accept(glId);
         }
     }
 
@@ -247,38 +282,16 @@ public final class TextureOps {
         frameManager.frame().pendingMipGen.remove(glId);
     }
 
+    public void finishPendingMipGen(int glId) {
+        if (frameManager.frame().pendingMipGen.contains(glId)) mipmapGenerator.accept(glId);
+    }
+
     public void drainPendingMipGen() {
         final FrameManager.FrameState f = frameManager.frame();
         if (f.pendingMipGen.isEmpty()) return;
-        final long uploadCb = f.commandBuffer != 0 ? f.commandBuffer : f.pendingUploadCommandBuffer;
-        if (uploadCb == 0) { f.pendingMipGen.clear(); return; }
-
         final int[] glIds = f.pendingMipGen.toIntArray();
-        f.pendingMipGen.clear();
-
-        frameManager.endCopyPassIfActive();
-        frameManager.endRenderPassIfActive(FrameManager.PASS_END_COPY);
-
         for (int glId : glIds) {
-            final long handle = resourceManager.getTextureHandle(glId);
-            if (handle == 0) continue;
-            final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-            if (meta == null || meta.levels() <= 1) continue;
-            SDL_GenerateMipmapsForGPUTexture(uploadCb, handle);
-            resourceManager.markTextureWritten(handle);
-        }
-
-        if (!Submits.submit(uploadCb)) {
-            device.reportGpuFailure("submit mipmap generation CB");
-        }
-        frameManager.noteMipGenSubmit();
-
-        if (f.commandBuffer == uploadCb) {
-            f.commandBuffer = 0;
-        } else {
-            f.pendingUploadCommandBuffer = 0;
-            f.pendingUploadBytes = 0;
-            f.pendingUploadCommands = 0;
+            mipmapGenerator.accept(glId);
         }
     }
 }

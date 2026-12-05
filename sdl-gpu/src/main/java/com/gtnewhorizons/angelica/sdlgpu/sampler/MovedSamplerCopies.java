@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
+import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -20,14 +21,13 @@ import org.lwjgl.opengl.GL11;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
 /**
- * SDL reads texture slots in layout GENERAL, but a sampleable texture sits in SHADER_READ_ONLY_OPTIMAL
- * and SDL won't give one texture both usages. So a moved sampler reads a GRAPHICS_STORAGE_READ copy of its texture,
- * refreshed after the source is written. Formats Vulkan can't storage-read are converted to what texelFetch returns:
- * depth to R32F, anything else (sRGB) to RGBA16F. D3D12 (one resource state for both usages) and Metal (no layouts)
- * bind the texture directly.
+ * Provides storage-read views of sampled textures for graphics and compute.
+ * Vulkan requires separate layouts for sampler and storage access. Depth and sRGB sources that cannot be copied
+ * to a storage texture are converted to R32F or RGBA16F.
  */
 public final class MovedSamplerCopies {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -40,7 +40,6 @@ public final class MovedSamplerCopies {
         FrameState readFrame;
         long readPass = -1;
         long writeVersion = -1;
-        long pendingWriteVersion;
         long lastUsedFrame;
 
         Copy(long texture, ResourceManager.TextureMeta meta, int convertedFormat) {
@@ -54,12 +53,14 @@ public final class MovedSamplerCopies {
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
     private final MovedSamplerConversion conversion;
+    private final SampledTextureViews views;
     private final Long2ObjectOpenHashMap<Copy> bySource = new Long2ObjectOpenHashMap<>();
     private final LongArrayList stale = new LongArrayList();
     private final IntOpenHashSet unsupportedWarned = new IntOpenHashSet();
     private long frameNumber;
 
-    public MovedSamplerCopies(Device device, FrameManager frameManager, ResourceManager resourceManager, MovedSamplerConversion conversion) {
+    public MovedSamplerCopies(Device device, FrameManager frameManager, ResourceManager resourceManager, MovedSamplerConversion conversion, SampledTextureViews views) {
+        this.views = views;
         this.device = device;
         this.frameManager = frameManager;
         this.resourceManager = resourceManager;
@@ -101,6 +102,26 @@ public final class MovedSamplerCopies {
         for (int i = 0; i < units.length; i++) textures[i] = st.boundTexture(units[i]);
     }
 
+    public synchronized long prepareComputeTexture(ContextState st, int texture, FBOClearTracker clears) {
+        final long original = resourceManager.getTextureHandle(texture);
+        if (original == 0) return 0;
+        if (st.pendingColorTextures.contains(original) || st.pendingDepthTextures.contains(original)
+            || st.pendingStencilTextures.contains(original)) {
+            frameManager.endCopyPassIfActive();
+            clears.materializePendingClearForTexture(st, original);
+            resourceManager.markTextureWritten(original);
+        }
+        views.prepare(st, texture);
+        final long source = views.handle(texture);
+        final ResourceManager.TextureMeta meta = views.sampledMeta(texture);
+        final Copy copy = copyFor(source, meta);
+        if (copy == null || !refreshCopy(st, source, copy)) {
+            throw new IllegalArgumentException("Could not prepare compute sampler copy for texture " + texture);
+        }
+        copy.lastUsedFrame = frameNumber;
+        return copy.texture;
+    }
+
     private boolean refresh(ContextState st, FrameState f, int[] vertexUnits, int[] fragmentUnits, boolean keepsOpenPass) {
         stale.clear();
         collectStale(st, f, vertexUnits, keepsOpenPass);
@@ -111,23 +132,29 @@ public final class MovedSamplerCopies {
             final long source = staleArray[i];
             final Copy copy = bySource.get(source);
             if (copy == null) continue;
-            final ResourceManager.TextureMeta m = copy.meta;
-            final boolean refreshed = copy.convertedFormat == 0
-                ? resourceManager.copyAllMips(source, copy.texture, m.glTarget(), m.width(), m.height(), m.depth(), m.levels())
-                : conversion.convert(st, source, copy.texture, copy.convertedFormat, m.width(), m.height(), m.levels());
-            if (!refreshed) return false;
-            copy.writeVersion = copy.pendingWriteVersion;
+            if (!refreshCopy(st, source, copy)) return false;
         }
         return true;
+    }
+
+    private boolean refreshCopy(ContextState st, long source, Copy copy) {
+        final long version = resourceManager.textureWriteVersion(source);
+        if (copy.writeVersion == version) return true;
+        final ResourceManager.TextureMeta m = copy.meta;
+        final boolean refreshed = copy.convertedFormat == 0
+            ? resourceManager.copyAllMips(source, copy.texture, m.glTarget(), m.width(), m.height(), m.depth(), m.levels())
+            : conversion.convert(st, source, copy.texture, copy.convertedFormat, m.width(), m.height(), m.levels());
+        if (refreshed) copy.writeVersion = version;
+        return refreshed;
     }
 
     private void collectStale(ContextState st, FrameState f, int[] units, boolean keepsOpenPass) {
         for (int unit : units) {
             final int glTexId = st.boundTexture(unit);
             if (glTexId == 0) continue;
-            final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glTexId);
+            final ResourceManager.TextureMeta meta = views.sampledMeta(glTexId);
             if (!readThroughCopy(meta)) continue;
-            final long source = resourceManager.getTextureHandle(glTexId);
+            final long source = views.handle(glTexId);
             if (source == 0 || stale.contains(source)) continue;
             final Copy copy = copyFor(source, meta);
             if (copy == null) continue;
@@ -136,7 +163,6 @@ public final class MovedSamplerCopies {
             if (!readByOpenPass) {
                 final long writeVersion = resourceManager.textureWriteVersion(source);
                 if (copy.writeVersion != writeVersion) {
-                    copy.pendingWriteVersion = writeVersion;
                     stale.add(source);
                 }
             }
@@ -150,16 +176,19 @@ public final class MovedSamplerCopies {
     private Copy copyFor(long source, ResourceManager.TextureMeta meta) {
         Copy copy = bySource.get(source);
         if (copy != null && copy.meta.equals(meta)) return copy;
-        if (copy != null) resourceManager.releaseTextureDeferred(copy.texture);
+        if (copy != null) {
+            resourceManager.stopTrackingTextureWrites(source);
+            resourceManager.releaseTextureDeferred(copy.texture);
+        }
         int convertedFormat = 0;
-        long texture = resourceManager.createStorageReadTexture(meta, meta.sdlFormat(), 0);
+        long texture = resourceManager.createStorageReadTexture(meta, meta.sdlFormat(), SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ);
         if (texture == 0 && meta.glTarget() == GL11.GL_TEXTURE_2D) {
             convertedFormat = PixelOps.isDepthFormat(meta.sdlFormat()) ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-            texture = resourceManager.createStorageReadTexture(meta, convertedFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+            texture = resourceManager.createStorageReadTexture(meta, convertedFormat,
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ);
         }
         if (texture == 0) {
             bySource.remove(source);
-            resourceManager.stopTrackingTextureWrites(source);
             if (unsupportedWarned.add(meta.sdlFormat())) {
                 LOG.error("SDL_GPU cannot make a read-only texture-slot copy of format 0x{} (GL target 0x{}); samplers moved off the 16 sampler slots read black from it",
                     Integer.toHexString(meta.sdlFormat()), Integer.toHexString(meta.glTarget()));
@@ -173,6 +202,7 @@ public final class MovedSamplerCopies {
     }
 
     public long textureFor(long source, int glTexId) {
+        source = views.handle(glTexId);
         if (!device.isVulkan()) return source;
         synchronized (this) {
             final Copy copy = bySource.get(source);
@@ -187,8 +217,10 @@ public final class MovedSamplerCopies {
 
     public synchronized void releaseCopyOf(long source) {
         final Copy copy = bySource.remove(source);
-        if (copy != null) resourceManager.releaseTextureDeferred(copy.texture);
-        resourceManager.stopTrackingTextureWrites(source);
+        if (copy != null) {
+            resourceManager.stopTrackingTextureWrites(source);
+            resourceManager.releaseTextureDeferred(copy.texture);
+        }
     }
 
     public synchronized void releaseUnused() {

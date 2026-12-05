@@ -5,21 +5,11 @@ import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
-import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-/**
- * Turns the per-draw entity uniforms into values read from the {@code iris_Entity} vertex attribute, so a
- * single draw can carry a different entity, block entity and item id for every vertex.
- *
- * <p>Packs declare these ids themselves, usually as uniforms. The patcher finds the top-level declarator and
- * only rewrites it when it is a uniform; a global the pack defines on its own is left untouched. The uniform is
- * renamed before removal because {@code removeVariable} deletes the last declaration with a given name, which
- * can be a pack local inside a function. The id then becomes a local assigned from the flat varying the vertex
- * stage writes.</p>
- */
+/** Supplies the current draw's entity IDs to shader globals from the vertex or instance layout. */
 class EntityPatcher {
 
     private static final String[] ID_NAMES = { "entityId", "blockEntityId", "currentRenderedItemId" };
@@ -37,16 +27,28 @@ class EntityPatcher {
         final StringBuilder assignments = new StringBuilder();
         for (int i = 0; i < ID_NAMES.length; i++) {
             final String name = ID_NAMES[i];
-            if (!transformer.containsCall(name)) continue;
+            final boolean blockVertex = parameters.type == ShaderType.VERTEX && name.equals("blockEntityId");
+            final boolean used = transformer.containsCall(name);
+            if (!used && !blockVertex) continue;
             final GLSLParser.Typeless_declarationContext global = topLevelDeclarator(transformer, name);
-            if (global != null) {
-                if (!isUniform(global)) continue;
-                final String removed = "iris_removed_" + name;
-                ((CommonToken) global.IDENTIFIER().getSymbol()).setText(removed);
-                transformer.removeVariable(removed);
+            String value = info + ID_COMPONENTS[i];
+            if (global == null) {
+                if (name.equals("blockEntityId")) continue;
+                transformer.injectVariable("int " + name + ";");
+            } else {
+                final GLSLParser.Init_declarator_listContext list = declarationList(global);
+                final GLSLParser.Fully_specified_typeContext type = list.single_declaration().fully_specified_type();
+                final String scalar = type.type_specifier().getText();
+                if (global.array_specifier() != null || !(scalar.equals("int") || scalar.equals("uint"))) continue;
+                final boolean vertexInput = blockVertex
+                    && (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "in")
+                        || ShaderIndex.hasStorageQualifier(type.type_qualifier(), "attribute"));
+                final boolean uniformId = used && scalar.equals("int") && ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform");
+                if (!vertexInput && !uniformId) continue;
+                makePrivateGlobal(transformer, list, global, scalar);
+                if (scalar.equals("uint")) value = "uint(" + value + ")";
             }
-            transformer.injectVariable("int " + name + ";");
-            assignments.append(name).append(" = ").append(info).append(ID_COMPONENTS[i]).append("; ");
+            if (used) assignments.append(name).append(" = ").append(value).append("; ");
         }
 
         if (parameters.type != ShaderType.VERTEX && assignments.length() > 0) {
@@ -164,11 +166,44 @@ class EntityPatcher {
         return found[0];
     }
 
-    private static boolean isUniform(GLSLParser.Typeless_declarationContext declarator) {
+    private static GLSLParser.Init_declarator_listContext declarationList(GLSLParser.Typeless_declarationContext declarator) {
         final ParserRuleContext parent = declarator.getParent();
-        final GLSLParser.Init_declarator_listContext list = (GLSLParser.Init_declarator_listContext)
+        return (GLSLParser.Init_declarator_listContext)
             (parent instanceof GLSLParser.Single_declarationContext ? parent.getParent() : parent);
-        return ShaderIndex.hasStorageQualifier(list.single_declaration().fully_specified_type().type_qualifier(), "uniform");
+    }
+
+    private static void makePrivateGlobal(Transformer transformer, GLSLParser.Init_declarator_listContext list,
+                                          GLSLParser.Typeless_declarationContext variable, String scalar) {
+        final GLSLParser.Single_declarationContext first = list.single_declaration();
+        if (list.typeless_declaration().isEmpty()) {
+            final GLSLParser.Fully_specified_typeContext type = first.fully_specified_type();
+            type.children.remove(type.type_qualifier());
+            if (variable.initializer() != null) {
+                variable.children.remove(variable.EQUAL());
+                variable.children.remove(variable.initializer());
+            }
+            final ParserRuleContext external = list.getParent().getParent();
+            transformer.mutateTree(root -> {
+                for (GLSLParser.External_declarationContext entry : root.external_declaration()) {
+                    if (entry == external) break;
+                    if (entry.function_definition() != null) {
+                        root.children.remove(external);
+                        root.children.add(root.children.indexOf(entry), external);
+                        break;
+                    }
+                }
+            });
+            return;
+        }
+        GLSLParser.Typeless_declarationContext removed = variable;
+        if (variable == first.typeless_declaration()) {
+            removed = list.typeless_declaration(0);
+            first.children.set(first.children.indexOf(variable), removed);
+            removed.setParent(first);
+        }
+        final int index = list.children.indexOf(removed);
+        list.children.subList(index - 1, index + 1).clear();
+        transformer.injectVariable(scalar + " " + variable.IDENTIFIER().getText() + ";");
     }
 
     private static boolean hasInstanceAttributes(AttributeParameters parameters) {

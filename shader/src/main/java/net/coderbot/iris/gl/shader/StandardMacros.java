@@ -15,7 +15,6 @@ import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
-import net.minecraft.init.Biomes;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fml.common.Loader;
 import org.lwjgl.LWJGLUtil;
@@ -34,6 +33,13 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class StandardMacros {
+    // Keep the order so packs see stable negative IDs for biomes absent from the legacy catalog.
+    private static final List<String> ABSENT_BIOMES = List.of(
+        "NETHER_WASTES", "SOUL_SAND_VALLEY", "CRIMSON_FOREST", "WARPED_FOREST", "BASALT_DELTAS",
+        "LUSH_CAVES", "PALE_GARDEN", "MANGROVE_SWAMP", "BAMBOO_JUNGLE", "MEADOW", "CHERRY_GROVE",
+        "GROVE", "SNOWY_SLOPES", "FROZEN_PEAKS", "JAGGED_PEAKS", "STONY_PEAKS", "WARM_OCEAN",
+        "LUKEWARM_OCEAN", "DEEP_LUKEWARM_OCEAN", "COLD_OCEAN", "DEEP_COLD_OCEAN", "DEEP_FROZEN_OCEAN",
+        "DRIPSTONE_CAVES", "DEEP_DARK");
 	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
 
 	private static void define(List<StringPair> defines, String key) {
@@ -158,6 +164,9 @@ public class StandardMacros {
 
 		getBiomeCategoryDefines().forEach((category, ordinal) -> define(standardDefines, category, ordinal));
 		getVanillaBiomeDefines().forEach((biome, id) -> define(standardDefines, biome, id));
+		define(standardDefines, "PPT_NONE", "0");
+		define(standardDefines, "PPT_RAIN", "1");
+		define(standardDefines, "PPT_SNOW", "2");
 
 		return ImmutableList.copyOf(standardDefines);
 	}
@@ -387,27 +396,11 @@ public class StandardMacros {
 			}
 		}
 
-		// Modern biome name aliases - map modern names to 1.7.10 equivalents(ish)
-        addModernBiomeAlias(defines, "SWAMP", Biomes.SWAMPLAND);
-        addModernBiomeAlias(defines, "SWAMP_HILLS", Biomes.SWAMPLAND); // No hills variant in 1.12
-
-		// Modern biomes that don't exist in 1.7.10 - add dummy IDs that will never match
-		// This allows shader expressions to parse without errors while always evaluating to false/0
-		// Using negative IDs to avoid conflicts with actual biome IDs
-		defines.put("BIOME_NETHER_WASTES", "-1000");
-		defines.put("BIOME_SOUL_SAND_VALLEY", "-1001");
-		defines.put("BIOME_CRIMSON_FOREST", "-1002");
-		defines.put("BIOME_WARPED_FOREST", "-1003");
-		defines.put("BIOME_BASALT_DELTAS", "-1004");
-		defines.put("BIOME_LUSH_CAVES", "-1005");
-		defines.put("BIOME_PALE_GARDEN", "-1006");
+        for (int index = 0; index < ABSENT_BIOMES.size(); index++) {
+            defines.put("BIOME_" + ABSENT_BIOMES.get(index), Integer.toString(-1000 - index));
+        }
 
 		return defines;
 	}
 
-    private static void addModernBiomeAlias(Map<String, String> defines, String modernName, Biome biome) {
-        if (biome != null) {
-            defines.put("BIOME_" + modernName, String.valueOf(Biome.getIdForBiome(biome)));
-        }
-    }
 }
