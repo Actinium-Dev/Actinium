@@ -77,8 +77,7 @@ final class ComputeImageBindings {
         }
         for (int i = 0; i < map.samplerNames().length; i++) {
             final int unit = unit(prog.samplerTextureUnits, map.samplerNames(), map.samplerGlSlots(), i, st.boundTextures.length);
-            if (prog.computeImageAccess.supportsLiveImageRead()
-                && (prog.computeIntegerSamplers & 1 << i) == 0) {
+            if ((prog.computeIntegerSamplers & 1 << i) == 0) {
                 trackSampledWriters(st, prog.computeImageAccess, unit, i, oneGroup, false, samplerOverrides);
             }
         }
@@ -165,6 +164,7 @@ final class ComputeImageBindings {
             if (!access.maySampleMip(relativeMip, last - base, moved || overridden ? null : samplerState)) continue;
             if (writer.target != meta.glTarget())
                 throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
+            if (!access.supportsLiveImageRead()) continue;
             aliases.add(new Alias(binding, j, relativeMip));
         }
     }
