@@ -570,6 +570,50 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void relinkUpdatesIntegerSamplerTypesAndPreservesSampleValues() {
+        int shader = shaders.createShader(GL43.GL_COMPUTE_SHADER);
+        int program = shaders.createProgram();
+        shaders.attachShader(program, shader);
+        texture(84, 99f);
+        bind(1, 84, 0);
+        String[] types = {"isampler2D", "usampler2D", "sampler2D"};
+        int[] formats = {GL30.GL_R32I, GL30.GL_R32UI, GL30.GL_R32F};
+        float[] expected = {-7f, 19f, 3.5f};
+        for (int iteration = 0; iteration < types.length; iteration++) {
+            shaders.shaderSource(shader, """
+                #version 460 core
+                layout(local_size_x=1) in;
+                layout(binding=0) uniform %s src;
+                layout(binding=1,r32f) writeonly uniform image2D dst;
+                void main() {
+                    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+                    imageStore(dst, xy, vec4(float(texelFetch(src, xy, 0).r)));
+                }
+                """.formatted(types[iteration]));
+            shaders.compileShader(shader);
+            assertTrue(shaders.isCompiled(shader), shaders.getShaderInfoLog(shader));
+            shaders.linkProgram(program);
+            var linked = shaders.getProgram(program);
+            assertTrue(linked.linked, linked.infoLog);
+            assertEquals(iteration == 0 ? linked.computeIntegerSamplers : 0, linked.computeSignedIntegerSamplers);
+            if (iteration < 2) assertNotEquals(0, linked.computeIntegerSamplers);
+            else assertEquals(0, linked.computeIntegerSamplers);
+            int input = 80 + iteration;
+            assertNotEquals(0L, resources.createTexture(input, GL11.GL_TEXTURE_2D, formats[iteration], 2, 1, 1, 1));
+            try (var stack = MemoryStack.stackPush()) {
+                var bytes = stack.malloc(8);
+                if (iteration == 2) bytes.putFloat(expected[iteration]).putFloat(expected[iteration]);
+                else bytes.putInt((int) expected[iteration]).putInt((int) expected[iteration]);
+                TextureTransfers.upload(device, frames, resources, input, 0, 0, 0, 0, 2, 1, 1, bytes.flip());
+            }
+            state.boundProgram = program;
+            state.boundTextures[0] = input;
+            compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+            expect(84, 0, expected[iteration], expected[iteration]);
+        }
+    }
+
+    @Test
     void compilerDescriptorEightIsOneGlImage() {
         var declarations = new StringBuilder("uniform float weight;\n");
         var sum = new StringBuilder("vec4(weight)");

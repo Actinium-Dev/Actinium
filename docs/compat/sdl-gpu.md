@@ -89,3 +89,33 @@ Vulkan `NativeBufferOrderTest` 40 项、`NativeGeometryDispatchTest` 7 项全部
 每次 draw 平均耗时分别从 16.07、15.50 微秒降至 3.41、3.99 微秒。
 本轮 GPU fence 等待仍占 31.96、27.50 ms/帧，对应约 26、21 次同步回读。
 ITT3.2 的 compute 绑定另占 16.03 ms/帧，继续跟踪这些开销。
+
+## Compute 采样器类型解析（2026-12-05）
+
+`ComputeBinder.bindComputeSamplers` 在每次 compute pass 绑定采样器时调用
+`IntegerSampledImages.signedBindings`，遍历完整 SPIR-V 并分配五个按 ID 上界
+长度创建的数组。即使程序没有整数采样器也会执行。本轮 ITT3.2 每帧约
+1639 次几何 draw，每次分别执行顶点和几何 compute 阶段。
+
+本机从实例缓存提取两份 50344、45424 字节的 compute 模块，预热后各做
+1200 次类型解析，耗时中位数分别为 8.14、7.76 ms，两份结果均为零。
+现在在程序链接并完成 SDL binding 重映射后计算掩码；每次绑定直接读取
+该可执行程序的字段。重新链接重新计算，未使用整数采样器时直接记录零。
+
+Vulkan `NativeComputeImagesTest` 21 项及 `NativeGeometryDispatchTest` 7 项通过。
+新增测试对同一个程序依次链接有符号整数、无符号整数、浮点采样器，验证
+类型掩码刷新及 GPU 输出值。串行完整 `build`（含 `check`）通过，耗时
+3 分 12 秒。临时性能探针和缓存模块重放基准保留在本地工作区。
+
+用户于 18:31～18:32 完成生产实例实测。ITT3.2 的 18:31:50～18:32:04
+区间共 198 帧，平均帧耗时 73.02 ms，compute 绑定总耗时 4.29 ms/帧，
+geometry draw 约 1217 次/帧；上一轮对应值为 109.65 ms、18.33 ms、
+1639 次/帧。Eclipse 的 18:31:26～18:31:45 区间共 244 帧，分别为
+79.45 ms、5.73 ms、1219 次/帧；上一轮为 79.70 ms、5.47 ms、1117 次/帧。
+两轮绘制数量不同。光影加载后的日志没有 ERROR，实体与手持物品显示
+等待用户确认。
+
+本轮间接命令回读总耗时分别为 30.73、36.32 ms/帧，其中 fence 等待
+24.74、29.69 ms/帧。完整回读栈中 9583 次来自
+`GpuTerrainCuller.drawRegionRange`，42 次来自阴影统计。实例以同一测试包
+将地形裁剪从 `COMPUTE` 切到 `CPU_ONLY`，用于下一轮单变量对照。

@@ -9,7 +9,6 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
-import com.gtnewhorizons.angelica.sdlgpu.shader.IntegerSampledImages;
 import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
@@ -427,7 +426,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (units.length == 0) return true;
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
         final int integerSamplers = prog.computeIntegerSamplers;
-        final int signedIntegerSamplers = IntegerSampledImages.signedBindings(prog.computeSpirv);
+        final int signedIntegerSamplers = prog.computeSignedIntegerSamplers;
         final PointerBuffer integerTextures = integerSamplers == 0 ? null : stack.mallocPointer(Integer.bitCount(integerSamplers));
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.samplerTextureUnits, names, i, units[i]);

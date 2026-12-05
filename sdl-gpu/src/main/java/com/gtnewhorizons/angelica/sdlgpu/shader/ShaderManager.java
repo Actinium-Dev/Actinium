@@ -883,6 +883,8 @@ public final class ShaderManager {
         prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
         final ComputeBindingMap bindings = prog.computeBindingMap;
         prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
+        prog.computeSignedIntegerSamplers = prog.computeIntegerSamplers == 0
+            ? 0 : IntegerSampledImages.signedBindings(prog.computeSpirv);
         applyInitialTextureUnits(cs.source, bindings);
         final String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
             ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS : computeBindingError(bindings);
@@ -2667,6 +2669,8 @@ public final class ShaderManager {
         public VertexWriteReplayer.Replay vertexWriteReplay;
         public boolean advancedD3DTextures;
         public int vertexIntegerSamplers, fragmentIntegerSamplers, computeIntegerSamplers;
+        /** Signed sampler slots belong to the linked module and are reused by every compute dispatch. */
+        public int computeSignedIntegerSamplers;
         public long sdlFragmentShader;
         public long sdlVertexShader;
         public long lastComputeCb;
