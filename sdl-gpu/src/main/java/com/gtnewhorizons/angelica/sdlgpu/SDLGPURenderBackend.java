@@ -3964,8 +3964,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long handle = resourceManager.createBuffer(glId, sdlUsage, dataSize);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         rebindReplacedStore(cs, glId);
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER && dataSize > 0
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER && dataSize > 0) {
             persistentSync.mirrorEboShadow(glId, data, 0, (int) dataSize);
         }
         if (target == GL15.GL_ARRAY_BUFFER && dataSize > 0 && resourceManager.hasArrayShadow(glId)) {
@@ -4056,8 +4055,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             cs.uboRangeGen++;
             return;
         }
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
             persistentSync.mirrorEboShadow(glId, data, (int) offset, data.remaining());
         }
         if (target == GL15.GL_ARRAY_BUFFER && resourceManager.hasArrayShadow(glId)) {
@@ -4191,8 +4189,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else {
             gpuHandle = resourceManager.getBufferHandle(glId);
         }
-        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER
-            && (cs.primitiveRestartEnabled || resourceManager.hasEboShadow(glId))) {
+        if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
             final int len = (int) m.length;
             staging.position(0).limit(len);
             persistentSync.mirrorEboShadow(glId, staging, (int) m.offset, len);
