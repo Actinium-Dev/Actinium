@@ -52,3 +52,30 @@ SDL 几何着色器模拟通过 `drawGeometryIndirect` 在 CPU 上解析间接�
 `896C5687C4A28209E72068E54755AE72E0CA64EFCAB2DA580DF0413EE50E71B9`。
 本轮间接副本读取的命中和未命中次数均为零，GPU 回读仍在每个约一秒统计窗口两百余次，
 ITT3.2 和 Eclipse 的低帧率继续定位。临时计时代码留在本地工作区。
+
+## GPU 裁剪命令的几何绘制回读（2026-12-05）
+
+14:04 至 14:05 的生产实例日志记录了完整回读调用栈。ITT3.2 的 7,396 次阻塞回读中，
+7,364 次来自 `GpuTerrainCuller.drawRegionRange` 调用
+`SDLGPURenderBackend.drawGeometryIndirect`；Eclipse 的对应次数为 3,681 和 3,663。
+两者均经 `readGeometryBuffer` 直接下载带有 compute-write usage 的间接命令缓冲。
+GPU 裁剪已集中生成命令，geometry shader 模拟仍逐 region 重新提交并等待 GPU。
+ITT3.2 在 14:04:43 至 14:04:47 的每个约一秒统计窗口回读 238 至 285 次，
+fence 等待 219 至 259 ms；Eclipse 在 14:05:01 至 14:05:04 回读 206 至 335 次，
+fence 等待 294 至 329 ms。
+
+`IndirectReadbackSnapshots` 在 geometry 绘制首次读取 GPU 生成的间接命令时下载整个
+缓冲存储，后续 region 从同一快照读取各自范围。每次 compute pass 开始使用可写 SSBO
+时按实际 native handle 使快照失效，覆盖延迟顶点写入保存的旧绑定。读取快照前先完成
+待执行的顶点写入；CPU 上传、复制、映射写入、清除和 geometry shader 写入沿用
+内容更新通知。删除与存储重建释放快照，native handle 或大小变化也会重新下载。
+持久映射缓冲继续走已有同步读取路径。
+
+3 项单元测试通过，覆盖跨 region 共用一次下载、内容更新后刷新、存储替换与删除，
+以及失败读取不会留下有效快照。Vulkan `NativeBufferOrderTest` 的 42 项测试全部通过，
+新增场景在保持 SSBO 绑定的情况下重新执行普通和批次 compute，并逐项验证 CPU 更新、
+GPU 复制、映射写入、清除和存储重建后的几何间接绘制结果。
+`NativeGeometryDispatchTest` 的 8 项 Vulkan 测试全部通过，其中新增测试验证保存 native
+handle 后切换 GL 绑定的 compute 写入仍使正确缓冲的快照失效，其他缓冲继续复用快照。
+生产场景的回读次数、帧时间和画面正确性由下一轮同场景实测确认。
+临时计时和调用栈日志仅保留在工作区。

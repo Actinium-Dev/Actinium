@@ -418,6 +418,98 @@ class NativeBufferOrderTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void geometryIndirectSnapshotsObserveGpuAndCpuWrites(boolean batchCompute) {
+        int program = backend.createProgram();
+        int writer = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                flat out int value;
+                void main() { value = gl_VertexID + 1; gl_Position = vec4(0,0,0,1); }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 430 core
+                layout(points) in;
+                layout(points, max_vertices=1) out;
+                flat in int value[];
+                layout(std430, binding=2) buffer Counter { int total; };
+                void main() {
+                    atomicAdd(total, value[0]);
+                    gl_Position = gl_in[0].gl_Position;
+                    EmitVertex();
+                }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location=0) out vec4 pixel;
+                void main() { pixel = vec4(1); }
+                """);
+            link(program);
+            attach(writer, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=1) in;
+                layout(std430, binding=3) buffer Commands { uint commands[]; };
+                uniform uint first;
+                void main() { commands[2] = first; commands[7] = first + 2u; }
+                """);
+            link(writer);
+            int counter = ssbo(2, 0);
+            int commands = store(SSBO, words(1, 1, 4, 0, 0, 1, 1, 4, 0, 0));
+            backend.bindBufferBase(SSBO, 3, commands);
+            backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
+            store(EBO, words(0, 1, 2, 3, 4));
+            backend.enable(GL30.GL_RASTERIZER_DISCARD);
+            for (int first = 0; first < 2; first++) {
+                backend.useProgram(writer);
+                backend.uniform1ui(backend.getUniformLocation(writer, "first"), first);
+                if (batchCompute) backend.beginComputeDispatchBatch();
+                try {
+                    backend.dispatchCompute(1, 1, 1);
+                } finally {
+                    if (batchCompute) backend.endComputeDispatchBatch();
+                }
+                backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+                backend.useProgram(program);
+                backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+                backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 20, 1, 0);
+                assertEquals(first == 0 ? 4 : 10, readWord(counter));
+            }
+            backend.bindBuffer(COPY, commands);
+            backend.bufferSubData(COPY, 8, words(2));
+            backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+            assertEquals(13, readWord(counter));
+
+            store(COPY, words(3));
+            backend.bindBuffer(GL31.GL_COPY_WRITE_BUFFER, commands);
+            backend.copyBufferSubData(COPY, GL31.GL_COPY_WRITE_BUFFER, 0, 28, 4);
+            backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 20, 1, 0);
+            assertEquals(17, readWord(counter));
+
+            ByteBuffer mapped = backend.mapBufferRange(GL31.GL_COPY_WRITE_BUFFER, 8, 4, GL30.GL_MAP_WRITE_BIT);
+            assertNotNull(mapped);
+            mapped.putInt(0, 4);
+            assertTrue(backend.unmapBuffer(GL31.GL_COPY_WRITE_BUFFER));
+            backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+            assertEquals(22, readWord(counter));
+
+            backend.clearBufferSubData(GL31.GL_COPY_WRITE_BUFFER, GL30.GL_R32UI, 8, 4,
+                GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, words(1));
+            backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+            assertEquals(24, readWord(counter));
+
+            backend.bufferData(GL40.GL_DRAW_INDIRECT_BUFFER, words(1, 1, 2, 0, 0), GL15.GL_STREAM_DRAW);
+            backend.multiDrawElementsIndirect(GL11.GL_POINTS, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+            assertEquals(27, readWord(counter));
+        } finally {
+            backend.disable(GL30.GL_RASTERIZER_DISCARD);
+            backend.useProgram(0);
+            backend.deleteProgram(writer);
+            backend.deleteProgram(program);
+        }
+    }
+
     private void assertHalves(int left, int right) {
         ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
         backend.readPixels(0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);

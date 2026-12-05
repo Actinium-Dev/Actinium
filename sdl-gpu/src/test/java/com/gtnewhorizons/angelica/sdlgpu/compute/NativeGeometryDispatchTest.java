@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
+import com.gtnewhorizons.angelica.sdlgpu.resource.IndirectReadbackSnapshots;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -18,12 +19,14 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.sdl.SDLGPU.*;
@@ -37,6 +40,7 @@ class NativeGeometryDispatchTest {
     private ResourceManager resources;
     private ShaderManager shaders;
     private PipelineApplier uniforms;
+    private ComputeBinder compute;
     private GeometryDispatcher dispatcher;
 
     @BeforeEach
@@ -49,7 +53,7 @@ class NativeGeometryDispatchTest {
         shaders = new ShaderManager(device);
         shaders.setUniformReleaseListener(state::releaseUniformStaging);
         uniforms = new PipelineApplier(frames, resources, shaders, null, null, null, null, null, null, null);
-        var compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
+        compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
         dispatcher = new GeometryDispatcher(frames, resources, shaders, uniforms, compute);
         dispatcher.setBufferReadback(this::readBuffer);
         frames.beginFrame();
@@ -105,6 +109,48 @@ class NativeGeometryDispatchTest {
             int[] result = new int[count];
             data.flip().asIntBuffer().get(result);
             return result;
+        }
+    }
+
+    @Test
+    void capturedComputeBindingsInvalidateTheWrittenSnapshotAfterGlRebinding() {
+        int target = storage(7);
+        int rebound = storage(99);
+        int id = shaders.createProgram();
+        attach(id, GL43.GL_COMPUTE_SHADER, """
+            layout(local_size_x=1) in;
+            layout(std430, binding=3) buffer Data { int value; };
+            void main() { value += 5; }
+            """);
+        shaders.linkProgram(id);
+        state.boundProgram = id;
+        state.boundProgramObj = shaders.getProgram(id);
+        assertTrue(state.boundProgramObj.linked, state.boundProgramObj.infoLog);
+        state.boundSsboByIndex[3] = rebound;
+        long targetHandle = resources.getBufferHandle(target);
+        long reboundHandle = resources.getBufferHandle(rebound);
+        long[] overrides = new long[ContextState.MAX_INDEXED_BUFFERS];
+        overrides[3] = targetHandle;
+        compute.setReadWriteStorageBufferOverrides(overrides);
+        AtomicInteger downloads = new AtomicInteger();
+        try (var snapshots = new IndirectReadbackSnapshots((handle, offset, size, out) -> {
+            downloads.incrementAndGet();
+            readBuffer(handle, offset, size, out);
+        }); var stack = MemoryStack.stackPush()) {
+            compute.setBufferWrittenListener(snapshots::invalidateHandle);
+            ByteBuffer result = stack.malloc(4);
+            snapshots.read(target, targetHandle, 4, 0, result);
+            assertEquals(7, result.getInt(0));
+            snapshots.read(rebound, reboundHandle, 4, 0, result.clear());
+            assertEquals(99, result.getInt(0));
+            for (int update = 1; update <= 2; update++) {
+                compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+                snapshots.read(target, targetHandle, 4, 0, result.clear());
+                assertEquals(7 + 5 * update, result.getInt(0));
+                snapshots.read(rebound, reboundHandle, 4, 0, result.clear());
+                assertEquals(99, result.getInt(0));
+                assertEquals(2 + update, downloads.get());
+            }
         }
     }
 
