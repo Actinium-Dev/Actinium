@@ -75,6 +75,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPUTextureSupportsFormat;
 import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
@@ -193,6 +194,7 @@ public final class ResourceManager {
     private final IntOpenHashSet eboShadowWanted = new IntOpenHashSet();
     private static final int MAX_ARRAY_SHADOW_BUFFER_BYTES = 8 << 20;
     private final Int2ObjectOpenHashMap<ByteBuffer> arrayShadows = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<ByteBuffer> indirectShadows = new Int2ObjectOpenHashMap<>();
     private final IntOpenHashSet arrayShadowWanted = new IntOpenHashSet();
     private final ObjectArrayFIFOQueue<ByteBuffer> pendingFreeShadows = new ObjectArrayFIFOQueue<>();
     private final Int2LongOpenHashMap eboShadowVersions = new Int2LongOpenHashMap();
@@ -1030,6 +1032,7 @@ public final class ResourceManager {
             deleteUboShadow(glId);
             hadEboShadow = deleteEboShadow(glId);
             deleteArrayShadow(glId);
+            dropIndirectShadow(glId);
             if (handle != 0) {
                 if (exactStorageBuffers.remove(glId)) deferredBufferReleases.add(handle);
                 else returnBufferToPool(handle, usage, size);
@@ -1518,6 +1521,40 @@ public final class ResourceManager {
         eboShadowVersions.remove(bufferGlId);
         eboShadowWanted.remove(bufferGlId);
         return existing != null;
+    }
+
+    /** Retains CPU-authored draw commands for geometry emulation. */
+    public void retainIndirectShadow(int glId, ByteBuffer data) {
+        wLock.lock();
+        try {
+            dropIndirectShadow(glId);
+            final ByteBuffer shadow = memAlloc(data.remaining());
+            shadow.put(data.duplicate()).flip();
+            indirectShadows.put(glId, shadow);
+        } finally { wLock.unlock(); }
+    }
+
+    /** Copies an unchanged command range without submitting GPU work. */
+    public boolean readIndirectShadow(int glId, long offset, ByteBuffer destination) {
+        rLock.lock();
+        try {
+            if ((bufferUsages.get(glId) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0
+                || persistentMappings.containsKey(glId)) return false;
+            final ByteBuffer shadow = indirectShadows.get(glId);
+            final int length = destination.remaining();
+            if (shadow == null || offset < 0 || offset > shadow.limit() - length) return false;
+            destination.put(shadow.slice((int) offset, length));
+            return true;
+        } finally { rLock.unlock(); }
+    }
+
+    /** Invalidates commands when their backing storage changes. */
+    public void dropIndirectShadow(int glId) {
+        wLock.lock();
+        try {
+            final ByteBuffer shadow = indirectShadows.remove(glId);
+            if (shadow != null) memFree(shadow);
+        } finally { wLock.unlock(); }
     }
 
     public boolean canShadowArrayBuffer(int size) {
@@ -3053,6 +3090,8 @@ public final class ResourceManager {
         eboShadowWanted.clear();
         for (ByteBuffer bb : arrayShadows.values()) memFree(bb);
         arrayShadows.clear();
+        for (ByteBuffer bb : indirectShadows.values()) memFree(bb);
+        indirectShadows.clear();
         arrayShadowWanted.clear();
         for (ByteBuffer bb : pboStagingData.values()) memFree(bb);
         pboStagingData.clear();

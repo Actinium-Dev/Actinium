@@ -3973,6 +3973,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (handle != 0) {
             writeStore(cs, data, handle, 0, false);
             onBufferContentsWritten(glId);
+            if (target == GL40.GL_DRAW_INDIRECT_BUFFER && dataSize > 0 && !isBoundAsSsbo(cs, glId)) {
+                resourceManager.retainIndirectShadow(glId, data);
+            }
         }
     }
 
@@ -4232,6 +4235,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return null;
             }
             if (target == GL15.GL_ARRAY_BUFFER) resourceManager.dropArrayShadow(glId);
+            resourceManager.dropIndirectShadow(glId);
             return staging;
         }
 
@@ -4289,6 +4293,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private boolean readBufferRangeCpuFirst(int target, int glId, long handle, long offset, ByteBuffer dst, int rem) {
+        if (target == GL40.GL_DRAW_INDIRECT_BUFFER) {
+            return resourceManager.readIndirectShadow(glId, offset, dst);
+        }
         if (target == GL15.GL_ARRAY_BUFFER) {
             final ByteBuffer shadow = resourceManager.getArrayShadow(glId);
             if (shadow != null && offset >= 0 && offset + rem <= shadow.capacity()) {
@@ -4383,6 +4390,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void onBufferContentsWritten(int buffer) {
         readbackShadows.invalidateAll(buffer);
+        resourceManager.dropIndirectShadow(buffer);
         resourceManager.markBufferContentsDefined(buffer);
     }
 

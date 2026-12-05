@@ -31,3 +31,24 @@ LWJGL Java 绑定和 shaderc、SPIRV-Cross native 版本统一为 `3.4.3`。普�
 根项目全部源码替换为 CRL 0.6.12-alpha 编译 classpath 后再次编译通过。真实 CRL 0.6.13-alpha 配置测试确认 Outlands 宿主检查关闭、core 请求及恢复保存成功。完整客户端场景由用户验收。
 
 用户实机检查：Outlands 安装本地宿主产物后启用 SDL GPU，检查启动与加载画面、无光影世界、目标光影包、资源重载、维度切换、窗口缩放/全屏和退出。CRL 使用同一个 Actinium 分发 jar，验证默认 OpenGL 与原有光影路径。Vulkan、Direct3D 12 与 Metal 的实际支持取决于操作系统和驱动。
+
+## CPU 间接命令副本与性能验证（2026-12-05）
+
+SDL 几何着色器模拟通过 `drawGeometryIndirect` 在 CPU 上解析间接绘制命令。原有
+`readBufferRangeCpuFirst` 只为顶点和索引缓冲提供 CPU 副本，CPU 上传的间接命令在读取时
+仍需提交 GPU 命令并等待回读。现在 `GL_DRAW_INDIRECT_BUFFER` 完整上传时保留命令副本，
+按读取范围直接复制到调用方。内容更新、GPU 复制、SSBO 绑定和持久映射使副本失效；
+删除和存储重建释放副本。具有 compute-write usage 或持久映射的缓冲继续读取 GPU 数据。
+
+基于 `20a3931ff` 的实现通过 `IndirectShadowTest`，覆盖无 GPU device 时的范围读取、
+源数据修改后的副本独立性和删除后失效。Vulkan `NativeBufferOrderTest` 的 40 项测试全部
+通过，包括跨绑定目标更新、普通及持久映射写入、GPU 复制、compute 写入，以及几何间接
+绘制的实例属性、`baseInstance` 和命令步长。
+`check build --no-daemon --no-parallel --max-workers=1` 通过。
+
+2026-12-05 13:48 至 13:49，用户在 Windows `crl_t` 生产实例运行
+`Eclipse-Shader-Unstable-2026-10-10.zip` 和 `iterationT 3.2.0.zip`。
+实测包基于 `20a3931ff` 加本改动及临时计时，SHA-256 为
+`896C5687C4A28209E72068E54755AE72E0CA64EFCAB2DA580DF0413EE50E71B9`。
+本轮间接副本读取的命中和未命中次数均为零，GPU 回读仍在每个约一秒统计窗口两百余次，
+ITT3.2 和 Eclipse 的低帧率继续定位。临时计时代码留在本地工作区。

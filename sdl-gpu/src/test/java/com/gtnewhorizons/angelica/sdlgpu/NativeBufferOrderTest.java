@@ -627,6 +627,71 @@ class NativeBufferOrderTest {
         return buffer;
     }
 
+    @Test
+    void indirectCommandShadowsObserveWritesThroughOtherTargetsAndStoreReplacement() {
+        final int target = GL40.GL_DRAW_INDIRECT_BUFFER;
+        final int commands = store(target, words(3, 1, 0, 0, 0));
+        assertIndirectWords(3, 1, 0, 0, 0);
+        backend.bindBuffer(COPY, commands);
+        backend.bufferSubData(COPY, 8, words(7));
+        assertIndirectWords(3, 1, 7, 0, 0);
+
+        backend.bufferData(target, words(6, 1, 2, 0, 0), GL15.GL_STATIC_DRAW);
+        assertIndirectWords(6, 1, 2, 0, 0);
+        ByteBuffer mapped = backend.mapBufferRange(COPY, 8, 4, GL30.GL_MAP_WRITE_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(0, 9);
+        assertTrue(backend.unmapBuffer(COPY));
+        assertIndirectWords(6, 1, 9, 0, 0);
+
+        backend.bufferData(target, words(3, 1, 4, 0, 0), GL15.GL_STATIC_DRAW);
+        store(COPY, words(12));
+        backend.bindBuffer(GL31.GL_COPY_WRITE_BUFFER, commands);
+        backend.copyBufferSubData(COPY, GL31.GL_COPY_WRITE_BUFFER, 0, 8, 4);
+        assertIndirectWords(3, 1, 12, 0, 0);
+        backend.bufferData(target, 20L, GL15.GL_STATIC_DRAW);
+        backend.bufferSubData(target, 0, words(9, 2, 1, 4, 5));
+        assertIndirectWords(9, 2, 1, 4, 5);
+    }
+
+    @Test
+    void persistentIndirectCommandsObserveExplicitFlushes() {
+        final int target = GL40.GL_DRAW_INDIRECT_BUFFER;
+        newBuffer(target);
+        final int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(target, words(3, 1, 0, 0, 0), access);
+        assertIndirectWords(3, 1, 0, 0, 0);
+        ByteBuffer mapped = backend.mapBufferRange(target, 8, 4, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(mapped);
+        mapped.putInt(0, 7);
+        backend.flushMappedBufferRange(target, 0, 4);
+        assertIndirectWords(3, 1, 7, 0, 0);
+        mapped.putInt(0, 13);
+        backend.flushMappedBufferRange(target, 0, 4);
+        assertIndirectWords(3, 1, 13, 0, 0);
+        assertTrue(backend.unmapBuffer(target));
+    }
+
+    @Test
+    void gpuWrittenIndirectCommandsReadTheComputeResult() {
+        final int commands = store(SSBO, words(3, 1, 0, 0, 0));
+        backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
+        assertIndirectWords(3, 1, 0, 0, 0);
+        backend.bindBufferBase(SSBO, 2, commands);
+        ssbo(3, 6);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+        assertIndirectWords(9, 1, 0, 0, 0);
+    }
+
+    private void assertIndirectWords(int... expected) {
+        ByteBuffer actual = BufferUtils.createByteBuffer(expected.length * Integer.BYTES);
+        backend.getBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0, actual);
+        assertEquals(actual.capacity(), actual.position());
+        assertEquals(words(expected), actual.flip());
+    }
+
     private int readWord(int buffer) {
         backend.bindBuffer(SSBO, buffer);
         ByteBuffer data = words(-1);
