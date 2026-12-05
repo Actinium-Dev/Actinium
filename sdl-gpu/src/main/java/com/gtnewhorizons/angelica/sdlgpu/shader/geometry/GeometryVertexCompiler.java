@@ -248,6 +248,14 @@ public final class GeometryVertexCompiler {
     }
 
     private void lowerDeclaration(GLSLParser.DeclarationContext decl) {
+        final String declarationText = decl.getText();
+        if (declarationText.startsWith("invariant")) {
+            final String remainder = declarationText.substring("invariant".length());
+            if (!remainder.startsWith("out") && !remainder.startsWith("in") && !remainder.startsWith("varying")) {
+                edits.add(GeometryInterface.edit(decl, ""));
+                return;
+            }
+        }
         if (decl.type_qualifier() != null && decl.type_qualifier().getText().equals("invariant")) {
             edits.add(GeometryInterface.edit(decl, ""));
             return;

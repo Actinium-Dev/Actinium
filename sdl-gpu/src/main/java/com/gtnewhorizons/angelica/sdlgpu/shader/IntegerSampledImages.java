@@ -42,6 +42,59 @@ public final class IntegerSampledImages {
         return mask;
     }
 
+    public static int signedBindings(ByteBuffer module) {
+        IntBuffer words = module.asIntBuffer();
+        boolean[] integer = new boolean[words.get(3)];
+        boolean[] signed = new boolean[integer.length];
+        boolean[] combined = new boolean[integer.length];
+        boolean[] combinedSigned = new boolean[integer.length];
+        int[] binding = new int[integer.length];
+        int mask = 0;
+        for (int o = 5; o < words.limit(); o += words.get(o) >>> 16) {
+            switch (words.get(o) & 0xffff) {
+                case Spv.SpvOpDecorate -> {
+                    if (words.get(o + 2) == Spv.SpvDecorationBinding) binding[words.get(o + 1)] = words.get(o + 3);
+                }
+                case Spv.SpvOpTypeInt -> {
+                    integer[words.get(o + 1)] = true;
+                    signed[words.get(o + 1)] = words.get(o + 3) != 0;
+                }
+                case Spv.SpvOpTypeImage -> {
+                    int id = words.get(o + 1);
+                    int sampled = words.get(o + 2);
+                    integer[id] = words.get(o + 7) == 1 && integer[sampled];
+                    signed[id] = signed[sampled];
+                }
+                case Spv.SpvOpTypeSampledImage -> {
+                    int id = words.get(o + 1);
+                    int image = words.get(o + 2);
+                    combined[id] = integer[image];
+                    combinedSigned[id] = signed[image];
+                }
+                case Spv.SpvOpTypeArray, Spv.SpvOpTypeRuntimeArray -> {
+                    int id = words.get(o + 1);
+                    int element = words.get(o + 2);
+                    combined[id] = combined[element];
+                    combinedSigned[id] = combinedSigned[element];
+                }
+                case Spv.SpvOpTypePointer -> {
+                    int id = words.get(o + 1);
+                    int pointee = words.get(o + 3);
+                    combined[id] = combined[pointee];
+                    combinedSigned[id] = combinedSigned[pointee];
+                }
+                case Spv.SpvOpVariable -> {
+                    int id = words.get(o + 2);
+                    if (words.get(o + 3) == Spv.SpvStorageClassUniformConstant && combined[words.get(o + 1)]) {
+                        int slot = binding[id];
+                        if (slot < Integer.SIZE && combinedSigned[words.get(o + 1)]) mask |= 1 << slot;
+                    }
+                }
+            }
+        }
+        return mask;
+    }
+
     /** Only filtered integer operations need advanced D3D texture instructions. Loads and size queries use SM 5.1. */
     public static boolean requiresAdvancedSampling(ByteBuffer module) {
         IntBuffer words = module.asIntBuffer();

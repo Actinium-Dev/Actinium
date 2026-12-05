@@ -91,7 +91,8 @@ final class ComputeImageBindings {
             }
             if (readers[i] == null) continue;
             for (int j = 0; j < writers.length; j++) {
-                if (readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
+                if (prog.computeImageAccess.supportsLiveImageRead()
+                    && readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
                     aliases.add(new Alias(map.samplerNames().length + i, j, 0));
             }
         }
