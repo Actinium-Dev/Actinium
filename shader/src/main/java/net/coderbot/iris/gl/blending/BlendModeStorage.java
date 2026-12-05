@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import lombok.Getter;
 
 import java.util.Objects;
@@ -19,6 +20,8 @@ public class BlendModeStorage {
 	@Getter private static boolean hasDeferredChanges;
 	@Getter private static boolean overrideHeld;
 	private static boolean hasGlobalOverride;
+	/** Null values disable blending for that buffer; other buffers follow vanilla state. */
+	private static final Int2ObjectOpenHashMap<BlendState> bufferOverrides = new Int2ObjectOpenHashMap<>();
 	private static final BlendStateAccess DEFAULT_STATE_ACCESS = new BlendStateAccessImpl();
 	private static BlendStateAccess stateAccess = DEFAULT_STATE_ACCESS;
 
@@ -42,16 +45,20 @@ public class BlendModeStorage {
 
 	public static void overrideBufferBlend(int index, BlendState override) {
 		captureVanilla();
+		bufferOverrides.put(index, override);
+		applyBufferBlend(index, override);
 
+		blendLocked = true;
+		setOverrideHeld(true);
+	}
+
+	private static void applyBufferBlend(int index, BlendState override) {
 		if (override == null) {
 			stateAccess.setBufferBlendEnabled(index, false);
 		} else {
 			stateAccess.setBufferBlendEnabled(index, true);
 			stateAccess.setBufferBlendFunction(index, override);
 		}
-
-		blendLocked = true;
-		setOverrideHeld(true);
 	}
 
 	public static void deferBlendModeToggle(boolean enabled) {
@@ -74,12 +81,23 @@ public class BlendModeStorage {
 	}
 
 	public static void flushDeferredBlend() {
-		if (!hasDeferredChanges || blendLocked) {
+		if (!hasDeferredChanges || hasGlobalOverride) {
 			return;
 		}
 
-		applyOriginalBlend();
-		hasDeferredChanges = false;
+		boolean previousLock = blendLocked;
+		blendLocked = false;
+		try {
+			applyOriginalBlend();
+			// Global blend calls update every buffer, so reapply the pack's indexed overrides.
+			for (var iterator = bufferOverrides.int2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
+				var entry = iterator.next();
+				applyBufferBlend(entry.getIntKey(), entry.getValue());
+			}
+			hasDeferredChanges = false;
+		} finally {
+			blendLocked = previousLock;
+		}
 	}
 
 	public static void restoreBlend() {
@@ -89,6 +107,7 @@ public class BlendModeStorage {
 
 		hasGlobalOverride = false;
 		blendLocked = false;
+		bufferOverrides.clear();
 		applyOriginalBlend();
 		hasDeferredChanges = false;
 		setOverrideHeld(false);
@@ -151,6 +170,7 @@ public class BlendModeStorage {
 		hasDeferredChanges = false;
 		overrideHeld = false;
 		hasGlobalOverride = false;
+		bufferOverrides.clear();
 	}
 
 	/** Exposes the deferred vanilla enable state to GLSM without replacing the shader override. */
@@ -253,6 +273,8 @@ public class BlendModeStorage {
 			RenderSystem.blendFuncSeparatei(
 				index, state.getSrcRgb(), state.getDstRgb(), state.getSrcAlpha(), state.getDstAlpha()
 			);
+			// An unchanged global function must still reset the indexed driver state.
+			GLStateManager.getBlendState().setFuncUnknownState();
 		}
 	}
 }
