@@ -28,20 +28,24 @@ class SdlComputeImageFormatsTest {
             uniform sampler2D colortex0;
             writeonly uniform image2D colorimg0;
             restrict writeonly uniform image2D colorimg3;
+            writeonly uniform image2D cloudOriginImg;
             void main() {
                 vec4 value = texelFetch(colortex0, ivec2(0), 0);
                 imageStore(colorimg0, ivec2(0), value);
                 imageStore(colorimg3, ivec2(0), value);
+                imageStore(cloudOriginImg, ivec2(0), value);
             }
             """;
         var parsed = ShaderParser.parseShader(source);
         var transformer = new Transformer(parsed.full());
-        SdlComputeImageFormats.transform(transformer, Map.of("colorimg0", RGBA16F, "colorimg3", RGBA16F));
+        SdlComputeImageFormats.transform(transformer, Map.of(
+            "colorimg0", RGBA16F, "colorimg3", RGBA16F, "cloudOriginImg", RGBA16F));
 
         var declarations = imageDeclarations(GlslTransformUtils.getFormattedShader(parsed.full(), "#version 430"));
         assertEquals(Map.of(
             "colorimg0", List.of("rgba16f", "writeonly", "uniform"),
-            "colorimg3", List.of("rgba16f", "restrict", "writeonly", "uniform")
+            "colorimg3", List.of("rgba16f", "restrict", "writeonly", "uniform"),
+            "cloudOriginImg", List.of("rgba16f", "writeonly", "uniform")
         ), declarations);
     }
 

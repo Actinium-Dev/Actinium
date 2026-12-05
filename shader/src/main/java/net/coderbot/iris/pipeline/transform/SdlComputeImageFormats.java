@@ -79,7 +79,7 @@ final class SdlComputeImageFormats {
                                     Map<String, InternalTextureFormat> formats) {
         if (declarator.array_specifier() != null) return "";
         final var name = declarator.IDENTIFIER();
-        if (name == null || !name.getText().startsWith("colorimg")) return "";
+        if (name == null) return "";
         final InternalTextureFormat format = formats.get(name.getText());
         if (format == null) return "";
 

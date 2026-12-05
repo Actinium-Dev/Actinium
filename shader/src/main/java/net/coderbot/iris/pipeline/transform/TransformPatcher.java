@@ -315,6 +315,9 @@ public class TransformPatcher {
             final var target = renderTargets.get(i);
             if (target != null) colorImageFormats.put("colorimg" + i, target.getInternalFormat());
         }
+        for (ImageInformation image : RwImageStoreExtractor.activeCustomImages().values()) {
+            colorImageFormats.put(image.name(), image.internalTextureFormat());
+        }
         return patchCompute(name, compute, stage, textureMap, colorImageFormats);
     }
 
