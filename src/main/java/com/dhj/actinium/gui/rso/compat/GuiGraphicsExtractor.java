@@ -1,6 +1,7 @@
 package com.dhj.actinium.gui.rso.compat;
 
 import com.dhj.actinium.gui.svg.SvgIcon;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import net.minecraft.client.Minecraft;
@@ -158,16 +159,31 @@ public final class GuiGraphicsExtractor {
     }
 
     public void enableScissor(int x, int y, int width, int height) {
-        flush();
         Minecraft mc = Minecraft.getMinecraft();
         int scale = scaleFactor();
+        enableFramebufferScissor(x * scale, mc.displayHeight - (y + height) * scale, width * scale, height * scale);
+    }
+
+    /** Uses framebuffer coordinates for both parent and child clipping regions. */
+    void enableFramebufferScissor(int x, int y, int width, int height) {
+        flush();
+        GLSMAttribStack.glPushAttrib(GL11.GL_SCISSOR_BIT);
+        if (GLSMRasterizer.getScissorTest().isEnabled()) {
+            var parent = GLSMRasterizer.getScissorState();
+            int right = Math.min(x + width, parent.x + parent.width);
+            int top = Math.min(y + height, parent.y + parent.height);
+            x = Math.max(x, parent.x);
+            y = Math.max(y, parent.y);
+            width = Math.max(0, right - x);
+            height = Math.max(0, top - y);
+        }
         GLSMRasterizer.enableScissorTest();
-        GLSMRasterizer.glScissor(x * scale, mc.displayHeight - (y + height) * scale, width * scale, height * scale);
+        GLSMRasterizer.glScissor(x, y, width, height);
     }
 
     public void disableScissor() {
         flush();
-        GLSMRasterizer.disableScissorTest();
+        GLSMAttribStack.glPopAttrib();
     }
 
     /** Requests a cursor shape; a no-op on 1.12.2 which has no cursor API. */

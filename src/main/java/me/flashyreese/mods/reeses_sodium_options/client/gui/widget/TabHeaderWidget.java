@@ -1,5 +1,6 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.widget;
 
+import com.dhj.actinium.gui.rso.compat.CommonComponents;
 import com.dhj.actinium.gui.rso.compat.Component;
 import com.dhj.actinium.gui.rso.compat.ComponentPath;
 import com.dhj.actinium.gui.rso.compat.CursorTypes;
@@ -22,7 +23,6 @@ import org.jspecify.annotations.NonNull;
 
 public class TabHeaderWidget extends BaseWidget {
 
-    // tweak these to taste
     private static final float SCROLL_SPEED_PX_PER_SEC = 10f;
     private static final int TEXT_PADDING_RIGHT = 2;
     private static final long DWELL_MS = 1000;
@@ -54,8 +54,11 @@ public class TabHeaderWidget extends BaseWidget {
 
     public void applyScissor(GuiGraphicsExtractor guiGraphics, int x, int y, int width, int height, Runnable action) {
         guiGraphics.enableScissor(x, y, width, height);
-        action.run();
-        guiGraphics.disableScissor();
+        try {
+            action.run();
+        } finally {
+            guiGraphics.disableScissor();
+        }
     }
 
     private void drawScrollingString(GuiGraphicsExtractor g, String text, int x, int y, int color, int availableWidth) {
@@ -80,16 +83,14 @@ public class TabHeaderWidget extends BaseWidget {
 
         long nowMs = System.currentTimeMillis();
 
-        // Duration (in ms) to traverse overflow pixels at the chosen speed
         double speedPxPerMs = SCROLL_SPEED_PX_PER_SEC / 1000.0;
         long travelMs = Math.max(1L, (long) Math.ceil(overflow / speedPxPerMs));
 
-        // Full cycle: dwell(start) + forward + dwell(end) + back
         long cycleMs = DWELL_MS + travelMs + DWELL_MS + travelMs;
 
         long t = nowMs % cycleMs;
 
-        double offset; // [0..overflow]
+        double offset;
 
         if (t < DWELL_MS) {
             offset = 0.0;
@@ -188,7 +189,7 @@ public class TabHeaderWidget extends BaseWidget {
 
         Component label = Component.literal(this.modOptions.name());
         if (ReeseSodiumOptionsConfig.config().isTabHeaderVersionLabels()) {
-            label = com.dhj.actinium.gui.rso.compat.CommonComponents.optionNameValue(label, Component.literal(this.modOptions.version()));
+            label = CommonComponents.optionNameValue(label, Component.literal(this.modOptions.version()));
         }
 
         this.addButtonNarration(builder, label);
