@@ -73,7 +73,7 @@ public final class ComputeImageAccess {
                 else dynamicFilter = true;
             } else if (readsTexels(op) && op != Spv.SpvOpImageRead) {
                 dynamicFetch = true;
-                if (op != Spv.SpvOpImageFetch || n != 7 || words.get(o + 5) != Spv.SpvImageOperandsLodMask
+                if (op == 88 || op != Spv.SpvOpImageFetch || n != 7 || words.get(o + 5) != Spv.SpvImageOperandsLodMask
                     || !constants.containsKey(words.get(o + 6))) {
                     liveReadCompatible = false;
                 }
