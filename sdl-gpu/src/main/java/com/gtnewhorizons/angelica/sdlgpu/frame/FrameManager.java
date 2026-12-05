@@ -596,6 +596,8 @@ public final class FrameManager {
             }
             f.submitsThisFrame++;
             f.commandBuffer = 0;
+            f.pendingUploadBytes = 0;
+            f.pendingUploadCommands = 0;
         }
 
         drainWindowPresentCounters(f);
@@ -665,6 +667,8 @@ public final class FrameManager {
         f.submitsThisFrame++;
         f.midFrameSubmitsThisFrame++;
         f.commandBuffer = 0;
+        f.pendingUploadBytes = 0;
+        f.pendingUploadCommands = 0;
         if (f.frameActive) {
             reacquireCommandBuffer();
         }
