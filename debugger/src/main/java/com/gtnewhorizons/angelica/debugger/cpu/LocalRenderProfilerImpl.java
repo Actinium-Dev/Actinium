@@ -7,6 +7,8 @@ import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskTrace;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -32,6 +34,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
     private final LongSupplier clock;
     private final CpuProfileOutput output;
     private final AtomicLong sequence = new AtomicLong();
+    private final AtomicLong taskSequence = new AtomicLong();
     private final AtomicLong overflow = new AtomicLong();
     private final AtomicLongArray counters = new AtomicLongArray(ProfileCounter.values().length);
     private final Map<Object, long[]> gaugeOwners = new IdentityHashMap<>();
@@ -66,6 +69,27 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
 
     @Override
     public long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos) {
+        return beginCpu(point, frameId, queueWaitNanos, -1);
+    }
+
+    @Override
+    public TaskTrace submitTask(ProfilePoint point, long frameId) {
+        if (!isEnabled()) return null;
+        TaskTrace trace = new TaskTrace(taskSequence.incrementAndGet(), frameId,
+            Objects.requireNonNull(point), clock.getAsLong());
+        taskEvent(trace, TaskEvent.Stage.QUEUED, 0, -1);
+        return trace;
+    }
+
+    @Override
+    public void taskEvent(TaskTrace task, TaskEvent.Stage stage, long cpuToken, long uploadBytes) {
+        if (uploadBytes < -1) throw new IllegalArgumentException("Invalid upload byte count");
+        output.task(new TaskEvent(Objects.requireNonNull(task), Objects.requireNonNull(stage),
+            RenderFrames.current(), Thread.currentThread().threadId(), clock.getAsLong(), cpuToken, uploadBytes));
+    }
+
+    @Override
+    public long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos, long taskId) {
         if (!isEnabled()) return 0;
         Objects.requireNonNull(point);
         if (queueWaitNanos < -1) throw new IllegalArgumentException("Invalid queue wait duration");
@@ -89,6 +113,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             long token = sequence.incrementAndGet();
             state.tokens[index] = token;
             state.frames[index] = frameId;
+            state.taskIds[index] = taskId < 0 ? (index == 0 ? 0 : state.taskIds[index - 1]) : taskId;
             state.starts[index] = clock.getAsLong();
             state.queueWaits[index] = queueWaitNanos;
             state.stack[index] = point;
@@ -110,7 +135,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             long end = clock.getAsLong();
             ProfilePoint point = state.stack[index];
             timing = new CpuTiming(token, index == 0 ? 0 : state.tokens[index - 1], state.frames[index],
-                state.threadId, point, state.starts[index], end, state.queueWaits[index], state.details[index]);
+                state.threadId, point, state.starts[index], end, state.queueWaits[index], state.details[index], state.taskIds[index]);
             Stats stats = state.points.get(point);
             stats.sampled++;
             stats.total += timing.elapsedNanos();
@@ -145,7 +170,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             long parent = state.depth == 0 ? 0 : state.tokens[state.depth - 1];
             long frame = state.depth == 0 ? frameId : state.frames[state.depth - 1];
             timing = new CpuTiming(sequence.incrementAndGet(), parent, frame, state.threadId,
-                point, startNanos, endNanos, -1, detail);
+                point, startNanos, endNanos, -1, detail, state.depth == 0 ? 0 : state.taskIds[state.depth - 1]);
         }
         output.timing(timing);
         dirty.set(true);
@@ -253,6 +278,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
         int depth;
         long[] tokens = new long[16];
         long[] frames = new long[16];
+        long[] taskIds = new long[16];
         long[] starts = new long[16];
         long[] queueWaits = new long[16];
         ProfilePoint[] stack = new ProfilePoint[16];
@@ -269,6 +295,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             int size = Math.min(MAX_DEPTH, tokens.length * 2);
             tokens = Arrays.copyOf(tokens, size);
             frames = Arrays.copyOf(frames, size);
+            taskIds = Arrays.copyOf(taskIds, size);
             starts = Arrays.copyOf(starts, size);
             queueWaits = Arrays.copyOf(queueWaits, size);
             stack = Arrays.copyOf(stack, size);

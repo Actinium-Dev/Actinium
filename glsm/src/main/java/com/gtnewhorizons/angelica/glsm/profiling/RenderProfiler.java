@@ -10,6 +10,12 @@ public interface RenderProfiler {
     default long beginCpu(ProfilePoint point, long frameId) { return beginCpu(point, frameId, -1); }
     /** Attaches measured task queue time, or -1 when no submission timestamp was captured. */
     long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos);
+    /** Associates a task execution interval; zero explicitly marks an untracked submission. */
+    long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos, long taskId);
+    /** Captures a queued task, returning null when collection is disabled. */
+    TaskTrace submitTask(ProfilePoint point, long frameId);
+    /** Records retained task transitions even after collection is disabled; -1 denotes unknown upload bytes. */
+    void taskEvent(TaskTrace task, TaskEvent.Stage stage, long cpuToken, long uploadBytes);
     /** Ends a token on its issuing thread in reverse nesting order, even after disabling collection. */
     void endCpu(long token);
     /** Imports measured timestamps without resampling; inherits the active parent frame or uses frameId. */

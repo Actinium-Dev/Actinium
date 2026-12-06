@@ -26,6 +26,15 @@ public final class RenderProfiling {
         return profiler == null ? 0 : profiler.beginCpu(point, frameId, queueWaitNanos);
     }
     public static void endCpu(long token) { if (token != 0) profiler.endCpu(token); }
+    public static long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos, long taskId) {
+        return profiler == null ? 0 : profiler.beginCpu(point, frameId, queueWaitNanos, taskId);
+    }
+    public static TaskTrace submitTask(ProfilePoint point, long frameId) {
+        return profiler == null ? null : profiler.submitTask(point, frameId);
+    }
+    public static void taskEvent(TaskTrace task, TaskEvent.Stage stage, long cpuToken, long uploadBytes) {
+        if (task != null) profiler.taskEvent(task, stage, cpuToken, uploadBytes);
+    }
     public static void recordCpu(ProfilePoint point, long frameId, long startNanos, long endNanos, String detail) {
         if (profiler != null) profiler.recordCpu(point, frameId, startNanos, endNanos, detail);
     }

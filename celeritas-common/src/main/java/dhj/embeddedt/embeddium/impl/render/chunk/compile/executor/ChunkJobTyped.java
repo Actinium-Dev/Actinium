@@ -4,6 +4,9 @@ import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskTrace;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
@@ -21,8 +24,8 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     private volatile boolean cancelled;
     private volatile boolean started;
     private final long submittedFrame = RenderFrames.current();
-    private final boolean submissionTimed = RenderProfiling.isEnabled();
-    private final long submittedNanos = submissionTimed ? System.nanoTime() : 0;
+    private final ProfilePoint profilePoint;
+    private final TaskTrace profileTask;
 
     // Ordering keys assigned by ChunkJobQueue when the job is enqueued. Only accessed under the queue's lock.
     long priority;
@@ -31,6 +34,8 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     ChunkJobTyped(TASK task, Consumer<@Nullable ChunkJobResult<OUTPUT>> consumer) {
         this.task = task;
         this.consumer = consumer;
+        this.profilePoint = task instanceof ChunkBuilderSortTask ? ProfilePoint.CHUNK_SORT : ProfilePoint.CHUNK_BUILD;
+        this.profileTask = RenderProfiling.submitTask(this.profilePoint, this.submittedFrame);
         RenderProfiling.add(ProfileCounter.CHUNK_JOBS_SUBMITTED, 1);
     }
 
@@ -52,23 +57,27 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
             this.started = true;
 
             long startTime = System.nanoTime();
-            long cpuToken = RenderProfiling.beginCpu(this.task instanceof ChunkBuilderSortTask
-                ? ProfilePoint.CHUNK_SORT : ProfilePoint.CHUNK_BUILD, this.submittedFrame,
-                this.submissionTimed ? startTime - this.submittedNanos : -1);
+            long cpuToken = RenderProfiling.beginCpu(this.profilePoint, this.submittedFrame,
+                this.profileTask == null ? -1 : startTime - this.profileTask.submittedNanos(),
+                this.profileTask == null ? 0 : this.profileTask.id());
+            RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.EXECUTION_STARTED, cpuToken, -1);
 
             try {
                 var output = this.task.execute(context, this);
 
-                // A null output means the task was cancelled while executing
                 if (output != null) {
+                    if (output instanceof ChunkTaskOutput chunkOutput) chunkOutput.attachProfileTask(this.profileTask);
                     result = new ChunkJobResult.Success<>(output, System.nanoTime() - startTime);
+                    RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.EXECUTED, cpuToken, -1);
                     RenderProfiling.add(ProfileCounter.CHUNK_JOBS_COMPLETED, 1);
                 } else {
+                    RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.CANCELLED, cpuToken, -1);
                     RenderProfiling.add(ProfileCounter.CHUNK_JOBS_CANCELLED, 1);
                 }
             } catch (Throwable throwable) {
                 result = new ChunkJobResult.Failure<>(throwable);
                 ChunkBuilder.LOGGER.error("Chunk build failed", throwable);
+                RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.FAILED, cpuToken, -1);
                 RenderProfiling.add(ProfileCounter.CHUNK_JOBS_FAILED, 1);
             } finally {
                 RenderProfiling.endCpu(cpuToken);
@@ -78,13 +87,15 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
         try {
             if (!this.started) {
                 RenderProfiling.add(ProfileCounter.CHUNK_JOBS_CANCELLED, 1);
-                // Cancelled before the executor could start it: the task never reached execute, so it
-                // still holds whatever it acquired when it was created and has to give that back.
+                RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.CANCELLED, 0, -1);
                 this.task.releaseUnstartedContext();
             }
 
             this.consumer.accept(result);
         } catch (Throwable throwable) {
+            if (result instanceof ChunkJobResult.Success<OUTPUT> success && success.output() instanceof ChunkTaskOutput output) {
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
+            }
             throw new RuntimeException("Exception while consuming result", throwable);
         }
     }

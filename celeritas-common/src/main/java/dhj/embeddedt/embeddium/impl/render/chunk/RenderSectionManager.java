@@ -22,6 +22,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
@@ -407,18 +408,17 @@ public abstract class RenderSectionManager {
             ChunkJobResult.Success<? extends ChunkTaskOutput> holder = (ChunkJobResult.Success<? extends ChunkTaskOutput>) holderArray[i];
             var output = holder.output();
             if (output.render.isDisposed()) {
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_DISPOSED, 0, -1);
                 releaseBuildCancellationToken(output);
                 continue;
             }
             if (output.render.getLastBuiltFrame() > output.buildTime
                 || (output instanceof ChunkBuildOutput buildOutput
                 && output.render.getLastSubmittedBuildFrame() > buildOutput.buildTime)) {
-                // Dropped results never reach processChunkBuildResults, so the token release has to
-                // happen here; skipping it pinned the section's buildInFlight bit and made the graph
-                // search skip the section permanently.
                 LOGGER.warn("Discarding stale chunk build result for section [{}, {}, {}]: buildTime={}, lastBuiltFrame={}, lastSubmittedFrame={}",
                     output.render.getChunkX(), output.render.getChunkY(), output.render.getChunkZ(),
                     output.buildTime, output.render.getLastBuiltFrame(), output.render.getLastSubmittedFrame());
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_STALE, 0, -1);
                 releaseBuildCancellationToken(output);
                 continue;
             }
@@ -427,7 +427,10 @@ public abstract class RenderSectionManager {
             var previousHolder = map.get(render);
 
             if (previousHolder == null || previousHolder.output().buildTime < output.buildTime) {
+                if (previousHolder != null) previousHolder.output().finishProfileTask(TaskEvent.Stage.DISCARDED_SUPERSEDED, 0, -1);
                 map.put(render, holder);
+            } else {
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_SUPERSEDED, 0, -1);
             }
         }
 
@@ -780,11 +783,11 @@ public abstract class RenderSectionManager {
             this.finishAllGraphUpdates();
             this.processChunkBuildResults(results);
         } finally {
-            // Upload/shader failures must not leave every collected native mesh for GC recovery.
             final var resultCount = results.size();
             final Object[] resultArray = results.elements();
             for (int i = 0; i < resultCount; i++) {
                 ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
+                result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
                 result.output().delete();
             }
         }
@@ -927,6 +930,14 @@ public abstract class RenderSectionManager {
                 }
                 results.add(successfulResult);
             } else if (result instanceof ChunkJobResult.Failure<? extends ChunkTaskOutput> failure) {
+                for (var completed : results) {
+                    try {
+                        completed.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
+                        completed.output().delete();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        failure.throwable().addSuppressed(cleanupFailure);
+                    }
+                }
                 failure.abort();
             } else {
                 throw new AssertionError();
@@ -1055,7 +1066,8 @@ public abstract class RenderSectionManager {
         final Object[] resultArray = results.elements();
         for (int i = 0; i < resultCount; i++) {
             ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
-            result.output().delete(); // delete resources for any pending tasks (including those that were cancelled)
+            result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_SHUTDOWN, 0, -1);
+            result.output().delete();
         }
 
         this.renderListManager.destroy();

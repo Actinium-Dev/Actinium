@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
@@ -40,6 +41,7 @@ class GLSMPerfDebugTest {
     private final List<CpuTiming> timings = new ArrayList<>();
     private final List<String> reports = new ArrayList<>();
     private final RenderProfiler profiler = new LocalRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
+        @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
         @Override public void snapshot(ProfileSnapshot snapshot) {}
     });

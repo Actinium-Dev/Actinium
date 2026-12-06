@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -275,7 +276,68 @@ class LocalRenderProfilerTest {
         assertTrue(profiler.snapshot().gauges().values().stream().allMatch(value -> value == 0));
     }
 
+    @Test
+    void taskIdentitySurvivesThreadHandoffAndNestedMeasuredIntervals() throws Exception {
+        var task = profiler.submitTask(ProfilePoint.CHUNK_BUILD, 50);
+        clock.addAndGet(30);
+        var failure = new AtomicReference<Throwable>();
+        Thread worker = new Thread(() -> {
+            try {
+                long token = profiler.beginCpu(task.point(), task.frameId(), 30, task.id());
+                profiler.taskEvent(task, TaskEvent.Stage.EXECUTION_STARTED, token, -1);
+                long child = profiler.beginCpu(ProfilePoint.WORLD);
+                profiler.recordCpu(ProfilePoint.TICK, 999, 131, 132, null);
+                clock.addAndGet(10);
+                profiler.endCpu(child);
+                profiler.endCpu(token);
+                profiler.taskEvent(task, TaskEvent.Stage.EXECUTED, token, -1);
+            } catch (Throwable thrown) { failure.set(thrown); }
+        });
+        worker.start();
+        worker.join();
+        assertNull(failure.get());
+        assertEquals(3, output.timings.size());
+        for (var timing : output.timings) {
+            assertEquals(task.id(), timing.taskId());
+            assertEquals(50, timing.frameId());
+            assertEquals(worker.threadId(), timing.threadId());
+        }
+        assertEquals(30, output.timings.getLast().queueWaitNanos());
+        enabled.set(false);
+        assertNull(profiler.submitTask(ProfilePoint.CHUNK_BUILD, 51));
+        profiler.taskEvent(task, TaskEvent.Stage.UPLOAD_STARTED, 0, -1);
+        profiler.taskEvent(task, TaskEvent.Stage.UPLOAD_SUBMITTED, 0, 1024);
+        assertEquals(List.of(TaskEvent.Stage.QUEUED, TaskEvent.Stage.EXECUTION_STARTED, TaskEvent.Stage.EXECUTED,
+            TaskEvent.Stage.UPLOAD_STARTED, TaskEvent.Stage.UPLOAD_SUBMITTED), output.tasks.stream().map(TaskEvent::stage).toList());
+        assertEquals(1024, output.tasks.getLast().uploadBytes());
+        assertEquals(Thread.currentThread().threadId(), output.tasks.getLast().threadId());
+    }
+
+    @Test
+    void nestedTasksOverrideAndRestoreIdentityWithoutLeakingToLaterIntervals() {
+        var first = profiler.submitTask(ProfilePoint.CHUNK_BUILD, 1);
+        enabled.set(false);
+        assertNull(profiler.submitTask(ProfilePoint.CHUNK_SORT, 2));
+        enabled.set(true);
+        var second = profiler.submitTask(ProfilePoint.CHUNK_SORT, 3);
+        assertNotEquals(first.id(), second.id());
+        long outer = profiler.beginCpu(first.point(), first.frameId(), 0, first.id());
+        long inner = profiler.beginCpu(second.point(), second.frameId(), 0, second.id());
+        profiler.endCpu(inner);
+        long untracked = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 4, -1, 0);
+        profiler.endCpu(untracked);
+        long child = profiler.beginCpu(ProfilePoint.WORLD);
+        profiler.endCpu(child);
+        profiler.endCpu(outer);
+        long later = profiler.beginCpu(ProfilePoint.FRAME, 5);
+        profiler.endCpu(later);
+        assertEquals(List.of(second.id(), 0L, first.id(), first.id(), 0L),
+            output.timings.stream().map(CpuTiming::taskId).toList());
+    }
+
     private static final class Output implements CpuProfileOutput {
+        final List<TaskEvent> tasks = new ArrayList<>();
+        @Override public synchronized void task(TaskEvent event) { tasks.add(event); }
         final List<CpuTiming> timings = new ArrayList<>();
         final List<ProfileSnapshot> snapshots = new ArrayList<>();
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }

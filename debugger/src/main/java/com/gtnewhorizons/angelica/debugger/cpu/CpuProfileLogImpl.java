@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,6 +16,14 @@ public final class CpuProfileLogImpl implements CpuProfileOutput {
     private static final Logger LOGGER = LogManager.getLogger("Actinium CPU timings");
     private final Map<Key, Window> windows = new LinkedHashMap<>();
     private final Map<ProfileCounter, Long> counters = new EnumMap<>(ProfileCounter.class);
+
+    @Override
+    public void task(TaskEvent event) {
+        LOGGER.info(
+            "CPU task id={} point={} submittedFrame={} submittedNanos={} stage={} frame={} thread={} timestampNanos={} cpuToken={} uploadBytes={}",
+            event.task().id(), event.task().point(), event.task().frameId(), event.task().submittedNanos(),
+            event.stage(), event.frameId(), event.threadId(), event.timestampNanos(), event.cpuToken(), event.uploadBytes());
+    }
 
     @Override
     public synchronized void timing(CpuTiming timing) {

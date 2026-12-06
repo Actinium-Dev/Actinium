@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
@@ -86,7 +87,9 @@ public class RenderRegionManager {
     public void uploadMeshes(CommandList commandList, Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> results, Runnable graphUpdateTrigger) {
         final long perfStart = GLSMPerfDebug.isEnabled() ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPLOAD) : 0L;
         final long cpuToken = RenderProfiling.beginCpu(ProfilePoint.CHUNK_UPLOAD);
+        boolean submitted = false;
         try {
+            for (var holder : results) holder.output().beginProfileUpload(cpuToken);
             this.stagingBuffer.beginUploadBatch();
             try {
                 for (var entry : this.createMeshUploadQueues(results)) {
@@ -95,11 +98,21 @@ public class RenderRegionManager {
             } finally {
                 this.stagingBuffer.endUploadBatch(commandList);
             }
+            submitted = true;
         } finally {
             try {
-                RenderProfiling.endCpu(cpuToken);
+                for (var holder : results) {
+                    var result = holder.output();
+                    if (result.hasProfileTask()) result.finishProfileTask(submitted
+                        ? TaskEvent.Stage.UPLOAD_SUBMITTED : TaskEvent.Stage.UPLOAD_BATCH_FAILED,
+                        cpuToken, submitted ? result.uploadBytes() : -1);
+                }
             } finally {
-                GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPLOAD, perfStart);
+                try {
+                    RenderProfiling.endCpu(cpuToken);
+                } finally {
+                    GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPLOAD, perfStart);
+                }
             }
         }
     }

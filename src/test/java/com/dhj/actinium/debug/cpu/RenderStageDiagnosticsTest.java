@@ -1,6 +1,7 @@
 package com.dhj.actinium.debug.cpu;
 
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorder;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
@@ -223,6 +224,7 @@ class RenderStageDiagnosticsTest {
     }
 
     private static final class Output implements CpuProfileOutput {
+        @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
         final List<CpuTiming> timings = new ArrayList<>();
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
         @Override public void snapshot(ProfileSnapshot snapshot) {}
