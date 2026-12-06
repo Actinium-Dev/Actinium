@@ -1,12 +1,16 @@
 # 基于 JGDT 的渲染调试重构方案
 
-日期：2026-12-05。Actinium 基线：`main / 7ac216200`。JGDT 基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。状态：供审阅的重构设计。
+创建日期：2026-12-05。更新日期：2026-12-06。Actinium 基线：`main / 7ac216200`。JGDT 基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。状态：供审阅的重构设计。
 
 ## 目标与验收
 
-范围为 Actinium 的渲染诊断：CPU 性能区间、GPU 计时、图形抓帧、状态和像素探针、崩溃前渲染事件。通过 JGDT 向现成分析工具输出数据，项目负责 Minecraft 阶段语义、采样策略、配置、资源生命周期与证据关联。
+范围为 Actinium 的渲染诊断：CPU 性能区间、GPU 计时、图形抓帧、状态和像素探针、崩溃前渲染事件，以及异常帧和 low 帧下降时的自动取证。通过 JGDT 向现成分析工具输出数据，项目负责 Minecraft 阶段语义、采样策略、配置、资源生命周期与证据关联。
 
-验收场景：全部诊断关闭的首次启动不加载原生分析工具、不读取 GPU 结果、不采集调用栈；开启 CPU 分析后能按帧查看世界、区块构建、上传、阴影、合成与呈现；开启单帧抓取后生成带阶段和对象名称的 RenderDoc 捕获；GPU 计时按实际后端能力显示；崩溃记录可独立启用并在强制终止子进程后解码。
+诊断实现集中到独立 Gradle 子项目 `debugger`。构建生成普通游玩 Jar 和包含完整游玩功能的 DEBUG Jar，二者使用同一 mod id，安装时选择其中一个。DEBUG Jar 自动开放视频设置中的 DEBUG 页；CPU/GPU profiling、自动卡顿监测、抓帧、探针和崩溃记录均由用户手动启用。产物身份只决定功能是否可用，首次启动的诊断开关全部关闭，后续启动只应用用户显式保存的选择。
+
+普通 Jar 不包含 debugger 实现、JGDT、诊断 native、诊断专用 Mixin/provider 与报告资源；保留调用点所需的小接口和关闭状态门控。即使读取到 DEBUG Jar 保存的诊断配置，普通 Jar 的诊断有效值也始终关闭，视频设置不注册 DEBUG 页。
+
+验收场景：两种 Jar 均能独立加载完整模组；普通版加载带有已启用诊断项的旧配置后仍保持诊断关闭；DEBUG 版首次启动自动显示 DEBUG 页且无采样、native 装载和录制任务。开启 CPU 分析后能按帧查看世界、区块构建、上传、阴影、合成与呈现；开启卡顿监测后能导出异常前后的数据和原因分析；开启单帧抓取后生成带阶段和对象名称的 RenderDoc 捕获；GPU 计时按实际后端能力显示；崩溃记录可独立启用并在强制终止子进程后解码。
 
 ## 当前实现与重构原因
 
@@ -31,23 +35,31 @@ JitPack 路线须在 JGDT 上游或 fork 增加 `jitpack.yml`，安装并选择 
 
 ## 模块与接口
 
-在 glsm 定义 RenderProfiler，小接口隐藏采样、区间配对、线程状态、后端输出、指标快照与错误报告。JgdtRenderProfilerImpl 实现它；根项目负责构造与配置。glsm、celeritas-common、shader 通过这个接口提交阶段和指标，禁止引用根项目实现或 JGDT 原生句柄。
+新增 `debugger/` 子项目，集中实现采样、区间配对、指标快照、GPU query 生命周期、JGDT 输出、RenderDoc 控制、探针执行、崩溃记录与解码、异常帧分析和诊断包导出。该子项目依赖 glsm 的公开接口，禁止引用根项目实现、Minecraft GUI 或根项目配置对象。JGDT Java/native 依赖仅由 debugger 的独立配置声明和导出。
+
+在 glsm 定义 RenderProfiler、GpuProfiler、FrameCapture、CrashRecorder 等调用所需接口，以及有限的数据类型和关闭状态门面。JgdtRenderProfilerImpl 等实现放在 debugger。glsm、celeritas-common、shader 只通过底层接口提交事件，禁止引用 debugger 实现或 JGDT 句柄。保留 `celeritas-common -> glsm -> GTNHLib` 依赖方向；debugger 通过宿主提供的接口取得 shader 语义和资源访问能力，避免反向引用和模块循环。
+
+根项目 `src/debug/` 保存 DEBUG 专属装配入口、视频设置页、Minecraft 生命周期适配和诊断专用 Mixin。构建为两种变体分别生成同签名入口：普通入口返回不可用并执行空操作，DEBUG 入口直接调用专属装配实现。每种产物只包含自己的入口，禁止通过反射查找 debugger 类，禁止让公共 main 类的字段、方法签名或静态初始化引用可缺席的实现。根项目负责注入配置、世界状态和 shader 访问桥；debugger 负责诊断业务。
 
 ```mermaid
 flowchart TD
-    Root["根项目：启动、GUI、帧与任务编号"] --> CPU["glsm：RenderProfiler"]
-    Shader["shader：渲染 pass"] --> CPU
-    Terrain["celeritas-common：构建与上传"] --> CPU
-    CPU --> JGDT["JGDT：Tracy / ITT / JFR"]
-    Root --> Capture["FrameCapture → JGDT RenderDoc"]
-    Commands["glsm：GPU 命令与 checkpoint"] --> Crash["CrashRecorder → 映射文件"]
+    Root["根项目公共代码"] --> API["glsm：诊断接口与关闭门控"]
+    Shader["shader：阶段语义与资源访问接口"] --> API
+    Terrain["celeritas-common：构建与上传"] --> API
+    DebugRoot["根项目 src/debug：装配与 DEBUG 页"] --> Root
+    DebugRoot --> Impl["debugger：诊断实现与导出"]
+    Impl --> API
+    Impl --> JGDT["JGDT：Tracy / ITT / JFR / RenderDoc"]
+    DebugRoot -. "运行时注册实现" .-> API
 ```
+
+图中实线表示编译依赖，虚线表示运行时注册。接口回调进入已注册实现，glsm 的编译依赖中始终没有 debugger。未注册时直接返回关闭状态，禁止创建事件、线程、文件或 GPU query。
 
 CPU 区间通过 beginCpu(ProfilePoint) 返回 long token，再由 endCpu(token) 成对结束。token 为实现分配的线程内记录编号；禁止把 System.nanoTime 或不同后端原生指针混为 token。关闭模式返回 0 并立即结束。区间必须在同一线程结束，finally 保证异常路径结束；GUI 设置变更只影响后续 begin，已打开的区间使用开始时记录的后端集合完成结束。
 
 mark(ProfilePoint) 输出离散事件；add(Counter,long) 累计次数或字节；set(Gauge,long) 表达队列长度和资源占用。计数与瞬时值分别命名，周期快照统一提供给日志、HUD 与外部 profiler。禁止一个读取方清零其他读取方的计数。
 
-GpuProfiler 独立拥有 context 对应的 query 池与未完成区间。OpenGlGpuProfilerImpl 复用现有 RenderBackend 的 queryCounter、可用性检查和 64 位结果读取接口，避免再建立一套原生绑定。FrameCapture 在根项目负责抓帧请求和窗口生命周期。IrisRenderProbes 在 shader 内负责 framebuffer、sampler、像素和光影语义。像素读取由显式诊断请求触发并限制采样量；finally 恢复 framebuffer、program、viewport、纹理单元与绑定、读写 buffer、像素打包状态，并保持 GLSM 缓存与驱动一致。CrashRecorder 在 glsm 内拥有当前 debug/flight 的通用记录与解码，shader 提供语义标签。
+debugger 中的 OpenGlGpuProfilerImpl 拥有 context 对应的 query 池与未完成区间，复用现有 RenderBackend 的 queryCounter、可用性检查和 64 位结果读取接口。FrameCaptureImpl 管理抓帧请求和结果，根项目提供窗口及生命周期事件。shader 保留光影阶段语义和 framebuffer、sampler 等资源访问接口，debugger 的探针实现通过这些接口采集数据。像素读取由显式诊断请求触发并限制采样量；finally 恢复 framebuffer、program、viewport、纹理单元与绑定、读写 buffer、像素打包状态，并保持 GLSM 缓存与驱动一致。当前 debug/flight 的通用文件格式、记录和解码迁至 debugger，glsm 保留 GPU 命令事件入口，shader 提供语义标签。
 
 指标输出依据实际能力分发：Tracy/JFR 使用可用的 plot；ITT 显式使用缓存的 typed counter，内置 ITT provider 的 plot 是空方法；NVTX 仅显示其支持的区间和标记。JFR 的事件输出与录制分别管理，GUI 的开始、停止和导出通过隔离的 `jdk.jfr.Recording` 实现完成，并纳入版本化类加载验证。
 
@@ -67,9 +79,9 @@ SDL Presenter.PendingTask 必须携带提交时的 frameId、submissionId 和诊
 
 ## 初始化与清理
 
-早期配置读取 debug 中需要重启的设置。抓帧准备放在 MixinEarly.injectData 中 SdlGpuBootstrap.initialize 之前，并在这里实际完成已选工具的初始化和崩溃记录文件创建。SdlGpuBootstrap.initialize 的注册流程会进入 isDeviceReady 并在窗口主线程创建真实设备，因此该入口须先于它运行，并验证其他宿主的最早设备创建入口。OpenGL 上在首次上下文创建前完成 RenderDoc 选择；Vulkan 上必须在宿主创建 instance/device 前启用所需 layer。外部工具启动时优先沿用已注入实例。
+早期入口先读取构建变体能力，只有 DEBUG 变体才读取并应用用户保存的诊断选择。注册 DEBUG 页和关闭状态接口时禁止初始化 JGDT provider、探测 native、启动 JFR 或创建记录文件。抓帧准备放在 MixinEarly.injectData 中 SdlGpuBootstrap.initialize 之前，只有用户已启用相应功能时，才完成工具初始化或崩溃记录文件创建。SdlGpuBootstrap.initialize 的注册流程会进入 isDeviceReady 并在窗口主线程创建真实设备，因此该入口须先于它运行，并验证其他宿主的最早设备创建入口。OpenGL 上在首次上下文创建前完成 RenderDoc 选择；Vulkan 上必须在宿主创建 instance/device 前启用所需 layer。用户启用抓帧后，优先沿用外部工具已注入的实例。
 
-在 OpenGlHelper 初始化后建立 GL context 能力、GPU query 所属关系与标签输出。在 Actinium.onConstruct 完成 GUI 和世界状态的注入。运行时采样开关在渲染线程安全时点应用，已打开区间按开始时的输出集合结束。首次引用 Profiler 前由 bootstrap 将 JGDT 内部的 `jgdt.profiler.backends` 配置为 `none`，关闭隐式 ServiceLoader 探测，再按 GUI 设置显式构造、检查和 registerBackend。该配置由程序设置，不添加 JVM 启动参数。GUI 可通过 registerBackend/unregisterBackend 启停选定输出，禁止用 CSV + reloadAutoBackends 选择后端，否则筛选前会构造全部 provider，且清除手动注册项。native 路径与主动注入设置需要重启；已初始化的 native 类状态按进程保留。禁止直接在后台线程创建、读取或释放 GL 对象。
+DEBUG 装配入口在 Actinium.onConstruct 完成 GUI 和世界状态的注入。在 OpenGlHelper 初始化后记录 GL context 生命周期，按已启用的诊断项建立 query 所属关系和标签输出。运行时采样开关在渲染线程安全时点应用，已打开区间按开始时的输出集合结束。首次引用 Profiler 前由 DEBUG bootstrap 将 JGDT 内部的 `jgdt.profiler.backends` 配置为 `none`，关闭隐式 ServiceLoader 探测，再按 GUI 设置显式构造、检查和 registerBackend。该配置由程序设置，不添加 JVM 启动参数。GUI 可通过 registerBackend/unregisterBackend 启停选定输出，禁止用 CSV + reloadAutoBackends 选择后端，否则筛选前会构造全部 provider，且清除手动注册项。native 路径与主动注入设置需要重启；已初始化的 native 类状态按进程保留。禁止直接在后台线程创建、读取或释放 GL 对象。
 
 正常退出先停止新采样和抓帧，结束区间并停止 JVM 监测任务，释放 GPU query 和上下文资源，再关闭文件及应用持有的 domain、counter、录制等资源。Profiler SPI 提供注册与注销，native 库由进程持有，不能将 unregister 视作卸载。shader 重载只释放与 pipeline 相关的数据；图形设备重建时重新查询能力。
 
@@ -85,47 +97,82 @@ SDL GPU 当前显示 GPU timestamp 不可用，仍提供 CPU 区间和原生阶�
 
 ## 配置与运行行为
 
-所有长期设置写入 SodiumGameOptions.debug 并由游戏内 GUI 修改。CPU profiling、GPU profiling、GL 状态探针、像素探针、崩溃记录分别启用。RenderDoc 主动装载、Vulkan layer 和 native 路径等启动设置标记 REQUIRES_GAME_RESTART。
+DEBUG 页的可见性由构建变体能力决定，禁止使用可持久化的 debug 总开关决定页面是否注册。普通版不注册该页，DEBUG 版自动注册且始终可访问。诊断项的有效值必须同时满足 DEBUG 产物、用户选择和运行能力；页面开放本身不启用任何诊断。
+
+所有长期诊断设置写入 SodiumGameOptions.debug 并由游戏内 GUI 修改。CPU profiling、GPU profiling、自动卡顿监测、GL 状态探针、像素探针、崩溃记录分别启用；默认值全部关闭。明确保存的设置可在后续 DEBUG 启动中恢复。RenderDoc 主动装载、Vulkan layer 和 native 路径等启动设置标记 REQUIRES_GAME_RESTART。
+
+配置读取、早期 bootstrap、运行期 bridge、GLSMDebug.isEnabled() 和诊断专用 Mixin 必须使用同一产物能力与有效配置规则。普通版读取旧配置时保留序列化数据，所有诊断调用返回关闭状态；禁止由遗留系统属性、环境变量或外部工具连接状态打开内置诊断。配置迁移必须逐项核对使用者：enableIris、enableCeleritas、ignoreFramebufferErrors 等渲染功能或兼容设置迁至适当的普通设置页与配置分组，保留旧配置读取迁移规则。autoEnterRecentWorld、基准测试、额外检查、日志和类导出等开发操作由 DEBUG 能力控制，避免普通版应用旧诊断行为。
 
 运行时显示 requested、available、active 和 reason 的实际状态。用户选择不可用能力时输出带模块、OS、JDK、渲染后端和原因的日志。配置错误与资源初始化错误必须报告；关闭功能是显式状态，不用异常捕获伪装成功。禁止新增长期 JVM debug 参数。
 
 GPU PCF SSBO 统计单独控制 shader 变换与 pipeline 重建。普通 CPU profiling 开关只改变采样和输出；保留既有 PCF 统计能力并单独验收。
 
-## 发布产物
+## 异常帧捕获与诊断包
 
-JGDT 的 Java、native 和版本化目录由独立依赖配置收集，在 Actinium 业务字节码降级完成后与最终 distributionJar 合并，devShadowJar 使用相同资源布局。必须合并服务描述、保留 native 路径、JFR 11/FFM 25 实现和 Multi-Release manifest。
+用户手动开启自动卡顿监测后，debugger 保存有容量上限的帧时间、阶段耗时、任务队列、呈现结果和环境变化历史；根据用户选择启用 JFR 与 GPU 计时。单帧超时和持续 low 帧下降分别触发捕获，保留异常前窗口及异常后窗口，随后异步分析并生成诊断包。阈值、窗口、内存与磁盘预算、重复触发合并和冷却时间由 GUI 配置；预热、加载界面、暂停和后台状态分开记录，避免混入正常游玩统计。
+
+报告必须记录 low 帧的计算方式、样本数和统计窗口。默认将窗口内最慢 1% 帧的平均耗时换算为 1% low FPS，0.1% low 使用同样规则；样本不足时显示数据不足。触发同时考虑绝对帧时间和相对稳定窗口的变化，分别标记孤立尖峰与持续下降。监测启动后才存在历史窗口，重启或重新启用时重建基线。
+
+关联 CPU 阶段、区块构建与上传、GC、线程阻塞、JFR 样本、GPU 时间戳及实际呈现结果，给出候选原因、对应证据、时间范围和数据缺失项。例如上传阶段增长且上传字节同步增加时报告上传压力；存在同时间段的 GC 停顿事件时报告停顿贡献。阶段耗时与采样栈用于定位候选调用，报告必须区分测得的耗时与推断的原因。异步呈现使用 frameId/submissionId 关联，GPU 结果延迟到达时在预算内等待后续帧轮询，禁止为了补齐报告阻塞渲染线程。
+
+诊断包由 debugger 导出为 ZIP，包含可离线打开的 report.html、summary.json、帧与阶段原始数据、environment.json 和本次诊断日志；开启 JFR 时附带 recording.jfr，其他未启用的数据源在清单中注明。环境记录包含模组版本、JDK、渲染后端、GPU、光影包、关键画质设置和诊断开关。压缩、分析和文件写入在后台完成，数据移交使用有界快照，队列溢出和采样丢失必须计数并写入报告。RenderDoc 抓帧和像素读取仍由各自的显式请求触发。
+
+## 双产物构建与发布
+
+Actinium 主模组一次构建输出以下两个可独立安装的完整 Jar；现有 moltenvk 辅助发布包继续按其独立用途分发。
+
+| 产物 | 内容与行为 |
+| --- | --- |
+| `actinium-<version>.jar` | 普通游玩功能、必要诊断接口和关闭门控；无 DEBUG 页、debugger 实现和 JGDT 资源。 |
+| `actinium-<version>-debug.jar` | 完整游玩功能加 debugger、DEBUG 页、选定的 JGDT Java 模块和支持平台的 native；诊断功能手动启用。 |
+
+debugger 的子项目 Jar 是内部构建产物，用户安装 DEBUG 主 Jar 即包含诊断实现与桥接库。外部分析工具界面和其要求的 runtime 按各工具安装要求提供，GUI 显示实际可用能力；完整打包范围包括模组侧实现和可分发依赖。
+
+settings.gradle 注册 debugger，但必须从普通版 embeddedLibraryProjects、runtimeClasspath 和 shadowBundle 中隔离。根项目 debug source set 才依赖 debugger，并可访问公共 main 输出；debugger 自身始终不依赖根项目。两种变体的生成入口、资源、Mixin 配置、服务描述、中间归档和最终输出使用独立路径，禁止通过修改共享输出目录或覆盖同名 class 切换变体。
+
+普通版沿用 mergeEmbeddedLibraryClasses → jar → remapJar → shadowRemapJar → downgradeJar → distributionJar。DEBUG 版建立对应的独立任务链，在 remap 前合并公共业务类、DEBUG 专属入口和 debugger 业务类，然后完成相同映射、必要 relocation 和降级。公共业务类可复用编译结果；每个归档只合并一次同名类。JGDT 作为独立依赖归档在 DEBUG 业务字节码降级完成后加入，禁止加入公共 Shadow 配置。
+
+JGDT 的 Java、native 和版本化目录由独立依赖配置收集，只与最终 debugDistributionJar 合并。debugger 中直接使用 jdk.jfr 的实现同样隔离到独立版本化输出，保留对应 class 版本与目录，普通 base 类通过接口访问。两种变体均保留项目已有 Java 25 MR 资源；DEBUG 变体额外合并 JGDT JFR 11/FFM 25 与 debugger 的版本化实现。必须合并同名服务描述、保留 native 路径和 Multi-Release manifest，并让重复 service 资源进入转换器；普通版只保留自身需要的服务注册。
+
+devShadowJar 与普通运行任务使用普通变体；新增 DEBUG dev 归档与运行任务，使用相同的 DEBUG 入口、依赖、Mixin/provider 选择和资源布局。默认开发 classpath 必须隔离 debugger，禁止依靠 IDE 恰好同时包含子项目使普通版缺失引用通过。诊断专用 Mixin 从公共配置移至 DEBUG 专属配置，加入 MixinConfigurationTest；公共 Mixin 仅通过保留接口提交必要事件。两种变体的 manifest、refmap 和早期/late Mixin 注册分别验证。
 
 必须在构建配置中固定依赖版本、来源和校验信息。禁止移动含 JNI 注册符号的 JGDT 包，禁止对服务提供者使用不受控的 minimize。原生分类器按支持的 OS/arch 发布，禁止让构建主机决定所有用户得到的唯一 native。
 
-用最终产物在 Java 21 和 Java 25 子进程调用真实入口，验证 JNI/JFR 与可用时的 FFM。类加载验证必须覆盖实际 Forge/LaunchClassLoader 路径。native access 如宿主已有策略则沿用并报告实际状态。
+build 同时生成两种完整产物。apiElements、runtimeElements 与 Maven 默认主归档指向普通 distributionJar；DEBUG 产物以 debug classifier 显式附加，发布元数据不得把 debugger/JGDT 作为普通运行依赖。必须保留第三方许可证和 native 校验资源。
+
+归档校验检查两种产物的入口、Mixin、service、MR 目录和 native 内容，并检查普通版字节码对缺席实现的引用。用最终产物在 Java 21 和 Java 25 子进程调用真实入口，验证普通版关闭路径、DEBUG 首次启动关闭路径以及手动启用后的 JNI/JFR 与可用时的 FFM。类加载验证必须覆盖实际 Forge/LaunchClassLoader 路径。native access 如宿主已有策略则沿用并报告实际状态。
+
+包体大小以双产物实际构建结果为准。构建报告记录普通版、DEBUG 版的压缩后字节数及差值，按 debugger、JGDT Java、各平台 native 和报告资源列出增量。固定提交、平台矩阵和构建参数后再给发布体积；此前的大小估算只作为容量规划参考。
 
 ## 主要文件变化
 
 | 实现位置 | 计划修改 |
 | --- | --- |
-| `glsm/.../profiling/` 与 `debug/` | 实现 RenderProfiler、GPU query 生命周期与统一配置门控，替换 GLSMPerfDebug 的字符串汇总，移除 GLSMDebug 的根项目反射读取。 |
-| `shader/.../debug/IrisGlDebug.java` 与 `debug/flight/` | 将计时调用迁至 profiling，状态和像素读取归 IrisRenderProbes，通用崩溃格式、记录和解码迁至 glsm，保留 shader 阶段语义。 |
-| `src/main/.../debug/` 与 `startup/` | 增加 JGDT bootstrap、FrameCapture 与运行能力报告，读取启动配置并管理运行期请求。 |
-| `MixinEarly`、`MixinMinecraft`、`MinecraftGlDebugMixin`、`MixinOpenGlHelper` | 接入实际生命周期与稳定委托；Mixin 只保留注入调用，业务实现位于包外。 |
+| `debugger/build.gradle`、`debugger/src/` | 新增独立子项目，承载 CPU/GPU 诊断、JGDT/RenderDoc、探针、崩溃记录与解码、异常帧捕获、JFR 录制和离线报告；导出独立依赖与版本化资源。 |
+| `glsm/.../profiling/` 与 `debug/` | 定义 RenderProfiler 等接口和统一关闭门控，将采样、query 生命周期及日志汇总实现迁至 debugger，移除 GLSMDebug 的根项目反射读取。 |
+| `shader/.../debug/IrisGlDebug.java` 与 `debug/flight/` | 保留阶段语义、资源访问桥和事件调用，将计时、探针执行、通用崩溃格式、记录与解码迁至 debugger。 |
+| `src/debug/` 与变体生成入口 | 提供 DEBUG bootstrap、页面构造、Minecraft/窗口适配和能力报告，注入诊断配置；普通变体生成关闭入口。 |
+| `MixinEarly`、`MixinMinecraft`、`MinecraftGlDebugMixin`、`MixinOpenGlHelper` 及 Mixin 配置 | 公共入口调用底层接口，诊断专用 Mixin 移至 DEBUG source set 和专属配置；业务实现位于 mixin 包外。 |
 | `sdl-gpu/.../frame/Presenter.java` 与 `FrameManager.java` | 传递 frameId/submissionId，记录排队、实际呈现、完成和跳过；报告 timestamp 能力。 |
-| `SodiumGameOptions`、`ActiniumGameOptionPages`、语言资源 | 注册和保存 GUI 设置，区分实时生效与需要重启的选项，显示不可用原因。 |
-| `build.gradle`、`glsm/build.gradle`、依赖脚本 | 增加固定来源的 JGDT 配置，完成降级后合并与 dev/production 一致性验证。 |
+| `SodiumGameOptions`、`ActiniumGameOptionPages`、语言资源 | 按产物注册 DEBUG 页，默认关闭诊断项，保留用户显式选择，迁移普通功能选项，显示生效时机和不可用原因。 |
+| `settings.gradle`、`build.gradle`、依赖脚本与归档校验 | 注册 debugger，隔离双产物及 dev 变体，固定 JGDT 来源，完成 DEBUG 降级后合并、发布元数据和生产类加载验证。 |
 
 本地依据：[GLSMPerfDebug](../glsm/src/main/java/com/gtnewhorizons/angelica/glsm/debug/GLSMPerfDebug.java#L102)、[Mixin 计时](../src/main/java/com/dhj/actinium/mixin/features/iris/MinecraftGlDebugMixin.java#L140)、[TimerQueryManager](../celeritas-common/src/main/java/dhj/embeddedt/embeddium/impl/gl/profiling/TimerQueryManager.java#L72)、[SDL query](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L4378)、[异步呈现](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/frame/Presenter.java#L67)、[早期入口](../src/main/java/com/dhj/actinium/mixins/MixinEarly.java#L88)、[当前 recorder 安装](../src/main/java/com/dhj/actinium/mixin/vintage/core/startup/MixinOpenGlHelper.java#L33)。
 
 ## 执行依赖与验收
 
-1. 依赖与产物验证：固定上游版本与 native 矩阵，完成 MR-JAR、ServiceLoader 和生产类加载验证。后续接入依赖此项。
-2. profiling 模块：定义接口、采样与指标快照，打通 JGDT CPU 输出。依赖 1。
-3. 启动和配置：补充早期抓帧设置、GUI 与能力状态。依赖 1，可与 2 并行。
+1. 子项目与双产物：注册 debugger，定义底层接口和变体入口；固定上游版本与 native 矩阵，完成独立任务链、MR-JAR、ServiceLoader、普通版依赖隔离和生产类加载验证。后续接入依赖此项。
+2. profiling 实现：在 debugger 完成采样、区间与指标快照，打通 JGDT CPU 输出。依赖 1。
+3. 启动和配置：实现 DEBUG 页自动开放、诊断默认关闭、用户保存选择恢复、普通版有效值门控与功能配置迁移，补充早期抓帧设置。依赖 1，可与 2 并行。
 4. CPU 采样迁移：迁移主循环、区块构建上传、FFP、流式绘制、Iris pass，并移除对应旧计时。依赖 2 和 3。
 5. GPU 与 RenderDoc：完成异步 query、资源标签、抓帧请求和生命周期。依赖 4，统一处理 CPU/GPU 共用的 Mixin 与帧入口。
-6. 状态探针与崩溃记录：拆开 IrisGlDebug 的实现，迁移底层 crash 记录并保留解码，稳定事件编号与既有文件读取能力。依赖 4，可与 5 的 query 和抓帧实现并行；共用帧入口由同一负责人集成。
-7. 回归与文档：所有迁移完成后运行 check；正式分发前运行 build，交由用户在目标硬件运行游戏。依赖 4、5、6。
+6. 状态探针与崩溃记录：将 IrisGlDebug 的探针和底层 crash 记录实现迁至 debugger，保留解码、稳定事件编号与既有文件读取能力。依赖 4，可与 5 的 query 和抓帧实现并行；共用帧入口由同一负责人集成。
+7. 自动卡顿取证：在 debugger 实现有界历史、异常触发、JFR 录制、原因分析和 ZIP/HTML 导出。依赖 4 的事件与编号；GPU 证据集成依赖 5。
+8. 回归与文档：全部迁移完成后运行 check；正式分发前运行 build，记录两个产物及增量体积，交由用户在目标硬件运行游戏。依赖 4、5、6、7。
 
-自动化检查直接验证区间嵌套、异常结束、开关切换、多线程指标、SDL 呈现排队与跳过的帧归属、recorder 开关与旧任务退出顺序、query 未完成时不读取、context 销毁、单帧抓取状态和文件解码。使用正常接口和可控依赖，禁止源码 contain 和反射测试。
+自动化检查直接验证区间嵌套、异常结束、开关切换、多线程指标、SDL 呈现排队与跳过的帧归属、recorder 开关与旧任务退出顺序、query 未完成时不读取、context 销毁、单帧抓取状态和文件解码。对卡顿监测使用可控时钟与合成事件验证 low 帧计算、样本不足、前后窗口、重复触发合并、容量限制、数据缺失报告与导出文件可读性。配置行为覆盖普通版读取已启用诊断的旧配置、DEBUG 首次启动及显式保存后重启。使用正常接口和可控依赖，禁止源码 contain 和反射测试。
 
-用户实测覆盖 OpenGL/SDL GPU，光影关闭及 BSL、Complementary、MakeUp，资源重载、维度切换、Distant Horizons、递归视图、大量区块构建、GUI 背景复用与限帧/垂直同步。以同场景诊断关闭为基准，对比帧时间分布与分配率，分别记录 CPU、GPU、抓帧和像素读取的影响。
+用户实测覆盖两种完整产物及普通/DEBUG 配置切换，渲染场景包括 OpenGL/SDL GPU，光影关闭及 BSL、Complementary、MakeUp，资源重载、维度切换、Distant Horizons、递归视图、大量区块构建、GUI 背景复用与限帧/垂直同步。以普通版和 DEBUG 版全部诊断关闭的同场景结果为基准，对比帧时间分布与分配率，分别记录 CPU、GPU、卡顿监测、抓帧和像素读取的影响；核对报告中的异常窗口与实际卡顿时间。
 
 最终删除 GLSMPerfDebug 与 IrisGlDebug 中已迁移的计时和文本汇总代码，CPU 栈归因改用显式源标识与用户开启的抽样诊断，移除失效的探测和反射入口，更新 docs/architecture.md、docs/bridges.md、docs/options.md 与第三方说明。确认实机行为后提交。
 
@@ -183,7 +230,7 @@ NVTX 明确提供跨线程 `startRange(...)` / `endRange(long)`，与 thread-loc
 
 Tracy 主 Jar 使用 `CLASSIFIER`，须同时取得目标系统 `natives-<os>-<arch>` Jar；其他 native 模块将已构建目标资源嵌入主 Jar。[Tracy 配置](https://github.com/MorphismMC/jgdt/blob/7dc1ae6299bad003e394f0be0a9518ab5052fdeb/modules/tracy/build.gradle.kts#L12-L26)；[native 打包](https://github.com/MorphismMC/jgdt/blob/7dc1ae6299bad003e394f0be0a9518ab5052fdeb/build-logic/conventions/src/main/kotlin/net/morphismmc/jgdt/buildlogic/JgdtZigJniPlugin.kt#L233-L245)；[classifier 发布](https://github.com/MorphismMC/jgdt/blob/7dc1ae6299bad003e394f0be0a9518ab5052fdeb/build-logic/conventions/src/main/kotlin/net/morphismmc/jgdt/buildlogic/JgdtZigJniPlugin.kt#L268-L289)。
 
-Actinium 先运行 Java 8 `downgradeJar`，再由 `distributionJar` 加入 `META-INF/versions/25`。JGDT MR 类必须在降级完成后合并，并保留原版本目录与 class 版本；加入 JFR 时须同时补入 `META-INF/versions/11`。构建入口见 [downgradeJar](../build.gradle#L391) 与 [distributionJar](../build.gradle#L423)，验证覆盖最终分发 Jar 和实际 Forge 类加载路径。
+核验基线中的 Actinium 先运行 Java 8 `downgradeJar`，再由 `distributionJar` 加入 `META-INF/versions/25`。双产物方案沿用这一顺序，JGDT MR 类只在 DEBUG 业务字节码降级完成后合并至 debugDistributionJar，并保留原版本目录与 class 版本；加入 JFR 时须同时补入 `META-INF/versions/11`。现有构建入口见 [downgradeJar](../build.gradle#L391) 与 [distributionJar](../build.gradle#L423)，验证覆盖两种最终分发 Jar 和实际 Forge 类加载路径。
 
 **RenderDoc 初始化**
 
