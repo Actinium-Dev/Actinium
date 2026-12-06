@@ -14,7 +14,7 @@ import org.apache.logging.log4j.Logger;
 import java.util.function.ToLongFunction;
 import java.util.function.Function;
 
-public final class AutoEnterRecentWorldDebug {
+final class AutoEnterRecentWorldDebug {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final AutoEnterRecentWorldDebug INSTANCE = new AutoEnterRecentWorldDebug();
 

@@ -40,6 +40,15 @@ DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、�
 这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
 和 `actinium.productionDiagnostics` JVM 参数已移除。
 
+LWJGL 调试上下文（`debug.enable_lwjgl_debug`）在启动时读取保存值，控制 OpenGL 驱动回调、
+对象名称、阶段分组和事件标记，修改后需要重启。SDL 标记初始化读取该开关与 GL DEBUG 的有效值。
+普通产物的启动诊断配置始终关闭；标记初始化不再扫描环境变量和 Linux 进程映射。
+
+自动进世界和有限时长基准测试仅包含在 DEBUG 产物中，由 `DebugEntrypoint.registerStartupActions()`
+按 GUI 选择注册。世界启动、截图和场景准备位于 `src/debug`；`debugger` 的 `BenchmarkSession`
+保存预热状态、截图完成后的采样起点与完整帧间隔，并在结束后生成 UTF-8 CSV。
+采样包含达到时限的最后一帧，完成后固定帧数和耗时，重复导出创建独立文件。
+
 CPU 性能调试开启后记录主帧、tick、世界渲染、阴影、合成、帧输出、呈现和限帧等待，
 以及区块构建、排序和上传。区块日志分别输出排队与执行耗时；入队时未开启诊断的任务
 将排队耗时标为未采集。上传字节包含顶点和索引，每个区域的同一上传批次按 section 去重计数。

@@ -1,5 +1,6 @@
 package com.dhj.actinium.debug;
 
+import com.gtnewhorizons.angelica.debugger.benchmark.BenchmarkSession;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.sun.management.ThreadMXBean;
@@ -16,18 +17,13 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 final class AutoEnterWorldBenchmark {
     private static final Logger LOGGER = LogManager.getLogger();
@@ -37,29 +33,22 @@ final class AutoEnterWorldBenchmark {
     private final WorldSummary world;
     private final int warmupSeconds;
     private final int durationSeconds;
-    private final Timeline timeline;
+    private final BenchmarkSession session;
     private final GuardianBenchmarkScene scene;
-    private final FrameSamples frameSamples = new FrameSamples();
 
     private Minecraft client;
     private boolean previousPauseOnLostFocus;
     private boolean restorePauseOnLostFocus;
     private boolean registered;
     private boolean warmupLogged;
-    private long previousFrameEndNanos;
-    private long sampledFrames;
     private ThreadMXBean allocationBean;
     private long allocationBytesAtStart;
 
     AutoEnterWorldBenchmark(WorldSummary world, int warmupSeconds, int durationSeconds) {
-        if (warmupSeconds < 0 || durationSeconds <= 0) {
-            throw new IllegalArgumentException("Benchmark requires non-negative warmup and positive duration");
-        }
-
         this.world = world;
         this.warmupSeconds = warmupSeconds;
         this.durationSeconds = durationSeconds;
-        this.timeline = new Timeline(warmupSeconds, durationSeconds);
+        this.session = BenchmarkSession.create(warmupSeconds, durationSeconds);
         this.scene = GuardianBenchmarkScene.requested(world.getFileName());
     }
 
@@ -171,18 +160,7 @@ final class AutoEnterWorldBenchmark {
                 mainThread.threadId(), currentThread.threadId(), ProcessHandle.current().pid());
         }
 
-        boolean sampleWasRunning = timeline.isSampleStarted();
-        if (sampleWasRunning) {
-            long frameTimeNanos = now - previousFrameEndNanos;
-            if (frameTimeNanos < 0L) {
-                throw new IllegalStateException("Render tick clock moved backwards during benchmark sampling");
-            }
-            frameSamples.add(frameTimeNanos);
-            sampledFrames++;
-            previousFrameEndNanos = now;
-        }
-
-        Timeline.Step step = timeline.onRenderEnd(now, worldReady);
+        BenchmarkSession.Step step = session.onRenderEnd(now, worldReady);
         switch (step) {
             case WAITING_FOR_WORLD:
             case WARMING_UP:
@@ -191,10 +169,9 @@ final class AutoEnterWorldBenchmark {
                 return;
             case SAVE_SCREENSHOT:
                 saveStartScreenshot();
-                timeline.markScreenshotComplete();
+                session.markScreenshotComplete();
                 return;
             case SAMPLE_STARTED:
-                previousFrameEndNanos = now;
                 LOGGER.info("benchmark-sample-begin worldFolder={} worldName={} cameraPos={} cameraYaw={} "
                         + "cameraPitch={} display={}x{} durationSeconds={}",
                     world.getFileName(), world.getDisplayName(), cameraPosition(), cameraYaw(), cameraPitch(),
@@ -224,8 +201,8 @@ final class AutoEnterWorldBenchmark {
         LOGGER.info("benchmark-sample-end worldFolder={} worldName={} cameraPos={} cameraYaw={} cameraPitch={} "
                 + "display={}x{} frames={} elapsedSeconds={}",
             world.getFileName(), world.getDisplayName(), cameraPosition(), cameraYaw(), cameraPitch(),
-            client.displayWidth, client.displayHeight, sampledFrames,
-            String.format(Locale.ROOT, "%.3f", timeline.elapsedSeconds(System.nanoTime())));
+            client.displayWidth, client.displayHeight, session.sampleCount(),
+            String.format(Locale.ROOT, "%.3f", session.elapsedSeconds(System.nanoTime())));
         logWorkload("end");
     }
 
@@ -240,12 +217,12 @@ final class AutoEnterWorldBenchmark {
         logSampleEnd();
         if (allocationBean != null) {
             LOGGER.info("benchmark-allocation bytes={} bytesPerFrame={} bytesPerSecond={} frames={}",
-                allocatedBytes, (double) allocatedBytes / sampledFrames,
-                allocatedBytes / timeline.elapsedSeconds(previousFrameEndNanos), sampledFrames);
+                allocatedBytes, (double) allocatedBytes / session.sampleCount(),
+                allocatedBytes / session.elapsedSeconds(System.nanoTime()), session.sampleCount());
         }
         try {
-            Path csvPath = writeFrameSamples();
-            LOGGER.info("benchmark-frame-csv path={} frames={}", csvPath, sampledFrames);
+            Path csvPath = session.writeCsv(client.gameDir.toPath().resolve("logs").resolve("actinium-benchmarks"));
+            LOGGER.info("benchmark-frame-csv path={} frames={}", csvPath, session.sampleCount());
         } catch (IOException | RuntimeException exception) {
             Path outputDirectory = client.gameDir.toPath().resolve("logs").resolve("actinium-benchmarks");
             LOGGER.error("Failed to write benchmark frame CSV in {}", outputDirectory.toAbsolutePath(), exception);
@@ -253,32 +230,6 @@ final class AutoEnterWorldBenchmark {
             cleanup();
             client.shutdown();
         }
-    }
-
-    private Path writeFrameSamples() throws IOException {
-        if (frameSamples.size() != sampledFrames) {
-            throw new IllegalStateException("Benchmark frame sample count does not match the sampled frame count");
-        }
-
-        Path outputDirectory = client.gameDir.toPath().resolve("logs").resolve("actinium-benchmarks");
-        Files.createDirectories(outputDirectory);
-        String suffix = SCREENSHOT_TIMESTAMP.format(LocalDateTime.now()) + "-"
-            + Long.toUnsignedString(System.nanoTime(), 16);
-        Path csvPath = outputDirectory.resolve("actinium-benchmark-" + suffix + ".csv");
-
-        try (BufferedWriter writer = Files.newBufferedWriter(csvPath, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            writer.write("frameIndex,frameTimeNanos");
-            writer.newLine();
-            for (long frameIndex = 0L; frameIndex < sampledFrames; frameIndex++) {
-                writer.write(Long.toString(frameIndex + 1L));
-                writer.write(',');
-                writer.write(Long.toString(frameSamples.get(frameIndex)));
-                writer.newLine();
-            }
-        }
-
-        return csvPath.toAbsolutePath().normalize();
     }
 
     private String cameraPosition() {
@@ -306,91 +257,4 @@ final class AutoEnterWorldBenchmark {
         }
     }
 
-    static final class Timeline {
-        enum Step {
-            WAITING_FOR_WORLD,
-            WARMING_UP,
-            SAVE_SCREENSHOT,
-            WAITING_FOR_SAMPLE_FRAME,
-            SAMPLE_STARTED,
-            SAMPLE_RUNNING,
-            SAMPLE_FINISHED
-        }
-
-        private final long warmupNanos;
-        private final long durationNanos;
-
-        private long readyAtNanos;
-        private long sampleStartedAtNanos;
-        private long sampleFinishedAtNanos;
-        private boolean worldReadyObserved;
-        private boolean screenshotRequested;
-        private boolean screenshotCompleted;
-        private boolean sampleStarted;
-        private boolean sampleFinished;
-
-        Timeline(int warmupSeconds, int durationSeconds) {
-            if (warmupSeconds < 0 || durationSeconds <= 0) {
-                throw new IllegalArgumentException("Benchmark requires non-negative warmup and positive duration");
-            }
-
-            this.warmupNanos = TimeUnit.SECONDS.toNanos(warmupSeconds);
-            this.durationNanos = TimeUnit.SECONDS.toNanos(durationSeconds);
-        }
-
-        Step onRenderEnd(long nowNanos, boolean worldReady) {
-            if (sampleFinished) {
-                return Step.SAMPLE_FINISHED;
-            }
-            if (!worldReady) {
-                return Step.WAITING_FOR_WORLD;
-            }
-            if (!worldReadyObserved) {
-                worldReadyObserved = true;
-                readyAtNanos = nowNanos;
-            }
-            if (sampleStarted) {
-                if (nowNanos - sampleStartedAtNanos >= durationNanos) {
-                    sampleFinishedAtNanos = nowNanos;
-                    sampleFinished = true;
-                    return Step.SAMPLE_FINISHED;
-                }
-                return Step.SAMPLE_RUNNING;
-            }
-            if (!screenshotRequested) {
-                if (nowNanos - readyAtNanos < warmupNanos) {
-                    return Step.WARMING_UP;
-                }
-                screenshotRequested = true;
-                return Step.SAVE_SCREENSHOT;
-            }
-            if (!screenshotCompleted) {
-                return Step.WAITING_FOR_SAMPLE_FRAME;
-            }
-
-            sampleStarted = true;
-            sampleStartedAtNanos = nowNanos;
-            return Step.SAMPLE_STARTED;
-        }
-
-        void markScreenshotComplete() {
-            if (!screenshotRequested || screenshotCompleted) {
-                throw new IllegalStateException("Screenshot completion was reported outside the warmup transition");
-            }
-            screenshotCompleted = true;
-        }
-
-        boolean isSampleStarted() {
-            return sampleStarted;
-        }
-
-        double elapsedSeconds(long nowNanos) {
-            if (!sampleStarted) {
-                throw new IllegalStateException("Sample elapsed time is unavailable before sampling starts");
-            }
-            long endNanos = sampleFinished ? sampleFinishedAtNanos : nowNanos;
-            long elapsedNanos = endNanos - sampleStartedAtNanos;
-            return (double) elapsedNanos / TimeUnit.SECONDS.toNanos(1);
-        }
-    }
 }

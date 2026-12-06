@@ -76,6 +76,10 @@ public final class DebugEntrypoint {
         return List.of("mixins.actinium.debug.json");
     }
 
+    public static void registerStartupActions() {
+        AutoEnterRecentWorldDebug.registerIfEnabled();
+    }
+
     public static void addPages(List<OptionPage> pages) {
         pages.add(DebugOptionPage.create());
     }

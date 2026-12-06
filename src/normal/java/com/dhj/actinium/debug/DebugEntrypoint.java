@@ -21,6 +21,9 @@ public final class DebugEntrypoint {
         return List.of();
     }
 
+    public static void registerStartupActions() {
+    }
+
     public static void addPages(List<OptionPage> pages) {
     }
 

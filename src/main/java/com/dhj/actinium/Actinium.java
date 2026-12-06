@@ -11,7 +11,6 @@ import com.dhj.actinium.config.ActiniumConfig;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.debug.ActiniumDiagnostics;
 import com.dhj.actinium.debug.DebugEntrypoint;
-import com.dhj.actinium.debug.AutoEnterRecentWorldDebug;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderer;
@@ -342,7 +341,7 @@ public class Actinium {
         if (Iris.enabled) {
             ShaderWarmup.start();
         }
-        AutoEnterRecentWorldDebug.registerIfEnabled();
+        DebugEntrypoint.registerStartupActions();
     }
 
     /**

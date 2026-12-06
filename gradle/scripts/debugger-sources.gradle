@@ -14,6 +14,7 @@ configurations {
 dependencies {
     debugImplementation project(':debugger')
     testImplementation project(':debugger')
+    testImplementation sourceSets.debug.output
 }
 
 tasks.named('compileDebugJava', JavaCompile) {
