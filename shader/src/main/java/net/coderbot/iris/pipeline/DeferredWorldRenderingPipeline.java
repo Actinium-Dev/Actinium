@@ -28,6 +28,8 @@ import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
@@ -2208,18 +2210,28 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             IrisGlDebug.beginFramebufferSamplePhase("finalize-after-terrain");
             try {
                 long compositeToken = GpuTimings.begin(GpuStage.COMPOSITE);
+                long compositeCpuToken = RenderProfiling.beginCpu(ProfilePoint.COMPOSITE);
                 try {
                     compositeRenderer.renderAll();
                 } finally {
-                    GpuTimings.end(compositeToken);
+                    try {
+                        GpuTimings.end(compositeToken);
+                    } finally {
+                        RenderProfiling.endCpu(compositeCpuToken);
+                    }
                 }
                 long cpuAfterComposite = profileCpu ? System.nanoTime() : 0;
                 IrisGlDebug.check("level:finalize:before-final");
                 long finalToken = GpuTimings.begin(GpuStage.FINAL_PASS);
+                long finalCpuToken = RenderProfiling.beginCpu(ProfilePoint.FINAL_PASS);
                 try {
                     finalPassRenderer.renderFinalPass();
                 } finally {
-                    GpuTimings.end(finalToken);
+                    try {
+                        GpuTimings.end(finalToken);
+                    } finally {
+                        RenderProfiling.endCpu(finalCpuToken);
+                    }
                 }
                 if (profileCpu) {
                     long cpuAfterFinal = System.nanoTime();

@@ -1,6 +1,6 @@
 # 桥（Bridge）与宿主能力注入清单
 
-最后更新：2026-11-28
+最后更新：2026-12-06
 
 ## 目的
 
@@ -25,6 +25,8 @@
 | `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
 | `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
 | `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
+| `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、采样点、区块工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common |
+| `GpuProfiler` / `GpuTimings` | glsm `profiling` | 非阻塞 GPU 区间、视图与上下文生命周期 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、glsm |
 
 ### 服务提供（ServiceLoader 模式）
 

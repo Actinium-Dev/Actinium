@@ -1,5 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
@@ -306,6 +308,7 @@ public class ChunkBuilder {
         }
 
         this.shutdownThreads();
+        RenderProfiling.removeGaugeOwner(this);
     }
 
     private void shutdownThreads() {

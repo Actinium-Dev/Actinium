@@ -3,11 +3,15 @@ package com.dhj.actinium.debug;
 import net.coderbot.iris.debug.IrisGlDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 
 /** Owns diagnostic state outside transformed Minecraft classes. */
 public final class MinecraftFrameDiagnostics {
     private long frameOutputToken;
     private long frameRenderToken;
+    private long frameRenderCpuToken;
+    private long frameOutputCpuToken;
     private long gameLoopStart;
     private long runTickStart;
     private long gameRendererStart;
@@ -81,9 +85,12 @@ public final class MinecraftFrameDiagnostics {
         IrisGlDebug.recordGameLoopStageTiming("fml-render-tick-start", this.fmlRenderTickStartStart);
         this.gameRendererStart = IrisGlDebug.beginGameLoopStageTiming();
         this.frameRenderToken = GpuTimings.begin(GpuStage.FRAME_RENDER);
+        this.frameRenderCpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME_RENDER);
     }
 
     public void finishFrameRenderTimer() {
+        RenderProfiling.endCpu(this.frameRenderCpuToken);
+        this.frameRenderCpuToken = 0;
         GpuTimings.end(this.frameRenderToken);
         this.frameRenderToken = 0;
         IrisGlDebug.recordGameLoopStageTiming("game-renderer", this.gameRendererStart);
@@ -125,9 +132,12 @@ public final class MinecraftFrameDiagnostics {
     public void startFrameOutputTimer() {
         this.frameOutputStart = IrisGlDebug.beginGameLoopStageTiming();
         this.frameOutputToken = GpuTimings.begin(GpuStage.FRAME_OUTPUT);
+        this.frameOutputCpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME_OUTPUT);
     }
 
     public void finishFrameOutputTimer() {
+        RenderProfiling.endCpu(this.frameOutputCpuToken);
+        this.frameOutputCpuToken = 0;
         GpuTimings.end(this.frameOutputToken);
         this.frameOutputToken = 0;
         IrisGlDebug.recordGameLoopStageTiming("framebuffer-output", this.frameOutputStart);

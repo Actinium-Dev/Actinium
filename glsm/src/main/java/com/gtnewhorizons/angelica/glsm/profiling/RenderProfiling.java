@@ -1,0 +1,37 @@
+package com.gtnewhorizons.angelica.glsm.profiling;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Supplies allocation-free disabled calls in ordinary artifacts. */
+public final class RenderProfiling {
+    private static volatile RenderProfiler profiler;
+    private static final ProfileSnapshot EMPTY = new ProfileSnapshot(0, List.of(), Map.of(), Map.of(), 0);
+
+    private RenderProfiling() {}
+
+    /** Installs the lifetime-stable implementation during DEBUG initialization. */
+    public static synchronized void install(RenderProfiler receiver) {
+        if (profiler != null) throw new IllegalStateException("CPU profiler already installed");
+        profiler = Objects.requireNonNull(receiver);
+    }
+
+    public static boolean isEnabled() { return profiler != null && profiler.isEnabled(); }
+    public static long beginCpu(ProfilePoint point) { return beginCpu(point, RenderFrames.current()); }
+    public static long beginCpu(ProfilePoint point, long frameId) {
+        return profiler == null ? 0 : profiler.beginCpu(point, frameId);
+    }
+    public static long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos) {
+        return profiler == null ? 0 : profiler.beginCpu(point, frameId, queueWaitNanos);
+    }
+    public static void endCpu(long token) { if (token != 0) profiler.endCpu(token); }
+    public static void add(ProfileCounter counter, long amount) { if (profiler != null) profiler.add(counter, amount); }
+    public static void set(ProfileGauge gauge, long value) { if (profiler != null) profiler.set(gauge, value); }
+    public static void set(ProfileGauge gauge, Object owner, long value) {
+        if (profiler != null) profiler.set(gauge, owner, value);
+    }
+    public static void removeGaugeOwner(Object owner) { if (profiler != null) profiler.removeGaugeOwner(owner); }
+    public static ProfileSnapshot snapshot() { return profiler == null ? EMPTY : profiler.snapshot(); }
+    public static void poll(boolean force) { if (profiler != null) profiler.poll(force); }
+}

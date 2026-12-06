@@ -1,5 +1,8 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
@@ -245,7 +248,10 @@ public abstract class RenderSectionManager {
         while ((task = this.asyncSubmittedTasks.poll()) != null) {
             task.run();
         }
-
+        if (RenderProfiling.isEnabled()) {
+            RenderProfiling.set(ProfileGauge.CHUNK_QUEUE_LENGTH, this.builder, this.builder.getScheduledJobCount());
+            RenderProfiling.set(ProfileGauge.CHUNK_WORKERS_BUSY, this.builder, this.builder.getBusyThreadCount());
+        }
     }
 
     /**

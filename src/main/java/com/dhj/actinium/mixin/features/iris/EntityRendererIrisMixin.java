@@ -2,6 +2,8 @@ package com.dhj.actinium.mixin.features.iris;
 
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 
 import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.CloudRenderSettings;
@@ -100,6 +102,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     @WrapMethod(method = "renderWorldPass(IFJ)V")
     private void actinium$guardRenderWorldPassRecursion(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
         long view = GpuTimings.beginView(RenderViewKind.WORLD);
+        long cpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD);
         RenderWorldRecursionGuard.enter();
         boolean outerPass = !RenderWorldRecursionGuard.isNested();
         boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
@@ -128,7 +131,11 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
                 }
             } finally {
                 RenderWorldRecursionGuard.exit();
-                GpuTimings.endView(view);
+                try {
+                    GpuTimings.endView(view);
+                } finally {
+                    RenderProfiling.endCpu(cpuToken);
+                }
             }
         }
     }

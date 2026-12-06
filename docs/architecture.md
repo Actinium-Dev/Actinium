@@ -38,6 +38,11 @@ moltenvk（独立分发，不参与主 jar 合并）
 - `celeritas-common`：`api project(':glsm')`，无 resources。
 - `shader`：`api project(':glsm') + project(':GTNHLib') + project(':celeritas-common')`，无 resources。
 - `lwjgl2-backend`、`sdl-gpu`：渲染后端，依赖 `glsm`。
+- CPU 计时经 `RenderProfiling` 进入 debugger 的 `LocalRenderProfilerImpl`。每线程保存独立的
+  采样计数与嵌套栈，区间保留开始时的帧号，关闭开关后仍允许结束原有 token。
+  累计快照供各消费者独立计算增量，退出线程合并到退役线程统计；`totals()` 保持按采样点的累计值。
+  区块任务同时记录排队与执行耗时，上传记录顶点和索引字节及去重后的 section 数。
+  队列长度与忙碌 worker 数按 builder 分别保存并求和，builder 销毁时删除对应记录。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
@@ -478,7 +483,7 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
   - `gl.*`：GL 设备抽象与状态管理 —— `device.RenderDevice`/`DrawCommandList`（命令列表
     架构）、`arena.GlBufferArena` + `staging.*`（缓冲竞技场与映射暂存）、`buffer.*`
     （immutable/mutable buffer）、`state.GlStateTracker`、`shader.*`/`shader.uniform.*`、
-    `tessellation.*`、`sync.GlFence`、`profiling.TimerQueryManager`、`debug.GLDebug`、
+    `tessellation.*`、`sync.GlFence`、`profiling.GpuTimings`、`debug.GLDebug`、
     `attribute/array/functions/util`。
   - `render.chunk.*`：区块渲染核心 —— `region.RenderRegionManager`（区域管理）、
     `compile.executor.ChunkBuilder`（异步编译线程池）、`compile.buffers.ChunkModelBuilder`、

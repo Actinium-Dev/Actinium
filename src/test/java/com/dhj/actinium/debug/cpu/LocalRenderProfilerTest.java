@@ -1,0 +1,200 @@
+package com.dhj.actinium.debug.cpu;
+
+import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
+import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(10)
+class LocalRenderProfilerTest {
+    private final AtomicBoolean enabled = new AtomicBoolean(true);
+    private final AtomicLong clock = new AtomicLong(100);
+    private final Output output = new Output();
+    private final RenderProfiler profiler = new LocalRenderProfilerImpl(enabled::get, clock::get, output);
+
+    @Test
+    void nestingKeepsOriginalFrameAndEndsAfterCollectionIsDisabled() {
+        long outer = profiler.beginCpu(ProfilePoint.FRAME, 41);
+        clock.addAndGet(10);
+        long inner = profiler.beginCpu(ProfilePoint.TICK, 41);
+        enabled.set(false);
+        assertEquals(0, profiler.beginCpu(ProfilePoint.WORLD, 42));
+        clock.addAndGet(20);
+        profiler.endCpu(inner);
+        clock.addAndGet(30);
+        profiler.endCpu(outer);
+        assertEquals(2, output.timings.size());
+        CpuTiming child = output.timings.getFirst();
+        assertEquals(outer, child.parentToken());
+        assertEquals(41, child.frameId());
+        assertEquals(20, child.elapsedNanos());
+        assertEquals(60, output.timings.getLast().elapsedNanos());
+        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
+        profiler.poll(true);
+        assertEquals(1, output.snapshots.size());
+    }
+
+    @Test
+    void samplingCountsInvocationsWithoutExtrapolatingTime() {
+        ProfilePoint fine = new ProfilePoint("fine", 3);
+        for (int i = 0; i < 8; i++) {
+            long token = profiler.beginCpu(fine, i);
+            clock.addAndGet(7);
+            profiler.endCpu(token);
+        }
+        var stats = profiler.snapshot().totals().get(fine);
+        assertEquals(8, stats.observed());
+        assertEquals(2, stats.sampled());
+        assertEquals(14, stats.totalNanos());
+        assertEquals(7, stats.maximumNanos());
+        assertEquals(List.of(2L, 5L), output.timings.stream().map(CpuTiming::frameId).toList());
+    }
+
+    @Test
+    void rejectedOutOfOrderEndPreservesTheStack() {
+        long outer = profiler.beginCpu(ProfilePoint.FRAME, 1);
+        long inner = profiler.beginCpu(ProfilePoint.TICK, 1);
+        assertThrows(IllegalStateException.class, () -> profiler.endCpu(outer));
+        assertEquals(2, profiler.snapshot().threads().getFirst().depth());
+        profiler.endCpu(inner);
+        profiler.endCpu(outer);
+        assertEquals(2, output.timings.size());
+        assertThrows(IllegalStateException.class, () -> profiler.endCpu(outer));
+    }
+
+    @Test
+    void tokensCannotBeEndedOnAnotherThread() throws InterruptedException {
+        long token = profiler.beginCpu(ProfilePoint.FRAME, 1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try { profiler.endCpu(token); } catch (Throwable caught) { failure.set(caught); }
+        });
+        worker.start();
+        worker.join();
+        assertInstanceOf(IllegalStateException.class, failure.get());
+        profiler.endCpu(token);
+        assertEquals(1, output.timings.size());
+    }
+
+    @Test
+    void completedThreadsRetainTotalsWithoutRetainingThreadIdentities() throws InterruptedException {
+        CountDownLatch recorded = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                long token = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 72);
+                clock.addAndGet(17);
+                profiler.endCpu(token);
+                recorded.countDown();
+                release.await();
+            } catch (Throwable caught) {
+                failure.set(caught);
+                recorded.countDown();
+            }
+        });
+        worker.start();
+        recorded.await();
+        ProfileSnapshot before;
+        try {
+            before = profiler.snapshot();
+        } finally {
+            release.countDown();
+            worker.join();
+        }
+        assertNull(failure.get());
+        ProfileSnapshot after = profiler.snapshot();
+        assertEquals(before.totals(), after.totals());
+        assertEquals(after.totals(), profiler.snapshot().totals());
+        assertTrue(after.threads().stream().noneMatch(thread -> thread.threadId() == worker.threadId()));
+        assertEquals(72, output.timings.getFirst().frameId());
+    }
+
+    @Test
+    void pollingAndIndependentSnapshotsDoNotDrainCumulativeStats() {
+        long token = profiler.beginCpu(ProfilePoint.FRAME, 1);
+        profiler.add(ProfileCounter.CHUNK_UPLOAD_BYTES, 24);
+        profiler.set(ProfileGauge.CHUNK_WORKERS_BUSY, 2);
+        clock.addAndGet(50);
+        profiler.endCpu(token);
+        ProfileSnapshot first = profiler.snapshot();
+        profiler.poll(false);
+        assertTrue(output.snapshots.isEmpty());
+        clock.addAndGet(1_000_000_000L);
+        profiler.poll(false);
+        assertEquals(first.totals(), output.snapshots.getFirst().totals());
+        assertEquals(first.counters(), profiler.snapshot().counters());
+        assertEquals(first.gauges(), profiler.snapshot().gauges());
+        assertThrows(UnsupportedOperationException.class, () -> first.counters().clear());
+        profiler.poll(true);
+        assertEquals(1, output.snapshots.size());
+        profiler.add(ProfileCounter.CHUNK_UPLOAD_BYTES, 16);
+        assertEquals(40, profiler.snapshot().counters().get(ProfileCounter.CHUNK_UPLOAD_BYTES));
+        assertEquals(24, first.counters().get(ProfileCounter.CHUNK_UPLOAD_BYTES));
+    }
+
+    @Test
+    void gaugesSumOwnersAndReleaseContributionsWhileDisabled() {
+        Object first = new Object();
+        Object second = new Object();
+        profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, first, 7);
+        profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, second, 4);
+        assertEquals(11, profiler.snapshot().gauges().get(ProfileGauge.CHUNK_QUEUE_LENGTH));
+        profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, first, 3);
+        assertEquals(7, profiler.snapshot().gauges().get(ProfileGauge.CHUNK_QUEUE_LENGTH));
+        enabled.set(false);
+        profiler.removeGaugeOwner(first);
+        assertEquals(4, profiler.snapshot().gauges().get(ProfileGauge.CHUNK_QUEUE_LENGTH));
+        profiler.removeGaugeOwner(second);
+        assertEquals(0, profiler.snapshot().gauges().get(ProfileGauge.CHUNK_QUEUE_LENGTH));
+    }
+
+    @Test
+    void queuedTaskSeparatesWaitingFromExecution() {
+        long token = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 19, 450);
+        clock.addAndGet(25);
+        profiler.endCpu(token);
+        CpuTiming task = output.timings.getFirst();
+        assertEquals(19, task.frameId());
+        assertEquals(450, task.queueWaitNanos());
+        assertEquals(25, task.elapsedNanos());
+        long untimed = profiler.beginCpu(ProfilePoint.CHUNK_SORT, 20);
+        profiler.endCpu(untimed);
+        assertEquals(-1, output.timings.getLast().queueWaitNanos());
+    }
+
+    @Test
+    void disabledCallsDoNotCreateThreadStateOrUpdateCounters() {
+        enabled.set(false);
+        assertEquals(0, profiler.beginCpu(ProfilePoint.FRAME, 1));
+        profiler.endCpu(0);
+        profiler.add(ProfileCounter.CHUNK_JOBS_SUBMITTED, 1);
+        profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, 2);
+        profiler.poll(true);
+        assertTrue(output.snapshots.isEmpty());
+        assertTrue(profiler.snapshot().threads().isEmpty());
+        assertTrue(profiler.snapshot().counters().values().stream().allMatch(value -> value == 0));
+        assertTrue(profiler.snapshot().gauges().values().stream().allMatch(value -> value == 0));
+    }
+
+    private static final class Output implements CpuProfileOutput {
+        final List<CpuTiming> timings = new ArrayList<>();
+        final List<ProfileSnapshot> snapshots = new ArrayList<>();
+        @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
+        @Override public synchronized void snapshot(ProfileSnapshot snapshot) { snapshots.add(snapshot); }
+    }
+}

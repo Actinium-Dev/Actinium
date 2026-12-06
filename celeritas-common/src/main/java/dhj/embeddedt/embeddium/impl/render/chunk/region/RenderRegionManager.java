@@ -2,6 +2,9 @@ package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
@@ -82,14 +85,19 @@ public class RenderRegionManager {
 
     public void uploadMeshes(CommandList commandList, Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> results, Runnable graphUpdateTrigger) {
         final long perfStart = GLSMPerfDebug.isEnabled() ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPLOAD) : 0L;
-        this.stagingBuffer.beginUploadBatch();
+        final long cpuToken = RenderProfiling.beginCpu(ProfilePoint.CHUNK_UPLOAD);
         try {
-            for (var entry : this.createMeshUploadQueues(results)) {
-                new MeshUploader(commandList, entry.getKey(), graphUpdateTrigger).processResults(entry.getValue());
+            this.stagingBuffer.beginUploadBatch();
+            try {
+                for (var entry : this.createMeshUploadQueues(results)) {
+                    new MeshUploader(commandList, entry.getKey(), graphUpdateTrigger).processResults(entry.getValue());
+                }
+            } finally {
+                this.stagingBuffer.endUploadBatch(commandList);
             }
         } finally {
             try {
-                this.stagingBuffer.endUploadBatch(commandList);
+                RenderProfiling.endCpu(cpuToken);
             } finally {
                 GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPLOAD, perfStart);
             }
@@ -194,6 +202,18 @@ public class RenderRegionManager {
                           .map(upload -> ((PendingSectionUpload) upload).indexUpload()).filter(Objects::nonNull));
             }
 
+            if (RenderProfiling.isEnabled()) {
+                long bytes = 0;
+                BitSet sections = new BitSet();
+                for (int i = 0; i < uploadCount; i++) {
+                    PendingSectionUpload upload = (PendingSectionUpload) uploadArray[i];
+                    sections.set(upload.section().getSectionIndex());
+                    if (upload.vertexUpload() != null) bytes += upload.vertexUpload().getLength();
+                    if (upload.indexUpload() != null) bytes += upload.indexUpload().getLength();
+                }
+                RenderProfiling.add(ProfileCounter.CHUNK_UPLOAD_BYTES, bytes);
+                RenderProfiling.add(ProfileCounter.CHUNK_UPLOAD_SECTIONS, sections.cardinality());
+            }
 
             if (bufferChanged) {
                 region.refresh(commandList);
