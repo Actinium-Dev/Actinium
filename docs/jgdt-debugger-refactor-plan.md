@@ -24,7 +24,18 @@ shader 提取主 framebuffer、顶点属性名称、历史纹理和 DH 状态；
 计数键保留各字段及 sampler 名称列表的边界。9 项行为测试覆盖关闭门控、重复事件、
 输入数组修改、错误消费与阶段关联、异常恢复、uniform 缺失和历史纹理读写方向。
 实测需开启 GL DEBUG，检查连续帧的阴影和实体日志、地形与合成状态，以及关闭后日志停止。
-framebuffer 像素探针的执行与资源生命周期仍需迁移。
+framebuffer 像素探针已通过 `RenderPixelDiagnostics` 迁入 debugger，shader 只复制纹理编号、
+尺寸和 DH 状态。每次同步采样使用独立 `PixelReadSession`，查询纹理信息后缓存到本次会话，
+结束时删除临时 framebuffer，恢复读写 framebuffer、read buffer、纹理绑定与全部 pixel-pack 参数。
+临时 framebuffer 关闭 draw outputs，颜色和深度采样分别使用对应附件及读取格式；
+附件不完整时持续记录警告并输出 unavailable。读取异常逐次记录，清理异常保留到原始异常，
+并继续尝试其余恢复步骤。当前 framebuffer 的采样点包含 viewport 偏移，默认 framebuffer
+保留原 read buffer；纹理 14 在恰好 15 个 target 时正常采样。
+17 项像素行为测试覆盖门控、嵌套阶段、连续采样、计时回绕、元数据快照和缓存、读写绑定分离、
+颜色与深度交替、状态恢复及失败路径。真实 OpenGL 集成测试验证已知颜色和深度值、
+临时资源释放、多 draw buffer、GLSM 与驱动状态，以及 framebuffer 输出诊断。
+白屏和输出探针按每个标签一秒一次采样，每次执行都记录结果；其余探针保留各自的显式阶段条件。
+实测需覆盖光影重载、窗口缩放、云层诊断、DH 深度和退出世界后的再次进入。
 
 2026-12-06 已运行串行 `check build --no-daemon --no-parallel --max-workers=1`。
 根项目测试、普通版专属类型引用检查、Java 21/25 变体入口验证及两种 Jar 的
@@ -38,8 +49,8 @@ PBR 与 shader 诊断的 7 项测试覆盖重复日志、多线程计数、字�
 Iris 阶段的 10 项行为测试覆盖递归恢复、开关切换、错误结束顺序、任务队列边界、异常清理、
 原始帧号与线程归属、实体和地形的各项统计，以及连续 200 个日志窗口。
 SDL 四种池化上传任务的帧号保留及复用测试通过。
-GL 状态迁移后的构建耗时 5 分 26 秒，普通版为 19,840,125 字节，DEBUG 版为 20,040,757 字节，
-差值 200,632 字节；尚未包含 JGDT。变体验证同时覆盖新细分诊断的默认关闭、
+像素探针迁移后的构建耗时 4 分 58 秒，普通版为 19,832,119 字节，DEBUG 版为 20,057,004 字节，
+差值 224,885 字节；尚未包含 JGDT。变体验证同时覆盖新细分诊断的默认关闭、
 普通版能力门控和 GL 总开关依赖。实测需检查应用设置后的即时日志变化，以及重启后的选择恢复。
 实机验证需检查 OpenGL 的 GPU 单独开启、F3 开关、光影重载与退出世界，及 SDL GPU 的不可用状态。
 SDL 日志验证需在 DEBUG 页手动开启诊断，检查相同绘制状态持续记录、超过 512 种状态后继续输出，
@@ -120,7 +131,7 @@ JGDT 输出和 native 接入等待上游 Maven 准备完成。以下章节继续
 
 ## 当前实现与重构原因
 
-- IrisGlDebug 的性能统计与 GL 状态诊断已移入 debugger；framebuffer 像素探针仍需隔离。
+- IrisGlDebug 的性能统计、GL 状态诊断与 framebuffer 像素探针已移入 debugger。
 - MinecraftGlDebugMixin 只保留注入调用，时间戳和阶段状态已移至 debugger，根项目负责 Minecraft 装配。
 - GLSMPerfDebug 已委托 debugger 的统一 CPU collector，高频阶段每 256 次采样，辅助统计按线程保存后合并。
 - GLSMDebug 通过反射读取根项目配置与世界字段。必须由根项目按现有桥约定提供布尔配置和世界状态，移除这些反射访问。

@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.nio.ByteBuffer;
 
 /** Uses GLSM explicitly so debug queries share the state seen by all rendering backends. */
 public final class GlStateAccessImpl implements GlStateAccess {
@@ -12,6 +13,7 @@ public final class GlStateAccessImpl implements GlStateAccess {
     public int integer(int parameter) { return GLStateManager.glGetInteger(parameter); }
     public void integers(int parameter, IntBuffer values) { GLStateManager.glGetInteger(parameter, values); }
     public boolean bool(int parameter) { return GLStateManager.glGetBoolean(parameter); }
+    public void booleans(int parameter, ByteBuffer values) { GLStateManager.glGetBoolean(parameter, values); }
     public boolean enabled(int capability) { return GLStateManager.glIsEnabled(capability); }
     public int uniformLocation(int program, String name) { return GLStateManager.glGetUniformLocation(program, name); }
     public int uniformInt(int program, int location) { return GLStateManager.glGetUniformi(program, location); }

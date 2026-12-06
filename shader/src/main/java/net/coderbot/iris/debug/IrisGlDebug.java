@@ -1,6 +1,5 @@
 package net.coderbot.iris.debug;
 
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
@@ -12,41 +11,23 @@ import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
 
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
-import java.nio.IntBuffer;
 import java.util.Collection;
 import java.util.Objects;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.MainFramebuffer;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.TargetPair;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
+import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics;
+import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics.Target;
+import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics.Targets;
 
 public final class IrisGlDebug {
-    private static final Logger LOGGER = LogManager.getLogger("ActiniumGLDebug");
-    private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(4);
-    private static final Map<String, Long> FRAMEBUFFER_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> TEXTURE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
-    private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
     private static volatile RenderStageDiagnostics timings;
     private static volatile RenderStateDiagnostics state;
-
-    private static String framebufferSamplePhase;
-    private static int debugFramebuffer;
+    private static volatile RenderPixelDiagnostics pixels;
 
     private IrisGlDebug() {
     }
@@ -73,6 +54,22 @@ public final class IrisGlDebug {
 
     public static boolean shouldLogPortalRenderEvents() {
         return IrisDebugOptions.enablePortalRenderDebug();
+    }
+
+    public static synchronized void installPixelDiagnostics(RenderPixelDiagnostics receiver) {
+        if (pixels != null) throw new IllegalStateException("Render pixel diagnostics already installed");
+        pixels = Objects.requireNonNull(receiver);
+    }
+
+    private static Targets pixelTargets(RenderTargets targets) {
+        if (targets == null) return null;
+        Map<Integer, Target> colors = new HashMap<>();
+        for (int index = 0; index < targets.getRenderTargetCount(); index++) {
+            RenderTarget target = targets.get(index);
+            if (target != null) colors.put(index, new Target(target.getMainTexture(), target.getAltTexture(), target.getWidth(), target.getHeight()));
+        }
+        return new Targets(targets.getRenderTargetCount(), colors, targets.getDepthTexture(),
+            targets.getDepthTextureNoTranslucents().getTextureId(), DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
     }
 
     public static synchronized void installStateDiagnostics(RenderStateDiagnostics receiver) {
@@ -185,21 +182,19 @@ public final class IrisGlDebug {
     }
 
     public static void beginFramebufferSamplePhase(String phase) {
-        framebufferSamplePhase = phase;
+        if (pixels != null) pixels.beginFramebufferSamplePhase(phase);
     }
 
     public static void endFramebufferSamplePhase() {
-        framebufferSamplePhase = null;
+        if (pixels != null) pixels.endFramebufferSamplePhase();
     }
 
     public static String replaceFramebufferSamplePhase(String phase) {
-        String previous = framebufferSamplePhase;
-        framebufferSamplePhase = phase;
-        return previous;
+        return pixels == null ? null : pixels.replaceFramebufferSamplePhase(phase);
     }
 
     public static void restoreFramebufferSamplePhase(String phase) {
-        framebufferSamplePhase = phase;
+        if (pixels != null) pixels.restoreFramebufferSamplePhase(phase);
     }
 
     public static void logMinecraftGlError(String message, int error) {
@@ -213,89 +208,7 @@ public final class IrisGlDebug {
     }
 
     public static void logWhiteScreenProbe(String label) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        Long previous = WHITE_SCREEN_PROBE_TIMES.get(label);
-        if (previous != null && now - previous < 1000L) {
-            return;
-        }
-        WHITE_SCREEN_PROBE_TIMES.put(label, now);
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-        int width = Math.max(1, VIEWPORT.get(2));
-        int height = Math.max(1, VIEWPORT.get(3));
-
-        int[][] pixels = new int[5][4];
-        readPixelUnsignedByte(width / 2, height / 2, pixels[0]);
-        readPixelUnsignedByte(width / 4, height / 4, pixels[1]);
-        readPixelUnsignedByte((width * 3) / 4, height / 4, pixels[2]);
-        readPixelUnsignedByte(width / 4, (height * 3) / 4, pixels[3]);
-        readPixelUnsignedByte((width * 3) / 4, (height * 3) / 4, pixels[4]);
-
-        int minR = 255;
-        int minG = 255;
-        int minB = 255;
-        int maxR = 0;
-        int maxG = 0;
-        int maxB = 0;
-        for (int[] pixel : pixels) {
-            minR = Math.min(minR, pixel[0]);
-            minG = Math.min(minG, pixel[1]);
-            minB = Math.min(minB, pixel[2]);
-            maxR = Math.max(maxR, pixel[0]);
-            maxG = Math.max(maxG, pixel[1]);
-            maxB = Math.max(maxB, pixel[2]);
-        }
-
-        boolean white = minR >= 245 && minG >= 245 && minB >= 245;
-        boolean solid = maxR - minR <= 3 && maxG - minG <= 3 && maxB - minB <= 3;
-        long count = WHITE_SCREEN_PROBE_COUNTS.merge(label, 1L, Long::sum);
-
-        Minecraft mc = Minecraft.getMinecraft();
-        Framebuffer main = mc.getFramebuffer();
-        int mainFbo = main != null ? main.framebufferObject : -1;
-        int mainTex = main != null ? main.framebufferTexture : -1;
-        int mainWidth = main != null ? main.framebufferWidth : -1;
-        int mainHeight = main != null ? main.framebufferHeight : -1;
-
-        LOGGER.info(
-            "white-screen-probe label={} count={} white={} solid={} fb={} readFb={} drawFb={} drawBuffer={} readBuffer={} program={} vao={} activeTex={} tex2D={} depthTest={} depthMask={} blend={} viewport=[{},{},{},{}] mainFbo={} mainTex={} mainSize={}x{} display={}x{} pixels=[({}, {}, {}, {}) ({}, {}, {}, {}) ({}, {}, {}, {}) ({}, {}, {}, {}) ({}, {}, {}, {})]",
-            label,
-            count,
-            white,
-            solid,
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            GL11.glGetInteger(GL11.GL_READ_BUFFER),
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),
-            GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE),
-            GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D),
-            GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
-            GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),
-            GL11.glIsEnabled(GL11.GL_BLEND),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            mainFbo,
-            mainTex,
-            mainWidth,
-            mainHeight,
-            mc.displayWidth,
-            mc.displayHeight,
-            pixels[0][0], pixels[0][1], pixels[0][2], pixels[0][3],
-            pixels[1][0], pixels[1][1], pixels[1][2], pixels[1][3],
-            pixels[2][0], pixels[2][1], pixels[2][2], pixels[2][3],
-            pixels[3][0], pixels[3][1], pixels[3][2], pixels[3][3],
-            pixels[4][0], pixels[4][1], pixels[4][2], pixels[4][3]
-        );
+        if (pixels != null && pixels.isEnabled()) pixels.logWhiteScreenProbe(label);
     }
 
     public static void logCeleritasProgram(String passName, int program, Collection<GlVertexAttribute> attributes) {
@@ -415,205 +328,19 @@ public final class IrisGlDebug {
     }
 
     public static void logFullscreenSamplerSamples(String stageName, String sourceName, int program) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        if (framebufferSamplePhase == null) {
-            return;
-        }
-
-        String label = framebufferSamplePhase + ":" + stageName + ":" + sourceName + ":" + program;
-        long count = TEXTURE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        StringBuilder samples = new StringBuilder();
-        appendSamplerTexture(samples, program, "colortex0");
-        appendSamplerTexture(samples, program, "colortex1");
-        appendSamplerTexture(samples, program, "colortex2");
-        appendSamplerTexture(samples, program, "colortex3");
-        appendSamplerTexture(samples, program, "gcolor");
-        appendSamplerTexture(samples, program, "gaux1");
-        appendSamplerTexture(samples, program, "gaux2");
-        appendSamplerTexture(samples, program, "gaux3");
-        appendSamplerTexture(samples, program, "gaux4");
-        appendSamplerBinding(samples, program, "colortex12");
-        appendSamplerBinding(samples, program, "colortex14");
-        appendSamplerBinding(samples, program, "depthtex0");
-        appendSamplerBinding(samples, program, "depthtex1");
-        appendSamplerBinding(samples, program, "depthtex2");
-        appendSamplerBinding(samples, program, "dhDepthTex");
-        appendSamplerBinding(samples, program, "dhDepthTex1");
-
-        logDebugInfo(
-            "fullscreen-sampler-sample label={} count={} fb={} readFb={} drawFb={} viewport=[{},{},{},{}] values[dhNearPlane={}, dhFarPlane={}, dhRenderDistance={}] dhState[loaded={}, renderingEnabled={}]{}",
-            label,
-            count,
-            previousFramebuffer,
-            previousReadFramebuffer,
-            previousDrawFramebuffer,
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            getFloatUniform(program, "dhNearPlane"),
-            getFloatUniform(program, "dhFarPlane"),
-            getIntUniform(program, "dhRenderDistance"),
-            DHCompat.isDistantHorizonsLoaded(),
-            DHCompat.hasRenderingEnabled(),
-            samples
-        );
-
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GL13.glActiveTexture(previousActiveTexture);
+        if (pixels != null && pixels.isEnabled()) pixels.logFullscreenSamplerSamples(stageName, sourceName, program, DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
     }
 
     public static void logCurrentFramebufferSamples(String label, int localColorAttachments) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        if (framebufferSamplePhase == null) {
-            return;
-        }
-
-        String phasedLabel = framebufferSamplePhase + ":" + label;
-        long count = FRAMEBUFFER_SAMPLE_COUNTS.merge(phasedLabel, 1L, Long::sum);
-        if (localColorAttachments <= 0) {
-            return;
-        }
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-        int width = Math.max(1, VIEWPORT.get(2));
-        int height = Math.max(1, VIEWPORT.get(3));
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-
-        StringBuilder samples = new StringBuilder();
-        int attachmentCount = previousReadFramebuffer == 0 ? 1 : localColorAttachments;
-        for (int attachment = 0; attachment < attachmentCount; attachment++) {
-            GL11.glReadBuffer(previousReadFramebuffer == 0 ? previousReadBuffer : GL30.GL_COLOR_ATTACHMENT0 + attachment);
-            samples.append(" att").append(attachment).append("[");
-            appendPixel(samples, width / 2, height / 2);
-            samples.append(" ");
-            appendPixel(samples, width / 4, height / 4);
-            samples.append(" ");
-            appendPixel(samples, (width * 3) / 4, height / 4);
-            samples.append(" ");
-            appendPixel(samples, width / 4, (height * 3) / 4);
-            samples.append(" ");
-            appendPixel(samples, (width * 3) / 4, (height * 3) / 4);
-            samples.append("]");
-        }
-
-        logDebugInfo(
-            "framebuffer-sample label={} count={} fb={} readFb={} drawFb={} viewport=[{},{},{},{}]{}",
-            phasedLabel,
-            count,
-            previousFramebuffer,
-            previousReadFramebuffer,
-            previousDrawFramebuffer,
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            samples
-        );
-
-        GL11.glReadBuffer(previousReadBuffer);
+        if (pixels != null && pixels.isEnabled()) pixels.logCurrentFramebufferSamples(label, localColorAttachments);
     }
 
     public static void logCompositeChainPixels(String stage, String subject, RenderTargets renderTargets) {
-        if (!isCloudControlDebugEnabled() || renderTargets == null) {
-            return;
-        }
-
-        int requiredTargets = 15;
-        if (renderTargets.getRenderTargetCount() <= requiredTargets) {
-            return;
-        }
-
-        String label = "chain:" + stage + ":" + subject;
-        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        RenderTarget target3 = renderTargets.get(3);
-        RenderTarget target5 = renderTargets.get(5);
-        RenderTarget target7 = renderTargets.get(7);
-        RenderTarget target14 = renderTargets.get(14);
-        if (target3 == null || target5 == null || target7 == null || target14 == null) {
-            return;
-        }
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        StringBuilder builder = new StringBuilder();
-        appendUpperScreenTargetPixels(builder, "colortex3.main", target3.getMainTexture(), target3.getWidth(), target3.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex3.alt", target3.getAltTexture(), target3.getWidth(), target3.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex5.main", target5.getMainTexture(), target5.getWidth(), target5.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex5.alt", target5.getAltTexture(), target5.getWidth(), target5.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex7.main", target7.getMainTexture(), target7.getWidth(), target7.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex7.alt", target7.getAltTexture(), target7.getWidth(), target7.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex14.main", target14.getMainTexture(), target14.getWidth(), target14.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex14.alt", target14.getAltTexture(), target14.getWidth(), target14.getHeight());
-
-        LOGGER.info("composite-chain-sample label={} count={}{}", label, count, builder);
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
+        if (pixels != null && pixels.isCloudEnabled()) pixels.logCompositeChainPixels(stage, subject, pixelTargets(renderTargets));
     }
 
     public static void logCompositeDepthPixels(String stage, String subject, RenderTargets renderTargets, int dhDepthTex, int dhDepthTex1) {
-        if (!isCloudControlDebugEnabled() || renderTargets == null || renderTargets.getRenderTargetCount() <= 12) {
-            return;
-        }
-
-        String label = "depth:" + stage + ":" + subject;
-        long count = TEXTURE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        RenderTarget target12 = renderTargets.get(12);
-        if (target12 == null) {
-            return;
-        }
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        StringBuilder builder = new StringBuilder();
-        appendUpperScreenTargetPixels(builder, "colortex12.main", target12.getMainTexture(), target12.getWidth(), target12.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex12.alt", target12.getAltTexture(), target12.getWidth(), target12.getHeight());
-        appendUpperScreenTargetPixels(builder, "dhDepthTex", dhDepthTex, target12.getWidth(), target12.getHeight());
-        appendUpperScreenTargetPixels(builder, "dhDepthTex1", dhDepthTex1, target12.getWidth(), target12.getHeight());
-
-        LOGGER.info("composite-depth-sample label={} count={}{}", label, count, builder);
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
+        if (pixels != null && pixels.isCloudEnabled()) pixels.logCompositeDepthPixels(stage, subject, pixelTargets(renderTargets), dhDepthTex, dhDepthTex1);
     }
 
     public static void logCloudTerrainChainPixels(
@@ -623,146 +350,11 @@ public final class IrisGlDebug {
         int dhDepthTex,
         int dhDepthTex1
     ) {
-        if (!shouldCaptureGlState() || renderTargets == null || renderTargets.getRenderTargetCount() <= 14) {
-            return;
-        }
-        if (!"composite3".equals(subject) && !"FINAL".equals(stage)) {
-            return;
-        }
-
-        String label = "cloud-terrain:" + stage + ":" + subject;
-        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-        int width = Math.max(1, VIEWPORT.get(2));
-        int height = Math.max(1, VIEWPORT.get(3));
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        RenderTarget target3 = renderTargets.get(3);
-        RenderTarget target10 = renderTargets.getRenderTargetCount() > 10 ? renderTargets.get(10) : null;
-        DepthPixels depth0 = readDepthTexture(renderTargets.getDepthTexture());
-        DepthPixels depth1 = readDepthTexture(renderTargets.getDepthTextureNoTranslucents().getTextureId());
-        DepthPixels dhDepth0 = readDepthTexture(dhDepthTex);
-        DepthPixels dhDepth1 = readDepthTexture(dhDepthTex1);
-
-        StringBuilder builder = new StringBuilder();
-        int currentProgram = GL20.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        builder.append(" far=").append(getFloatUniform(currentProgram, "far"));
-        builder.append(" viewWidth=").append(getFloatUniform(currentProgram, "viewWidth"));
-        builder.append(" viewHeight=").append(getFloatUniform(currentProgram, "viewHeight"));
-        builder.append(" dhLoaded=").append(DHCompat.isDistantHorizonsLoaded());
-        builder.append(" dhRendering=").append(DHCompat.hasRenderingEnabled());
-        builder.append(" dhNear=").append(getFloatUniform(currentProgram, "dhNearPlane"));
-        builder.append(" dhFar=").append(getFloatUniform(currentProgram, "dhFarPlane"));
-        builder.append(" dhRenderDistance=").append(getIntUniform(currentProgram, "dhRenderDistance"));
-        builder.append(" viewport=").append(width).append("x").append(height);
-        builder.append(" depth0Size=").append(depth0 != null ? depth0.width + "x" + depth0.height + ",format=0x" + Integer.toHexString(depth0.internalFormat) : "missing");
-        builder.append(" dhDepth0Size=").append(dhDepth0 != null ? dhDepth0.width + "x" + dhDepth0.height + ",format=0x" + Integer.toHexString(dhDepth0.internalFormat) : "missing");
-
-        float[][] points = {
-            {0.5f, 0.25f},
-            {0.5f, 0.45f},
-            {0.5f, 0.50f},
-            {0.5f, 0.55f},
-            {0.5f, 0.75f},
-            {0.25f, 0.50f},
-            {0.75f, 0.50f}
-        };
-
-        for (float[] point : points) {
-            int x = (int) (point[0] * width);
-            int y = (int) (point[1] * height);
-
-            builder.append("\n point=").append(point[0]).append(",").append(point[1])
-                .append(" viewport=(").append(x).append(",").append(y).append(")");
-            appendDepthPixel(builder, "depthtex0", depth0, x, y);
-            appendDepthPixel(builder, "depthtex1", depth1, x, y);
-            appendDepthPixel(builder, "dhDepthTex", dhDepth0, x, y);
-            appendDepthPixel(builder, "dhDepthTex1", dhDepth1, x, y);
-            appendTargetPixel(builder, "colortex3.main", target3.getMainTexture(), x, y);
-            appendTargetPixel(builder, "colortex3.alt", target3.getAltTexture(), x, y);
-            if (target10 != null) {
-                appendTargetPixel(builder, "colortex10.main", target10.getMainTexture(), x, y);
-                appendTargetPixel(builder, "colortex10.alt", target10.getAltTexture(), x, y);
-            }
-            appendCurrentFramebufferPixel(builder, "fbo", x, y);
-            appendCurrentDepthPixel(builder, "fboDepth", x, y);
-        }
-
-        logDebugInfo("cloud-terrain-chain label={} count={}{}", label, count, builder);
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
+        if (pixels != null && pixels.isEnabled()) pixels.logCloudTerrainChainPixels(stage, subject, pixelTargets(renderTargets), dhDepthTex, dhDepthTex1);
     }
 
     public static void logCloudControlPixels(String stage, String subject, RenderTargets renderTargets) {
-        if (!isCloudControlDebugEnabled() || renderTargets == null || renderTargets.getRenderTargetCount() <= 14) {
-            return;
-        }
-
-        String label = stage + ":" + subject;
-        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        RenderTarget target0 = renderTargets.get(0);
-        RenderTarget target4 = renderTargets.get(4);
-        RenderTarget target14 = renderTargets.get(14);
-        if (target0 == null || target4 == null || target14 == null) {
-            return;
-        }
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        StringBuilder builder = new StringBuilder();
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 0, 37);
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 1, 37);
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 6, 37);
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 1, 1);
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 2, 1);
-        appendTargetPixel(builder, "colortex4.main", target4.getMainTexture(), 3, 1);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 0, 37);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 1, 37);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 6, 37);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 1, 1);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 2, 1);
-        appendTargetPixel(builder, "colortex4.alt", target4.getAltTexture(), 3, 1);
-        appendUpperScreenTargetPixels(builder, "colortex0.main", target0.getMainTexture(), target0.getWidth(), target0.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex0.alt", target0.getAltTexture(), target0.getWidth(), target0.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex14.main", target14.getMainTexture(), target14.getWidth(), target14.getHeight());
-        appendUpperScreenTargetPixels(builder, "colortex14.alt", target14.getAltTexture(), target14.getWidth(), target14.getHeight());
-
-        LOGGER.info("cloud-control-sample label={} count={}{}", label, count, builder);
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
-    }
-
-    private static void appendUpperScreenTargetPixels(StringBuilder builder, String name, int texture, int width, int height) {
-        int centerX = Math.max(0, width / 2);
-        int quarterX = Math.max(0, width / 4);
-        int threeQuarterX = Math.max(0, (width * 3) / 4);
-        int upperY = Math.max(0, (height * 3) / 4);
-        int topY = Math.max(0, (height * 7) / 8);
-
-        appendTargetPixel(builder, name, texture, centerX, upperY);
-        appendTargetPixel(builder, name, texture, quarterX, upperY);
-        appendTargetPixel(builder, name, texture, threeQuarterX, upperY);
-        appendTargetPixel(builder, name, texture, centerX, topY);
+        if (pixels != null && pixels.isCloudEnabled()) pixels.logCloudControlPixels(stage, subject, pixelTargets(renderTargets));
     }
 
     public static void logFramebufferOutputState(
@@ -776,495 +368,7 @@ public final class IrisGlDebug {
         int outputHeight,
         boolean disableBlend
     ) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        String phasedLabel = "framebuffer-output-state:" + label;
-        Long previous = WHITE_SCREEN_PROBE_TIMES.get(phasedLabel);
-        if (previous != null && now - previous < 1000L) {
-            return;
-        }
-        WHITE_SCREEN_PROBE_TIMES.put(phasedLabel, now);
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-
-        StringBuilder framebufferPixels = new StringBuilder();
-        int readWidth = Math.max(1, VIEWPORT.get(2));
-        int readHeight = Math.max(1, VIEWPORT.get(3));
-        framebufferPixels.append("[");
-        appendPixel(framebufferPixels, readWidth / 2, readHeight / 2);
-        framebufferPixels.append(" ");
-        appendPixel(framebufferPixels, readWidth / 4, readHeight / 4);
-        framebufferPixels.append(" ");
-        appendPixel(framebufferPixels, (readWidth * 3) / 4, readHeight / 4);
-        framebufferPixels.append(" ");
-        appendPixel(framebufferPixels, readWidth / 4, (readHeight * 3) / 4);
-        framebufferPixels.append(" ");
-        appendPixel(framebufferPixels, (readWidth * 3) / 4, (readHeight * 3) / 4);
-        framebufferPixels.append("]");
-
-        StringBuilder texturePixels = new StringBuilder();
-        if (framebufferTexture > 0) {
-            appendTexturePixels(texturePixels, framebufferTexture);
-        } else {
-            texturePixels.append(",missing");
-        }
-
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GL13.glActiveTexture(previousActiveTexture);
-
-        ByteBuffer colorMask = BufferUtils.createByteBuffer(4);
-        GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
-        float uMax = framebufferTextureWidth <= 0 ? -1.0F : (float) framebufferWidth / (float) framebufferTextureWidth;
-        float vMax = framebufferTextureHeight <= 0 ? -1.0F : (float) framebufferHeight / (float) framebufferTextureHeight;
-        final var blend = GLStateManager.getBlendState();
-        LOGGER.info(
-            "framebuffer-output-state label={} fb={} readFb={} drawFb={} drawBuffer={} readBuffer={} program={} vao={} activeTex={} tex2D={} texUnits[0={},1={},2={},3={}] tex2DEnabled[0={},1={},2={},3={}] depthTest={} depthMask={} blend={} blendFunc=[{},{},{},{}] colorMask=[{},{},{},{}] viewport=[{},{},{},{}] framebufferTex={} fbSize={}x{} texSize={}x{} output={}x{} uvMax=[{},{}] disableBlend={} framebufferPixels={} texture{} matrices[projection={}, modelview={}, texture={}]",
-            label,
-            previousFramebuffer,
-            previousReadFramebuffer,
-            previousDrawFramebuffer,
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            previousReadBuffer,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),
-            previousActiveTexture,
-            GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D),
-            getBoundTexture2D(0),
-            getBoundTexture2D(1),
-            getBoundTexture2D(2),
-            getBoundTexture2D(3),
-            GLStateManager.getTextures().getTextureUnitStates(0).isEnabled(),
-            GLStateManager.getTextures().getTextureUnitStates(1).isEnabled(),
-            GLStateManager.getTextures().getTextureUnitStates(2).isEnabled(),
-            GLStateManager.getTextures().getTextureUnitStates(3).isEnabled(),
-            GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
-            GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),
-            GL11.glIsEnabled(GL11.GL_BLEND),
-            blend.getSrcRgb(),
-            blend.getDstRgb(),
-            blend.getSrcAlpha(),
-            blend.getDstAlpha(),
-            colorMask.get(0) != 0,
-            colorMask.get(1) != 0,
-            colorMask.get(2) != 0,
-            colorMask.get(3) != 0,
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            framebufferTexture,
-            framebufferWidth,
-            framebufferHeight,
-            framebufferTextureWidth,
-            framebufferTextureHeight,
-            outputWidth,
-            outputHeight,
-            uMax,
-            vMax,
-            disableBlend,
-            framebufferPixels,
-            texturePixels,
-            getMatrixModeMatrix(GL11.GL_PROJECTION_MATRIX),
-            getMatrixModeMatrix(GL11.GL_MODELVIEW_MATRIX),
-            getMatrixModeMatrix(GL11.GL_TEXTURE_MATRIX)
-        );
+        if (pixels != null && pixels.isEnabled()) pixels.logFramebufferOutputState(label, framebufferTexture, framebufferWidth, framebufferHeight, framebufferTextureWidth, framebufferTextureHeight, outputWidth, outputHeight, disableBlend);
     }
 
-    private static int getSamplerUniform(int program, String name) {
-        if (program <= 0) {
-            return -1;
-        }
-
-        int location = GL20.glGetUniformLocation(program, name);
-        if (location < 0) {
-            return -1;
-        }
-
-        return GL20.glGetUniformi(program, location);
-    }
-
-    private static int getIntUniform(int program, String name) {
-        if (program <= 0) {
-            return -1;
-        }
-
-        int location = GL20.glGetUniformLocation(program, name);
-        if (location < 0) {
-            return -1;
-        }
-
-        return GL20.glGetUniformi(program, location);
-    }
-
-    private static float getFloatUniform(int program, String name) {
-        if (program <= 0) {
-            return -1.0F;
-        }
-
-        int location = GL20.glGetUniformLocation(program, name);
-        if (location < 0) {
-            return -1.0F;
-        }
-
-        return GL20.glGetUniformf(program, location);
-    }
-
-    private static String getMatrixModeMatrix(int pname) {
-        FloatBuffer values = BufferUtils.createFloatBuffer(16);
-        GL11.glGetFloatv(pname, values);
-        return String.format(
-            java.util.Locale.ROOT,
-            "[%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f]",
-            values.get(0),
-            values.get(1),
-            values.get(2),
-            values.get(3),
-            values.get(4),
-            values.get(5),
-            values.get(6),
-            values.get(7),
-            values.get(8),
-            values.get(9),
-            values.get(10),
-            values.get(11),
-            values.get(12),
-            values.get(13),
-            values.get(14),
-            values.get(15)
-        );
-    }
-
-    private static int getBoundTexture2D(int unit) {
-        int previous = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GL13.glActiveTexture(previous);
-        GLSMTextures.glActiveTexture(previous);
-        return texture;
-    }
-
-    private static void appendSamplerTexture(StringBuilder builder, int program, String samplerName) {
-        int unit = getSamplerUniform(program, samplerName);
-        if (unit < 0) {
-            return;
-        }
-
-        int texture = getBoundTexture2D(unit);
-        builder.append(" ").append(samplerName).append("[unit=").append(unit).append(",tex=").append(texture);
-
-        if (texture > 0) {
-            appendTexturePixels(builder, texture);
-        }
-
-        builder.append("]");
-    }
-
-    private static void appendSamplerBinding(StringBuilder builder, int program, String samplerName) {
-        int unit = getSamplerUniform(program, samplerName);
-        if (unit < 0) {
-            return;
-        }
-
-        builder.append(" ").append(samplerName)
-            .append("[unit=").append(unit)
-            .append(",tex=").append(getBoundTexture2D(unit))
-            .append("]");
-    }
-
-    private static void appendTexturePixels(StringBuilder builder, int texture) {
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        int previousTexture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-        int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        if (width <= 0 || height <= 0) {
-            builder.append(",size=").append(width).append("x").append(height);
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture0);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-            GL11.glReadBuffer(previousReadBuffer);
-            GLSMTextures.glActiveTexture(previousActiveTexture);
-            return;
-        }
-
-        if (debugFramebuffer == 0) {
-            debugFramebuffer = GL30.glGenFramebuffers();
-        }
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, debugFramebuffer);
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0);
-        int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-        builder.append(",size=").append(width).append("x").append(height);
-        if (status == GL30.GL_FRAMEBUFFER_COMPLETE) {
-            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            builder.append(",pixels[");
-            appendPixel(builder, width / 2, height / 2);
-            builder.append(" ");
-            appendPixel(builder, width / 4, height / 4);
-            builder.append(" ");
-            appendPixel(builder, (width * 3) / 4, height / 4);
-            builder.append(" ");
-            appendPixel(builder, width / 4, (height * 3) / 4);
-            builder.append(" ");
-            appendPixel(builder, (width * 3) / 4, (height * 3) / 4);
-            builder.append("]");
-        } else {
-            builder.append(",fboStatus=").append(status);
-        }
-
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture0);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
-    }
-
-    private static void appendTargetPixel(StringBuilder builder, String name, int texture, int x, int y) {
-        builder.append(" ").append(name).append("@(").append(x).append(",").append(y).append(")=");
-        if (texture <= 0) {
-            builder.append("missing");
-            return;
-        }
-
-        float[] pixel = readTexturePixel(texture, x, y);
-        if (pixel == null) {
-            builder.append("unavailable");
-            return;
-        }
-
-        builder.append("(")
-            .append(formatFloat(pixel[0])).append(",")
-            .append(formatFloat(pixel[1])).append(",")
-            .append(formatFloat(pixel[2])).append(",")
-            .append(formatFloat(pixel[3])).append(")");
-    }
-
-    private static DepthPixels readDepthTexture(int texture) {
-        if (texture <= 0) {
-            return null;
-        }
-
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        int previousTexture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-
-        int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-        int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        int internalFormat = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
-        DepthPixels result = null;
-        if (width > 0 && height > 0) {
-            result = new DepthPixels(texture, width, height, internalFormat);
-        }
-
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture0);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
-        return result;
-    }
-
-    private static void appendDepthPixel(StringBuilder builder, String name, DepthPixels depth, int x, int y) {
-        builder.append(" ").append(name).append("@(").append(x).append(",").append(y).append(")=");
-        if (depth == null) {
-            builder.append("missing");
-            return;
-        }
-
-        int sampleX = Math.max(0, Math.min(x, depth.width - 1));
-        int sampleY = Math.max(0, Math.min(y, depth.height - 1));
-        float value = readDepthTexturePixel(depth.texture, sampleX, sampleY);
-        builder.append("(").append(formatFloat(value)).append(")");
-    }
-
-    private static float readDepthTexturePixel(int texture, int x, int y) {
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-
-        if (debugFramebuffer == 0) {
-            debugFramebuffer = GL30.glGenFramebuffers();
-        }
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, debugFramebuffer);
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
-        GL11.glDrawBuffer(GL11.GL_NONE);
-        GL11.glReadBuffer(GL11.GL_NONE);
-
-        float value = 1.0f;
-        int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-        if (status == GL30.GL_FRAMEBUFFER_COMPLETE) {
-            FloatBuffer pixel = BufferUtils.createFloatBuffer(1);
-            GL11.glReadPixels(x, y, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixel);
-            value = pixel.get(0);
-        }
-
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        return value;
-    }
-
-    private static void appendCurrentFramebufferPixel(StringBuilder builder, String name, int x, int y) {
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int framebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        GL11.glReadBuffer(framebuffer == 0 ? GL11.GL_BACK : GL30.GL_COLOR_ATTACHMENT0);
-
-        float[] pixel = new float[4];
-        readPixel(x, y, pixel);
-        builder.append(" ").append(name).append("@(").append(x).append(",").append(y).append(")=(")
-            .append(formatFloat(pixel[0])).append(",")
-            .append(formatFloat(pixel[1])).append(",")
-            .append(formatFloat(pixel[2])).append(",")
-            .append(formatFloat(pixel[3])).append(")");
-
-        GL11.glReadBuffer(previousReadBuffer);
-    }
-
-    private static void appendCurrentDepthPixel(StringBuilder builder, String name, int x, int y) {
-        builder.append(" ").append(name).append("@(").append(x).append(",").append(y).append(")=(");
-
-        int depthAttachmentType = GL30.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-        if (depthAttachmentType == GL11.GL_NONE) {
-            builder.append("no-depth-attachment)");
-            return;
-        }
-
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        GL11.glReadBuffer(GL11.GL_NONE);
-
-        FloatBuffer pixel = BufferUtils.createFloatBuffer(1);
-        GL11.glReadPixels(x, y, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixel);
-        builder.append(formatFloat(pixel.get(0))).append(")");
-
-        GL11.glReadBuffer(previousReadBuffer);
-    }
-
-    private static float[] readTexturePixel(int texture, int x, int y) {
-        int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        int previousTexture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-        int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        if (width <= 0 || height <= 0) {
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture0);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-            GL11.glReadBuffer(previousReadBuffer);
-            GLSMTextures.glActiveTexture(previousActiveTexture);
-            return null;
-        }
-
-        if (debugFramebuffer == 0) {
-            debugFramebuffer = GL30.glGenFramebuffers();
-        }
-
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, debugFramebuffer);
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0);
-        int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-        float[] pixel = null;
-        if (status == GL30.GL_FRAMEBUFFER_COMPLETE) {
-            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            pixel = new float[4];
-            readPixel(Math.max(0, Math.min(x, width - 1)), Math.max(0, Math.min(y, height - 1)), pixel);
-        }
-
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture0);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-        GL11.glReadBuffer(previousReadBuffer);
-        GLSMTextures.glActiveTexture(previousActiveTexture);
-        return pixel;
-    }
-
-    private static void appendPixel(StringBuilder builder, int x, int y) {
-        ByteBuffer pixel = BufferUtils.createByteBuffer(4);
-        GL11.glReadPixels(Math.max(0, x), Math.max(0, y), 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
-        builder.append("(")
-            .append(Byte.toUnsignedInt(pixel.get(0))).append(",")
-            .append(Byte.toUnsignedInt(pixel.get(1))).append(",")
-            .append(Byte.toUnsignedInt(pixel.get(2))).append(",")
-            .append(Byte.toUnsignedInt(pixel.get(3))).append(")");
-    }
-
-    private static void readPixel(int x, int y, float[] out) {
-        FloatBuffer pixel = BufferUtils.createFloatBuffer(4);
-        GL11.glReadPixels(Math.max(0, x), Math.max(0, y), 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
-        out[0] = pixel.get(0);
-        out[1] = pixel.get(1);
-        out[2] = pixel.get(2);
-        out[3] = pixel.get(3);
-    }
-
-    private static void readPixelUnsignedByte(int x, int y, int[] out) {
-        ByteBuffer pixel = BufferUtils.createByteBuffer(4);
-        GL11.glReadPixels(Math.max(0, x), Math.max(0, y), 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
-        out[0] = Byte.toUnsignedInt(pixel.get(0));
-        out[1] = Byte.toUnsignedInt(pixel.get(1));
-        out[2] = Byte.toUnsignedInt(pixel.get(2));
-        out[3] = Byte.toUnsignedInt(pixel.get(3));
-    }
-
-    private static String formatFloat(float value) {
-        if (Float.isNaN(value) || Float.isInfinite(value)) {
-            return Float.toString(value);
-        }
-
-        return String.format(Locale.ROOT, "%.4f", value);
-    }
-
-    private static final class DepthPixels {
-        private final int texture;
-        private final int width;
-        private final int height;
-        private final int internalFormat;
-
-        private DepthPixels(int texture, int width, int height, int internalFormat) {
-            this.texture = texture;
-            this.width = width;
-            this.height = height;
-            this.internalFormat = internalFormat;
-        }
-    }
 }

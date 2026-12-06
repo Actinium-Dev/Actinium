@@ -66,6 +66,10 @@ moltenvk（独立分发，不参与主 jar 合并）
 - GL 状态诊断经 `RenderStateDiagnostics` 进入 debugger，shader 复制主 framebuffer、
   顶点属性名和 fullscreen 历史纹理等数据。debugger 保存阶段和事件计数，使用 GLSM 查询状态，
   临时纹理单元在 finally 中恢复。实时开关关闭时跳过查询，重复事件逐条输出。
+- 像素探针经 `RenderPixelDiagnostics` 进入 debugger，shader 复制纹理编号、尺寸和 DH 状态。
+  每个同步探针通过 `PixelReadSession` 管理临时 framebuffer，并在同一次调用结束时删除，
+  恢复读写 framebuffer、read buffer、纹理绑定和 pixel-pack 状态。颜色、深度读取分别选择
+  对应附件，当前 framebuffer 采样包含 viewport 偏移；不完整附件与读取异常持续记录。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。

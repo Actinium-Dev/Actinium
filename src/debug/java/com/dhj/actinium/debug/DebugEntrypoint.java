@@ -23,6 +23,9 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.debugger.gl.GlDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.gl.GlStateAccessImpl;
 import com.gtnewhorizons.angelica.debugger.gl.RenderStateDiagnosticsImpl;
+import com.gtnewhorizons.angelica.debugger.gl.PixelAccessImpl;
+import com.gtnewhorizons.angelica.debugger.gl.PixelReaderImpl;
+import com.gtnewhorizons.angelica.debugger.gl.RenderPixelDiagnosticsImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.client.Minecraft;
 import com.gtnewhorizons.angelica.debugger.shader.LogDiagnosticOutputImpl;
@@ -59,6 +62,10 @@ public final class DebugEntrypoint {
         IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(new GlStateAccessImpl(),
             IrisGlDebug::shouldCaptureGlState, IrisGlDebug::mainFramebufferSnapshot,
             new LogDiagnosticOutputImpl("ActiniumGLDebug")));
+        var pixelOutput = new LogDiagnosticOutputImpl("ActiniumPixels");
+        IrisGlDebug.installPixelDiagnostics(new RenderPixelDiagnosticsImpl(new GlStateAccessImpl(),
+            new PixelReaderImpl(new PixelAccessImpl(), pixelOutput), IrisGlDebug::shouldCaptureGlState,
+            IrisGlDebug::isCloudControlDebugEnabled, IrisGlDebug::mainFramebufferSnapshot, pixelOutput, System::nanoTime));
         PBRDebug.install(new PbrDiagnosticsImpl(IrisDebugOptions::pbrDebugEnabled,
             new LogDiagnosticOutputImpl("ActiniumPBR")));
         ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,

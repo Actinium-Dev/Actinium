@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.MainFramebuf
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.TargetPair;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -210,6 +211,8 @@ class RenderStateDiagnosticsTest {
 
         @Override
         public boolean bool(int parameter) { calls++; return true; }
+        @Override
+        public void booleans(int parameter, ByteBuffer values) { calls++; }
         @Override
         public boolean enabled(int capability) { calls++; return true; }
         @Override

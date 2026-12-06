@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.debugger.gl;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.nio.ByteBuffer;
 
 /** Queries tracked GL state and temporarily selects texture units for diagnostics. */
 public interface GlStateAccess {
@@ -13,6 +14,8 @@ public interface GlStateAccess {
     void integers(int parameter, IntBuffer values);
     /** Reads one tracked boolean state value. */
     boolean bool(int parameter);
+    /** Copies a boolean vector, such as the color write mask. */
+    void booleans(int parameter, ByteBuffer values);
     /** Reads the effective enable state of a GL capability. */
     boolean enabled(int capability);
     /** Finds a uniform, returning the GL missing-location value when absent. */
