@@ -18,7 +18,7 @@ public final class CpuProfileLogImpl implements CpuProfileOutput {
 
     @Override
     public synchronized void timing(CpuTiming timing) {
-        Window window = windows.computeIfAbsent(new Key(timing.threadId(), timing.point()), ignored -> new Window());
+        Window window = windows.computeIfAbsent(new Key(timing.threadId(), timing.point(), timing.detail()), ignored -> new Window());
         window.samples++;
         window.total += timing.elapsedNanos();
         window.maximum = Math.max(window.maximum, timing.elapsedNanos());
@@ -35,8 +35,8 @@ public final class CpuProfileLogImpl implements CpuProfileOutput {
     public synchronized void snapshot(ProfileSnapshot snapshot) {
         windows.forEach((key, window) -> {
             LOGGER.info(
-            "CPU timing point={} thread={} frames={}..{} samples={} samplePeriod={} ms[avg={},max={},sampledTotal={}]",
-            key.point.name(), key.thread, window.firstFrame, window.lastFrame, window.samples,
+            "CPU timing point={} detail={} thread={} frames={}..{} samples={} samplePeriod={} ms[avg={},max={},sampledTotal={}]",
+            key.point.name(), key.detail, key.thread, window.firstFrame, window.lastFrame, window.samples,
             key.point.samplePeriod(), window.total / (window.samples * 1_000_000.0),
             window.maximum / 1_000_000.0, window.total / 1_000_000.0);
             if (window.queuedSamples != 0) {
@@ -54,7 +54,7 @@ public final class CpuProfileLogImpl implements CpuProfileOutput {
         LOGGER.info("CPU workload gauges={}", snapshot.gauges());
     }
 
-    private record Key(long thread, ProfilePoint point) {}
+    private record Key(long thread, ProfilePoint point, String detail) {}
     private static final class Window {
         long firstFrame = Long.MAX_VALUE;
         long lastFrame, samples, total, maximum;

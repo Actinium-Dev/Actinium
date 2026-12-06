@@ -5,7 +5,8 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
@@ -63,8 +64,8 @@ public final class PipelineApplier {
 
     private static final int PERSISTENT_DRAIN_INTERVAL = 16;
 
-    private static final Tracy.ZoneId Z_SDL_APPLY_STATE = Tracy.zoneId("sdlApplyState", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_SDL_PUSH_UNIFORMS = Tracy.zoneId("sdlPushUniforms", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_SDL_APPLY_STATE = new ProfilePoint("sdlApplyState", 256);
+    private static final ProfilePoint Z_SDL_PUSH_UNIFORMS = new ProfilePoint("sdlPushUniforms", 256);
 
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
@@ -171,7 +172,7 @@ public final class PipelineApplier {
 
         if (f.renderPass != 0 && st.anyUniformBlockDirty()) {
             frameManager.endRenderPassIfActive(f, FrameManager.PASS_END_UNIFORM_BLOCK);
-            if (Tracy.ENABLED) frameManager.notePerFrameBlockPassBreak();
+            if (RenderProfiling.isEnabled()) frameManager.notePerFrameBlockPassBreak();
         }
 
         if (st.boundFboId == 0) {
@@ -428,20 +429,20 @@ public final class PipelineApplier {
     }
 
     public boolean applyPipelineAndState(ContextState st, FrameState f) {
-        if (!Tracy.FINE_ZONES) {
+        if (!RenderProfiling.isEnabled()) {
             return applyPipelineAndStateImpl(st, f);
         }
-        Tracy.beginZone(Z_SDL_APPLY_STATE);
+        long sdlApplyStateToken1 = RenderProfiling.beginCpu(Z_SDL_APPLY_STATE);
         try {
             return applyPipelineAndStateImpl(st, f);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlApplyStateToken1);
         }
     }
 
 
     private boolean applyPipelineAndStateImpl(ContextState st, FrameState f) {
-        if (Tracy.ENABLED) frameManager.noteStateApply();
+        if (RenderProfiling.isEnabled()) frameManager.noteStateApply();
         if (GLSMDebug.isEnabled() && Thread.currentThread() == GLStateManager.getMainThread()) {
             StateSyncVerifier.verify(
                 GLSMVertexInput.getBoundVAO(), st.boundVAO,
@@ -510,7 +511,7 @@ public final class PipelineApplier {
             return false;
         }
         if (pipeline != st.lastBoundPipeline) {
-            if (Tracy.ENABLED) frameManager.noteBatchBreakPipeline();
+            if (RenderProfiling.isEnabled()) frameManager.noteBatchBreakPipeline();
             SDL_BindGPUGraphicsPipeline(rp, pipeline);
             st.lastBoundPipeline = pipeline;
             st.lastAppliedSamplerProgram = 0;
@@ -656,7 +657,7 @@ public final class PipelineApplier {
             st.lastAppliedVboBindCb = applyCb;
         }
 
-        if (Tracy.ENABLED && st.boundProgram != 0
+        if (RenderProfiling.isEnabled() && st.boundProgram != 0
             && (st.boundProgram != st.lastAppliedSamplerProgram || st.samplerBindGen != st.lastAppliedSamplerBindGen || applyCb != st.lastAppliedSamplerCb)) {
             frameManager.noteBatchBreakSampler();
         }
@@ -680,15 +681,15 @@ public final class PipelineApplier {
     }
 
     public void pushUniforms(long renderPass, ContextState st, FrameState f) {
-        if (!Tracy.FINE_ZONES) {
+        if (!RenderProfiling.isEnabled()) {
             pushUniformsImpl(renderPass, st, f);
             return;
         }
-        Tracy.beginZone(Z_SDL_PUSH_UNIFORMS);
+        long sdlPushUniformsToken2 = RenderProfiling.beginCpu(Z_SDL_PUSH_UNIFORMS);
         try {
             pushUniformsImpl(renderPass, st, f);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlPushUniformsToken2);
         }
     }
 
@@ -711,7 +712,7 @@ public final class PipelineApplier {
         final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
         final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
         if (!vsNeeds && !fsNeeds) {
-            if (Tracy.ENABLED) frameManager.noteUniformPushSkipped();
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushSkipped();
             return;
         }
         if (vsNeeds) {
@@ -720,7 +721,7 @@ public final class PipelineApplier {
             us.vsUniformDirty = false;
             st.lastPushedCbVs = cb;
             st.lastPushedProgramVs = program;
-            if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.vertexUboSize);
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
         }
         if (fsNeeds) {
             us.fsUniformBuf.position(0).limit(prog.fragmentUboSize);
@@ -728,7 +729,7 @@ public final class PipelineApplier {
             us.fsUniformDirty = false;
             st.lastPushedCbFs = cb;
             st.lastPushedProgramFs = program;
-            if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
         }
     }
 
@@ -739,29 +740,29 @@ public final class PipelineApplier {
         final boolean vsNeeds = prog.vertexUboSize > 0 && (gen != st.lastPushedUboGenVs || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
         final boolean fsNeeds = prog.fragmentUboSize > 0 && (gen != st.lastPushedUboGenFs || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
         if (!vsNeeds && !fsNeeds) {
-            if (Tracy.ENABLED) frameManager.noteExternalUboPushSkipped();
+            if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
             return;
         }
         if (vsNeeds) {
             final long addr = uboRangeAddress(st, binding, prog.vertexUboSize);
             if (addr != 0L) {
-                if (Tracy.ENABLED) frameManager.noteExternalUboPush();
+                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
                 nSDL_PushGPUVertexUniformData(cb, 0, addr, prog.vertexUboSize);
                 st.lastPushedCbVs = cb;
                 st.lastPushedProgramVs = program;
                 st.lastPushedUboGenVs = gen;
-                if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.vertexUboSize);
+                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
             }
         }
         if (fsNeeds) {
             final long addr = uboRangeAddress(st, binding, prog.fragmentUboSize);
             if (addr != 0L) {
-                if (Tracy.ENABLED) frameManager.noteExternalUboPush();
+                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
                 nSDL_PushGPUFragmentUniformData(cb, 0, addr, prog.fragmentUboSize);
                 st.lastPushedCbFs = cb;
                 st.lastPushedProgramFs = program;
                 st.lastPushedUboGenFs = gen;
-                if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
+                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
             }
         }
     }
@@ -854,7 +855,7 @@ public final class PipelineApplier {
         resourceManager.uploadToBuffer(copyPass, bytes, handle, 0, true);
         block.dirty = false;
         block.flushedThisFrame = true;
-        if (Tracy.ENABLED) frameManager.noteUniformBlockFlush(b, size);
+        if (RenderProfiling.isEnabled()) frameManager.noteUniformBlockFlush(b, size);
     }
 
     private static final long ARRAY_HASH_SEED = 0x9E3779B97F4A7C15L;
@@ -884,7 +885,7 @@ public final class PipelineApplier {
         } else {
             valueKey = Hashing.hashFloats(data);
         }
-        if (Tracy.ENABLED) st.slotWrites++;
+        if (RenderProfiling.isEnabled()) st.slotWrites++;
         final float[] existing = us.uniformDataBySlot[location];
         final boolean unchanged = us.uniformValueHashBySlot[location] == valueKey
             && (existing == data || Arrays.equals(existing, data));
@@ -901,7 +902,7 @@ public final class PipelineApplier {
 
             final long blockKey = sharedUniformKey(info, valueKey);
             if (block.matches(info.offset(), info.size(), blockKey)) {
-                if (Tracy.ENABLED) st.slotWritesElided++;
+                if (RenderProfiling.isEnabled()) st.slotWritesElided++;
                 return;
             }
             writeMember(st, prog, blockFb, prog.blockSize[b], info, data, location, false);
@@ -913,7 +914,7 @@ public final class PipelineApplier {
             return;
         }
         if (unchanged) {
-            if (Tracy.ENABLED) st.slotWritesElided++;
+            if (RenderProfiling.isEnabled()) st.slotWritesElided++;
             return;
         }
         writeStages(st, prog, us, location, data);
@@ -927,7 +928,7 @@ public final class PipelineApplier {
         final int floatsPerElement = baseInfo.wordsPerElement();
         final int count = Math.min(data.length / floatsPerElement, len - index);
         if (count <= 0) return;
-        if (Tracy.ENABLED) st.slotWrites++;
+        if (RenderProfiling.isEnabled()) st.slotWrites++;
         final UniformStaging us = st.uniformStaging(prog);
         final int start = index * floatsPerElement;
         final int floats = count * floatsPerElement;
@@ -977,7 +978,7 @@ public final class PipelineApplier {
         }
         if (changed) {
             writeStages(st, prog, us, location, data);
-        } else if (!sharedBlockChanged && Tracy.ENABLED) {
+        } else if (!sharedBlockChanged && RenderProfiling.isEnabled()) {
             st.slotWritesElided++;
         }
     }

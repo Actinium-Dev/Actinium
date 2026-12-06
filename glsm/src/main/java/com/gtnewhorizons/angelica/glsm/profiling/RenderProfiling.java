@@ -18,7 +18,7 @@ public final class RenderProfiling {
     }
 
     public static boolean isEnabled() { return profiler != null && profiler.isEnabled(); }
-    public static long beginCpu(ProfilePoint point) { return beginCpu(point, RenderFrames.current()); }
+    public static long beginCpu(ProfilePoint point) { return profiler == null ? 0 : profiler.beginCpu(point); }
     public static long beginCpu(ProfilePoint point, long frameId) {
         return profiler == null ? 0 : profiler.beginCpu(point, frameId);
     }
@@ -26,6 +26,7 @@ public final class RenderProfiling {
         return profiler == null ? 0 : profiler.beginCpu(point, frameId, queueWaitNanos);
     }
     public static void endCpu(long token) { if (token != 0) profiler.endCpu(token); }
+    public static void detail(long token, String detail) { if (token != 0) profiler.detail(token, detail); }
     public static void add(ProfileCounter counter, long amount) { if (profiler != null) profiler.add(counter, amount); }
     public static void set(ProfileGauge gauge, long value) { if (profiler != null) profiler.set(gauge, value); }
     public static void set(ProfileGauge gauge, Object owner, long value) {

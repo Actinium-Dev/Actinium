@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
@@ -40,7 +41,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUComputeUniformData;
 
 public final class ComputeBinder implements ComputeDispatchSink {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final Tracy.ZoneId Z_SDL_COMPUTE_PASS = Tracy.zoneId("sdlComputePass", Tracy.COLOR_TERRAIN);
+    private static final ProfilePoint Z_SDL_COMPUTE_PASS = new ProfilePoint("sdlComputePass");
     private final ThreadLocal<ComputeImageBindings> activeImages = new ThreadLocal<>();
     private final LongOpenHashSet loggedMissingBindings = new LongOpenHashSet();
     private boolean droppedDispatchWarned;
@@ -184,7 +185,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
-        Tracy.beginZone(Z_SDL_COMPUTE_PASS);
+        long sdlComputePassToken1 = RenderProfiling.beginCpu(Z_SDL_COMPUTE_PASS);
         try {
             if (st.computeBatchRequested) {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
@@ -196,7 +197,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
             endBatchedComputeDispatch(pass);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlComputePassToken1);
         }
     }
 

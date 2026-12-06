@@ -2,7 +2,8 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.stacks.TextureBindingStack;
 import com.gtnewhorizons.angelica.glsm.states.ImageUnitBinding;
 import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
@@ -61,9 +62,9 @@ public final class GLSMTextureLifetime {
     private static final Int2IntOpenHashMap non2DTextureTargets = new Int2IntOpenHashMap();
     private static final Int2IntOpenHashMap textureFramebufferRefs = new Int2IntOpenHashMap();
     private static final FloatBuffer TRANSPARENT_BLACK = BufferUtils.createFloatBuffer(4);
-    private static final Tracy.ZoneId Z_TEX_RELEASE_STORAGE = Tracy.zoneId("texReleaseStorage", Tracy.COLOR_FFP);
-    private static final Tracy.ZoneId Z_TEX_RESCUE_RESET = Tracy.zoneId("texRescueReset", Tracy.COLOR_FFP);
-    private static final Tracy.ZoneId Z_TEX_FLUSH_DELETES = Tracy.zoneId("texFlushDeletes", Tracy.COLOR_FFP);
+    private static final ProfilePoint Z_TEX_RELEASE_STORAGE = new ProfilePoint("texReleaseStorage");
+    private static final ProfilePoint Z_TEX_RESCUE_RESET = new ProfilePoint("texRescueReset");
+    private static final ProfilePoint Z_TEX_FLUSH_DELETES = new ProfilePoint("texFlushDeletes");
     static {
         deferredDeleteTextures.defaultReturnValue(DEFERRED_ABSENT);
         non2DTextureTargets.defaultReturnValue(GL11.GL_TEXTURE_2D);
@@ -231,7 +232,7 @@ public final class GLSMTextureLifetime {
     }
 
     private static void releaseStorage2D(int id) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TEX_RELEASE_STORAGE);
+        long texReleaseStorageToken = RenderProfiling.beginCpu(Z_TEX_RELEASE_STORAGE);
         try {
             final TextureBindingStack unit = ctx().textures.getTextureUnitBindings(GLSMTextures.getActiveTextureUnit());
             final int previous2D = previous2D(unit);
@@ -239,7 +240,7 @@ public final class GLSMTextureLifetime {
             if (bindTook(GL11.GL_TEXTURE_2D, id)) releaseBoundStorage2D();
             restoreUnitAfter2DBind(unit, id, previous2D);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(texReleaseStorageToken);
         }
     }
 
@@ -279,7 +280,7 @@ public final class GLSMTextureLifetime {
     }
 
     private static void resetRescuedTexture(int target, int texture, long state) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TEX_RESCUE_RESET);
+        long texRescueResetToken = RenderProfiling.beginCpu(Z_TEX_RESCUE_RESET);
         try {
             if (!bindTook(target, texture)) return;
             if (target == GL11.GL_TEXTURE_2D && state >= 0) releaseBoundStorage2D();
@@ -308,14 +309,14 @@ public final class GLSMTextureLifetime {
             if (RenderSystem.supportsStencilTexturing()) RENDER_BACKEND.texParameteri(target, GL43.GL_DEPTH_STENCIL_TEXTURE_MODE, GL11.GL_DEPTH_COMPONENT);
             if (RENDER_BACKEND.isAnisotropicSupported()) RENDER_BACKEND.texParameterf(target, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0f);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(texRescueResetToken);
         }
     }
 
     /** Flush deferred deletes so the driver can recycle names. */
     static void flushDeferredTextureDeletes() {
         if (!isSplashComplete() || deferredDeleteTextures.isEmpty()) return;
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TEX_FLUSH_DELETES);
+        long texFlushDeletesToken = RenderProfiling.beginCpu(Z_TEX_FLUSH_DELETES);
         try {
             final var it = FastutilIterators.fastIterator(deferredDeleteTextures);
             while (it.hasNext()) {
@@ -331,7 +332,7 @@ public final class GLSMTextureLifetime {
                 }
             }
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(texFlushDeletesToken);
         }
     }
 

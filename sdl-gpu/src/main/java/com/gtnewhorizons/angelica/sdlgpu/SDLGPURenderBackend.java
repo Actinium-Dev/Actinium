@@ -16,7 +16,8 @@ import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
@@ -169,7 +170,7 @@ import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_VERTICAL;
 public class SDLGPURenderBackend extends RenderBackend {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_INDIRECT_DRAW = Tracy.zoneId("sdlIndirectDraw", Tracy.COLOR_TERRAIN);
+    private static final ProfilePoint Z_SDL_INDIRECT_DRAW = new ProfilePoint("sdlIndirectDraw", 256);
 
     private final Device device = SDLGPUGate.device();
     private final FrameManager frameManager = new FrameManager(device);
@@ -1769,7 +1770,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
             return;
         }
-        Tracy.beginZone(Z_SDL_INDIRECT_DRAW);
+        long sdlIndirectDrawToken1 = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
         try {
             final ContextState st = cs;
             final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
@@ -1793,7 +1794,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
                 vertexWriteReplayer.noteIndirectDraw();
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlIndirectDrawToken1);
         }
     }
 

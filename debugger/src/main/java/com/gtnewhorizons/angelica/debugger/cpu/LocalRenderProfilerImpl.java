@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -49,6 +50,19 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
 
     @Override
     public boolean isEnabled() { return enabled.getAsBoolean(); }
+
+    @Override
+    public long beginCpu(ProfilePoint point) {
+        if (!isEnabled()) return 0;
+        State state = local.get();
+        long frame = RenderFrames.current();
+        if (state != null) {
+            synchronized (state) {
+                if (state.depth > 0) frame = state.frames[state.depth - 1];
+            }
+        }
+        return beginCpu(point, frame, -1);
+    }
 
     @Override
     public long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos) {
@@ -96,16 +110,32 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             long end = clock.getAsLong();
             ProfilePoint point = state.stack[index];
             timing = new CpuTiming(token, index == 0 ? 0 : state.tokens[index - 1], state.frames[index],
-                state.threadId, point, state.starts[index], end, state.queueWaits[index]);
+                state.threadId, point, state.starts[index], end, state.queueWaits[index], state.details[index]);
             Stats stats = state.points.get(point);
             stats.sampled++;
             stats.total += timing.elapsedNanos();
             stats.maximum = Math.max(stats.maximum, timing.elapsedNanos());
             state.stack[index] = null;
+            state.details[index] = null;
             state.depth--;
         }
         output.timing(timing);
         dirty.set(true);
+    }
+
+    @Override
+    public void detail(long token, String detail) {
+        if (token == 0) return;
+        Objects.requireNonNull(detail);
+        State state = local.get();
+        if (state == null) throw new IllegalStateException("CPU detail written on a different thread: " + token);
+        synchronized (state) {
+            int index = state.depth - 1;
+            if (index < 0 || state.tokens[index] != token) {
+                throw new IllegalStateException("CPU detail requires the current interval: " + token);
+            }
+            state.details[index] = detail;
+        }
     }
 
     @Override
@@ -198,6 +228,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
         long[] starts = new long[16];
         long[] queueWaits = new long[16];
         ProfilePoint[] stack = new ProfilePoint[16];
+        String[] details = new String[16];
 
         State(Thread thread) {
             this.thread = thread;
@@ -213,6 +244,7 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
             starts = Arrays.copyOf(starts, size);
             queueWaits = Arrays.copyOf(queueWaits, size);
             stack = Arrays.copyOf(stack, size);
+            details = Arrays.copyOf(details, size);
         }
     }
 }

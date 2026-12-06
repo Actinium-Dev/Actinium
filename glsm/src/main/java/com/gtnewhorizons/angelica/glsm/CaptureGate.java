@@ -27,12 +27,11 @@ public final class CaptureGate {
     private CaptureGate() {}
 
     public static void refresh() {
-        // No live profiler input: the Tracy integration from upstream is not ported.
-        markersThisFrame = gateValue(FORCED, TOOL_ATTACHED, false);
+        markersThisFrame = gateValue(FORCED, TOOL_ATTACHED);
     }
 
-    static boolean gateValue(boolean forced, boolean toolAttached, boolean tracyConnected) {
-        return forced || toolAttached || tracyConnected;
+    static boolean gateValue(boolean forced, boolean toolAttached) {
+        return forced || toolAttached;
     }
 
     public static boolean enabledAtStartup() {

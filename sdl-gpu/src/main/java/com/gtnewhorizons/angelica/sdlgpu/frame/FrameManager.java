@@ -6,7 +6,9 @@ import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ByteRegionCopy;
@@ -65,11 +67,11 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 public final class FrameManager {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_FENCE_WAIT = Tracy.zoneId("sdlFenceWait", Tracy.COLOR_SWAP);
-    private static final Tracy.ZoneId Z_SDL_SUBMIT = Tracy.zoneId("sdlSubmit", Tracy.COLOR_SWAP);
-    private static final Tracy.ZoneId Z_SDL_ACQUIRE_WAIT = Tracy.zoneId("sdlAcquireWait", Tracy.COLOR_SWAP);
+    private static final ProfilePoint Z_SDL_FENCE_WAIT = new ProfilePoint("sdlFenceWait");
+    private static final ProfilePoint Z_SDL_SUBMIT = new ProfilePoint("sdlSubmit");
+    private static final ProfilePoint Z_SDL_ACQUIRE_WAIT = new ProfilePoint("sdlAcquireWait");
 
-    private static final Tracy.ZoneId Z_SDL_GPU_WAIT = Tracy.zoneId("sdlGpuWait", Tracy.COLOR_SWAP);
+    private static final ProfilePoint Z_SDL_GPU_WAIT = new ProfilePoint("sdlGpuWait");
     private final Device device;
     private ResourceManager resourceManager;
 
@@ -204,9 +206,9 @@ public final class FrameManager {
         flushPendingUploadCommandBuffer(f);
         if (globalSyncAtNextBeginFrame) {
             globalSyncAtNextBeginFrame = false;
-            Tracy.beginZone(Z_SDL_FENCE_WAIT);
+            long sdlFenceWaitToken1 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
             try { SDL_WaitForGPUIdle(device.getDevice()); }
-            finally { Tracy.endZone(); }
+            finally { RenderProfiling.endCpu(sdlFenceWaitToken1); }
         }
 
         f.commandBuffer = SDL_AcquireGPUCommandBuffer(device.getDevice());
@@ -529,7 +531,7 @@ public final class FrameManager {
         if (cb == 0) return 0;
         assertNoEncoderActive(f, "SDL_BeginGPUCopyPass");
         f.copyPass = SDL_BeginGPUCopyPass(cb);
-        if (Tracy.ENABLED) f.copyPassesThisFrame++;
+        if (RenderProfiling.isEnabled()) f.copyPassesThisFrame++;
         return f.copyPass;
     }
 
@@ -586,13 +588,13 @@ public final class FrameManager {
         endRenderPassIfActive(f, PASS_END_FRAME_END);
 
         if (f.commandBuffer != 0) {
-            Tracy.beginZone(Z_SDL_SUBMIT);
+            long sdlSubmitToken2 = RenderProfiling.beginCpu(Z_SDL_SUBMIT);
             try {
                 if (!submitTracked(f, f.commandBuffer)) {
                     device.reportGpuFailure("submit GPU command buffer");
                 }
             } finally {
-                Tracy.endZone();
+                RenderProfiling.endCpu(sdlSubmitToken2);
             }
             f.submitsThisFrame++;
             f.commandBuffer = 0;
@@ -602,8 +604,10 @@ public final class FrameManager {
 
         drainWindowPresentCounters(f);
 
-        if (Tracy.ENABLED && resourceManager != null) {
+        if (RenderProfiling.isEnabled() && resourceManager != null) {
             SdlFramePlots.emit(f, resourceManager);
+        } else {
+            f.lastEndFrameNanos = 0;
         }
 
         f.midFrameSubmitsThisFrame = 0;
@@ -656,13 +660,13 @@ public final class FrameManager {
         }
         endCopyPassIfActive(f);
         endRenderPassIfActive(f, PASS_END_FRAME_END);
-        Tracy.beginZone(Z_SDL_SUBMIT);
+        long sdlSubmitToken3 = RenderProfiling.beginCpu(Z_SDL_SUBMIT);
         try {
             if (!submitTracked(f, f.commandBuffer)) {
                 device.reportGpuFailure("mid-frame submit");
             }
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlSubmitToken3);
         }
         f.submitsThisFrame++;
         f.midFrameSubmitsThisFrame++;
@@ -762,20 +766,20 @@ public final class FrameManager {
         if (f.pendingUploadCommandBuffer == 0) {
             if (sync) {
                 f.syncOnNextFlush = false;
-                Tracy.beginZone(Z_SDL_FENCE_WAIT);
+                long sdlFenceWaitToken4 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
                 try { SDL_WaitForGPUIdle(device.getDevice()); }
-                finally { Tracy.endZone(); }
+                finally { RenderProfiling.endCpu(sdlFenceWaitToken4); }
             }
             return;
         }
         endCopyPassIfActive(f);
         if (f.pendingUploadCommandBuffer != 0) {
-            Tracy.beginZone(Z_SDL_SUBMIT);
+            long sdlSubmitToken5 = RenderProfiling.beginCpu(Z_SDL_SUBMIT);
             final boolean submitted;
             try {
                 submitted = submitTracked(f, f.pendingUploadCommandBuffer);
             } finally {
-                Tracy.endZone();
+                RenderProfiling.endCpu(sdlSubmitToken5);
             }
             if (!submitted) {
                 device.reportGpuFailure("submit pending upload command buffer");
@@ -788,9 +792,9 @@ public final class FrameManager {
         }
         if (sync) {
             f.syncOnNextFlush = false;
-            Tracy.beginZone(Z_SDL_FENCE_WAIT);
+            long sdlFenceWaitToken6 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
             try { SDL_WaitForGPUIdle(device.getDevice()); }
-            finally { Tracy.endZone(); }
+            finally { RenderProfiling.endCpu(sdlFenceWaitToken6); }
         }
     }
 
@@ -872,6 +876,7 @@ public final class FrameManager {
             releaseFrameStateResources(f);
         }
         registeredFrames.clear();
+        RenderProfiling.removeGaugeOwner(ProfileGauge.SDL_FRAMES_IN_FLIGHT);
     }
 
     public boolean presentBlit(FrameState f, long srcTexture, int srcW, int srcH, int flipMode) {
@@ -892,11 +897,11 @@ public final class FrameManager {
         final int h;
         final boolean callOk;
         final boolean swapchainReady;
-        Tracy.beginZone(Z_SDL_GPU_WAIT);
+        long sdlGpuWaitToken7 = RenderProfiling.beginCpu(Z_SDL_GPU_WAIT);
         try {
             swapchainReady = SDL_WaitForGPUSwapchain(device.getDevice(), window);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlGpuWaitToken7);
         }
         final long t1 = System.nanoTime();
         BackendManager.RENDER_BACKEND.recordGpuWait(t1 - t0);
@@ -913,11 +918,11 @@ public final class FrameManager {
             final PointerBuffer pTexture = stack.pointers(0);
             final IntBuffer pWidth = stack.ints(0);
             final IntBuffer pHeight = stack.ints(0);
-            Tracy.beginZone(Z_SDL_ACQUIRE_WAIT);
+            long sdlAcquireWaitToken8 = RenderProfiling.beginCpu(Z_SDL_ACQUIRE_WAIT);
             try {
                 callOk = device.isFenceQueryInverted() ? SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, pTexture, pWidth, pHeight) : SDL_AcquireGPUSwapchainTexture(cb, window, pTexture, pWidth, pHeight);
             } finally {
-                Tracy.endZone();
+                RenderProfiling.endCpu(sdlAcquireWaitToken8);
             }
             tex = pTexture.get(0);
             w = pWidth.get(0);
@@ -960,6 +965,7 @@ public final class FrameManager {
     }
 
     private void releaseFrameStateResources(FrameState f) {
+        RenderProfiling.removeGaugeOwner(f);
         if (f.batchXfer != 0) {
             if (f.batchMapped != null) {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), f.batchXfer);

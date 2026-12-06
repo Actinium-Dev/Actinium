@@ -1,7 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -102,7 +103,7 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 public final class PipelineCache {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_PIPELINE_CREATE = Tracy.zoneId("sdlPipelineCreate", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_SDL_PIPELINE_CREATE = new ProfilePoint("sdlPipelineCreate");
 
     private static final long OUTPUT_SEED = 0x9E3779B97F4A7C15L;
     private static final long SHADER_SEED = 0xBB67AE8584CAA73BL;
@@ -391,11 +392,11 @@ public final class PipelineCache {
         if (lk != 0L && !outputDirty && !shaderDirty && !inputDirty) {
             final long lp = lastPipeline;
             if (lp != 0L) {
-                if (Tracy.ENABLED) fastPathHits++;
+                if (RenderProfiling.isEnabled()) fastPathHits++;
                 return lp;
             }
         }
-        if (Tracy.ENABLED) keyRecomputes++;
+        if (RenderProfiling.isEnabled()) keyRecomputes++;
         final long key = currentKey(store, cs);
         if (key == lastKey && lastPipeline != 0L) return lastPipeline;
         builder.store = store;
@@ -497,7 +498,7 @@ public final class PipelineCache {
             final int id = vao.slotInputSetId[s];
             if (id == 0) continue;
             if (id == shaderInputSetId && vao.slotEnabledMask[s] == enabledMask && vao.slotMaxAttribs[s] == maxAttribs) {
-                if (Tracy.ENABLED) inputHashHits++;
+                if (RenderProfiling.isEnabled()) inputHashHits++;
                 return vao.slotHash[s];
             }
         }
@@ -541,11 +542,11 @@ public final class PipelineCache {
     }
 
     private long createPipeline(PipelineStore store, ContextState cs) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_SDL_PIPELINE_CREATE);
+        long sdlPipelineCreateToken1 = RenderProfiling.beginCpu(Z_SDL_PIPELINE_CREATE);
         try {
             return createPipelineInner(store, cs);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(sdlPipelineCreateToken1);
         }
     }
 

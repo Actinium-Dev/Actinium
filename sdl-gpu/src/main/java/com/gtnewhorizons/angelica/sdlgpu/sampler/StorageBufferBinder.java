@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.sampler;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -86,7 +86,7 @@ public final class StorageBufferBinder {
         }
 
         if (anyChanged) {
-            if (Tracy.ENABLED) st.ssboBinds++;
+            if (RenderProfiling.isEnabled()) st.ssboBinds++;
             if (fragment) {
                 nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
                 st.lastFragStorageBufProgram = st.boundProgram;
@@ -107,7 +107,7 @@ public final class StorageBufferBinder {
             ptrs.put(i, fallback);
             lastBuf[i] = 0L;
         }
-        if (Tracy.ENABLED) st.ssboBinds++;
+        if (RenderProfiling.isEnabled()) st.ssboBinds++;
         if (fragment) {
             nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
             st.lastFragStorageBufProgram = 0;

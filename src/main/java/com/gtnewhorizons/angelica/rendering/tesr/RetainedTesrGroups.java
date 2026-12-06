@@ -21,7 +21,8 @@ import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
@@ -59,7 +60,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     static final long GROUP_TTL_MS = AngelicaTesrMeshCache.LRU_TIMEOUT_MS;
     static final int MERGE_SCAN = 4;
 
-    private static final Tracy.ZoneId Z_TESR_REBAKE = Tracy.zoneId("tesrRebake", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_TESR_REBAKE = new ProfilePoint("tesrRebake");
 
     private final AngelicaBufferSource source;
     private final LongSupplier clock;
@@ -2492,14 +2493,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     private void rebake(Group group, long hashSum) {
         rebakes++;
         group.rebakesWindow++;
-        if (Tracy.ENABLED) {
-            Tracy.beginZone(Z_TESR_REBAKE);
-            Tracy.zoneText(attribution(group));
-        }
+        long tesrRebakeToken = RenderProfiling.beginCpu(Z_TESR_REBAKE);
         try {
+            if (tesrRebakeToken != 0) RenderProfiling.detail(tesrRebakeToken, attribution(group));
             rebakeInner(group, hashSum);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrRebakeToken);
         }
     }
 

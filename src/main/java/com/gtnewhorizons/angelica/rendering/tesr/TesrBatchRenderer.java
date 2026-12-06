@@ -30,7 +30,8 @@ import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.PolygonState;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
@@ -73,10 +74,9 @@ public final class TesrBatchRenderer {
 
     private static final long SWEEP_INTERVAL_MS = 5_000L;
 
-    private static final Tracy.ZoneId Z_TESR_OPAQUE = Tracy.zoneId("tesrOpaque", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_TESR_BATCH = Tracy.zoneId("tesrBatch", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_TESR_TEXT = Tracy.zoneId("tesrText", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_TESR_DEFERRED = Tracy.zoneId("tesrDeferred", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_TESR_OPAQUE = new ProfilePoint("tesrOpaque");
+    private static final ProfilePoint Z_TESR_BATCH = new ProfilePoint("tesrBatch");
+    private static final ProfilePoint Z_TESR_DEFERRED = new ProfilePoint("tesrDeferred");
 
     private final AngelicaBufferSource bufferSource = new AngelicaBufferSource();
     private final RetainedTesrGroups[] retained = new RetainedTesrGroups[PASS_COUNT];
@@ -550,11 +550,11 @@ public final class TesrBatchRenderer {
 
     private void flushNow() {
         final RetainedTesrGroups hook = activePass >= 0 ? retained[activePass] : null;
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_OPAQUE);
+        long tesrOpaqueToken = RenderProfiling.beginCpu(Z_TESR_OPAQUE);
         try {
             bufferSource.endBatchWithType(TransparencyType.OPAQUE, hook);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrOpaqueToken);
         }
         if (activePass == PASS_MAIN_0 && deferredPipeline() != null) {
             bufferSource.pauseBatch();
@@ -563,16 +563,11 @@ public final class TesrBatchRenderer {
             activePass = -1;
             return;
         }
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_BATCH);
+        long tesrBatchToken = RenderProfiling.beginCpu(Z_TESR_BATCH);
         try {
             bufferSource.endBatch(hook);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
-        }
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_TEXT);
-        try {
-        } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrBatchToken);
         }
         activePass = -1;
     }
@@ -591,7 +586,7 @@ public final class TesrBatchRenderer {
         deferredFlushPending = false;
         final RetainedTesrGroups hook = pendingDeferredHook;
         pendingDeferredHook = null;
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_DEFERRED);
+        long tesrDeferredToken = RenderProfiling.beginCpu(Z_TESR_DEFERRED);
         try {
             final EntityRenderer entityRenderer = Minecraft.getMinecraft().entityRenderer;
             final int deferredDepth = GLSMAttribStack.pushState(StateSet.BATCH);
@@ -620,7 +615,7 @@ public final class TesrBatchRenderer {
                 GLSMAttribStack.popStateTo(deferredDepth);
             }
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrDeferredToken);
         }
     }
 

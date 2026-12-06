@@ -37,7 +37,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
@@ -117,8 +118,8 @@ public final class ModelPartBatcher {
 
     private static final long SWEEP_INTERVAL_MS = 5_000L;
 
-    private static final Tracy.ZoneId Z_ENTITY_LAYER_LOOP = Tracy.zoneId("entityLayerLoop", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_ENTITY_DEFERRED = Tracy.zoneId("entityDeferred", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_ENTITY_LAYER_LOOP = new ProfilePoint("entityLayerLoop");
+    private static final ProfilePoint Z_ENTITY_DEFERRED = new ProfilePoint("entityDeferred");
 
     private final AngelicaBufferSource bufferSource = new AngelicaBufferSource();
     private final AngelicaBufferSource entitySource = new AngelicaBufferSource();
@@ -546,7 +547,7 @@ public final class ModelPartBatcher {
     }
 
     private void drawBatches(boolean hold) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_ENTITY_LAYER_LOOP);
+        long entityLayerLoopToken = RenderProfiling.beginCpu(Z_ENTITY_LAYER_LOOP);
         try {
             activeSource.endBatchWithType(TransparencyType.OPAQUE, activeGroups);
             if (hold) {
@@ -557,7 +558,7 @@ public final class ModelPartBatcher {
                 activeSource.endBatch(activeGroups);
             }
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(entityLayerLoopToken);
         }
     }
 
@@ -566,7 +567,7 @@ public final class ModelPartBatcher {
         if (!entityTranslucentsHeld) return;
         entityTranslucentsHeld = false;
         BatchStateGuard.suspend();
-        if (Tracy.ENABLED) Tracy.beginZone(Z_ENTITY_DEFERRED);
+        long entityDeferredToken = RenderProfiling.beginCpu(Z_ENTITY_DEFERRED);
         try {
             final EntityRenderer entityRenderer = Minecraft.getMinecraft().entityRenderer;
             final int deferredDepth = GLSMAttribStack.pushState(StateSet.BATCH);
@@ -592,7 +593,7 @@ public final class ModelPartBatcher {
                 GLSMAttribStack.popStateTo(deferredDepth);
             }
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(entityDeferredToken);
             BatchStateGuard.resume();
         }
     }
@@ -1054,7 +1055,7 @@ public final class ModelPartBatcher {
         final boolean identity = unitTexIdentity(ctx);
         final TesrMaterial material = EntityMaterials.fromCurrentState(ctx, identity);
         if (material == null) {
-            if (Tracy.ENABLED) logMaterialBail();
+            if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) logMaterialBail();
             rejectModelSubmission(submission, ctx, BailReason.MATERIAL, false);
             return;
         }
@@ -1348,7 +1349,7 @@ public final class ModelPartBatcher {
         final TesrMaterial material = explicitMaterial != null ? explicitMaterial : EntityMaterials.fromCurrentState(ctx, unitTexIdentity(ctx));
         if (material == null) {
             bail(BailReason.MATERIAL);
-            if (Tracy.ENABLED) {
+            if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
                 logMaterialBail();
             }
             return false;

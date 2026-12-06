@@ -13,22 +13,17 @@ class CaptureGateTest {
 
     @Test
     void gateOffWhenNothingAttached() {
-        assertFalse(CaptureGate.gateValue(false, false, false));
+        assertFalse(CaptureGate.gateValue(false, false));
     }
 
     @Test
     void gateOnWhenForced() {
-        assertTrue(CaptureGate.gateValue(true, false, false));
+        assertTrue(CaptureGate.gateValue(true, false));
     }
 
     @Test
     void gateOnWhenToolAttached() {
-        assertTrue(CaptureGate.gateValue(false, true, false));
-    }
-
-    @Test
-    void gateOnWhenTracyConnected() {
-        assertTrue(CaptureGate.gateValue(false, false, true));
+        assertTrue(CaptureGate.gateValue(false, true));
     }
 
     @Test

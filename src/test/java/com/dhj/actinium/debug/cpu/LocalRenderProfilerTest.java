@@ -164,6 +164,36 @@ class LocalRenderProfilerTest {
     }
 
     @Test
+    void childIntervalsInheritTheSubmittedFrameOfTheirWorkerTask() {
+        long task = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 71, 25);
+        long child = profiler.beginCpu(ProfilePoint.CHUNK_SORT);
+        profiler.endCpu(child);
+        profiler.endCpu(task);
+        assertEquals(71, output.timings.getFirst().frameId());
+        assertEquals(task, output.timings.getFirst().parentToken());
+    }
+
+    @Test
+    void detailBelongsToTheCurrentTokenAndDoesNotLeakIntoReusedSlots() {
+        long outer = profiler.beginCpu(ProfilePoint.WORLD, 7);
+        profiler.detail(outer, "world");
+        long inner = profiler.beginCpu(ProfilePoint.COMPOSITE, 7);
+        assertThrows(IllegalStateException.class, () -> profiler.detail(outer, "wrong interval"));
+        enabled.set(false);
+        profiler.detail(inner, "pass");
+        profiler.endCpu(inner);
+        profiler.endCpu(outer);
+        assertEquals("pass", output.timings.getFirst().detail());
+        assertEquals("world", output.timings.getLast().detail());
+        assertThrows(IllegalStateException.class, () -> profiler.detail(inner, "closed"));
+        enabled.set(true);
+        long reused = profiler.beginCpu(ProfilePoint.FRAME, 8);
+        profiler.endCpu(reused);
+        assertNull(output.timings.getLast().detail());
+        profiler.detail(0, "skipped");
+    }
+
+    @Test
     void queuedTaskSeparatesWaitingFromExecution() {
         long token = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 19, 450);
         clock.addAndGet(25);
