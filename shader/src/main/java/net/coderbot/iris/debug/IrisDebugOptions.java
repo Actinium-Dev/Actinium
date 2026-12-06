@@ -16,6 +16,10 @@ public final class IrisDebugOptions {
         boolean pbrDebugEnabled();
         boolean enableActiniumGlDebug();
         boolean enableCloudControlDebug();
+        /** Enables texture-unit events within the host's GL diagnostic selection. */
+        boolean enableTextureUnitDebug();
+        /** Enables end-portal rendering events within the host's GL diagnostic selection. */
+        boolean enablePortalRenderDebug();
         boolean enableFrameGlErrorCheck();
         boolean enablePostRenderGlErrorCheck();
         boolean enableActiniumPerfDebug();
@@ -52,6 +56,16 @@ public final class IrisDebugOptions {
     public static boolean enableCloudControlDebug() {
         Bridge b = bridge;
         return DebugCapabilities.isAvailable() && b != null && b.enableCloudControlDebug();
+    }
+
+    public static boolean enableTextureUnitDebug() {
+        Bridge b = bridge;
+        return DebugCapabilities.isAvailable() && b != null && b.enableTextureUnitDebug();
+    }
+
+    public static boolean enablePortalRenderDebug() {
+        Bridge b = bridge;
+        return DebugCapabilities.isAvailable() && b != null && b.enablePortalRenderDebug();
     }
 
     public static boolean enableFrameGlErrorCheck() {

@@ -7,29 +7,16 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.launchwrapper.Launch;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import java.util.Collections;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 
 public final class ActiniumDiagnostics {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumDiagnostics");
-    private static final Set<String> APPLIED_MIXINS = Collections.synchronizedSet(new LinkedHashSet<>());
-    private static final Set<String> GIBBED_RENDER_PATHS = Collections.synchronizedSet(new LinkedHashSet<>());
 
     private ActiniumDiagnostics() {
     }
 
     public static boolean isEnabled() {
-        String override = System.getProperty("actinium.productionDiagnostics");
-        if (override != null) {
-            return Boolean.parseBoolean(override);
-        }
-
-        try {
-            return ActiniumRuntime.options().debug.enableProductionDiagnostics();
-        } catch (RuntimeException ignored) {
-            return true;
-        }
+        return DebugCapabilities.isAvailable() && ActiniumRuntime.options().debug.enableProductionDiagnostics();
     }
 
     public static void logConstruction() {
@@ -61,9 +48,7 @@ public final class ActiniumDiagnostics {
         }
 
         String entry = mixinClassName + " -> " + targetClassName;
-        if (APPLIED_MIXINS.add(entry)) {
-            LOGGER.info("mixin-applied {}", entry);
-        }
+        LOGGER.info("mixin-applied {}", entry);
     }
 
     public static void recordGibbedRenderPath(String path) {
@@ -71,9 +56,7 @@ public final class ActiniumDiagnostics {
             return;
         }
 
-        if (GIBBED_RENDER_PATHS.add(path)) {
-            LOGGER.info("gibbed-render-path {}", path);
-        }
+        LOGGER.info("gibbed-render-path {}", path);
     }
 
     private static boolean isKeyMixin(String mixinClassName) {
@@ -117,6 +100,7 @@ public final class ActiniumDiagnostics {
                 + ",redirectorClassDump=" + options.debug.enableRedirectorClassDump
                 + "}";
         } catch (RuntimeException e) {
+            LOGGER.error("Failed to describe diagnostic configuration", e);
             return "unavailable:" + e.getClass().getSimpleName();
         }
     }

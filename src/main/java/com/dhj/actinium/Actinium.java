@@ -166,6 +166,16 @@ public class Actinium {
             }
 
             @Override
+            public boolean enableTextureUnitDebug() {
+                return ActiniumRuntime.options().debug.enableTextureUnitDebug();
+            }
+
+            @Override
+            public boolean enablePortalRenderDebug() {
+                return ActiniumRuntime.options().debug.enablePortalRenderDebug();
+            }
+
+            @Override
             public boolean enableFrameGlErrorCheck() {
                 return ActiniumRuntime.options().debug.enableFrameGlErrorCheck();
             }

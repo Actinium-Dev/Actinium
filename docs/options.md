@@ -33,6 +33,13 @@ DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、�
 崩溃前记录通过 `debug.enable_crash_recording` 单独开启，记录器实现在 `debugger` 子项目。
 日志由对应诊断开关控制，已生成消息持续输出，禁止按条数或重复内容停止记录。
 
+纹理单元 DEBUG（`debug.enable_texture_unit_debug`）记录基础颜色、光照贴图纹理单元和
+管线输入更新。末地传送门渲染 DEBUG（`debug.enable_portal_render_debug`）逐次记录替代
+末地传送门渲染器的类型与坐标。两项均需要同时开启 GL DEBUG，默认关闭，应用后立即生效。
+生产诊断由 `debug.enable_production_diagnostics` 控制，Mixin 应用和 Gibbed 渲染路径事件逐次记录。
+这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
+和 `actinium.productionDiagnostics` JVM 参数已移除。
+
 CPU 性能调试开启后记录主帧、tick、世界渲染、阴影、合成、帧输出、呈现和限帧等待，
 以及区块构建、排序和上传。区块日志分别输出排队与执行耗时；入队时未开启诊断的任务
 将排队耗时标为未采集。上传字节包含顶点和索引，每个区域的同一上传批次按 section 去重计数。

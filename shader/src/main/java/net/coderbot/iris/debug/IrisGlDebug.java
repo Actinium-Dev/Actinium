@@ -45,8 +45,6 @@ public final class IrisGlDebug {
     private static final Map<String, Long> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
 	private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
-	private static final boolean ENABLE_TEXTURE_UNIT_LOGS = Boolean.getBoolean("actinium.debug.textureUnitLogs");
-	private static final boolean ENABLE_PORTAL_RENDER_LOGS = Boolean.getBoolean("actinium.debug.portalRenderLogs");
 	private static long lastShadowEntityLogTime;
 	private static long lastShadowPassLogTime;
     private static volatile RenderStageDiagnostics timings;
@@ -78,11 +76,11 @@ public final class IrisGlDebug {
 	}
 
 	public static boolean shouldLogTextureUnitEvents() {
-		return ENABLE_TEXTURE_UNIT_LOGS;
+		return IrisDebugOptions.enableTextureUnitDebug();
 	}
 
 	public static boolean shouldLogPortalRenderEvents() {
-		return ENABLE_PORTAL_RENDER_LOGS;
+		return IrisDebugOptions.enablePortalRenderDebug();
 	}
 
     public static synchronized void installTimings(RenderStageDiagnostics receiver) {

@@ -304,6 +304,10 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableLwjglDebug = false;
         public boolean enablePbrDebug = false;
         public boolean enableCloudControlDebug = false;
+        /** Adds texture-unit events to GL diagnostics. */
+        public boolean enableTextureUnitDebug = false;
+        /** Adds replacement end-portal renderer events to GL diagnostics. */
+        public boolean enablePortalRenderDebug = false;
         public boolean enableActiniumPerfDebug = false;
         public boolean enableActiniumGpuPerfDebug = false;
         public boolean enableFrameGlErrorCheck = false;
@@ -351,6 +355,16 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Applies artifact availability without changing the saved choice. */
         public boolean enableCloudControlDebug() {
             return DebugCapabilities.isAvailable() && enableCloudControlDebug;
+        }
+
+        /** Requires both the DEBUG artifact and the GL diagnostic selection. */
+        public boolean enableTextureUnitDebug() {
+            return enableActiniumGlDebug() && enableTextureUnitDebug;
+        }
+
+        /** Requires both the DEBUG artifact and the GL diagnostic selection. */
+        public boolean enablePortalRenderDebug() {
+            return enableActiniumGlDebug() && enablePortalRenderDebug;
         }
 
         /** Applies artifact availability without changing the saved choice. */
