@@ -5,13 +5,8 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
 public final class VertexAttribs {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-
-    private final Set<Long> warnedDivisorKeys = ConcurrentHashMap.newKeySet();
 
     public VertexAttribs() {
     }
@@ -57,9 +52,6 @@ public final class VertexAttribs {
     }
 
     public void warnDivisorClamp(int program, int attribIndex, int divisor) {
-        final long key = Hashing.packHiLo(program, attribIndex);
-        if (warnedDivisorKeys.add(key)) {
-            LOG.warn("vertexAttribDivisor(prog={}, index={}, divisor={}): clamped to 1; SDL has no step>1.", program, attribIndex, divisor);
-        }
+        LOG.warn("vertexAttribDivisor(prog={}, index={}, divisor={}): clamped to 1; SDL has no step>1.", program, attribIndex, divisor);
     }
 }

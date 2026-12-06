@@ -6,7 +6,6 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -14,13 +13,10 @@ import org.apache.logging.log4j.Logger;
 public final class FFPTrace {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String PREFIX = "[FFPTrace] ";
-    private static final int MAX_KEYS = 512;
 
     private final ResourceManager resourceManager;
-    private final LongOpenHashSet seenKeys = new LongOpenHashSet();
     private final StringBuilder sb = new StringBuilder(1024);
     private int drawsThisFrame;
-    private boolean capReported;
 
     public FFPTrace(ResourceManager resourceManager) {
         this.resourceManager = resourceManager;
@@ -28,35 +24,12 @@ public final class FFPTrace {
 
     public synchronized void trace(ContextState st, String kind, int mode, int count, int indexType, int first, int baseVertex) {
         drawsThisFrame++;
-        final long key = key(st);
-        if (seenKeys.contains(key)) return;
-        if (seenKeys.size() >= MAX_KEYS) {
-            if (!capReported) {
-                capReported = true;
-                LOG.info("{}key cap {} reached; no further distinct draw states will be logged", PREFIX, MAX_KEYS);
-            }
-            return;
-        }
-        seenKeys.add(key);
         LOG.info(format(st, kind, mode, count, indexType, first, baseVertex));
     }
 
     public synchronized void frameEnd(FrameManager.FrameState f) {
         LOG.info("{}frame {} end: draws={} dropped={}", PREFIX, f.frameNumber, drawsThisFrame, f.droppedDrawsThisFrame);
         drawsThisFrame = 0;
-    }
-
-    private long key(ContextState st) {
-        final PipelineCache p = st.pipeline;
-        long h = p.lastKey();
-        h = Hashing.fmix64(h, st.boundFboId);
-        h = Hashing.fmix64(h, Hashing.packHiLo(st.boundTextures[0], st.boundTextures[1]));
-        h = Hashing.fmix64(h, Hashing.packHiLo(st.scissorEnabled ? 1 : 0, 0));
-        h = Hashing.fmix64(h, Hashing.packHiLo(Float.floatToRawIntBits(st.viewportX), Float.floatToRawIntBits(st.viewportY)));
-        h = Hashing.fmix64(h, Hashing.packHiLo(Float.floatToRawIntBits(st.viewportW), Float.floatToRawIntBits(st.viewportH)));
-        h = Hashing.fmix64(h, Hashing.packHiLo(st.scissorX, st.scissorY));
-        h = Hashing.fmix64(h, Hashing.packHiLo(st.scissorW, st.scissorH));
-        return h;
     }
 
     private String format(ContextState st, String kind, int mode, int count, int indexType, int first, int baseVertex) {

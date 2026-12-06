@@ -19,7 +19,6 @@ public final class DebugMessageRelay {
 
     private static volatile GLDebugMessageListener listener;
     private static volatile long listenerUserParam;
-    private static boolean warnedNoValidationLayer;
 
     private static final String[] ringMessages = new String[RING_CAPACITY];
     private static final int[] ringSeverities = new int[RING_CAPACITY];
@@ -31,8 +30,7 @@ public final class DebugMessageRelay {
     public static void setListener(GLDebugMessageListener newListener, long userParam, boolean validationLayerActive) {
         listener = newListener;
         listenerUserParam = userParam;
-        if (newListener != null && !validationLayerActive && !warnedNoValidationLayer) {
-            warnedNoValidationLayer = true;
+        if (newListener != null && !validationLayerActive) {
             LOG.warn("A GL debug message callback was registered while SDL GPU validation is disabled. Enable Debug in Video Settings and restart the client to receive driver messages.");
         }
     }

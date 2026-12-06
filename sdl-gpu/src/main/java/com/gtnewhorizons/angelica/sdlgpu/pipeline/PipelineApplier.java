@@ -25,9 +25,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.Std140Writer;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDL_FColor;
@@ -82,16 +79,6 @@ public final class PipelineApplier {
     private DrawDispatch.FanUploadSink deferredUploadSink;
     public void setDeferredUploadSink(DrawDispatch.FanUploadSink sink) { this.deferredUploadSink = sink; }
     private final InstancedConstantBuffers instancedConstants;
-    private boolean ringOverflowWarned;
-
-    private final IntOpenHashSet pipelineZeroWarned        = new IntOpenHashSet();
-    private final IntOpenHashSet noRpWarned                = new IntOpenHashSet();
-    private final IntOpenHashSet cullAllWarned             = new IntOpenHashSet();
-    private final IntOpenHashSet dummyVboZeroWarned        = new IntOpenHashSet();
-    private final IntOpenHashSet staleFboWarned            = new IntOpenHashSet();
-    private final LongOpenHashSet bogusScissorWarned       = new LongOpenHashSet();
-    private final LongOpenHashSet clampedScissorWarned     = new LongOpenHashSet();
-    private final IntOpenHashSet pushUniformsNullCbWarned  = new IntOpenHashSet();
 
     private final int[] scissorRect = new int[4];
 
@@ -398,8 +385,7 @@ public final class PipelineApplier {
         }
         st.attribDefaultsDirtyMask = 0;
         st.bumpAttribStateGen();
-        if (++st.ringAdvancesThisFrame >= ResourceManager.ATTRIB_RING_BLOCKS - 2 * ResourceManager.ATTRIB_RING_CHUNK_BLOCKS && !ringOverflowWarned) {
-            ringOverflowWarned = true;
+        if (++st.ringAdvancesThisFrame >= ResourceManager.ATTRIB_RING_BLOCKS - 2 * ResourceManager.ATTRIB_RING_CHUNK_BLOCKS) {
             LOG.warn("Attrib-defaults ring wrapped within one frame ({} advances); earlier draws may read overwritten blocks", st.ringAdvancesThisFrame);
         }
     }
@@ -453,15 +439,11 @@ public final class PipelineApplier {
         final long rp = f.renderPass;
         final long rpGeneration = f.renderPassGeneration;
         if (rp == 0) {
-            if (noRpWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: rp==0 for boundProgram={} boundFbo={}; draw skipped", st.boundProgram, st.boundFboId);
-            }
+            LOG.warn("applyPipelineAndState: rp==0 for boundProgram={} boundFbo={}; draw skipped", st.boundProgram, st.boundFboId);
             return false;
         }
         if (st.pipeline.cullEnabled && st.pipeline.cullAll) {
-            if (cullAllWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: cullAll for boundProgram={} cullFaceMode=0x{}; draw skipped", st.boundProgram, Integer.toHexString(st.pipeline.cullFaceMode));
-            }
+            LOG.warn("applyPipelineAndState: cullAll for boundProgram={} cullFaceMode=0x{}; draw skipped", st.boundProgram, Integer.toHexString(st.pipeline.cullFaceMode));
             return false;
         }
 
@@ -498,16 +480,14 @@ public final class PipelineApplier {
 
         final boolean renderingToFbo = st.boundFboId != 0;
         final FboState fboState = renderingToFbo ? resourceManager.getFbo(st.boundFboId) : null;
-        if (renderingToFbo && fboState == null && staleFboWarned.add(st.boundFboId)) {
+        if (renderingToFbo && fboState == null) {
             LOG.warn("applyPipelineAndState: boundFboId={} but FboState is null - bound FBO was deleted; draws will use viewport-derived fallback height", st.boundFboId);
         }
         final long pipeline = st.pipeline.getOrCreatePipeline(pipelineStore, st, renderingToFbo);
         if (pipeline == 0) {
-            if (pipelineZeroWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
-                    st.boundProgram, st.pipeline.vertexShader, st.pipeline.fragmentShader,
-                    Integer.toHexString(st.pipeline.shaderInputMask));
-            }
+            LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
+                st.boundProgram, st.pipeline.vertexShader, st.pipeline.fragmentShader,
+                Integer.toHexString(st.pipeline.shaderInputMask));
             return false;
         }
         if (pipeline != st.lastBoundPipeline) {
@@ -550,7 +530,7 @@ public final class PipelineApplier {
                 sy = renderingToFbo ? st.scissorY : (fbo0Height(st) - st.scissorY - st.scissorH);
                 sw = st.scissorW;
                 sh = st.scissorH;
-                if ((sw <= 0 || sh <= 0) && bogusScissorWarned.add(Hashing.packHiLo(sw, sh))) {
+                if ((sw <= 0 || sh <= 0)) {
                     LOG.warn("applyPipelineAndState: scissor degenerate (x={} y={} w={} h={}) - all fragments clipped; boundProgram={} boundFbo={} scissorEn={} src=[{},{},{},{}]", sx, sy, sw, sh, st.boundProgram, st.boundFboId, st.scissorEnabled, st.scissorX, st.scissorY, st.scissorW, st.scissorH);
                 }
             } else {
@@ -568,7 +548,7 @@ public final class PipelineApplier {
             final int cy = scissorRect[ScissorClamp.Y];
             final int cw = scissorRect[ScissorClamp.W];
             final int ch = scissorRect[ScissorClamp.H];
-            if ((cx != sx || cy != sy || cw != sw || ch != sh) && clampedScissorWarned.add(Hashing.packHiLo(st.boundProgram, st.boundFboId))) {
+            if ((cx != sx || cy != sy || cw != sw || ch != sh)) {
                 LOG.warn("applyPipelineAndState: scissor (x={} y={} w={} h={}) is outside the {}x{} target - clamped to (x={} y={} w={} h={}); boundProgram={} boundFbo={} scissorEn={}", sx, sy, sw, sh, targetW, targetH, cx, cy, cw, ch, st.boundProgram, st.boundFboId, st.scissorEnabled);
             }
             if (!nonEmpty) return false;
@@ -607,9 +587,7 @@ public final class PipelineApplier {
             final int maxSlot = 31 - Integer.numberOfLeadingZeros(usedMask);
             final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
             if (dummyVBO == 0) {
-                if (dummyVboZeroWarned.add(st.boundProgram)) {
-                    LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
-                }
+                LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
                 return false;
             }
             final int bindingSize = SDL_GPUBufferBinding.SIZEOF;
@@ -698,9 +676,7 @@ public final class PipelineApplier {
         if (prog == null) return;
         final long cb = frameManager.getCommandBuffer(f);
         if (cb == 0) {
-            if (pushUniformsNullCbWarned.add(st.boundProgram)) {
-                LOG.warn("pushUniforms: getCommandBuffer()==0 for boundProgram={}; uniforms not pushed", st.boundProgram);
-            }
+            LOG.warn("pushUniforms: getCommandBuffer()==0 for boundProgram={}; uniforms not pushed", st.boundProgram);
             return;
         }
         final int program = st.boundProgram;
@@ -771,11 +747,6 @@ public final class PipelineApplier {
         final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
         return view != null && view.remaining() == size ? MemoryUtil.memAddress(view) : 0L;
     }
-
-    private final ObjectOpenHashSet<String> perFrameBlockDriftWarned = new ObjectOpenHashSet<>();
-
-
-
 
     public float[] reuseOrAlloc(ContextState st, int location, int length) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
@@ -863,9 +834,7 @@ public final class PipelineApplier {
 
     private void notePerFrameBlockDrift(ShaderManager.ProgramObject prog, int location) {
         final String name = prog.locationToName.getOrDefault(location, "?");
-        if (perFrameBlockDriftWarned.add(name)) {
-            LOG.warn("per-frame block member '{}' changed after this frame's upload; it is not frame-global and must be excluded from the block", name);
-        }
+        LOG.warn("per-frame block member '{}' changed after this frame's upload; it is not frame-global and must be excluded from the block", name);
     }
 
     public void putUniform(ContextState st, int location, float[] data) {

@@ -7,7 +7,6 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -35,13 +34,6 @@ public final class DrawDispatch {
     private final ResourceManager resourceManager;
     private final PipelineApplier pipelineApplier;
     private final FanUploadSink fanUploadSink;
-
-    private final IntOpenHashSet restartShadowMissingWarned = new IntOpenHashSet();
-    public boolean restartMultiDrawWarned;
-    private boolean unsignedByteIndicesWarned;
-    private boolean prepareFrameInactiveWarned;
-    private boolean prepareRpInactiveWarned;
-    private boolean drawArraysRpInactiveWarned;
 
     public DrawDispatch(Device device, FrameManager frameManager, ResourceManager resourceManager, PipelineApplier pipelineApplier, FanUploadSink fanUploadSink) {
         this.device = device;
@@ -71,37 +63,26 @@ public final class DrawDispatch {
     }
 
     public void warnDrawArraysNoRenderPass(int mode, int boundFbo) {
-        if (drawArraysRpInactiveWarned) return;
-        drawArraysRpInactiveWarned = true;
-        LOG.warn("drawArrays: render pass not active after ensureRenderPass; draw skipped (mode=0x{} boundFbo={}). Further drops counted in sdl.droppedDraws.", Integer.toHexString(mode), boundFbo);
+        LOG.warn("drawArrays: render pass not active after ensureRenderPass; draw skipped (mode=0x{} boundFbo={}).", Integer.toHexString(mode), boundFbo);
     }
 
     public boolean prepareIndexedDraw(ContextState st, int mode, int type) {
         final FrameState f = frameManager.frame();
         if (type == GL11.GL_UNSIGNED_BYTE) {
             f.droppedDrawsThisFrame++;
-            if (!unsignedByteIndicesWarned) {
-                LOG.error("SDL backend: drawElements with GL_UNSIGNED_BYTE indices is unsupported; skipping draw. Use SHORT or INT indices.");
-                unsignedByteIndicesWarned = true;
-            }
+            LOG.error("SDL backend: drawElements with GL_UNSIGNED_BYTE indices is unsupported; skipping draw. Use SHORT or INT indices.");
             return false;
         }
         if (!frameManager.isFrameActive(f)) {
             f.droppedDrawsThisFrame++;
-            if (!prepareFrameInactiveWarned) {
-                prepareFrameInactiveWarned = true;
-                LOG.warn("prepareIndexedDraw: frame not active; draw skipped (mode=0x{} type=0x{})", Integer.toHexString(mode), Integer.toHexString(type));
-            }
+            LOG.warn("prepareIndexedDraw: frame not active; draw skipped (mode=0x{} type=0x{})", Integer.toHexString(mode), Integer.toHexString(type));
             return false;
         }
         setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
         pipelineApplier.ensureDrawRenderPass(st, f);
         if (!frameManager.isRenderPassActive(f)) {
             f.droppedDrawsThisFrame++;
-            if (!prepareRpInactiveWarned) {
-                prepareRpInactiveWarned = true;
-                LOG.warn("prepareIndexedDraw: render pass not active after ensureRenderPass; draw skipped (mode=0x{} type=0x{} boundFbo={})", Integer.toHexString(mode), Integer.toHexString(type), st.boundFboId);
-            }
+            LOG.warn("prepareIndexedDraw: render pass not active after ensureRenderPass; draw skipped (mode=0x{} type=0x{} boundFbo={})", Integer.toHexString(mode), Integer.toHexString(type), st.boundFboId);
             return false;
         }
         if (!pipelineApplier.applyPipelineAndState(st, f)) {
@@ -116,7 +97,7 @@ public final class DrawDispatch {
         final EBOSplitScanner.EboSplit[] full;
         if (st.primitiveRestartEnabled) {
             full = resourceManager.getOrScanSplits(ebo, indexType, st.primitiveRestartSentinel);
-            if (full == null && restartShadowMissingWarned.add(ebo)) {
+            if (full == null) {
                 LOG.warn("primitive restart enabled but EBO {} was uploaded earlier; cannot CPU-scan. Enable GL_PRIMITIVE_RESTART before uploading the EBO to fix.", ebo);
             }
         } else {
@@ -202,9 +183,4 @@ public final class DrawDispatch {
         }
     }
 
-    public void clearWarnedState() {
-        restartShadowMissingWarned.clear();
-        restartMultiDrawWarned = false;
-        unsignedByteIndicesWarned = false;
-    }
 }

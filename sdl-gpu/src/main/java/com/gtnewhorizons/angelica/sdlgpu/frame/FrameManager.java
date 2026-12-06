@@ -691,8 +691,7 @@ public final class FrameManager {
         return getCommandBuffer(frame());
     }
 
-    public static void warnDroppedOutsideFrame(boolean alreadyWarned, String operation) {
-        if (alreadyWarned) return;
+    public static void warnDroppedOutsideFrame(String operation) {
         LOG.warn("{} was issued with no live command buffer and has been dropped; the caller runs after the frame was " + "submitted (thread={})", operation, Thread.currentThread().getName(), new Throwable("call site"));
     }
 

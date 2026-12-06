@@ -4,7 +4,6 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -19,7 +18,6 @@ public final class StorageBufferBinder {
 
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
-    private final IntOpenHashSet nullHandleWarned = new IntOpenHashSet();
 
     public StorageBufferBinder(ResourceManager resourceManager, ShaderManager shaderManager) {
         this.resourceManager = resourceManager;
@@ -71,9 +69,7 @@ public final class StorageBufferBinder {
             final int glBufId = (glIndex >= 0 && glIndex < ContextState.MAX_INDEXED_BUFFERS) ? st.boundSsboByIndex[glIndex] : 0;
             long bufHandle = (glBufId != 0) ? resourceManager.getBufferHandle(glBufId) : 0;
             if (bufHandle == 0) {
-                if (nullHandleWarned.add(st.boundProgram)) {
-                    LOG.warn("StorageBufferBinder: program {} {} stage SSBO at glIndex={} has no bound buffer (glBufId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", glIndex, glBufId);
-                }
+                LOG.warn("StorageBufferBinder: program {} {} stage SSBO at glIndex={} has no bound buffer (glBufId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", glIndex, glBufId);
                 if (fallback == 0) return;
                 bufHandle = fallback;
             }

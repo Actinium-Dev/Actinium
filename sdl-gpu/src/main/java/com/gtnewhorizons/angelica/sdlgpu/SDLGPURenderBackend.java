@@ -87,7 +87,6 @@ import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
@@ -224,14 +223,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
     private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
-
-    private final LongOpenHashSet warnedBufferOps = new LongOpenHashSet();
-
-    private boolean droppedCopyWarned;
-    private boolean droppedSsboWriteWarned;
-    private boolean depthClearSuppressedWarned;
-    private boolean stencilClearSuppressedWarned;
-    private boolean partialClearFallbackWarned;
 
     private TransferThread transferThread;
 
@@ -634,10 +625,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         registeredStates.clear();
 
-        drawDispatch.clearWarnedState();
-        synchronized (warnedBufferOps) {
-            warnedBufferOps.clear();
-        }
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
         depthMipmaps.shutdown();
@@ -927,8 +914,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         awaitUploadFlush();
     }
 
-    private static boolean emptyFrameWarned;
-
     @Override
     public void onFrameEnd() {
         if (shutdown) return;
@@ -937,10 +922,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         final FrameState f = frameManager.frame();
         if (f.frameActive && !f.fbo0UsedThisFrame) {
-            if (!emptyFrameWarned) {
-                emptyFrameWarned = true;
-                LOG.info("Frame {} ended without drawing to FBO 0; presenting the previous contents (further occurrences counted in sdl.emptyFrames)", f.frameNumber);
-            }
+            LOG.info("Frame {} ended without drawing to FBO 0; presenting the previous contents", f.frameNumber);
             frameManager.markFrameEmpty(f);
         }
 
@@ -1340,17 +1322,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         boolean wantStencil = (mask & GL11.GL_STENCIL_BUFFER_BIT) != 0;
         if (wantDepth && !st.pipeline.depthWriteEnabled) {
             wantDepth = false;
-            if (!depthClearSuppressedWarned) {
-                depthClearSuppressedWarned = true;
-                LOG.warn("clear: GL_DEPTH_BUFFER_BIT requested with glDepthMask(false); clear suppressed per GL semantics");
-            }
+            LOG.warn("clear: GL_DEPTH_BUFFER_BIT requested with glDepthMask(false); clear suppressed per GL semantics");
         }
         if (wantStencil && st.pipeline.stencilWriteMask == 0) {
             wantStencil = false;
-            if (!stencilClearSuppressedWarned) {
-                stencilClearSuppressedWarned = true;
-                LOG.warn("clear: GL_STENCIL_BUFFER_BIT requested with a zero glStencilMask; clear suppressed per GL semantics");
-            }
+            LOG.warn("clear: GL_STENCIL_BUFFER_BIT requested with a zero glStencilMask; clear suppressed per GL semantics");
         }
         if (wantColor && (st.pipeline.colorWriteMask & 0xF) == 0) {
             wantColor = false;
@@ -1503,10 +1479,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private boolean warnPartialClearFallback() {
-        if (!partialClearFallbackWarned) {
-            partialClearFallbackWarned = true;
-            LOG.error("clear: in-pass partial clear unavailable; falling back to the legacy clear path");
-        }
+        LOG.error("clear: in-pass partial clear unavailable; falling back to the legacy clear path");
         return false;
     }
 
@@ -1783,10 +1756,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (stride != 0 && stride != 20) {
                 LOG.warn("multiDrawElementsIndirect: non-standard stride {} (expected 0 or 20)", stride);
             }
-            if (cs.primitiveRestartEnabled && !drawDispatch.restartMultiDrawWarned) {
+            if (cs.primitiveRestartEnabled) {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
-                drawDispatch.restartMultiDrawWarned = true;
             }
             if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsIndirect", mode, drawcount, type, (int) indirect, 0);
             SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
@@ -1897,8 +1869,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
         if (frameManager.getCommandBuffer() == 0) {
-            FrameManager.warnDroppedOutsideFrame(droppedCopyWarned, "copyBufferSubData");
-            droppedCopyWarned = true;
+            FrameManager.warnDroppedOutsideFrame("copyBufferSubData");
             return;
         }
         final long cp = frameManager.ensureCopyPass();
@@ -2593,10 +2564,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return;
             }
             if (stencilOnly && fbo.depthGlId != 0 && fbo.depthGlId != texture) {
-                if (!warnedSplitStencilAttachment) {
-                    warnedSplitStencilAttachment = true;
-                    LOG.warn("Separate stencil attachment (tex {}) on an FBO whose depth attachment is tex {}; SDL has no separate stencil aspect, keeping depth", texture, fbo.depthGlId);
-                }
+                LOG.warn("Separate stencil attachment (tex {}) on an FBO whose depth attachment is tex {}; SDL has no separate stencil aspect, keeping depth", texture, fbo.depthGlId);
                 return;
             }
             final long handle = resourceManager.ensureTextureUsage(texture, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
@@ -3935,11 +3903,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void warnInvalidBufferOp(String op, int glId) {
-        synchronized (warnedBufferOps) {
-            if (warnedBufferOps.add(((long) op.hashCode() << 32) | (glId & 0xFFFFFFFFL))) {
-                LOG.warn("{} (buffer {})", op, glId, new Throwable());
-            }
-        }
+        LOG.warn("{} (buffer {})", op, glId, new Throwable());
     }
 
     @Override
@@ -4073,8 +4037,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     resourceManager.uploadToBuffer(frameManager.ensureCopyPass(), data, handle, offset, false);
                     cs.frameUses.add(handle);
                 } else {
-                    FrameManager.warnDroppedOutsideFrame(droppedSsboWriteWarned, "bufferSubData(GL_SHADER_STORAGE_BUFFER)");
-                    droppedSsboWriteWarned = true;
+                    FrameManager.warnDroppedOutsideFrame("bufferSubData(GL_SHADER_STORAGE_BUFFER)");
                 }
                 onBufferContentsWritten(glId);
                 return;
@@ -4574,11 +4537,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         return pname == GL15.GL_QUERY_RESULT_AVAILABLE ? 1 : 0;
     }
 
-    private boolean queriesUnsupportedWarned;
-
     private void warnQueriesUnsupported() {
-        if (queriesUnsupportedWarned) return;
-        queriesUnsupportedWarned = true;
         LOG.warn("GL query objects are unsupported on the SDL GPU backend: SDL_gpu exposes no timestamp or occlusion query API.");
     }
 
@@ -6370,13 +6329,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         texStorageImpl(s(), boundRenderbufferId, GL11.GL_TEXTURE_2D, internalformat, width, height, 1, 1);
     }
 
-    private boolean warnedMSAARenderbuffer = false;
-    private boolean warnedSplitStencilAttachment = false;
-
     @Override
     public void renderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) {
-        if (samples > 1 && !warnedMSAARenderbuffer) {
-            warnedMSAARenderbuffer = true;
+        if (samples > 1) {
             LOG.warn("SDL backend: MSAA renderbuffer requested (samples={}) but unsupported; falling back to 1-sample.", samples);
         }
         renderbufferStorage(target, internalformat, width, height);

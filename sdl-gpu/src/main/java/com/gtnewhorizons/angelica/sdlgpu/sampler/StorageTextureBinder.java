@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.sdlgpu.sampler;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -21,7 +20,6 @@ public final class StorageTextureBinder {
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
     private final MovedSamplerCopies movedSamplerCopies;
-    private final IntOpenHashSet nullHandleWarned = new IntOpenHashSet();
 
     public StorageTextureBinder(ResourceManager resourceManager, ShaderManager shaderManager, MovedSamplerCopies movedSamplerCopies) {
         this.resourceManager = resourceManager;
@@ -85,7 +83,7 @@ public final class StorageTextureBinder {
             if (movedSampler && hasSource) texHandle = movedSamplerCopies.textureFor(texHandle, glTexId);
             if (texHandle == 0) {
                 final boolean unreadMovedSampler = movedSampler && glUnit < 0;
-                if (!unreadMovedSampler && nullHandleWarned.add(st.boundProgram)) {
+                if (!unreadMovedSampler) {
                     LOG.warn("StorageTextureBinder: program {} {} stage image '{}' {} (glUnit={} glTexId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", name,
                         hasSource ? "has no usable texture-slot copy" : "has no bound texture", glUnit, glTexId);
                 }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
@@ -35,7 +36,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 /** Uploads one part pose and eight-byte cube references for vertex-stage storage reads. */
 public final class SdlGpuCubeInstancesImpl implements GpuCubeInstances {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static boolean preparedLogged;
     private final String driver;
     private final RenderBackend backend;
     private final ComputeBinder compute;
@@ -138,8 +138,7 @@ public final class SdlGpuCubeInstancesImpl implements GpuCubeInstances {
             poses.apply(source, input.getBufferId(), partOffset, partCount);
         }
         synchronizeEpoch();
-        if (!preparedLogged) {
-            preparedLogged = true;
+        if (GLSMDebug.isEnabled()) {
             LOG.info("gpu-cube-data backend=SDL GPU driver={} mode=shared-vertex parts={} cubes={}", driver, partCount, cubeCount);
         }
         return GpuCubeLayout.token(partOffset + partBytes, (int) (partOffset / GpuCubeLayout.PART_STRIDE));

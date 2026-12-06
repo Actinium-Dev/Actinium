@@ -7,8 +7,6 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntToLongFunction;
 import java.util.function.LongSupplier;
 
@@ -21,11 +19,6 @@ public final class PipelineStore {
     private final Long2LongOpenHashMap map = new Long2LongOpenHashMap();
     private volatile IntToLongFunction bufferHandleResolver;
     private int livenessGen = 1;
-
-    final Set<Long> loggedMismatch = ConcurrentHashMap.newKeySet();
-    final Set<Long> loggedTypeZeroAttrib = ConcurrentHashMap.newKeySet();
-    final Set<Long> loggedDeadBufferAttrib = ConcurrentHashMap.newKeySet();
-    final Set<Long> loggedFormatSubstitution = ConcurrentHashMap.newKeySet();
 
     public PipelineStore(Device device) {
         this.device = device;
@@ -72,9 +65,5 @@ public final class PipelineStore {
             }
             map.clear();
         }
-        loggedMismatch.clear();
-        loggedTypeZeroAttrib.clear();
-        loggedDeadBufferAttrib.clear();
-        loggedFormatSubstitution.clear();
     }
 }

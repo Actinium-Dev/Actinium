@@ -685,12 +685,7 @@ public final class ResourceManager {
         return reconciled;
     }
 
-    private final IntOpenHashSet loggedUsageConflict = new IntOpenHashSet();
-
     private void warnUsageConflict(int glId, int illegal, int reconciled) {
-        synchronized (loggedUsageConflict) {
-            if (!loggedUsageConflict.add(glId)) return;
-        }
         LOG.warn("[ResourceManager] texture {} requested SAMPLER together with storage usage 0x{}; SDL cannot resolve a default layout for that combination, dropping to 0x{}. The texture stays sampleable; image-load/store on it may lose coherence.", glId, Integer.toHexString(illegal), Integer.toHexString(reconciled));
     }
 
