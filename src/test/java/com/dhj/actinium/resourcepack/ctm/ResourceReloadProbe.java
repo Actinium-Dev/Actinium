@@ -9,6 +9,7 @@ import net.minecraft.client.main.GameConfiguration;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.IResourceManager;
+import net.minecraft.client.resources.LegacyV2Adapter;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.init.Bootstrap;
@@ -30,6 +31,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 public final class ResourceReloadProbe {
     public static void main(String[] args) throws Exception {
@@ -73,7 +75,12 @@ public final class ResourceReloadProbe {
             public IModel modelLoad(CtmModels models, ResourceLocation id, IModel model) { return models.wrap(id, model); }
             public CtmModels finish(CtmModels models, ResourcePackIndex index, TextureMap atlas) { return models; }
         });
-        resources.reloadResources(List.of(pack));
+        var legacyPack = new LegacyV2Adapter(pack);
+        resources.reloadResources(List.of(legacyPack));
+        var indexedModel = new ResourceLocation("test:models/block/ctm.json");
+        var index = ResourcePackReload.indexFor(resources);
+        assertEquals(List.of(indexedModel), index.find(indexedModel::equals));
+        assertSame(pack, index.supplyingPack(indexedModel).orElseThrow());
         assertEquals(1, pack.domains);
         new ModelLoader(resources, new TextureMap("textures"), null);
         ResourcePackReload.bakeModels(resources, () -> {
@@ -91,7 +98,7 @@ public final class ResourceReloadProbe {
         assertEquals(1, pack.domains);
         Path added = Files.createDirectories(Path.of("assets/added/models"));
         Files.writeString(added.resolve("new.json"), "{}");
-        resources.reloadResources(List.of(pack));
+        resources.reloadResources(List.of(legacyPack));
         assertEquals(2, pack.domains);
         assertEquals(0, ResourcePackReload.indexFor(resources).priority(new ResourceLocation("added:models/new.json")));
         Files.writeString(Path.of("resources.ok"), "passed");
