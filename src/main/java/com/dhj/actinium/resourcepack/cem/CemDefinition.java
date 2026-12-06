@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.cem;
 
+import com.dhj.actinium.resourcepack.JsonCopies;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -32,7 +33,7 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
         var models = new ArrayList<JsonObject>();
         var bases = new HashMap<String, JsonObject>();
         for (JsonElement element : required(object, "models").getAsJsonArray()) {
-            JsonObject part = element.getAsJsonObject().deepCopy();
+            JsonObject part = JsonCopies.copy(element.getAsJsonObject());
             if (part.has("baseId")) {
                 String baseId = part.get("baseId").getAsString();
                 JsonObject base = bases.get(baseId);
@@ -68,7 +69,7 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
 
     private static JsonObject read(ResourcePackIndex index, ResourceLocation source) throws IOException {
         try (var input = new InputStreamReader(index.open(source), StandardCharsets.UTF_8)) {
-            JsonElement root = JsonParser.parseReader(input);
+            JsonElement root = new JsonParser().parse(input);
             if (!root.isJsonObject()) throw new JsonParseException("Expected a JSON object in " + source);
             return root.getAsJsonObject();
         }
@@ -77,7 +78,7 @@ public record CemDefinition(ResourceLocation source, ResourceLocation texture, f
     private static void inherit(JsonObject target, JsonObject base) {
         for (var entry : base.entrySet()) {
             if (!entry.getKey().equals("id") && !target.has(entry.getKey())) {
-                target.add(entry.getKey(), entry.getValue().deepCopy());
+                target.add(entry.getKey(), JsonCopies.copy(entry.getValue()));
             }
         }
     }

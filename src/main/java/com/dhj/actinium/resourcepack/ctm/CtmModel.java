@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
+import com.dhj.actinium.resourcepack.JsonCopies;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmDefinition;
 import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonArray;
@@ -80,7 +81,7 @@ final class CtmModel implements IModel {
             Map<ResourceLocation, CtmDefinition> byTexture = new HashMap<>();
             for (ResourceLocation source : entry.getValue()) {
                 byTexture.put(source, resources.metadata(location, replacement == null ? source : replacement,
-                        metadata == null ? null : metadata.deepCopy()));
+                        metadata == null ? null : JsonCopies.copy(metadata)));
             }
             parsed.put(entry.getKey(), Map.copyOf(byTexture));
         }
@@ -93,7 +94,7 @@ final class CtmModel implements IModel {
     }
 
     private static JsonObject resolveTextures(ModelBlock model, JsonObject input) {
-        JsonObject metadata = input.deepCopy();
+        JsonObject metadata = JsonCopies.copy(input);
         for (String key : new String[] { "texture", "proxy" }) {
             if (metadata.has(key)) {
                 metadata.addProperty(key, texture(model, metadata.get(key).getAsString()).toString());

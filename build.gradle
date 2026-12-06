@@ -710,6 +710,24 @@ test {
     }
 }
 
+def testLegacyGson = tasks.register('testLegacyGson', Test) {
+    group = 'verification'
+    description = 'Runs resource pack tests with the Gson version supplied by Forge 1.12.2.'
+    dependsOn prepareTestRunDirectory
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('gson-') } +
+        configurations.forgeLoadingTestClasspath.filter { it.name.startsWith('gson-') }
+    useJUnitPlatform()
+    include 'com/dhj/actinium/resourcepack/ctm/ResourcePackGsonCompatibilityTest.class'
+    systemProperty 'actinium.projectRoot', rootProject.projectDir.absolutePath
+    jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
+    workingDir = testRunDirectory
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    mustRunAfter tasks.named('test')
+}
+
 def glIntegrationOsName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
 def glIntegrationOsArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
 def glIntegrationOsKey = glIntegrationOsName.startsWith('windows') ? 'windows'
@@ -1119,6 +1137,7 @@ def verifyModuleBoundaries = tasks.register('verifyModuleBoundaries') {
 }
 
 tasks.named('check').configure {
+    dependsOn testLegacyGson
     dependsOn tasks.named('compileGlIntegrationTestJava')
     dependsOn verifyDistributedJar
     dependsOn verifyModuleBoundaries
