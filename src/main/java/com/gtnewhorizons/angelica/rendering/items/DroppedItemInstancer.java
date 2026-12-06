@@ -25,7 +25,6 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateCapture;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.client.renderer.BufferBuilder;
@@ -43,16 +42,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 
 /** Shares baked item capture between dropped items and items held by world entities. */
 public final class DroppedItemInstancer {
 
     private static final Logger LOGGER = LogManager.getLogger("DroppedItemInstancer");
-    private static final Set<String> loggedDiagnosticKeys = new ObjectOpenHashSet<>();
-    private static final Set<String> loggedHeldItemSites = new ObjectOpenHashSet<>();
 
     /** The item was queued; the caller must not run the vanilla draw. */
     public static final long SKIP = -2L;
@@ -250,7 +245,7 @@ public final class DroppedItemInstancer {
 
     private static void drawHeldItemVanilla(ItemRenderCalls renderer, ItemStack stack, IBakedModel model, TransformType transform,
                                             String route, boolean entityBatchActive) {
-        final boolean logDiagnostics = entityBatchActive && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
+        final boolean logDiagnostics = entityBatchActive && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
         final long drawsBefore = logDiagnostics ? GLSMDraws.drawCalls : 0L;
         final Throwable trace = logDiagnostics ? new Throwable() : null;
         try {
@@ -260,12 +255,8 @@ public final class DroppedItemInstancer {
             if (logDiagnostics && draws > 0L) {
                 final String item = stack == null || stack.isEmpty() ? "empty" : stack.getItem().getClass().getName();
                 final String modelName = model == null ? "null" : model.getClass().getName();
-                final String key = route + '|' + transform + '|' + item + '|' + modelName
-                    + '|' + Arrays.toString(trace.getStackTrace());
-                if (loggedHeldItemSites.add(key)) {
-                    LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] heldItem route={} transform={} item={} model={} immediateDraws={} stack",
-                        route, transform, item, modelName, draws, trace);
-                }
+                LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] heldItem route={} transform={} item={} model={} immediateDraws={} stack",
+                    route, transform, item, modelName, draws, trace);
             }
         }
     }
@@ -373,18 +364,14 @@ public final class DroppedItemInstancer {
         part = RUN;
         final DiagnosticFrame diagnostic = endDiagnosticFrame();
         final long draws = diagnostic == null ? 0L : GLSMDraws.drawCalls - diagnostic.drawsAtStart;
-        if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics && diagnostic != null
+        if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics() && diagnostic != null
             && diagnostic.entity != null && diagnostic.stack != null && diagnostic.model != null
             && draws > 0) {
             final EntityItem entity = diagnostic.entity;
             final String item = diagnostic.stack.isEmpty() ? "empty" : diagnostic.stack.getItem().getClass().getName();
-            final String key = entity.getClass().getName() + '|' + item + '|' + diagnostic.model.getClass().getName()
-                + '|' + diagnostic.bailReason;
-            if (loggedDiagnosticKeys.add(key)) {
-                LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] droppedItem entity={}#{}@{},{},{} item={} count={} model={} bail={} immediateDraws={}",
-                    entity.getClass().getName(), entity.getEntityId(), entity.posX, entity.posY, entity.posZ,
-                    item, diagnostic.stack.getCount(), diagnostic.model.getClass().getName(), diagnostic.bailReason, draws);
-            }
+            LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] droppedItem entity={}#{}@{},{},{} item={} count={} model={} bail={} immediateDraws={}",
+                entity.getClass().getName(), entity.getEntityId(), entity.posX, entity.posY, entity.posZ,
+                item, diagnostic.stack.getCount(), diagnostic.model.getClass().getName(), diagnostic.bailReason, draws);
         }
         reportFallback(drawnFrom);
         clearDiagnosticFrame(diagnostic);

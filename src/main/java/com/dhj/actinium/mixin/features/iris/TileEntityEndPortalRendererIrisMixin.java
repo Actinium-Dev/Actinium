@@ -8,16 +8,12 @@ import net.minecraft.client.renderer.tileentity.TileEntityEndPortalRenderer;
 import net.minecraft.tileentity.TileEntityEndPortal;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(TileEntityEndPortalRenderer.class)
 public abstract class TileEntityEndPortalRendererIrisMixin {
-    @Unique
-    private static int actinium$portalLogCount;
-
     @Shadow
     protected abstract int getPasses(double distanceSq);
 
@@ -43,7 +39,7 @@ public abstract class TileEntityEndPortalRendererIrisMixin {
         }
         ci.cancel();
 
-        if (IrisGlDebug.shouldLogPortalRenderEvents() && actinium$portalLogCount++ < 8) {
+        if (IrisGlDebug.shouldLogPortalRenderEvents()) {
             IrisGlDebug.logDebugInfo("end-portal-core-profile type={} pos=[{},{},{}]", te.getClass().getName(), x, y, z);
         }
 

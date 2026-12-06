@@ -13,9 +13,9 @@ public final class GpuCheckpointTracker {
     static final int CHECKPOINT_CAPACITY = 64;
     static final int CONTEXT_CAPACITY = 4;
     static final long OVERFLOW_CHECKPOINT_ID = -1L;
-    private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
+    private final ThreadLocal<State> states = new ThreadLocal<>();
 
-    private GpuCheckpointTracker() {
+    public GpuCheckpointTracker() {
     }
 
     /**
@@ -24,8 +24,21 @@ public final class GpuCheckpointTracker {
      * @param recorder destination for checkpoint lifecycle breadcrumbs
      * @param commandCode stable command or pass-boundary code
      */
-    public static void checkpoint(GpuCommandRecorder recorder, int commandCode) {
-        STATE.get().checkpoint(recorder, commandCode, GLContext.getCapabilities(), LwjglGpuSyncOperations.INSTANCE);
+    public void checkpoint(GpuCommandRecorder recorder, int commandCode) {
+        State state = states.get();
+        if (state == null) {
+            state = new State();
+            states.set(state);
+        }
+        state.checkpoint(recorder, commandCode, GLContext.getCapabilities(), LwjglGpuSyncOperations.INSTANCE);
+    }
+
+    /** Deletes pending fences while their issuing context is still current. */
+    public void closeCurrentContext(GpuCommandRecorder recorder) {
+        State state = states.get();
+        if (state == null) return;
+        state.closeContext(recorder, GLContext.getCapabilities(), LwjglGpuSyncOperations.INSTANCE);
+        if (state.isEmpty()) states.remove();
     }
 
     /**
@@ -85,6 +98,36 @@ public final class GpuCheckpointTracker {
                 contextOverflowRecorded = false;
             }
             return reusableSlot;
+        }
+
+        void closeContext(GpuCommandRecorder recorder, Object context, GpuSyncOperations operations) {
+            for (int slot = 0; slot < CONTEXT_CAPACITY; slot++) {
+                if (contexts[slot] != context) continue;
+                while (counts[slot] > 0) {
+                    int index = slot * CHECKPOINT_CAPACITY + heads[slot];
+                    long id = checkpointIds[index];
+                    int command = commandCodes[index];
+                    recorder.checkpoint(GpuCheckpointType.DELETE_CALL_BEGIN, id, command);
+                    operations.delete(syncs[index]);
+                    heads[slot] = (heads[slot] + 1) % CHECKPOINT_CAPACITY;
+                    counts[slot]--;
+                    syncs[index] = 0;
+                    recorder.checkpoint(GpuCheckpointType.DELETE_CALL_RETURNED, id, command);
+                    recorder.checkpoint(GpuCheckpointType.CANCELLED, id, command);
+                }
+                contexts[slot] = null;
+                heads[slot] = 0;
+                overflowRecorded[slot] = false;
+                contextOverflowRecorded = false;
+                return;
+            }
+        }
+
+        boolean isEmpty() {
+            for (int count : counts) {
+                if (count != 0) return false;
+            }
+            return true;
         }
 
         private void poll(GpuCommandRecorder recorder, int contextSlot, GpuSyncOperations syncOperations) {

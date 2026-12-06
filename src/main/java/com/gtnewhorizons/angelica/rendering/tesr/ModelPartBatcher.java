@@ -53,7 +53,6 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
 import net.coderbot.batchedentityrendering.impl.TransparencyType;
 import net.coderbot.iris.Iris;
@@ -151,7 +150,6 @@ public final class ModelPartBatcher {
     Matrix4fc replayTransform;
     private boolean replayOffsetEnabled;
     private float replayOffsetFactor, replayOffsetUnits;
-    private boolean loggedDroppedGlint;
     private int lastMvGeneration;
     private boolean mvCaptured;
     private int texGeneration;
@@ -174,7 +172,6 @@ public final class ModelPartBatcher {
     private String fireLastEntity = "unknown";
     private int fireLastVertexCount;
     private final long[] nextProbeLogMs = new long[Mode.VALUES.length * 2];
-    private final String[] lastProbeLogKeys = new String[Mode.VALUES.length * 2];
     private Mode mode = Mode.BLOCK_ENTITIES;
     private boolean instancedThisCycle;
     private DeferredWorldRenderingPipeline shaderPipeline;
@@ -539,7 +536,7 @@ public final class ModelPartBatcher {
     }
 
     private void rejectEntityEffect(String reason, Entity entity, int vertexCount) {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) return;
+        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) return;
         fireRejected++;
         fireRejectCounts.addTo(reason, 1L);
         fireLastReject = reason;
@@ -765,8 +762,7 @@ public final class ModelPartBatcher {
     }
 
     private void logProbeStats() {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) {
-            Arrays.fill(lastProbeLogKeys, null);
+        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
             return;
         }
         if (!activeGroups.submissionDiagnostics) return;
@@ -817,15 +813,12 @@ public final class ModelPartBatcher {
             DeferredTextureBinding.physicalCount() - passStartTexturePhysical,
             mode == Mode.ENTITIES && !shadow && entityTranslucentsHeld, BatchEligibility.immediateParts()
         };
-        final String key = Arrays.deepToString(values);
-        if (Objects.equals(lastProbeLogKeys[probeIndex], key)) return;
-        lastProbeLogKeys[probeIndex] = key;
         LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] mode={} shadow={} instancedCapable={} shaderPipeline={} glDrawCalls={} parts={} draws={} instances={} cubes={} redrawn={} fallback={} materialFallback={} armorBaseReuse={} glintReuse={} armorLoopSkip={} armorSectionSkip={} shadowQuads={} shadowBatches={} fireAttempts={} fireAccepted={} fireRejected={} fireRejects=[{}] fireLastReject={} fireLastEntity={} fireLastVertices={} fireQuads={} fireDraws={} droppedItems={} itemGlint={} itemCaptured={} itemCached={} atlasResidents={} atlasPages={} bails=[{}] itemBails=[{}] gpuPoseParts={} gpuShadowReceivers={} gpuSoftwareVertices={} gpuSoftwareBatches={} culledFaces={} faceCacheBytes={} cpuPoseMatrices={} gpuCubePrepares={} gpuCubeInputBytes={} gpuCubeDraws={} gpuCubeCopiedBytes={} textureDeferred={} textureReplaced={} textureConsumed={} texturePhysicalBinds={} passTemplateParts={} passTemplateInputBytes={} passPackedCubeParts={} passPackedCubeInputBytes={} passCompactCubeParts={} passCompactCubeInputBytes={} passColumnCubeParts={} passColumnCubeInputBytes={} passGpuPoseParts={} passCpuPoseMatrices={} passGpuCubePrepares={} passGpuCubeInputBytes={} passGpuCubeDraws={} passGpuCubeCopiedBytes={} passTextureDeferred={} passTextureReplaced={} passTextureConsumed={} passTexturePhysicalBinds={} passDeferredPending={} immediateParts={} textureCounterScope=glsm",
             values);
     }
 
     public void begin(Mode mode, boolean shadow) {
-        DeferredTextureBinding.setEntityDiagnosticsEnabled(ActiniumRuntime.options().debug.enableEntityRenderDiagnostics);
+        DeferredTextureBinding.setEntityDiagnosticsEnabled(ActiniumRuntime.options().debug.enableEntityRenderDiagnostics());
         invalidateModelSubmission();
         BatchStateFallback.install();
         this.mode = mode;
@@ -1538,10 +1531,7 @@ public final class ModelPartBatcher {
 
     private boolean glintBaseMissing(RetainedTesrGroups.InstanceRange base) {
         if (base.columns != null) return false;
-        if (!loggedDroppedGlint) {
-            loggedDroppedGlint = true;
-            LOGGER.warn("Entity shadow replay dropped a glint render because its base was not drawn instanced");
-        }
+        LOGGER.warn("Entity shadow replay dropped a glint render because its base was not drawn instanced");
         return true;
     }
 
@@ -1641,7 +1631,7 @@ public final class ModelPartBatcher {
     }
 
     public boolean queueEntityEffect(ITessellatorData tess, ResourceLocation texture, boolean fire, Entity entity) {
-        final boolean entityDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
+        final boolean entityDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
         if (fire && entityDiagnostics) fireAttempts++;
         final int vertexCount = tess.getVertexCount();
         if (!entitiesActive()) return rejectEntityEffect(fire, "entity_batch_inactive", entity, vertexCount);
@@ -1808,13 +1798,12 @@ public final class ModelPartBatcher {
             state.getCurrentRenderedEntity(), state.getCurrentRenderedBlockEntity());
     }
 
-    private final ReferenceOpenHashSet<Class<?>> loggedMaterialBails = new ReferenceOpenHashSet<>();
     private final BlendState bailBlend = new BlendState();
     private final AlphaState bailAlpha = new AlphaState();
 
     private void logMaterialBail() {
         final Class<?> cls = TesrAttribution.currentRenderable;
-        if (cls == null || !loggedMaterialBails.add(cls)) return;
+        if (cls == null) return;
         final boolean textured = GLStateManager.getTextures().getTextureUnitStates(0).isEnabled();
         final BlendState blendState = GLSMBlend.getEffectiveBlendState(bailBlend);
         final AlphaState alphaState = GLSMDepthStencilAlpha.getEffectiveAlphaState(bailAlpha);
@@ -1946,7 +1935,6 @@ public final class ModelPartBatcher {
         Arrays.fill(recentLayers, null);
         recentNext = 0;
         recentLast = 0;
-        loggedMaterialBails.clear();
         lastBoundLocation = null;
     }
 

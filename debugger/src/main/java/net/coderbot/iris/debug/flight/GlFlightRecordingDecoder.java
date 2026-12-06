@@ -90,7 +90,19 @@ public final class GlFlightRecordingDecoder {
         writeHexLong(writer, event.argument2());
         writer.write(", ");
         writeHexLong(writer, event.argument3());
-        writer.write("]}");
+        writer.write(']');
+        if (event.kind() == GlFlightEventKind.PRESENTATION) {
+            writer.write(", \"presentation\": {\"submissionId\": ");
+            writeDecimalLong(writer, event.argument0());
+            writer.write(", \"action\": \"");
+            writer.write(GlFlightPresentationAction.fromCode(event.argument1()).name());
+            writer.write("\", \"requestedNanos\": ");
+            writeDecimalLong(writer, event.argument2());
+            writer.write(", \"loading\": ");
+            writer.write(Boolean.toString(event.argument3() != 0));
+            writer.write('}');
+        }
+        writer.write('}');
     }
 
     private static void writeDecimalLong(Writer writer, long value) throws IOException {

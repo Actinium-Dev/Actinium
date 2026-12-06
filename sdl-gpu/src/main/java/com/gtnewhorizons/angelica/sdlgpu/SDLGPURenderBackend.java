@@ -4453,13 +4453,13 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getBufferParameteri(int target, int pname) {
         if (BufferParams.isUnknownPname(pname)) {
-            GLStateManager.warnOnce("buffer-param-pname", "getBufferParameteri: unsupported pname 0x{} on target 0x{}",
+            GLStateManager.LOGGER.warn("getBufferParameteri: unsupported pname 0x{} on target 0x{}",
                 Integer.toHexString(pname), Integer.toHexString(target));
             return 0;
         }
         final int glId = getBoundBuffer(target);
         if (glId == 0) {
-            GLStateManager.warnOnce("buffer-param-unbound", "getBufferParameteri: no buffer bound to target 0x{}", Integer.toHexString(target));
+            GLStateManager.LOGGER.warn("getBufferParameteri: no buffer bound to target 0x{}", Integer.toHexString(target));
             return 0;
         }
 

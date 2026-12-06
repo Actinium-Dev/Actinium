@@ -206,6 +206,7 @@ repositories {
 }
 
 sourceSets {
+    main.java.srcDir 'src/normal/java'
     glIntegrationTest {
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
@@ -258,6 +259,7 @@ def devShadowJar = tasks.register('devShadowJar', ShadowJar) {
     relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
     relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
     relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
     // Deliberately no manifest inheritance from the jar task: that manifest carries the
     // FMLCorePlugin / FMLCorePluginContainsFMLMod entries the production jar needs, but at dev time
@@ -305,8 +307,15 @@ def configureActiniumRun = { run ->
 }
 
 
+apply from: 'gradle/scripts/debugger-sources.gradle'
+
 unimined.minecraft {
     version '1.12.2'
+
+    minecraftRemapper.config {
+        // Unimined calls apply from a remapper worker, which waits for another worker.
+        threads(Math.max(2, gradle.startParameter.maxWorkerCount))
+    }
 
     mappings {
         mcp 'stable', '39-1.12'
@@ -332,14 +341,14 @@ unimined.minecraft {
 
     defaultRemapJar = false
 
-    remap(tasks.named('jar').get()) {
+    remap(tasks.named('debugJar').get()) {
         mixinRemap {
             enableBaseMixin()
             enableMixinExtra()
         }
-        // Thin intermediate: the distributed jar is the shadowRemapJar output.
         asJar {
-            archiveClassifier.set('thin')
+            archiveClassifier.set('debug-thin')
+            destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/remapped'))
         }
     }
 
@@ -348,6 +357,8 @@ unimined.minecraft {
         remap(configurations.modRuntimeOnly)
     }
 }
+
+apply from: 'gradle/scripts/debugger-remap.gradle'
 
 /**
  * Production mod jar: the remapped thin jar merged with the shadow bundle classes, with joml
@@ -371,6 +382,7 @@ def shadowRemapJar = tasks.register('shadowRemapJar', ShadowJar) {
     mergeServiceFiles()
     manifest.inheritFrom(tasks.named('jar').get().manifest)
     destinationDirectory.set(layout.buildDirectory.dir('intermediates/shadow-remapped'))
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
 }
 
 def jvmDowngradeLwjglClasspath = configurations.detachedConfiguration(
@@ -718,7 +730,6 @@ jar {
         attributes(attributeMap)
     }
 
-    finalizedBy tasks.named('remapJar')
 }
 
 tasks.named('remapJar').configure {
@@ -1138,9 +1149,10 @@ def verifyDistributedShaderDependencies = tasks.register('verifyDistributedShade
 
 def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoading') {
     group = 'verification'
-    description = 'Loads the Java 8 distribution through vanilla Forge APIs without Outlands.'
-    dependsOn productionJar
+    description = 'Loads both Java 8 distributions through vanilla Forge APIs without Outlands.'
+    dependsOn productionJar, 'debugDistributionJar'
     inputs.file(productionJar.flatMap { it.archiveFile })
+    inputs.file(provider { tasks.named('debugDistributionJar').get().archiveFile.get().asFile })
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json'))
@@ -1149,45 +1161,49 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
     inputs.files(configurations.legacyLwjgl)
 
     doLast {
-        def distributedJar = productionJar.get().archiveFile.get().asFile
-        def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java').asFile
-        def log4jConfig = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml').asFile
-        def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json').asFile
-        def probeRoot = layout.buildDirectory.dir('distributed-forge-probe').get().asFile
-        def classesDir = new File(probeRoot, 'classes')
-        delete probeRoot
-        classesDir.mkdirs()
-        def configDir = new File(probeRoot, 'config')
-        configDir.mkdirs()
-        new File(configDir, 'actinium-options.json').text = optionsFixture.text
+        [productionJar.get().archiveFile.get().asFile,
+            tasks.named('debugDistributionJar').get().archiveFile.get().asFile].eachWithIndex { distributedJar, index ->
+            def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java').asFile
+            def log4jConfig = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml').asFile
+            def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json').asFile
+            def probeRoot = layout.buildDirectory.dir(
+                "distributed-forge-probe/${index == 0 ? 'normal' : 'debug'}").get().asFile
+            def classesDir = new File(probeRoot, 'classes')
+            delete probeRoot
+            classesDir.mkdirs()
+            def configDir = new File(probeRoot, 'config')
+            configDir.mkdirs()
+            new File(configDir, 'actinium-options.json').text = optionsFixture.text
 
-        def compiler = javaToolchains.compilerFor {
-            languageVersion = JavaLanguageVersion.of(25)
-        }.get().executablePath.asFile
-        def launcher = javaToolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(8)
-        }.get().executablePath.asFile
-        def dependencyClasspath = ([distributedJar] + configurations.legacyLwjgl.files
-            + configurations.vanillaLaunchwrapper.files + configurations.forgeLoadingTestClasspath.files)
-        def classpath = ([classesDir] + dependencyClasspath).collect { it.absolutePath }.join(File.pathSeparator)
+            def compiler = javaToolchains.compilerFor {
+                languageVersion = JavaLanguageVersion.of(25)
+            }.get().executablePath.asFile
+            def launcher = javaToolchains.launcherFor {
+                languageVersion = JavaLanguageVersion.of(8)
+            }.get().executablePath.asFile
+            def dependencyClasspath = ([distributedJar] + configurations.legacyLwjgl.files
+                + configurations.vanillaLaunchwrapper.files + configurations.forgeLoadingTestClasspath.files)
+            def classpath = ([classesDir] + dependencyClasspath).collect { it.absolutePath }.join(File.pathSeparator)
 
-        def runProcess = { File executable, List<String> arguments ->
-            def command = ([executable.absolutePath] + arguments).collect { it.toString() }
-            def process = new ProcessBuilder(command)
-                .directory(probeRoot)
-                .redirectErrorStream(true)
-                .start()
-            def output = new StringBuilder()
-            process.inputStream.eachLine('UTF-8') { output << it << '\n' }
-            if (process.waitFor() != 0) {
-                throw new GradleException("Distributed Forge loading probe failed: ${executable.name}\n${output}")
+            def runProcess = { File executable, List<String> arguments ->
+                def command = ([executable.absolutePath] + arguments).collect { it.toString() }
+                def process = new ProcessBuilder(command)
+                    .directory(probeRoot)
+                    .redirectErrorStream(true)
+                    .start()
+                def output = new StringBuilder()
+                process.inputStream.eachLine('UTF-8') { output << it << '\n' }
+                if (process.waitFor() != 0) {
+                    throw new GradleException("Distributed Forge loading probe failed: ${executable.name}\n${output}")
+                }
             }
+            runProcess(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp',
+                dependencyClasspath.collect { it.absolutePath }.join(File.pathSeparator),
+                '-d', classesDir.absolutePath, fixture.absolutePath])
+            runProcess(launcher, ["-Dlog4j.configurationFile=${log4jConfig.toURI().toString()}",
+                '-cp', classpath, 'DistributedForgeLoadingProbe'])
+            logger.lifecycle('Forge loading probe passed: {}', distributedJar.name)
         }
-        runProcess(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp',
-            dependencyClasspath.collect { it.absolutePath }.join(File.pathSeparator),
-            '-d', classesDir.absolutePath, fixture.absolutePath])
-        runProcess(launcher, ["-Dlog4j.configurationFile=${log4jConfig.toURI().toString()}",
-            '-cp', classpath, 'DistributedForgeLoadingProbe'])
     }
 }
 
@@ -1236,6 +1252,9 @@ tasks.named('check').configure {
     dependsOn verifyModuleBoundaries
 }
 
+ext.debugShadowTaskType = ShadowJar
+ext.debugDowngradeTaskType = DowngradeJar
+apply from: 'gradle/scripts/debugger.gradle'
 apply from: 'gradle/scripts/publishing.gradle'
 apply from: 'gradle/scripts/extra.gradle'
 apply from: 'gradle/scripts/numeric-verification.gradle'

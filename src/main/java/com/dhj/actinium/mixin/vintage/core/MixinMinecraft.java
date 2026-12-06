@@ -24,6 +24,7 @@ import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
@@ -75,8 +76,9 @@ public class MixinMinecraft {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
         }
+        long frameId = RenderFrames.begin();
+        GlFlightRecording.beginFrame(frameId);
         SdlFrameLifecycle.beginFrame();
-        GlFlightRecording.beginFrame();
         EndPortalCompositeRenderer.beginFrame();
         GlintClock.beginFrame(Minecraft.getSystemTime());
         if (AngelicaConfig.entityShadowReplayEnabled()) {
@@ -176,9 +178,11 @@ public class MixinMinecraft {
     @Inject(method = "runGameLoop", at = @At("RETURN"))
     private void actinium$finishFlightRecorderFrame(CallbackInfo ci) {
         GlFlightRecording.endFrame();
+        RenderFrames.end();
     }
 
-    @Inject(method = "shutdownMinecraftApplet", at = @At("RETURN"))
+    @Inject(method = "shutdownMinecraftApplet",
+        at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;destroy()V", remap = false))
     private void actinium$closeFlightRecorder(CallbackInfo ci) {
         GlFlightRecording.closeNormally();
     }
@@ -198,4 +202,3 @@ public class MixinMinecraft {
         return LWJGLServiceProvider.LWJGL.isOpenGLVersionSupported(3, 2);
     }
 }
-

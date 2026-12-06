@@ -31,7 +31,7 @@ public final class GlStateDiffProbe {
     }
 
     public static boolean isEnabled() {
-        return ActiniumRuntime.options().debug.enableActiniumGlDebug;
+        return ActiniumRuntime.options().debug.enableActiniumGlDebug();
     }
 
     /**

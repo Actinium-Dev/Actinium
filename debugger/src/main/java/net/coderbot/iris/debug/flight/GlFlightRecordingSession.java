@@ -1,6 +1,8 @@
 package net.coderbot.iris.debug.flight;
 
+import com.gtnewhorizons.angelica.glsm.debug.GpuCheckpointTracker;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCheckpointType;
+import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 
@@ -10,12 +12,14 @@ import java.util.Objects;
 /**
  * Maintains paired process rendering lifecycle events for one enabled recorder.
  */
-final class GlFlightRecordingSession implements AutoCloseable {
+final class GlFlightRecordingSession implements AutoCloseable, GpuCommandRecorder {
     private final GlFlightRecorder recorder;
-    private long nextFrame;
+    private final GpuCheckpointTracker checkpoints = new GpuCheckpointTracker();
     private long currentFrame = -1L;
     private boolean swapActive;
     private boolean closed;
+    private int references = 1;
+    private boolean retired;
     private final ThreadLocal<CommandContext> commandContext = ThreadLocal.withInitial(CommandContext::new);
 
     GlFlightRecordingSession(GlFlightRecorder recorder) {
@@ -35,16 +39,36 @@ final class GlFlightRecordingSession implements AutoCloseable {
         );
     }
 
+    @Override
+    public void requestCheckpoint(int commandCode) {
+        checkpoints.checkpoint(this, commandCode);
+    }
+
+    void closeGpuContext() {
+        checkpoints.closeCurrentContext(this);
+    }
+
+    @Override
+    public void record(GpuCommandType type, GpuCommandPhase phase, int program, int drawFramebuffer,
+                       int operand0, int operand1) {
+        gpuCommand(type, phase, program, drawFramebuffer, operand0, operand1);
+    }
+
+    @Override
+    public void checkpoint(GpuCheckpointType type, long checkpointId, int commandCode) {
+        gpuCheckpoint(type, checkpointId, commandCode);
+    }
+
     static GlFlightRecordingSession create(GlFlightRecorder recorder) {
         Objects.requireNonNull(recorder, "recorder");
         return recorder.mode() == GlFlightRecorderMode.OFF ? null : new GlFlightRecordingSession(recorder);
     }
 
-    long beginFrame() {
+    long beginFrame(long frameId) {
         if (currentFrame != -1L) {
             throw new IllegalStateException("GL flight recorder frame is already active");
         }
-        currentFrame = nextFrame++;
+        currentFrame = frameId;
         commandContext.get().beginFrame(currentFrame);
         recorder.record(
             GlFlightEventKind.FRAME,
@@ -216,10 +240,50 @@ final class GlFlightRecordingSession implements AutoCloseable {
         return currentFrame;
     }
 
+    synchronized void retain() {
+        if (closed || retired) {
+            throw new IllegalStateException("Cannot retain a retired GL flight recording");
+        }
+        references++;
+    }
+
+    synchronized void retire() throws IOException {
+        if (retired) return;
+        retired = true;
+        release();
+    }
+
+    synchronized void release() throws IOException {
+        if (references == 0) throw new IllegalStateException("GL flight recording released twice");
+        if (--references == 0) close();
+    }
+
+    CommandContext bindPresentation(long frame) {
+        CommandContext previous = commandContext.get();
+        CommandContext presentation = new CommandContext();
+        presentation.frame = frame;
+        presentation.stage = GlFlightStage.SWAP_BUFFERS;
+        commandContext.set(presentation);
+        return previous;
+    }
+
+    void restoreContext(CommandContext previous) {
+        commandContext.set(previous);
+    }
+
+    void presentation(long frame, long submission, long requestedNanos, boolean loading,
+                      GlFlightEventPhase phase, int action) {
+        recorder.record(GlFlightEventKind.PRESENTATION, phase, GlFlightStage.SWAP_BUFFERS,
+            frame, submission, action, requestedNanos, loading ? 1L : 0L);
+    }
+
     @Override
-    public void close() throws IOException {
+    public synchronized void close() throws IOException {
         if (closed) {
             return;
+        }
+        if (references > 1) {
+            throw new IllegalStateException("GL flight recording still has pending presentations");
         }
         closed = true;
 
@@ -296,7 +360,7 @@ final class GlFlightRecordingSession implements AutoCloseable {
     }
 
     /** Holds command attribution that must never leak between issuing threads. */
-    private static final class CommandContext {
+    static final class CommandContext {
         private long frame = -1L;
         private GlFlightStage stage = GlFlightStage.FRAME;
         private long stageHash;

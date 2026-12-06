@@ -113,7 +113,7 @@ public final class GlFlightRecordingReader {
             throw new IOException("Not an Actinium GL flight recording");
         }
         int version = header.getInt(GlFlightFormat.HEADER_VERSION);
-        if (version != GlFlightFormat.VERSION) {
+        if (version != 1 && version != GlFlightFormat.VERSION) {
             throw new IOException("Unsupported GL flight recording version: " + version);
         }
         if (header.getInt(GlFlightFormat.HEADER_SIZE_OFFSET) != GlFlightFormat.HEADER_SIZE

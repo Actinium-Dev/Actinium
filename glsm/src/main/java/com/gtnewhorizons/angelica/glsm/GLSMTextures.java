@@ -67,7 +67,6 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldUseDSA;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.suspendPixelPackBuffer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.suspendPixelUnpackBuffer;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMTextures {
@@ -96,8 +95,7 @@ public final class GLSMTextures {
     public static void glClientActiveTexture(int texture) {
         final int unit = texture - GL13.GL_TEXTURE0;
         if (unit < 0 || unit >= MAX_TEXTURE_COORDS) {
-            warnOnce("client-active-texture-" + texture,
-                "glClientActiveTexture({}) is outside the {} supported texture coordinate units; ignoring", texture, MAX_TEXTURE_COORDS);
+            GLStateManager.LOGGER.warn("glClientActiveTexture({}) is outside the {} supported texture coordinate units; ignoring", texture, MAX_TEXTURE_COORDS);
             return;
         }
         final GLContextState glCtx = ctx();
@@ -1062,7 +1060,7 @@ public final class GLSMTextures {
 
     private static boolean isValidTextureUnit(int unit, int rawEnum, String function) {
         if (unit >= 0 && unit < GLStateManager.MAX_TEXTURE_UNITS) return true;
-        warnOnce(function + rawEnum, "{}({}) is not a valid texture unit enum (expected GL_TEXTURE0..GL_TEXTURE{}); ignoring", function, rawEnum, GLStateManager.MAX_TEXTURE_UNITS - 1);
+        GLStateManager.LOGGER.warn("{}({}) is not a valid texture unit enum (expected GL_TEXTURE0..GL_TEXTURE{}); ignoring", function, rawEnum, GLStateManager.MAX_TEXTURE_UNITS - 1);
         return false;
     }
 

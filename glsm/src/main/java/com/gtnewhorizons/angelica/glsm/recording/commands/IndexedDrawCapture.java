@@ -60,11 +60,11 @@ public final class IndexedDrawCapture {
     public static IndexedDrawCapture create(int mode, int indicesCount, int srcIndexType, long indicesOffset, int eboId) {
         if (indicesCount == 0) return null;
         if (eboId == 0) {
-            GLStateManager.warnOnce("no-ebo", "[IndexedDrawCapture] glDrawElements in display list with no EBO bound — skipping (mode={} count={} offset={})", mode, indicesCount, indicesOffset);
+            GLStateManager.LOGGER.warn("[IndexedDrawCapture] glDrawElements in display list with no EBO bound; skipping (mode={} count={} offset={})", mode, indicesCount, indicesOffset);
             return null;
         }
         if (mode == GL11.GL_QUADS && (indicesCount % 4) != 0) {
-            GLStateManager.warnOnce("quads-misaligned", "[IndexedDrawCapture] GL_QUADS with indicesCount={} not a multiple of 4 — skipping", indicesCount);
+            GLStateManager.LOGGER.warn("[IndexedDrawCapture] GL_QUADS with indicesCount={} not a multiple of 4; skipping", indicesCount);
             return null;
         }
         final int srcIndexSize = GLTypes.sizeBytes(srcIndexType);
@@ -77,12 +77,12 @@ public final class IndexedDrawCapture {
             GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
             final int eboBufferSize = GLSMBuffers.glGetBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE);
             if (eboBufferSize <= 0) {
-                GLStateManager.warnOnce("ebo-size", "[IndexedDrawCapture] GL_BUFFER_SIZE={} for EBO {}", eboBufferSize, eboId);
+                GLStateManager.LOGGER.warn("[IndexedDrawCapture] GL_BUFFER_SIZE={} for EBO {}", eboBufferSize, eboId);
                 return null;
             }
             final long eboReadSize = (long) indicesCount * srcIndexSize;
             if (indicesOffset < 0 || indicesOffset + eboReadSize > eboBufferSize) {
-                GLStateManager.warnOnce("ebo-range", "[IndexedDrawCapture] EBO range {}+{} exceeds buffer size {} — skipping", indicesOffset, eboReadSize, eboBufferSize);
+                GLStateManager.LOGGER.warn("[IndexedDrawCapture] EBO range {}+{} exceeds buffer size {}; skipping", indicesOffset, eboReadSize, eboBufferSize);
                 return null;
             }
             eboSrc = MemoryUtilities.memAlloc((int) eboReadSize);
@@ -99,13 +99,13 @@ public final class IndexedDrawCapture {
         if (indicesCount == 0) return null;
         if (indexSrcAddr == 0L) return null;
         if (mode == GL11.GL_QUADS && (indicesCount % 4) != 0) {
-            GLStateManager.warnOnce("quads-misaligned", "[IndexedDrawCapture] GL_QUADS with indicesCount={} not a multiple of 4 - skipping", indicesCount);
+            GLStateManager.LOGGER.warn("[IndexedDrawCapture] GL_QUADS with indicesCount={} not a multiple of 4 - skipping", indicesCount);
             return null;
         }
         final int idxSize = GLTypes.sizeBytes(srcIndexType);
         if (idxSize <= 0) return null;
         if ((long) indicesCount * idxSize > srcByteLength) {
-            GLStateManager.warnOnce("client-idx-range", "[IndexedDrawCapture] index count {} ({} bytes) exceeds client buffer {} bytes - skipping", indicesCount, (long) indicesCount * idxSize, srcByteLength);
+            GLStateManager.LOGGER.warn("[IndexedDrawCapture] index count {} ({} bytes) exceeds client buffer {} bytes - skipping", indicesCount, (long) indicesCount * idxSize, srcByteLength);
             return null;
         }
         return bake(mode, indicesCount, srcIndexType, indexSrcAddr);
@@ -119,7 +119,7 @@ public final class IndexedDrawCapture {
         try {
             final long minMax = QuadConverter.scanMinMaxIndex(indexSrcAddr, srcIndexType, indicesCount);
             if (minMax == -1L) {
-                GLStateManager.warnOnce("min-max", "[IndexedDrawCapture] failed to determine min/max vertex for indexType={}", srcIndexType);
+                GLStateManager.LOGGER.warn("[IndexedDrawCapture] failed to determine min/max vertex for indexType={}", srcIndexType);
                 return null;
             }
             final int minVtx = (int) (minMax & 0xFFFFFFFFL);
@@ -134,7 +134,7 @@ public final class IndexedDrawCapture {
                 if (snap.get(i) != null) enabledCount++;
             }
             if (enabledCount == 0) {
-                GLStateManager.warnOnce("no-attribs", "[IndexedDrawCapture] no enabled attributes — skipping");
+                GLStateManager.LOGGER.warn("[IndexedDrawCapture] no enabled attributes; skipping");
                 return null;
             }
             final int[] locations = new int[enabledCount];
@@ -165,7 +165,7 @@ public final class IndexedDrawCapture {
                 final long readStart = relOffset + (long) minVtx * d.effectiveStride();
                 final long readEnd = relOffset + (long) maxVtx * d.effectiveStride() + (long) d.size() * d.typeSizeBytes();
                 if (readStart < 0 || readEnd > d.readBuffer().capacity()) {
-                    GLStateManager.warnOnce("vtx-oob", "[IndexedDrawCapture] attrib {} read extent {} exceeds snapshot {} bytes - skipping", d.location(), readEnd, d.readBuffer().capacity());
+                    GLStateManager.LOGGER.warn("[IndexedDrawCapture] attrib {} read extent {} exceeds snapshot {} bytes - skipping", d.location(), readEnd, d.readBuffer().capacity());
                     return null;
                 }
                 if (a == 0) {

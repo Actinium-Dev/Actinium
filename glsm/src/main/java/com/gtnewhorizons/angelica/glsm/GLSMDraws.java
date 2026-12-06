@@ -40,8 +40,6 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.selectWarned;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.setLineStippleActive;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnedFFPFunctions;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.wideLineEmulationEnabled;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
@@ -460,9 +458,7 @@ public final class GLSMDraws {
             if (!FFP_WARN_ON_UNSUPPORTED) {
                 throw new UnsupportedOperationException(function + ": " + explanation);
             }
-            if (warnedFFPFunctions.add(function)) {
-                LOGGER.warn("{}: {}", function, explanation, new Throwable("Stack trace"));
-            }
+            LOGGER.warn("{}: {}", function, explanation, new Throwable("Stack trace"));
             return true;
         }
 
@@ -723,7 +719,7 @@ public final class GLSMDraws {
     private static void drawLinesAsQuads(GLContextState glCtx, DirectTessellator lines) {
         if (lines == null) return;
         if (readsBufferObject(glCtx.vaos)) {
-            warnOnce("line-readback", "Wide GL_LINES drawn from a buffer object; widening them reads the buffer back, which waits for the GPU");
+            GLStateManager.LOGGER.warn("Wide GL_LINES drawn from a buffer object; widening them reads the buffer back, which waits for the GPU");
         }
         final int vao = glCtx.boundVAO;
         final int vbo = glCtx.boundVBO;
@@ -746,7 +742,7 @@ public final class GLSMDraws {
 
     private static void warnIfInstancedWideLines(int mode) {
         if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
-            warnOnce("instanced-wide-lines", "Instanced wide GL_LINES are not widened and draw 1 px wide");
+            GLStateManager.LOGGER.warn("Instanced wide GL_LINES are not widened and draw 1 px wide");
         }
     }
 

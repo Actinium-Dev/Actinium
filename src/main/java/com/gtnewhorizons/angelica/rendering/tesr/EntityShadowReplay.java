@@ -3,7 +3,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import com.gtnewhorizons.angelica.config.SystemProperties;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.ExitState;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
@@ -15,7 +15,6 @@ import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCommands.DrawInputs;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import lombok.Setter;
 import net.coderbot.iris.pipeline.ShadowRenderer;
@@ -46,7 +45,6 @@ public final class EntityShadowReplay {
     private static final long[] rejected = new long[REJECTIONS.length];
     private static final Reference2ObjectOpenHashMap<Entity, Record> records = new Reference2ObjectOpenHashMap<>();
     private static final Reference2BooleanOpenHashMap<Class<?>> excluded = new Reference2BooleanOpenHashMap<>();
-    private static final Reference2ObjectOpenHashMap<Class<?>, Reference2IntOpenHashMap<Class<?>>> loggedRejections = new Reference2ObjectOpenHashMap<>();
     private static final Pool<Record> recordPool = new Pool<>(Record::new, Record::clear);
     private static final EntityRenderCommands commands = new EntityRenderCommands();
     private static final Matrix4f shadowInverse = new Matrix4f();
@@ -79,7 +77,7 @@ public final class EntityShadowReplay {
         Arrays.fill(rejected, 0);
         resetRecords();
         mainView = null;
-        logRejections = SystemProperties.debugTooling();
+        logRejections = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
     }
 
     private static void resetRecords() {
@@ -251,15 +249,6 @@ public final class EntityShadowReplay {
 
     private static void logRejection(Class<?> entity, Class<?> renderer, Rejection reason) {
         if (!logRejections) return;
-        Reference2IntOpenHashMap<Class<?>> reasons = loggedRejections.get(entity);
-        if (reasons == null) {
-            reasons = new Reference2IntOpenHashMap<>();
-            loggedRejections.put(entity, reasons);
-        }
-        final int bit = 1 << reason.ordinal();
-        final int logged = reasons.getInt(renderer);
-        if ((logged & bit) != 0) return;
-        reasons.put(renderer, logged | bit);
         AngelicaMod.LOGGER.info("Entity shadow replay fallback: entity={} capturedRenderer={} reason={}: {}",
             entity.getName(), renderer == null ? "<not captured>" : renderer.getName(), reason.label, reason.description);
     }
@@ -381,7 +370,6 @@ public final class EntityShadowReplay {
         recordPool.release();
         excluded.clear();
         lastType = null;
-        loggedRejections.clear();
     }
 
     enum Rejection {

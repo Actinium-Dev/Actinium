@@ -26,7 +26,7 @@ public final class ActiniumDiagnostics {
         }
 
         try {
-            return ActiniumRuntime.options().debug.enableProductionDiagnostics;
+            return ActiniumRuntime.options().debug.enableProductionDiagnostics();
         } catch (RuntimeException ignored) {
             return true;
         }

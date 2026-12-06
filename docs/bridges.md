@@ -22,6 +22,9 @@
 | `InstancingSupportProvider` | shader `net.coderbot.iris.pipeline` | cube instancing 开关（决定 CUBE 变体是否可用） | `Actinium.onConstruct` | shader |
 | `EmbeddiumRuntimeOptions` | celeritas-common | chunk multi-draw 模式 | `Actinium.onConstruct` | celeritas |
 | `GLSMPerfDebugHooks` | glsm `hooks` | perf 统计、开关与监听 | `Actinium.onConstruct` | glsm |
+| `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
+| `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
+| `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
 
 ### 服务提供（ServiceLoader 模式）
 

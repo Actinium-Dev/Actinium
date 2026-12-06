@@ -134,3 +134,5 @@ options.actinium.gpuCullingMode=GPU 剔除模式
 options.actinium.gpuCullingMode.tooltip=选择区块区段在绘制前的剔除方式。CPU Only 使用 CPU 装配与缓存的分区批次；Compute 在 GPU 上完成区段剔除，并用间接多重绘制提交，需要 GL 4.3 计算着色器、着色器存储缓冲与间接多重绘制，驱动不支持时该选项会保持不可选。
 options.actinium.gpuCullingMode.cpu_only=仅 CPU
 options.actinium.gpuCullingMode.compute=GPU 计算
+sodium.options.actinium.crash_recording.name=崩溃记录
+sodium.options.actinium.crash_recording.tooltip=保存有限的渲染命令历史，用于分析原生崩溃。设置在下一帧生效。

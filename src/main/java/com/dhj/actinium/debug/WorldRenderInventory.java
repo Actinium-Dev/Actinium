@@ -63,7 +63,7 @@ public final class WorldRenderInventory {
 
     /** Makes the current renderer's session available during the outer world pass. */
     public static void beginWorldPass(Minecraft client) {
-        if (ActiniumRuntime.options().debug.enableRenderInventory && client.world != null) {
+        if (ActiniumRuntime.options().debug.enableRenderInventory() && client.world != null) {
             var renderer = ActiniumWorldRenderer.instanceNullable();
             if (renderer != null && renderer.isRenderingWorld(client.world)) {
                 active = renderer.worldRenderInventory();

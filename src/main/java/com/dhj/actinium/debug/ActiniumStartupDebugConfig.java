@@ -19,8 +19,8 @@ public final class ActiniumStartupDebugConfig {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumStartupDebugConfig");
     private static final Path CONFIG_PATH = Paths.get("config", "actinium-options.json");
     private static final Path LEGACY_CONFIG_PATH = Paths.get("config", "embeddium-options.json");
-    private static final Snapshot SNAPSHOT = loadSnapshot();
-    private static final boolean LWJGL_DEBUG = resolveLwjglDebug(System.getProperty("actinium.lwjglDebug"), SNAPSHOT.enableLwjglDebug);
+    private static final Snapshot SNAPSHOT = DebugEntrypoint.isAvailable() ? loadSnapshot() : Snapshot.DEFAULT;
+    private static final boolean LWJGL_DEBUG = SNAPSHOT.enableLwjglDebug;
 
     private ActiniumStartupDebugConfig() {
     }
@@ -34,24 +34,15 @@ public final class ActiniumStartupDebugConfig {
     }
 
     public static boolean enableRedirectorDebug() {
-        return getBooleanOverride("actinium.redirectorDebug", SNAPSHOT.redirectorDebug);
+        return SNAPSHOT.redirectorDebug;
     }
 
     public static boolean enableRedirectorLogSpam() {
-        return getBooleanOverride("angelica.redirectorLogspam", SNAPSHOT.redirectorLogSpam);
+        return SNAPSHOT.redirectorLogSpam;
     }
 
     public static boolean enableClassDump() {
-        return getBooleanOverride("angelica.dumpClass", SNAPSHOT.classDump);
-    }
-
-    private static boolean getBooleanOverride(String property, boolean fallback) {
-        String override = System.getProperty(property);
-        return override != null ? Boolean.parseBoolean(override) : fallback;
-    }
-
-    static boolean resolveLwjglDebug(String override, boolean configured) {
-        return override != null ? Boolean.parseBoolean(override) : configured;
+        return SNAPSHOT.classDump;
     }
 
     private static Snapshot loadSnapshot() {

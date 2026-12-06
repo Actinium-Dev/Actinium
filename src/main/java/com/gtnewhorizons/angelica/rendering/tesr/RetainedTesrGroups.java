@@ -421,7 +421,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void beginPass(Matrix4f base, double camX, double camY, double camZ, InstancedTemplateRenderer instancedRenderer, TesrInstancingPipeline deferred) {
-        submissionDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
+        submissionDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
         templateParts = templateInputBytes = 0;
         packedCubeParts = packedCubeInputBytes = 0;
         compactCubeParts = compactCubeInputBytes = 0;

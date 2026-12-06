@@ -1,6 +1,6 @@
-# 渲染选项与实现落点
+# 渲染选项与实现位置
 
-记录 Actinium 自有 GUI 选项的落点，方便定位与做取舍。选项模型与页面框架来自
+记录 Actinium 自有 GUI 选项及其实现位置。选项模型与页面框架来自
 `celeritas-common`，页面以 `OptionIdentifier` 绑定到 `SodiumGameOptions` 的持久化字段。
 
 ## 选项的组织方式
@@ -10,40 +10,28 @@
 - 选项 ID：`dhj.embeddedt.embeddium.api.options.structure.StandardOptions`。
   Actinium 自有选项使用 `actinium` 命名空间（`ACTINIUM_MOD_NAME`）。
 - 页面与分组：`src/main/java/com/dhj/actinium/gui/ActiniumGameOptionPages.java`
-  （`general` / `quality` / `advanced` / `debug`）与
-  `celeritas-common` 的 `...gui.options.CommonOptionPages`（`performance`）。
-- 标签：`src/main/resources/assets/celeritas/lang/{en_us,zh_cn}.lang`。
+  （`general` / `quality` / `advanced`）、`src/debug/java/com/dhj/actinium/debug/DebugOptionPage.java`
+  （`debug`）与 `celeritas-common` 的 `...gui.options.CommonOptionPages`（`performance`）。
+- 标签：`src/main/resources/assets/{actinium,celeritas}/lang/{en_us,zh_cn,ru_ru}.lang`。
 - 构建期守卫：`MixinConfigurationTest` 要求每个已编译 Mixin 恰好在配置文件中声明一次，
   新增 Mixin 类必须同步 `src/main/resources/mixins.actinium.vintage.json`。
 
-## DEBUG 页开关（`enable_debug_tab`）
+## DEBUG 页与构建变体
 
-视频设置 GUI 的 DEBUG 页默认不显示。`config/actinium-options.json` 顶层字段
-`enable_debug_tab`（默认 `false`，持久化在 `SodiumGameOptions.enableDebugTab`）为 `true`
-时才暴露该页。开关只存在于配置文件，GUI 内没有入口——页面隐藏后无法从自身重新打开；
-配置在启动装载时读取，改动需重启游戏生效。已有配置文件不会自动补写该字段，需要手工加在顶层：
+安装 `Actinium-<version>-debug.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，
+由用户手动启用；后续启动恢复已保存的选择。普通 Jar 的诊断有效值始终关闭，
+即使配置来自已启用诊断的 DEBUG 版也如此。旧 `enable_debug_tab` 字段不再决定页面可见性。
 
-```json
-{
-  "enable_debug_tab": true,
-  "quality": { }
-}
-```
-
-`ActiniumOptionPages.retainEnabledPages(List, SodiumGameOptions)` 在关闭时按
-`StandardOptions.Pages.DEBUG` 把该页从候选页面里剔除，因此该页既不出现在标签栏，也不进入
-搜索索引，也不参与 `ActiniumOptionHost` 的 apply/undo 扫描。判定步骤与页面构建分离，页面构建
-依赖客户端 locale 与 GL 上下文，单测只覆盖判定。
+`DebugEntrypoint` 由构建变体选择实现，DEBUG 版注册页面与专属 Mixin；
+`DebugCapabilities` 向底层模块提供产物能力，`DebugSettings` 的访问方法将能力与用户选择合并。
+新增诊断调用必须使用有效值访问方法，禁止直接读取持久化布尔字段绕过能力检查。
 
 DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、模型渲染器显示列表、快速光照物品
 渲染、快速光照物品显示列表、渲染通道优化）已移除；这些开关继续在高级页（前四项）与性能页
 （渲染通道优化）调整，对应的 `sodium.options.actinium.shader_debug.*` tooltip 键已删除。
 
-隐藏该页只影响 GUI 呈现，不改变任何开关的生效路径：`ActiniumStartupDebugConfig` 与
-`RedirectorDebugOptions` 在启动期直接解析 JSON 的 `debug` 段（LWJGL/重定向器开关），
-`Actinium.onConstruct` 把 `enable_actinium_perf_debug` 推给 `GLSMPerfDebugHooks`，其余经
-`IrisDebugOptions.Bridge`、`GlStateDiffProbe`、`ActiniumDiagnostics` 热读配置字段。因此
-`enable_debug_tab=false` 时仍可用配置文件开启任一 DEBUG 开关（需要重启的项除外）。
+崩溃前记录通过 `debug.enable_crash_recording` 单独开启，记录器实现在 `debugger` 子项目。
+日志由对应诊断开关控制，已生成消息持续输出，禁止按条数或重复内容停止记录。
 
 ## 世界渲染清单（`debug.enable_render_inventory`）
 

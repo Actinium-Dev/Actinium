@@ -86,7 +86,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     public VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance, CommandList commandList, int minSection, int maxSection) {
         this(configuration, world, renderDistance, commandList, minSection, maxSection,
-                ActiniumRuntime.options().debug.enableRenderInventory ? new TerrainRenderInventory() : null);
+                ActiniumRuntime.options().debug.enableRenderInventory() ? new TerrainRenderInventory() : null);
     }
 
     private VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance,

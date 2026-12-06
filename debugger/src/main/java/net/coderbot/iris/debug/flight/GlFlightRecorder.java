@@ -12,9 +12,6 @@ import java.util.Optional;
  * unclean recording.</p>
  */
 public interface GlFlightRecorder extends AutoCloseable {
-    /** System property that selects {@code off} or semantic {@code crash} capture. */
-    String MODE_PROPERTY = "actinium.glFlightRecorder";
-
     /**
      * Returns the capture mode fixed when this recorder was initialized.
      *
@@ -58,18 +55,6 @@ public interface GlFlightRecorder extends AutoCloseable {
      */
     @Override
     void close() throws IOException;
-
-    /**
-     * Creates a recorder selected by {@link #MODE_PROPERTY} in the current game's diagnostics directory.
-     * The default mode is off and creates no file.
-     *
-     * @return an initialized recorder owned by the caller
-     * @throws IOException when an enabled recorder file cannot be created
-     * @throws IllegalArgumentException when the property contains an unsupported mode
-     */
-    static GlFlightRecorder initialize() throws IOException {
-        return GlFlightRecorderFactory.openConfigured();
-    }
 
     /**
      * Opens a recorder at an explicit path, primarily for launch integration and diagnostic tooling.

@@ -1,6 +1,9 @@
 package com.gtnewhorizons.angelica.sdlgpu.frame;
 
 import com.gtnewhorizons.angelica.glsm.backend.MainThreadPump;
+import com.gtnewhorizons.angelica.glsm.profiling.PresentationOutcome;
+import com.gtnewhorizons.angelica.glsm.profiling.PresentationTrace;
+import com.gtnewhorizons.angelica.glsm.profiling.Presentations;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
@@ -35,13 +38,23 @@ public final class Presenter {
     }
 
     public void requestPresent(long texture, int width, int height, int flipMode) {
-        acquireSlot();
-        submit(texture, width, height, flipMode);
+        PresentationTrace trace = Presentations.capture();
+        try {
+            acquireSlot();
+        } catch (RuntimeException | Error failure) {
+            if (trace != null) trace.finish(PresentationOutcome.CANCELLED);
+            throw failure;
+        }
+        submit(texture, width, height, flipMode, trace);
     }
 
     public boolean tryRequestPresent(long texture, int width, int height, int flipMode) {
-        if (!available.tryAcquire()) return false;
-        submit(texture, width, height, flipMode);
+        PresentationTrace trace = Presentations.capture();
+        if (!available.tryAcquire()) {
+            if (trace != null) trace.finish(PresentationOutcome.SKIPPED);
+            return false;
+        }
+        submit(texture, width, height, flipMode, trace);
         return true;
     }
 
@@ -64,12 +77,16 @@ public final class Presenter {
         }
     }
 
-    private void submit(long texture, int width, int height, int flipMode) {
-        final PendingTask task = new PendingTask(texture, width, height, flipMode);
+    private void submit(long texture, int width, int height, int flipMode, PresentationTrace trace) {
+        final PendingTask task = new PendingTask(texture, width, height, flipMode, trace);
         try {
             pump.beginPresent();
         } catch (RuntimeException | Error failure) {
-            available.release();
+            try {
+                if (trace != null) trace.finish(PresentationOutcome.CANCELLED);
+            } finally {
+                available.release();
+            }
             throw failure;
         }
         pending = task;
@@ -93,15 +110,17 @@ public final class Presenter {
         private final int width;
         private final int height;
         private final int flipMode;
+        private final PresentationTrace trace;
         private final ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
         private final AtomicBoolean claimed = new AtomicBoolean();
         private volatile Thread runningThread;
 
-        private PendingTask(long texture, int width, int height, int flipMode) {
+        private PendingTask(long texture, int width, int height, int flipMode, PresentationTrace trace) {
             this.texture = texture;
             this.width = width;
             this.height = height;
             this.flipMode = flipMode;
+            this.trace = trace;
         }
 
         @Override public void run() {
@@ -109,19 +128,35 @@ public final class Presenter {
             final Thread thread = Thread.currentThread();
             runningThread = thread;
             final ClassLoader previous = thread.getContextClassLoader();
-            thread.setContextClassLoader(classLoader);
+            PresentationOutcome outcome = PresentationOutcome.FAILED;
             try {
+                thread.setContextClassLoader(classLoader);
                 pump.runPresentPump();
+                if (trace != null) trace.begin();
                 target.present(texture, width, height, flipMode);
+                outcome = PresentationOutcome.COMPLETED;
             } finally {
-                thread.setContextClassLoader(previous);
-                runningThread = null;
-                complete();
+                try {
+                    if (trace != null) trace.finish(outcome);
+                } finally {
+                    try {
+                        thread.setContextClassLoader(previous);
+                    } finally {
+                        runningThread = null;
+                        complete();
+                    }
+                }
             }
         }
 
         private void cancel() {
-            if (claimed.compareAndSet(false, true)) complete();
+            if (claimed.compareAndSet(false, true)) {
+                try {
+                    if (trace != null) trace.finish(PresentationOutcome.CANCELLED);
+                } finally {
+                    complete();
+                }
+            }
         }
 
         private void complete() {

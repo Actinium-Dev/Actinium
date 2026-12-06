@@ -18,6 +18,48 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GpuCheckpointTrackerTest {
     @Test
+    void closingContextDeletesPendingFencesWithoutWaitingAndPreservesOtherContexts() {
+        GpuCheckpointTracker.State state = new GpuCheckpointTracker.State();
+        CapturingCommandRecorder recorder = new CapturingCommandRecorder();
+        FakeGpuSyncOperations operations = new FakeGpuSyncOperations();
+        Object first = new Object();
+        Object second = new Object();
+        state.checkpoint(recorder, GpuCommandType.CLEAR.code(), first, operations);
+        state.checkpoint(recorder, GpuCommandType.CLEAR.code(), second, operations);
+        operations.polledSyncs.clear();
+
+        state.closeContext(recorder, first, operations);
+        state.closeContext(recorder, first, operations);
+        assertEquals(LongList.of(1L), operations.deletedSyncs);
+        assertEquals(LongList.of(), operations.polledSyncs);
+        assertEquals(false, state.isEmpty());
+        assertEquals(List.of(new CheckpointEvent(GpuCheckpointType.CANCELLED, 0L,
+            GpuCommandType.CLEAR.code())), recorder.eventsOfType(GpuCheckpointType.CANCELLED));
+
+        state.closeContext(recorder, second, operations);
+        assertEquals(LongList.of(1L, 2L), operations.deletedSyncs);
+        assertEquals(true, state.isEmpty());
+        state.checkpoint(recorder, GpuCommandType.CLEAR.code(), first, operations);
+        assertEquals(2L, recorder.eventsOfType(GpuCheckpointType.ISSUED).getLast().checkpointId());
+    }
+
+    @Test
+    void failedDeletionRetainsOwnershipForRetry() {
+        GpuCheckpointTracker.State state = new GpuCheckpointTracker.State();
+        CapturingCommandRecorder recorder = new CapturingCommandRecorder();
+        FakeGpuSyncOperations operations = new FakeGpuSyncOperations();
+        Object context = new Object();
+        state.checkpoint(recorder, GpuCommandType.CLEAR.code(), context, operations);
+        operations.deleteFailure = new IllegalStateException("delete failed");
+        assertThrows(IllegalStateException.class, () -> state.closeContext(recorder, context, operations));
+        assertEquals(false, state.isEmpty());
+        operations.deleteFailure = null;
+        state.closeContext(recorder, context, operations);
+        assertEquals(LongList.of(1L), operations.deletedSyncs);
+        assertEquals(true, state.isEmpty());
+    }
+
+    @Test
     void preservesPendingFencesWhenSwitchingContexts() {
         GpuCheckpointTracker.State state = new GpuCheckpointTracker.State();
         CapturingCommandRecorder recorder = new CapturingCommandRecorder();

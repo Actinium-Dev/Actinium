@@ -269,7 +269,7 @@ public final class IrisGLSMBridge {
             }
 
             if (IrisGlDebug.shouldLogTextureUnitEvents() && (event.unit == IrisSamplers.ALBEDO_TEXTURE_UNIT || event.unit == IrisSamplers.LIGHTMAP_TEXTURE_UNIT)) {
-                if (IrisGlDebug.shouldLogGlsmEvent("texture-unit-state:" + event.unit, 16)) {
+                if (IrisGlDebug.shouldLogGlsmEvent()) {
                     IrisGlDebug.logDebugInfo(
                             "texture-unit-state unit={} target={} enabled={} activeUnit={} albedo={} lightmap={}",
                             event.unit,
@@ -287,7 +287,7 @@ public final class IrisGLSMBridge {
                 return;
             }
             if (updatePipeline) {
-                if (IrisGlDebug.shouldLogTextureUnitEvents() && IrisGlDebug.shouldLogGlsmEvent("pipeline-input-update", 16)) {
+                if (IrisGlDebug.shouldLogTextureUnitEvents() && IrisGlDebug.shouldLogGlsmEvent()) {
                     IrisGlDebug.logDebugInfo("pipeline-input-update albedo={} lightmap={}", StateTracker.INSTANCE.albedoSampler, StateTracker.INSTANCE.lightmapSampler);
                 }
                 WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();

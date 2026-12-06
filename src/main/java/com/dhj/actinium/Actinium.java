@@ -10,6 +10,7 @@ import com.dhj.actinium.compat.neverenoughanimations.NeverEnoughAnimationsAlphaO
 import com.dhj.actinium.config.ActiniumConfig;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.debug.ActiniumDiagnostics;
+import com.dhj.actinium.debug.DebugEntrypoint;
 import com.dhj.actinium.debug.AutoEnterRecentWorldDebug;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
@@ -147,6 +148,7 @@ public class Actinium {
             }
         });
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
+        DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
             @Override
             public boolean pbrDebugEnabled() {
@@ -155,37 +157,37 @@ public class Actinium {
 
             @Override
             public boolean enableActiniumGlDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGlDebug;
+                return ActiniumRuntime.options().debug.enableActiniumGlDebug();
             }
 
             @Override
             public boolean enableCloudControlDebug() {
-                return ActiniumRuntime.options().debug.enableCloudControlDebug;
+                return ActiniumRuntime.options().debug.enableCloudControlDebug();
             }
 
             @Override
             public boolean enableFrameGlErrorCheck() {
-                return ActiniumRuntime.options().debug.enableFrameGlErrorCheck;
+                return ActiniumRuntime.options().debug.enableFrameGlErrorCheck();
             }
 
             @Override
             public boolean enablePostRenderGlErrorCheck() {
-                return ActiniumRuntime.options().debug.enablePostRenderGlErrorCheck;
+                return ActiniumRuntime.options().debug.enablePostRenderGlErrorCheck();
             }
 
             @Override
             public boolean enableActiniumPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumPerfDebug;
+                return ActiniumRuntime.options().debug.enableActiniumPerfDebug();
             }
 
             @Override
             public boolean enableActiniumGpuPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug;
+                return ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug();
             }
 
             @Override
             public boolean ignoreFramebufferErrors() {
-                return ActiniumRuntime.options().debug.ignoreFramebufferErrors;
+                return ActiniumRuntime.options().advanced.ignoreFramebufferErrors;
             }
 
             @Override
@@ -225,7 +227,7 @@ public class Actinium {
         });
         GLSMPerfDebugHooks.addStatsProvider(Actinium::dumpExtraPerfStats);
         GLSMPerfDebugHooks.setConfiguredEnabled(
-            ActiniumRuntimeOptions.resolvePerfDebugEnabled(ActiniumRuntime.options().debug.enableActiniumPerfDebug)
+            ActiniumRuntimeOptions.resolvePerfDebugEnabled(ActiniumRuntime.options().debug.enableActiniumPerfDebug())
         );
         GLSMPerfDebugHooks.setEnabledChangeListener(Actinium::reloadShaderPipelineForPerfDebug);
 

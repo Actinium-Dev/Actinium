@@ -1,0 +1,175 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.jar.JarFile
+
+def shadowType = rootProject.ext.debugShadowTaskType
+def downgradeType = rootProject.ext.debugDowngradeTaskType
+
+def variantEntry = 'com/dhj/actinium/debug/DebugEntrypoint.class'
+def debuggerOutput = project(':debugger').sourceSets.main.output
+def debugJar = tasks.named('debugJar')
+
+def debugShadow = tasks.register('debugShadowRemapJar', shadowType) {
+    dependsOn tasks.named('remapDebugJar')
+    archiveClassifier.set('debug')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/shadow'))
+    configurations.set([project.configurations.shadowBundle])
+    from(tasks.named('remapDebugJar').map { zipTree(it.archiveFile) })
+    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
+    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
+    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
+    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
+    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    mergeServiceFiles()
+    manifest.inheritFrom(debugJar.get().manifest)
+}
+
+def debugJava8 = tasks.register('debugDowngradeJar', downgradeType) {
+    dependsOn debugShadow, tasks.named('prepareJvmDowngradeLwjglMetadata')
+    inputFile.set(debugShadow.flatMap { it.archiveFile })
+    archiveClassifier.set('debug')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/java8'))
+    classpath = files(sourceSets.main.compileClasspath, sourceSets.main.runtimeClasspath,
+        sourceSets.debug.compileClasspath, sourceSets.debug.runtimeClasspath,
+        tasks.named('prepareJvmDowngradeLwjglMetadata').flatMap { it.archiveFile })
+    downgradeTo.set(JavaVersion.VERSION_1_8)
+    multiReleaseOriginal.set(false)
+    multiReleaseVersions.set([] as Set)
+}
+
+def debugDistribution = tasks.register('debugDistributionJar', Jar) {
+    group = 'build'
+    description = 'Builds the installable DEBUG mod, including ordinary gameplay.'
+    dependsOn debugJava8, tasks.named('vector25ShadowJar')
+    archiveClassifier.set('debug')
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(debugJava8.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    into('META-INF/versions/25') {
+        from(tasks.named('vector25ShadowJar').map { zipTree(it.archiveFile) }) {
+            exclude 'META-INF/**'
+        }
+    }
+    manifest.from(provider {
+        zipTree(debugJava8.get().archiveFile).matching { include 'META-INF/MANIFEST.MF' }.singleFile
+    })
+    manifest.attributes('Multi-Release': 'true', 'Actinium-Debug': 'true')
+}
+
+def debugDev = tasks.register('debugDevShadowJar', shadowType) {
+    dependsOn tasks.named('debugClasses'), ':debugger:classes'
+    archiveFileName.set('Actinium-debug-dev.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('dev-libs'))
+    configurations.set([project.configurations.shadowBundle])
+    from(sourceSets.main.output) { exclude variantEntry }
+    from(sourceSets.debug.output)
+    from(debuggerOutput)
+    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
+    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
+    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
+    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
+    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    mergeServiceFiles()
+    manifest.attributes('Implementation-Version': project.version, 'Actinium-Debug': 'true')
+}
+
+tasks.register('runDebugClient', JavaExec) {
+    group = 'unimined runs'
+    description = 'Runs the DEBUG variant with diagnostic choices controlled by the video settings.'
+    dependsOn tasks.named('preRunClient'), debugDev
+    def normal = tasks.named('runClient', JavaExec).get()
+    mainClass.set(normal.mainClass)
+    classpath = normal.classpath
+    javaLauncher.set(normal.javaLauncher)
+    workingDir = normal.workingDir
+    args = normal.args
+    environment normal.environment
+    jvmArgs = normal.jvmArgs.collect { argument ->
+        argument.replace('mixins.actinium.kirino.json', 'mixins.actinium.kirino.json,mixins.actinium.debug.json')
+            .replace(tasks.named('devShadowJar').get().archiveFile.get().asFile.absolutePath,
+            debugDev.get().archiveFile.get().asFile.absolutePath)
+    }
+}
+
+tasks.named('assemble') { dependsOn debugDistribution }
+
+tasks.register('reportDistributionSizes') {
+    group = 'verification'
+    dependsOn tasks.named('distributionJar'), debugDistribution
+    def report = layout.buildDirectory.file('reports/debugger/distribution-sizes.json')
+    outputs.file(report)
+    inputs.files(tasks.named('distributionJar').flatMap { it.archiveFile }, debugDistribution.flatMap { it.archiveFile })
+    doLast {
+        def normal = tasks.named('distributionJar').get().archiveFile.get().asFile
+        def debug = debugDistribution.get().archiveFile.get().asFile
+        def data = [normal: [name: normal.name, bytes: normal.length()],
+            debug: [name: debug.name, bytes: debug.length()], deltaBytes: debug.length() - normal.length()]
+        report.get().asFile.parentFile.mkdirs()
+        report.get().asFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(data)), 'UTF-8')
+        logger.lifecycle('Distribution sizes: normal={} bytes, DEBUG={} bytes, delta={} bytes',
+            normal.length(), debug.length(), debug.length() - normal.length())
+    }
+}
+
+tasks.named('build') { dependsOn tasks.named('reportDistributionSizes') }
+
+def verifyVariants = tasks.register('verifyDebugVariants') {
+    group = 'verification'
+    dependsOn tasks.named('distributionJar'), debugDistribution
+    def normalArtifact = tasks.named('distributionJar').flatMap { it.archiveFile }
+    def debugArtifact = debugDistribution.flatMap { it.archiveFile }
+    def fixture = layout.projectDirectory.file('gradle/fixtures/DebugVariantProbe.java')
+    inputs.files(normalArtifact, debugArtifact, fixture, sourceSets.debug.output, debuggerOutput)
+    doLast {
+        def dedicatedEntries = new HashSet<String>()
+        files(sourceSets.debug.output, debuggerOutput).asFileTree.visit { entry ->
+            if (!entry.directory && entry.path != variantEntry) dedicatedEntries.add(entry.path)
+        }
+        [normalArtifact.get().asFile, debugArtifact.get().asFile].eachWithIndex { artifact, index ->
+            boolean debug = index == 1
+            new JarFile(artifact).withCloseable { archive ->
+                dedicatedEntries.each { name ->
+                    if ((archive.getJarEntry(name) != null) != debug) {
+                        throw new GradleException("Wrong diagnostic entry in ${artifact.name}: ${name}")
+                    }
+                }
+                if ((archive.manifest.mainAttributes.getValue('Actinium-Debug') == 'true') != debug) {
+                    throw new GradleException("Wrong variant manifest: ${artifact.name}")
+                }
+                def refmap = new JsonSlurper().parse(
+                    archive.getInputStream(archive.getJarEntry('mixins.actinium-refmap.json')), 'UTF-8')
+                def debugMixins = dedicatedEntries.findAll { it.startsWith('com/dhj/actinium/mixin/') && it.endsWith('.class') }
+                debugMixins.each { name ->
+                    if (refmap.mappings.containsKey(name.substring(0, name.length() - 6)) != debug) {
+                        throw new GradleException("Wrong diagnostic refmap in ${artifact.name}: ${name}")
+                    }
+                }
+            }
+            def probeRoot = layout.buildDirectory.dir("debugger-variant-probe/${debug ? 'debug' : 'normal'}").get().asFile
+            def classes = new File(probeRoot, 'classes')
+            classes.mkdirs()
+            def classpath = ([classes, artifact] + configurations.forgeLoadingTestClasspath.files)
+                .collect { it.absolutePath }.join(File.pathSeparator)
+            def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
+            def run = { File executable, List arguments ->
+                def process = new ProcessBuilder(([executable.absolutePath] + arguments).collect { it.toString() })
+                    .directory(probeRoot).redirectErrorStream(true).start()
+                def output = process.inputStream.getText('UTF-8')
+                if (process.waitFor() != 0) throw new GradleException("Variant probe failed for ${artifact.name}:\n${output}")
+                logger.lifecycle(output.trim())
+            }
+            run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', classpath, '-d', classes.absolutePath, fixture.asFile.absolutePath])
+            [21, 25].each { version ->
+                def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
+                run(launcher, ['-cp', classpath, 'DebugVariantProbe', debug.toString(),
+                    normalArtifact.get().asFile.absolutePath, debugArtifact.get().asFile.absolutePath])
+            }
+        }
+    }
+}
+
+tasks.named('check') { dependsOn verifyVariants }

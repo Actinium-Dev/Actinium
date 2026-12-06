@@ -1,6 +1,22 @@
 # 基于 JGDT 的渲染调试重构方案
 
-创建日期：2026-12-05。更新日期：2026-12-06。Actinium 基线：`main / 7ac216200`。JGDT 基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。状态：供审阅的重构设计。
+创建日期：2026-12-05。更新日期：2026-12-06。Actinium 基线：`main / 7ac216200`。JGDT 基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。状态：按已确认方案实现中。
+
+## 实现进度
+
+已实现独立 debugger 子项目、普通与 DEBUG 双产物及 dev 任务、DEBUG 页自动开放和默认关闭门控。
+GLSMDebug 诊断与 flight 文件实现已迁入 debugger；异步呈现关联原始帧和提交会话，
+关闭记录后仍等待旧呈现请求完成，GPU checkpoint 在所属上下文有效时清理。
+中文与俄文资源按 UTF-8 无 BOM 保存，三语选项键已补齐。诊断日志的条数限制和相关去重已移除。
+
+2026-12-06 已运行串行 `check build --no-daemon --no-parallel --max-workers=1`。
+根项目测试、普通版专属类型引用检查、Java 21/25 变体入口验证及两种 Jar 的
+Forge/LaunchClassLoader 加载验证通过。最终构建耗时 5 分 18 秒，普通版为 19,896,820 字节，DEBUG 版为
+19,970,496 字节，差值 73,676 字节；尚未包含 JGDT。实机渲染验证待用户执行。
+
+仍需完成统一 CPU 采样、非阻塞 GPU timestamp 与原始帧归属、其余诊断实现隔离、
+设备创建前初始化、完整异常退出和上下文生命周期、自动 low 帧取证、JFR 与 ZIP/HTML 报告。
+JGDT 输出和 native 接入等待上游 Maven 准备完成。以下章节继续作为完整目标与验收要求。
 
 ## 目标与验收
 
@@ -105,6 +121,8 @@ DEBUG 页的可见性由构建变体能力决定，禁止使用可持久化的 d
 
 运行时显示 requested、available、active 和 reason 的实际状态。用户选择不可用能力时输出带模块、OS、JDK、渲染后端和原因的日志。配置错误与资源初始化错误必须报告；关闭功能是显式状态，不用异常捕获伪装成功。禁止新增长期 JVM debug 参数。
 
+诊断日志必须持续输出，禁止设置总条数、单类消息条数、单标签次数或去重停写上限。性能汇总必须输出当前统计窗口内全部已记录条目，禁止按固定 Top N 截断。诊断开关控制日志启停；采样周期与帧历史窗口只控制采集数据，禁止用它们截断已经产生的日志或导出的诊断日志。
+
 GPU PCF SSBO 统计单独控制 shader 变换与 pipeline 重建。普通 CPU profiling 开关只改变采样和输出；保留既有 PCF 统计能力并单独验收。
 
 ## 异常帧捕获与诊断包
@@ -130,7 +148,9 @@ debugger 的子项目 Jar 是内部构建产物，用户安装 DEBUG 主 Jar 即
 
 settings.gradle 注册 debugger，但必须从普通版 embeddedLibraryProjects、runtimeClasspath 和 shadowBundle 中隔离。根项目 debug source set 才依赖 debugger，并可访问公共 main 输出；debugger 自身始终不依赖根项目。两种变体的生成入口、资源、Mixin 配置、服务描述、中间归档和最终输出使用独立路径，禁止通过修改共享输出目录或覆盖同名 class 切换变体。
 
-普通版沿用 mergeEmbeddedLibraryClasses → jar → remapJar → shadowRemapJar → downgradeJar → distributionJar。DEBUG 版建立对应的独立任务链，在 remap 前合并公共业务类、DEBUG 专属入口和 debugger 业务类，然后完成相同映射、必要 relocation 和降级。公共业务类可复用编译结果；每个归档只合并一次同名类。JGDT 作为独立依赖归档在 DEBUG 业务字节码降级完成后加入，禁止加入公共 Shadow 配置。
+公共编译结果先通过 mergeEmbeddedLibraryClasses → jar 汇总，debugJar 加入 DEBUG 专属入口和 debugger 业务类，remapDebugJar 对完整内容执行一次映射。普通版 remapJar 从映射结果中移除 debugger 和 DEBUG source set 的全部输出，并移除对应 refmap 条目，再加入普通入口。普通入口只引用 Java 和模组公共 API，不包含需要 Minecraft 映射的成员。两种变体随后分别执行 Shadow relocation、降级和 distributionJar 打包。必须通过最终归档检查证明普通版专属类与引用隔离，禁止依靠手写类名前缀过滤；过滤集合必须来自实际编译输出。JGDT 作为独立依赖归档在 DEBUG 业务字节码降级完成后加入，禁止加入公共 Shadow 配置。
+
+Unimined 1.4.48 在 remap 工作线程中调用 apply 并等待同一线程池的任务，因此 remap 至少使用两个内部线程。Gradle 任务仍可通过 --no-parallel --max-workers=1 串行调度。连续 remap 两份完整模组在当前 8 GB 堆配置下发生内存溢出，共用映射结果避免重复创建整套类关系。
 
 JGDT 的 Java、native 和版本化目录由独立依赖配置收集，只与最终 debugDistributionJar 合并。debugger 中直接使用 jdk.jfr 的实现同样隔离到独立版本化输出，保留对应 class 版本与目录，普通 base 类通过接口访问。两种变体均保留项目已有 Java 25 MR 资源；DEBUG 变体额外合并 JGDT JFR 11/FFM 25 与 debugger 的版本化实现。必须合并同名服务描述、保留 native 路径和 Multi-Release manifest，并让重复 service 资源进入转换器；普通版只保留自身需要的服务注册。
 

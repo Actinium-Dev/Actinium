@@ -1,5 +1,7 @@
 package net.coderbot.iris.debug;
 
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+
 /**
  * Debug/regression switches consumed by the shader pipeline.
  *
@@ -39,37 +41,37 @@ public final class IrisDebugOptions {
 
     public static boolean pbrDebugEnabled() {
         Bridge b = bridge;
-        return b != null && b.pbrDebugEnabled();
+        return DebugCapabilities.isAvailable() && b != null && b.pbrDebugEnabled();
     }
 
     public static boolean enableActiniumGlDebug() {
         Bridge b = bridge;
-        return b != null && b.enableActiniumGlDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumGlDebug();
     }
 
     public static boolean enableCloudControlDebug() {
         Bridge b = bridge;
-        return b != null && b.enableCloudControlDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.enableCloudControlDebug();
     }
 
     public static boolean enableFrameGlErrorCheck() {
         Bridge b = bridge;
-        return b != null && b.enableFrameGlErrorCheck();
+        return DebugCapabilities.isAvailable() && b != null && b.enableFrameGlErrorCheck();
     }
 
     public static boolean enablePostRenderGlErrorCheck() {
         Bridge b = bridge;
-        return b != null && b.enablePostRenderGlErrorCheck();
+        return DebugCapabilities.isAvailable() && b != null && b.enablePostRenderGlErrorCheck();
     }
 
     public static boolean enableActiniumPerfDebug() {
         Bridge b = bridge;
-        return b != null && b.enableActiniumPerfDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumPerfDebug();
     }
 
     public static boolean enableActiniumGpuPerfDebug() {
         Bridge b = bridge;
-        return b != null && b.enableActiniumGpuPerfDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumGpuPerfDebug();
     }
 
     public static boolean ignoreFramebufferErrors() {

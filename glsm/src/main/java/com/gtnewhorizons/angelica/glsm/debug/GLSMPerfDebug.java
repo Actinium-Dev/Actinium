@@ -1,21 +1,19 @@
 package com.gtnewhorizons.angelica.glsm.debug;
 
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 
 public final class GLSMPerfDebug {
     private static final Logger LOGGER = LogManager.getLogger("GLSMPerfDebug");
     private static final long REPORT_INTERVAL_NS = 1_000_000_000L;
     private static final int SAMPLE_MASK = 255;
-    private static final int MAX_BUFFERBUILDER_SOURCE_LINES = 12;
-    private static final int MAX_CLIENT_ARRAY_STACK_LINES = 12;
     private static final String ENABLED_OVERRIDE = System.getProperty("actinium.glsmPerfDebug");
     private static volatile boolean enabled = resolveEnabled(ENABLED_OVERRIDE, false);
 
@@ -165,9 +163,9 @@ public final class GLSMPerfDebug {
             || !clientArrayStackSamples.isEmpty()) {
             hasContent = true;
         }
-        appendTopEntries(sb, "bufferbuilder.source", bufferBuilderSourceCounts, MAX_BUFFERBUILDER_SOURCE_LINES);
-        appendTopEntries(sb, "bufferbuilder.stackSample", bufferBuilderStackSamples, MAX_BUFFERBUILDER_SOURCE_LINES);
-        appendTopEntries(sb, "clientArray.stackSample", clientArrayStackSamples, MAX_CLIENT_ARRAY_STACK_LINES);
+        appendEntries(sb, "bufferbuilder.source", bufferBuilderSourceCounts);
+        appendEntries(sb, "bufferbuilder.stackSample", bufferBuilderStackSamples);
+        appendEntries(sb, "clientArray.stackSample", clientArrayStackSamples);
         if (fenceReclaimedRegions != 0 || fenceQueuePeak != 0) {
             hasContent = true;
             sb.append(" stream.fence[")
@@ -195,29 +193,18 @@ public final class GLSMPerfDebug {
         return sb.toString();
     }
 
-    private static void appendTopEntries(StringBuilder sb, String label, Object2IntMap<String> counts, int limit) {
-        if (counts.isEmpty()) return;
-        for (int i = 0; i < limit; i++) {
-            String bestKey = null;
-            int bestCount = 0;
-            for (var iterator = FastutilIterators.fastIterator(counts); iterator.hasNext(); ) {
-                Object2IntMap.Entry<String> entry = iterator.next();
-                if (entry.getIntValue() > bestCount) {
-                    bestKey = entry.getKey();
-                    bestCount = entry.getIntValue();
-                }
-            }
-            if (bestKey == null) {
-                break;
-            }
+    private static void appendEntries(StringBuilder sb, String label, Object2IntMap<String> counts) {
+        var entries = new ArrayList<>(counts.object2IntEntrySet());
+        entries.sort(Comparator.<Object2IntMap.Entry<String>>comparingInt(Object2IntMap.Entry::getIntValue)
+            .reversed().thenComparing(Object2IntMap.Entry::getKey));
+        for (var entry : entries) {
             sb.append(' ')
               .append(label)
               .append('[')
-              .append(bestKey)
+              .append(entry.getKey())
               .append(",count=")
-              .append(bestCount)
+              .append(entry.getIntValue())
               .append(']');
-            counts.removeInt(bestKey);
         }
         counts.clear();
     }

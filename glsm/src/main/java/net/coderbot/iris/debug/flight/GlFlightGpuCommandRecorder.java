@@ -9,8 +9,18 @@ import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
  * Bridges primitive GLSM command callbacks into the process-wide GL flight recorder.
  */
 public enum GlFlightGpuCommandRecorder implements GpuCommandRecorder {
-    /** Singleton callback installed only while flight recording is enabled. */
+    /** Stable callback whose destination changes at diagnostic frame boundaries. */
     INSTANCE;
+
+    @Override
+    public boolean isEnabled() {
+        return GlFlightRecording.isEnabled();
+    }
+
+    @Override
+    public void requestCheckpoint(int commandCode) {
+        GlFlightRecording.requestCheckpoint(commandCode);
+    }
 
     @Override
     public void record(

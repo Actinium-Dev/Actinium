@@ -514,7 +514,7 @@ public class DisplayListManager {
             GLStateManager.popState();
         }
         if (unbalancedStatePush) {
-            GLStateManager.warnOnce("unbalanced-state-push", "Display list {} ended with unpopped internal state pushes - closing them", glListId);
+            GLStateManager.LOGGER.warn("Display list {} ended with unpopped internal state pushes - closing them", glListId);
         }
 
         final CompiledDisplayList compiled;
@@ -1048,7 +1048,7 @@ public class DisplayListManager {
     /** Frame-boundary recovery: closes a list that a caller left open, so the next frame records from a clean state. */
     public static void abortIfLeaked() {
         if (Thread.currentThread() == recordingThread && (glListMode != 0 || !compilationStack.isEmpty())) {
-            GLStateManager.warnOnce("frame-leak", "Display list {} left open across a frame boundary - aborting to recover", glListId);
+            GLStateManager.LOGGER.warn("Display list {} left open across a frame boundary - aborting to recover", glListId);
             abortCompilation();
         }
     }

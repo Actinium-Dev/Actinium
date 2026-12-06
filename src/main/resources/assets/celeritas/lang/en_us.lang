@@ -134,3 +134,5 @@ options.actinium.gpuCullingMode=GPU Culling Mode
 options.actinium.gpuCullingMode.tooltip=Selects how chunk sections are culled before they are drawn. CPU Only uses the CPU emitter and its cached region batches. Compute culls sections on the GPU and submits them with indirect multi-draw, which requires GL 4.3 compute shaders, shader storage buffers and indirect multi-draw; the option stays disabled when the driver cannot provide them.
 options.actinium.gpuCullingMode.cpu_only=CPU Only
 options.actinium.gpuCullingMode.compute=Compute
+sodium.options.actinium.crash_recording.name=Crash recording
+sodium.options.actinium.crash_recording.tooltip=Record a bounded history of rendering commands for native crash diagnosis. Changes apply at the next frame.

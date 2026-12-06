@@ -23,7 +23,6 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.lineWidthMin;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.programLifetimeGeneration;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.restorePixelStore;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMAttribStack {
@@ -34,7 +33,7 @@ public final class GLSMAttribStack {
         rejectExitCapture();
         final int slot = ctx().clientAttribStackPointer;
         if (slot >= CLIENT_ATTRIB_STACK_DEPTH) {
-            warnOnce("pushclientattrib-overflow", "glPushClientAttrib called with a full client attribute stack ({} deep); ignoring", CLIENT_ATTRIB_STACK_DEPTH);
+            GLStateManager.LOGGER.warn("glPushClientAttrib called with a full client attribute stack ({} deep); ignoring", CLIENT_ATTRIB_STACK_DEPTH);
             return;
         }
         ctx().vaos.saveClientArrays(slot, mask, ctx().boundVAO, ctx().boundVBO);
@@ -50,7 +49,7 @@ public final class GLSMAttribStack {
     public static void glPopClientAttrib() {
         rejectExitCapture();
         if (ctx().clientAttribStackPointer == 0) {
-            warnOnce("popclientattrib-underflow", "glPopClientAttrib called with an empty client attribute stack; ignoring");
+            GLStateManager.LOGGER.warn("glPopClientAttrib called with an empty client attribute stack; ignoring");
             return;
         }
         final int slot = --ctx().clientAttribStackPointer;

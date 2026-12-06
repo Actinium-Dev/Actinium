@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.glsm;
 
-
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.bytebuf.Pointer;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
@@ -12,7 +11,6 @@ import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
-import com.gtnewhorizons.angelica.glsm.debug.GpuCheckpointTracker;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
@@ -72,7 +70,6 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import lombok.Getter;
 import lombok.Setter;
@@ -122,8 +119,6 @@ import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntSupplier;
 
@@ -221,15 +216,10 @@ public class GLStateManager {
         ctx().batchStateGeneration++;
     }
 
-    static final Set<String> warnedFFPFunctions = new ObjectOpenHashSet<>();
     private static final Reference2ObjectOpenHashMap<Object, GLContextState> drawableContexts = new Reference2ObjectOpenHashMap<>();
 
     public static final Logger LOGGER = LogManager.getLogger("GLSM");
-    private static final Set<String> WARN_ONCE = ConcurrentHashMap.newKeySet();
 
-    public static void warnOnce(String key, String fmt, Object... args) {
-        if (WARN_ONCE.add(key)) LOGGER.warn(fmt, args);
-    }
     static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     public static Thread getMainThread() {
@@ -663,7 +653,7 @@ public class GLStateManager {
             return;
         }
         final GpuCommandRecorder recorder = config.getGpuCommandRecorder();
-        if (recorder != null) {
+        if (recorder != null && recorder.isEnabled()) {
             final boolean cacheTrusted = isGpuDiagnosticCacheTrusted();
             recorder.record(
                 type,
@@ -687,8 +677,8 @@ public class GLStateManager {
             return;
         }
         final GpuCommandRecorder recorder = config.getGpuCommandRecorder();
-        if (recorder != null) {
-            GpuCheckpointTracker.checkpoint(recorder, type.code());
+        if (recorder != null && recorder.isEnabled()) {
+            recorder.requestCheckpoint(type.code());
         }
     }
 
@@ -710,7 +700,7 @@ public class GLStateManager {
      */
     private static boolean hasGpuCommandRecorder() {
         final GLSMInitConfig config = initConfig;
-        return config != null && config.getGpuCommandRecorder() != null;
+        return config != null && config.getGpuCommandRecorder() != null && config.getGpuCommandRecorder().isEnabled();
     }
 
     static boolean isGpuDiagnosticCacheTrusted() {
@@ -1688,19 +1678,19 @@ public class GLStateManager {
 
     private static boolean isLegalClientArray(int conv, int size, int type, int stride) {
         if (stride < 0) {
-            warnOnce("client-array-stride-" + conv, "Negative client array stride {} for conventional slot {}; the array keeps it, the driver rejects it", stride, conv);
+            LOGGER.warn("Negative client array stride {} for conventional slot {}; the array keeps it, the driver rejects it", stride, conv);
         }
         if (VAOManager.isLegalConventional(conv, size, type)) return true;
-        warnOnce("client-array-illegal-" + conv, "Ignoring client array {} with size {} / type 0x{}", conv, size, Integer.toHexString(type));
+        LOGGER.warn("Ignoring client array {} with size {} / type 0x{}", conv, size, Integer.toHexString(type));
         return false;
     }
 
     static boolean isLegalVertexAttrib(int index, int size, int type, int stride, boolean integer) {
         if (stride < 0) {
-            warnOnce("vertex-attrib-stride-" + index, "Negative vertex attribute stride {} for location {}; the pointer keeps it, the driver rejects it", stride, index);
+            LOGGER.warn("Negative vertex attribute stride {} for location {}; the pointer keeps it, the driver rejects it", stride, index);
         }
         if (VAOManager.isLegalGeneric(index, size, type, integer)) return true;
-        warnOnce("vertex-attrib-illegal-" + index, "Ignoring vertex attribute {} with size {} / type 0x{}", index, size, Integer.toHexString(type));
+        LOGGER.warn("Ignoring vertex attribute {} with size {} / type 0x{}", index, size, Integer.toHexString(type));
         return false;
     }
 
@@ -2061,10 +2051,6 @@ public class GLStateManager {
         final Long handle = tlBoundContextHandle.get();
         return handle != null ? handle : 0L;
     }
-
-
-
-
 
     public static void retireDrawableContext(Object contextToken) {
         if (contextToken == displayContextToken) {
@@ -3587,7 +3573,6 @@ public class GLStateManager {
     public static boolean vendorIsNVIDIA() {
         return VENDOR == NVIDIA;
     }
-
 
     public static void glBindFramebuffer(int target, int framebuffer) { GLSMFramebuffer.glBindFramebuffer(target, framebuffer); }
 

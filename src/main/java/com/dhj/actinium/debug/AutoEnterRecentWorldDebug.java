@@ -28,7 +28,7 @@ public final class AutoEnterRecentWorldDebug {
             return;
         }
 
-        if (!ActiniumRuntime.options().debug.autoEnterRecentWorld) {
+        if (!ActiniumRuntime.options().debug.autoEnterRecentWorld()) {
             return;
         }
 

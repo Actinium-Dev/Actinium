@@ -246,6 +246,3 @@ sodium.options.actinium.model_face_culling.tooltip=Cache texture-dependent geome
 
 sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
 sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.
-
-sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
-sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.

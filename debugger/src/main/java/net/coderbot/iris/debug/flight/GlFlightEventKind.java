@@ -17,7 +17,9 @@ public enum GlFlightEventKind {
     /** Records a GPU command immediately before native submission. */
     GPU_COMMAND(6),
     /** Records insertion and non-blocking completion of a GPU fence checkpoint. */
-    GPU_CHECKPOINT(7);
+    GPU_CHECKPOINT(7),
+    /** Correlates queued, executing and completed asynchronous presentation requests. */
+    PRESENTATION(8);
 
     /**
      * Shared declaration-order values; callers must not modify this array.

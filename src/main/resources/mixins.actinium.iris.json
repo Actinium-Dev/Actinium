@@ -27,7 +27,6 @@
     "features.iris.LayerSpiderEyesIrisMixin",
     "features.iris.LocaleIrisMixin",
     "features.iris.MekanismGlowBlendMixin",
-    "features.iris.MinecraftGlDebugMixin",
     "features.iris.MixinGameSettingsClouds",
     "features.iris.ModelBoxAccessor",
     "features.iris.ModelRendererIrisMixin",

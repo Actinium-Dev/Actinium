@@ -17,6 +17,7 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
 - `GTNHLib/`：渲染原语库（tessellator / VBO / VAO / 后处理 / 顶点格式）。
 - `sdl-gpu/`：SDL GPU device、资源、管线、材质与交换链后端。
 - `lwjgl2-backend/`：原版 Forge LWJGL 2 启动路径的渲染后端。
+- `debugger/`：DEBUG 产物专属的诊断实现，依赖 glsm 公共接口；根项目 `src/debug/` 负责页面、配置与 Minecraft 装配。普通入口位于 `src/normal/`。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。
 
 ## 构建模型
@@ -40,6 +41,8 @@ moltenvk（独立分发，不参与主 jar 合并）
 - `moltenvk`：只打包 core plugin 与 macOS 原生库，输出独立 jar。
 
 ### 打包
+
+普通版与 DEBUG 版共用一次 remap。`debugJar` 合并公共输出、DEBUG 入口和 debugger，`remapDebugJar` 生成完整映射结果；`remapJar` 按 DEBUG 实际编译输出移除专属类、资源和 refmap 条目，再放入普通入口。两种变体独立执行 relocation 和降级，最终输出普通 Jar 与 `-debug.jar`。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
 
 - 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。

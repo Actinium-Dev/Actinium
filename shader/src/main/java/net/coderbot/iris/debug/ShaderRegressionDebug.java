@@ -24,11 +24,10 @@ public final class ShaderRegressionDebug {
     private static final String DEBUG_OVERRIDE = System.getProperty("actinium.glDebug");
     private static final boolean DEBUG_OVERRIDE_ENABLED = Boolean.parseBoolean(DEBUG_OVERRIDE);
     private static final Logger LOGGER = LogManager.getLogger("ActiniumShaderDebug");
-    private static final Map<String, Integer> ENTITY_COLOR_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> ENTITY_PHASE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> ITEM_STATE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> TERRAIN_STATE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> BLOCK_MAP_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> ENTITY_COLOR_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> ENTITY_PHASE_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> ITEM_STATE_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> TERRAIN_STATE_COUNTS = new ConcurrentHashMap<>();
 
     private ShaderRegressionDebug() {
     }
@@ -45,10 +44,7 @@ public final class ShaderRegressionDebug {
         }
 
         String label = stage + ":" + entity.getClass().getName();
-        int count = ENTITY_COLOR_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = ENTITY_COLOR_COUNTS.merge(label, 1L, Long::sum);
 
         LOGGER.info(
                 "entity-color stage={} entity={} count={} color=[{},{},{},{}] hurtTime={} deathTime={} phase={} renderedEntity={} renderedItem={}",
@@ -76,10 +72,7 @@ public final class ShaderRegressionDebug {
         // then skips the entity itself, but the enclosing render entry point still reaches here.
         String rendererName = renderer == null ? "<none>" : renderer.getClass().getName();
         String label = stage + ":" + entity.getClass().getName() + ":" + rendererName + ":" + previousPhase + ":" + beganEntityPhase;
-        int count = ENTITY_PHASE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = ENTITY_PHASE_COUNTS.merge(label, 1L, Long::sum);
 
         LOGGER.info(
                 "entity-phase stage={} entity={} renderer={} count={} previousPhase={} beganEntityPhase={} currentPhase={} renderedEntity={} renderedItem={}",
@@ -106,11 +99,7 @@ public final class ShaderRegressionDebug {
                 || Math.abs(color.y()) > 0.0001F
                 || Math.abs(color.z()) > 0.0001F;
         String label = stage + ":" + tinted;
-        int count = ITEM_STATE_COUNTS.merge(label, 1, Integer::sum);
-        int maxCount = tinted ? 8 : 3;
-        if (count > maxCount) {
-            return;
-        }
+        long count = ITEM_STATE_COUNTS.merge(label, 1L, Long::sum);
 
         String itemName = "empty";
         if (stack != null && !stack.isEmpty() && stack.getItem() != null) {
@@ -156,10 +145,7 @@ public final class ShaderRegressionDebug {
                 + ":" + vanillaBlockId
                 + ":" + shaderBlockId
                 + ":" + renderType;
-        int count = TERRAIN_STATE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = TERRAIN_STATE_COUNTS.merge(label, 1L, Long::sum);
 
         LOGGER.info(
                 "terrain-state stage={} block={} count={} pos=[{},{},{}] layer={} metadata={} shaderMetadata={} vanillaBlockId={} shaderBlockId={} renderType={} lightValue={}",
@@ -201,10 +187,7 @@ public final class ShaderRegressionDebug {
                 + ":" + actualStateId
                 + ":" + nbtId
                 + ":" + resolvedId;
-        int count = TERRAIN_STATE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = TERRAIN_STATE_COUNTS.merge(label, 1L, Long::sum);
 
         LOGGER.info(
                 "terrain-id-resolve block={} count={} pos=[{},{},{}] metadata={} shaderMetadata={} providerId={} actualStateId={} nbtId={} resolvedId={}",
@@ -227,10 +210,6 @@ public final class ShaderRegressionDebug {
             return;
         }
 
-        int count = BLOCK_MAP_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 1) {
-            return;
-        }
 
         Reference2ObjectMap<Block, Int2IntMap> blockMetaMatches = BlockRenderingSettings.INSTANCE.getBlockMetaMatches();
         Int2IntMap metaMap = blockMetaMatches != null ? blockMetaMatches.get(block) : null;

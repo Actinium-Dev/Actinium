@@ -38,7 +38,7 @@ class GlFlightIntegrationLogicTest {
     void mapsStableStagePrefixesWithoutLosingTheOriginalLabelHash() throws IOException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
+        session.beginFrame(0L);
 
         session.markStage("composite:draw");
         session.markStage("render-world-pass:0:after-sky");
@@ -78,7 +78,7 @@ class GlFlightIntegrationLogicTest {
     void distinguishesPersistentStreamingBufferEndFrameBoundaries() throws IOException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
+        session.beginFrame(0L);
 
         session.beginStreamingSync(GlFlightStreamingSource.TESSELLATOR);
         session.endStreamingSync(GlFlightStreamingSource.TESSELLATOR);
@@ -137,7 +137,7 @@ class GlFlightIntegrationLogicTest {
             IntList.of(List.of(GpuCommandType.values()).stream().mapToInt(GpuCommandType::code).toArray())
         );
         assertEquals(
-            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
             IntList.of(List.of(GpuCheckpointType.values()).stream().mapToInt(GpuCheckpointType::code).toArray())
         );
         for (GpuCommandType type : GpuCommandType.values()) {
@@ -155,7 +155,7 @@ class GlFlightIntegrationLogicTest {
     void doesNotLeakRenderStageAttributionAcrossCommandThreads() throws IOException, InterruptedException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
+        session.beginFrame(0L);
         session.markStage("composite:draw");
         session.gpuCommand(GpuCommandType.DRAW_ARRAYS, GpuCommandPhase.ISSUED, 1, 2, 3, 4);
 
@@ -182,7 +182,7 @@ class GlFlightIntegrationLogicTest {
     void encodesGpuCommandsAndCheckpointsWithTheCurrentStageContext() throws IOException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
+        session.beginFrame(0L);
         String stageLabel = "composite:draw";
         session.markStage(stageLabel);
 
@@ -254,7 +254,7 @@ class GlFlightIntegrationLogicTest {
     void recordsPipelineEventsWithStableDimensionHashes() throws IOException {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
-        session.beginFrame();
+        session.beginFrame(0L);
 
         session.dimensionChange("overworld", "the_end");
         session.beginPipelineDestroy("overworld");
@@ -353,7 +353,7 @@ class GlFlightIntegrationLogicTest {
         CapturingRecorder recorder = new CapturingRecorder();
         GlFlightRecordingSession session = new GlFlightRecordingSession(recorder);
 
-        assertEquals(0L, session.beginFrame());
+        assertEquals(0L, session.beginFrame(0L));
         session.beginSwap();
         session.endSwap();
         session.endFrame();

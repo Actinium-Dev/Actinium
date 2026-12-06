@@ -2,7 +2,7 @@ package net.coderbot.iris.debug.flight;
 
 final class GlFlightFormat {
     static final long MAGIC = 0x31474F4C46544341L;
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     static final int HEADER_SIZE = 128;
     static final int SLOT_SIZE = 96;
 

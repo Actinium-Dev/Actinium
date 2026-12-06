@@ -930,7 +930,7 @@ public class BatchingFontRenderer {
         }
 
         try {
-            return ActiniumRuntime.options().debug.enableActiniumGlDebug;
+            return ActiniumRuntime.options().debug.enableActiniumGlDebug();
         } catch (RuntimeException ignored) {
             return false;
         }

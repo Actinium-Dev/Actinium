@@ -11,8 +11,6 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Compile-time snapshot of the enabled vertex attributes of the currently bound VAO,
@@ -20,12 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * without depending on live buffer/VAO state.
  */
 public final class AttribSnapshot {
-
-    private static final Set<String> WARN_ONCE = ConcurrentHashMap.newKeySet();
-
-    private static void warnOnce(String key, String fmt, Object... args) {
-        if (WARN_ONCE.add(key)) GLStateManager.LOGGER.warn(fmt, args);
-    }
 
     public record AttribDesc(int location, int size, int type, boolean normalized, int stride, long offset, int sourceVboId, ByteBuffer readBuffer, long readBufferBaseOffset) {
         public int effectiveStride() {
@@ -131,7 +123,7 @@ public final class AttribSnapshot {
                         GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, a.vboId);
                         final int bufferSize = GLSMBuffers.glGetBufferParameteri(GL15.GL_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE);
                         if (bufferSize <= 0) {
-                            warnOnce("vbo-orphaned", "[AttribSnapshot] GL_BUFFER_SIZE={} for VBO {} -- skipping capture", bufferSize, a.vboId);
+                            GLStateManager.LOGGER.warn("[AttribSnapshot] GL_BUFFER_SIZE={} for VBO {} -- skipping capture", bufferSize, a.vboId);
                             return null;
                         }
 
@@ -146,13 +138,13 @@ public final class AttribSnapshot {
                             rEnd = rangeSoleEnd;
                         }
                         if (rEnd > bufferSize) {
-                            warnOnce("vbo-overrun", "[AttribSnapshot] attrib range {}..{} exceeds VBO {} size {} -- skipping capture", rStart, rEnd, a.vboId, bufferSize);
+                            GLStateManager.LOGGER.warn("[AttribSnapshot] attrib range {}..{} exceeds VBO {} size {} -- skipping capture", rStart, rEnd, a.vboId, bufferSize);
                             return null;
                         }
                         final long ro = Math.max(0, rStart);
                         final int rs = (int) (rEnd - ro);
                         if (rs <= 0) {
-                            warnOnce("vbo-empty-range", "[AttribSnapshot] empty attrib range {}..{} for VBO {} -- skipping capture", rStart, rEnd, a.vboId);
+                            GLStateManager.LOGGER.warn("[AttribSnapshot] empty attrib range {}..{} for VBO {} -- skipping capture", rStart, rEnd, a.vboId);
                             return null;
                         }
 

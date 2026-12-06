@@ -35,24 +35,19 @@ import java.util.stream.Collectors;
 public final class IrisGlDebug {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumGLDebug");
     private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(4);
-    private static final Set<String> LOGGED_CELERITAS_PROGRAMS = ConcurrentHashMap.newKeySet();
-    private static final Set<String> LOGGED_CELERITAS_STATES = ConcurrentHashMap.newKeySet();
-    private static final Set<String> LOGGED_FULLSCREEN_PROGRAMS = ConcurrentHashMap.newKeySet();
-    private static final Set<String> LOGGED_FULLSCREEN_STATES = ConcurrentHashMap.newKeySet();
-	private static final Map<String, Integer> FRAMEBUFFER_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> TEXTURE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> MATERIAL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<Integer, Integer> TERRAIN_MID_TEX_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> ENTITY_PHASE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> SAMPLER_INIT_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> GLSM_EVENT_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> FRAMEBUFFER_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> TEXTURE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> MATERIAL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> ENTITY_PHASE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> SAMPLER_INIT_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> GLSM_EVENT_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
 	private static final Map<String, WorldPassStageTiming> WORLD_PASS_STAGE_TIMINGS = new ConcurrentHashMap<>();
 	private static final Map<String, WorldPassStageTiming> RENDER_GLOBAL_STAGE_TIMINGS = new ConcurrentHashMap<>();
 	private static final Map<String, RenderGlobalCounterTiming> RENDER_GLOBAL_COUNTER_TIMINGS = new ConcurrentHashMap<>();
 	private static final Map<String, TerrainRendererTiming> TERRAIN_RENDERER_TIMINGS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
 	private static final boolean ENABLE_TEXTURE_UNIT_LOGS = Boolean.getBoolean("actinium.debug.textureUnitLogs");
 	private static final boolean ENABLE_PORTAL_RENDER_LOGS = Boolean.getBoolean("actinium.debug.portalRenderLogs");
 	private static long lastShadowEntityLogTime;
@@ -102,10 +97,6 @@ public final class IrisGlDebug {
     }
 
     public static boolean isEnabled() {
-		String override = System.getProperty("actinium.glDebug");
-		if (override != null) {
-			return Boolean.parseBoolean(override);
-		}
 
         try {
             return IrisDebugOptions.enableActiniumGlDebug();
@@ -115,10 +106,6 @@ public final class IrisGlDebug {
     }
 
     public static boolean isCloudControlDebugEnabled() {
-        String override = System.getProperty("actinium.cloudControlDebug");
-        if (override != null) {
-            return Boolean.parseBoolean(override);
-        }
 
         try {
             return IrisDebugOptions.enableCloudControlDebug();
@@ -133,13 +120,8 @@ public final class IrisGlDebug {
 		}
 	}
 
-	public static boolean shouldLogGlsmEvent(String label, int maxCount) {
-		if (!shouldCaptureGlState()) {
-			return false;
-		}
-
-		int count = GLSM_EVENT_COUNTS.merge(label, 1, Integer::sum);
-		return count <= maxCount;
+	public static boolean shouldLogGlsmEvent() {
+		return shouldCaptureGlState();
 	}
 
 	public static boolean shouldLogTextureUnitEvents() {
@@ -660,10 +642,7 @@ public final class IrisGlDebug {
 		}
 
 		String label = "draw-error:" + stage + ":" + source + ":" + error + ":" + drawMode + ":" + vertexFlags + ":" + stride;
-		int count = GLSM_EVENT_COUNTS.merge(label, 1, Integer::sum);
-		if (count > 8) {
-			return;
-		}
+		long count = GLSM_EVENT_COUNTS.merge(label, 1L, Long::sum);
 
 		VIEWPORT.clear();
 		GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
@@ -715,10 +694,6 @@ public final class IrisGlDebug {
 	}
 
 	public static boolean shouldCheckPreRenderGlErrors() {
-		String override = System.getProperty("actinium.frameGlErrorCheck");
-		if (override != null) {
-			return Boolean.parseBoolean(override);
-		}
 
 		try {
 			return IrisDebugOptions.enableFrameGlErrorCheck();
@@ -728,10 +703,6 @@ public final class IrisGlDebug {
 	}
 
 	public static boolean shouldCheckPostRenderGlErrors() {
-		String override = System.getProperty("actinium.postRenderGlErrorCheck");
-		if (override != null) {
-			return Boolean.parseBoolean(override);
-		}
 
 		try {
 			return IrisDebugOptions.enablePostRenderGlErrorCheck();
@@ -741,10 +712,6 @@ public final class IrisGlDebug {
 	}
 
 	private static boolean isPerfDebugEnabled() {
-		String override = System.getProperty("actinium.perfDebug");
-		if (override != null) {
-			return Boolean.parseBoolean(override);
-		}
 
 		try {
 			return IrisDebugOptions.enableActiniumPerfDebug();
@@ -754,10 +721,6 @@ public final class IrisGlDebug {
 	}
 
 	private static boolean isGpuPerfDebugEnabled() {
-		String override = System.getProperty("actinium.gpuPerfDebug");
-		if (override != null) {
-			return Boolean.parseBoolean(override);
-		}
 
 		try {
 			return IrisDebugOptions.enableActiniumGpuPerfDebug();
@@ -772,10 +735,7 @@ public final class IrisGlDebug {
         }
 
 		String label = "sampler-init:" + program + ":" + mode + ":" + name + ":" + assignedUnit;
-		int count = SAMPLER_INIT_COUNTS.merge(label, 1, Integer::sum);
-		if (count > 4) {
-			return;
-		}
+		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
 
 		logDebugInfo(
 			"sampler-init program={} mode={} name={} count={} location={} unit={}",
@@ -795,10 +755,7 @@ public final class IrisGlDebug {
 
 		String joinedNames = String.join(",", names);
 		String label = "sampler-intercept:" + program + ":" + mode + ":" + requestedUnit + ":" + override + ":" + joinedNames;
-		int count = SAMPLER_INIT_COUNTS.merge(label, 1, Integer::sum);
-		if (count > 4) {
-			return;
-		}
+		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
 
 		logDebugInfo(
 			"sampler-intercept program={} mode={} requestedUnit={} override={} count={} names=[{}]",
@@ -817,10 +774,7 @@ public final class IrisGlDebug {
         }
 
 		String label = "pipeline-inputs:" + stage + ":" + phase + ":" + availability + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain;
-		int count = SAMPLER_INIT_COUNTS.merge(label, 1, Integer::sum);
-		if (count > 8) {
-			return;
-		}
+		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
 
 		logDebugInfo(
 			"pipeline-inputs stage={} phase={} availability={} count={} shadow={} mainBound={} fullscreen={} postChain={}",
@@ -841,10 +795,7 @@ public final class IrisGlDebug {
         }
 
 		String label = "program-sampler-state:" + stage + ":" + program + ":" + availability + ":" + phase;
-		int count = SAMPLER_INIT_COUNTS.merge(label, 1, Integer::sum);
-		if (count > 4) {
-			return;
-		}
+		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
 
 		logDebugInfo(
 			"program-sampler-state stage={} program={} phase={} availability={} count={} values[tex={}, lightmap={}, gaux4={}, shadowtex0={}, shadowtex1={}, shadowcolor0={}]",
@@ -992,7 +943,7 @@ public final class IrisGlDebug {
 
         boolean white = minR >= 245 && minG >= 245 && minB >= 245;
         boolean solid = maxR - minR <= 3 && maxG - minG <= 3 && maxB - minB <= 3;
-        int count = WHITE_SCREEN_PROBE_COUNTS.merge(label, 1, Integer::sum);
+        long count = WHITE_SCREEN_PROBE_COUNTS.merge(label, 1L, Long::sum);
 
         Minecraft mc = Minecraft.getMinecraft();
         Framebuffer main = mc.getFramebuffer();
@@ -1042,9 +993,6 @@ public final class IrisGlDebug {
             return;
         }
 
-        if (!LOGGED_CELERITAS_PROGRAMS.add(passName + ":" + program)) {
-            return;
-        }
 
         String attributeLocations = attributes.stream()
             .map(attribute -> attribute.getName() + "=" + GL20.glGetAttribLocation(program, attribute.getName()))
@@ -1091,9 +1039,6 @@ public final class IrisGlDebug {
             return;
         }
 
-        if (!LOGGED_CELERITAS_STATES.add(passName + ":" + program)) {
-            return;
-        }
 
         VIEWPORT.clear();
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
@@ -1164,10 +1109,7 @@ public final class IrisGlDebug {
         }
 
         String label = source + ":" + blockId + ":" + renderType;
-        int count = MATERIAL_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = MATERIAL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "terrain-material source={} count={} blockId={} renderType={} lightValue={} local=[{},{},{}] uv=[{},{}]",
@@ -1189,7 +1131,7 @@ public final class IrisGlDebug {
             return false;
         }
 
-        return TERRAIN_MID_TEX_COUNTS.merge(blockId, 1, Integer::sum) <= 8;
+        return true;
     }
 
     public static void logTerrainMidTexSample(
@@ -1261,10 +1203,7 @@ public final class IrisGlDebug {
         }
 
         String label = "shadow-terrain-layer:" + stage + ":" + passName + ":" + visibleChunks;
-        int count = FRAMEBUFFER_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = FRAMEBUFFER_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "shadow-terrain-layer stage={} pass={} visibleChunks={} program={} fb={} viewport=[{},{},{},{}]",
@@ -1323,10 +1262,7 @@ public final class IrisGlDebug {
         }
 
         String label = entityType + ":" + GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "shadow-entity-draw entity={} count={} relative=[{},{},{}] yaw={} partialTicks={} program={} fb={} modelview={} projection={}",
@@ -1350,10 +1286,7 @@ public final class IrisGlDebug {
         }
 
         String label = "entity-cull:" + reason + ":" + entityType + ":" + pass;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "entity-cull reason={} entity={} pass={} count={} program={} fb={} viewport=[{},{},{},{}]",
@@ -1376,10 +1309,7 @@ public final class IrisGlDebug {
         }
 
         String label = "entity-loop:" + stage + ":" + pass + ":" + gathered + ":" + rendered + ":" + shadowSkipped + ":" + frustumSkipped + ":" + celeritasSkipped + ":" + blockSkipped;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "entity-loop stage={} pass={} count={} gathered={} rendered={} skipped[shadow={}, frustum={}, celeritas={}, block={}] irisEntities={} phase={} program={} fb={} viewport=[{},{},{},{}]",
@@ -1409,10 +1339,7 @@ public final class IrisGlDebug {
         }
 
         String label = entityType + ":" + previousPhase + ":" + beganEntityPhase;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "entity-phase entity={} count={} previousPhase={} beganEntityPhase={} program={} fb={} viewport=[{},{},{},{}] uniforms[modelView={}, projection={}]",
@@ -1437,10 +1364,7 @@ public final class IrisGlDebug {
         }
 
         String label = "entity-render:" + stage + ":" + entityType + ":" + rendererType;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "entity-render stage={} entity={} renderer={} phase={} entityId={} count={} program={} fb={} viewport=[{},{},{},{}]",
@@ -1465,10 +1389,7 @@ public final class IrisGlDebug {
         }
 
         String label = "world-pass-state:" + stage + ":" + phase + ":" + subject;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         final var blend = GLStateManager.getBlendState();
         final var alpha = GLStateManager.getAlphaState();
@@ -1513,10 +1434,7 @@ public final class IrisGlDebug {
         }
 
         String label = "texture-bindings:" + stage + ":" + phase + ":" + subject;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
@@ -1546,10 +1464,7 @@ public final class IrisGlDebug {
         }
 
         String label = "pipeline-skip:" + stage + ":" + phase + ":" + shadow + ":" + mainBound + ":" + renderingWorld + ":" + fullscreen + ":" + postChain;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "pipeline-skip stage={} count={} phase={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
@@ -1576,10 +1491,7 @@ public final class IrisGlDebug {
         }
 
         String label = "pass-bind:" + stage + ":" + phase + ":" + previousProgram + ":" + nextProgram;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "pass-bind stage={} count={} phase={} previousProgram={} nextProgram={} currentProgram={} fb={} viewport=[{},{},{},{}]",
@@ -1603,10 +1515,7 @@ public final class IrisGlDebug {
         }
 
         String label = "phase-change:" + stage + ":" + previousPhase + ":" + nextPhase + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain + ":" + inputs;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "phase-change stage={} count={} previousPhase={} nextPhase={} inputs={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
@@ -1635,10 +1544,7 @@ public final class IrisGlDebug {
         }
 
         String label = "program-override:" + stage + ":" + phase + ":" + oldProgram + ":" + newProgram + ":" + activePassProgram + ":" + shouldOverrideShaders + ":" + renderingLevel + ":" + ownedProgram + ":" + unlockedDepthColor + ":" + invokedOverride;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 12) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "program-override stage={} count={} phase={} oldProgram={} newProgram={} activePassProgram={} shouldOverride={} renderingLevel={} ownedProgram={} unlockedDepthColor={} invokedOverride={} currentProgram={} fb={} viewport=[{},{},{},{}]",
@@ -1668,10 +1574,7 @@ public final class IrisGlDebug {
         }
 
         String label = "mod-program-override:" + stage + ":" + phase + ":" + previousProgram + ":" + activePassProgram + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain + ":" + inputs;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         logDebugInfo(
             "mod-program-override stage={} count={} phase={} inputs={} previousProgram={} activePassProgram={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
@@ -1701,10 +1604,7 @@ public final class IrisGlDebug {
         }
 
         String label = "fb-attachments:" + stage + ":" + phase;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         StringBuilder attachments = new StringBuilder();
         for (int i = 0; i < maxAttachments; i++) {
@@ -1755,10 +1655,7 @@ public final class IrisGlDebug {
         }
 
         String label = stage + ":" + phase + ":" + condition + ":" + shadow + ":" + mainBound + ":" + program;
-        int count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 8) {
-            return;
-        }
+        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         final var blend = GLStateManager.getBlendState();
 
@@ -1815,9 +1712,6 @@ public final class IrisGlDebug {
             return;
         }
 
-        if (!LOGGED_FULLSCREEN_PROGRAMS.add(stageName + ":" + sourceName + ":" + program)) {
-            return;
-        }
 
         logDebugInfo(
             "fullscreen-program stage={} source={} program={} drawBuffers={} uniforms=[colortex1={}, colortex3={}, colortex12={}, colortex14={}, depthtex1={}, dhDepthTex={}, dhDepthTex1={}, frameMod={}, cameraPosition={}, previousCameraPosition={}, gbufferProjection={}, gbufferProjectionInverse={}, dhProjection={}, dhProjectionInverse={}, gbufferModelViewInverse={}, gbufferPreviousModelView={}, gbufferPreviousProjection={}, dhNearPlane={}, dhFarPlane={}, dhRenderDistance={}, pixelSizeX={}, pixelSizeY={}]",
@@ -1855,9 +1749,6 @@ public final class IrisGlDebug {
             return;
         }
 
-        if (!LOGGED_FULLSCREEN_STATES.add(stageName + ":" + sourceName + ":" + program)) {
-            return;
-        }
 
         VIEWPORT.clear();
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
@@ -1912,10 +1803,7 @@ public final class IrisGlDebug {
         }
 
         String label = framebufferSamplePhase + ":" + stageName + ":" + sourceName + ":" + program;
-        int count = TEXTURE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = TEXTURE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         VIEWPORT.clear();
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
@@ -1979,8 +1867,8 @@ public final class IrisGlDebug {
         }
 
         String phasedLabel = framebufferSamplePhase + ":" + label;
-        int count = FRAMEBUFFER_SAMPLE_COUNTS.merge(phasedLabel, 1, Integer::sum);
-        if (count > 4 || localColorAttachments <= 0) {
+        long count = FRAMEBUFFER_SAMPLE_COUNTS.merge(phasedLabel, 1L, Long::sum);
+        if (localColorAttachments <= 0) {
             return;
         }
 
@@ -2038,10 +1926,7 @@ public final class IrisGlDebug {
         }
 
         String label = "chain:" + stage + ":" + subject;
-        int count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         RenderTarget target3 = renderTargets.get(3);
         RenderTarget target5 = renderTargets.get(5);
@@ -2082,10 +1967,7 @@ public final class IrisGlDebug {
         }
 
         String label = "depth:" + stage + ":" + subject;
-        int count = TEXTURE_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = TEXTURE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         RenderTarget target12 = renderTargets.get(12);
         if (target12 == null) {
@@ -2128,10 +2010,7 @@ public final class IrisGlDebug {
         }
 
         String label = "cloud-terrain:" + stage + ":" + subject;
-        int count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 4) {
-            return;
-        }
+        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         VIEWPORT.clear();
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
@@ -2210,10 +2089,7 @@ public final class IrisGlDebug {
         }
 
         String label = stage + ":" + subject;
-        int count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1, Integer::sum);
-        if (count > 6) {
-            return;
-        }
+        long count = CLOUD_CONTROL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
 
         RenderTarget target0 = renderTargets.get(0);
         RenderTarget target4 = renderTargets.get(4);

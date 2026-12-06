@@ -1602,7 +1602,7 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
         } else if (GLStateManager.capabilities.GL_EXT_shader_image_load_store) {
             EXTShaderImageLoadStore.glBindImageTextureEXT(unit, texture, level, layered, layer, access, format);
         } else {
-            GLStateManager.warnOnce("bindImageTexture", "glBindImageTexture ignored: no image load/store support");
+            GLStateManager.LOGGER.warn("glBindImageTexture ignored: no image load/store support");
         }
     }
 
@@ -1908,5 +1908,4 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
 }
-
 

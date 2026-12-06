@@ -29,7 +29,7 @@ class DependencyDirectionTest {
 
     private static final String ROOT = "root";
     private static final List<String> MODULES = List.of(
-        ROOT, "shader", "glsm", "GTNHLib", "celeritas-common", "sdl-gpu", "lwjgl2-backend"
+        ROOT, "shader", "glsm", "GTNHLib", "celeritas-common", "sdl-gpu", "lwjgl2-backend", "debugger"
     );
 
     private static CompiledType read(String module, byte[] bytes) {
@@ -75,7 +75,10 @@ class DependencyDirectionTest {
                 final String owner = owners.get(reference);
                 final boolean reverseRootReference = !type.module().equals(ROOT)
                     && (ROOT.equals(owner) || (reference.startsWith("com/dhj/actinium/") && owner == null));
-                if (reverseRootReference) {
+                boolean reverseDebuggerReference = "debugger".equals(owner) && !"debugger".equals(type.module());
+                boolean debuggerHostDependency = "debugger".equals(type.module())
+                    && Set.of("shader", "celeritas-common", "sdl-gpu", "lwjgl2-backend").contains(owner == null ? "" : owner);
+                if (reverseRootReference || reverseDebuggerReference || debuggerHostDependency) {
                     violations.add(type.module() + ": " + type.name() + " -> " + reference
                         + " (owner=" + owner + ")");
                 }

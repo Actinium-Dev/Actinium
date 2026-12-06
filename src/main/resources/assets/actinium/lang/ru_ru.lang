@@ -1,4 +1,10 @@
 sodium.options.actinium.production_diagnostics.name=Диагностика рабочей среды
+sodium.options.actinium.auto_enter_recent_world.name=Автовход в последний локальный мир
+sodium.options.actinium.auto_enter_recent_world.tooltip=После запуска один раз открывает локальный мир с самым поздним временем LastPlayed. Если длительность теста больше нуля, сохраняет снимок экрана после прогрева и завершает игру по окончании измерений. По умолчанию отключено.
+sodium.options.actinium.benchmark_warmup_seconds.name=Прогрев перед тестом (секунды)
+sodium.options.actinium.benchmark_warmup_seconds.tooltip=После загрузки мира и игрока выполняет отрисовку в течение указанного времени, затем сохраняет снимок экрана и начинает измерение производительности.
+sodium.options.actinium.benchmark_duration_seconds.name=Длительность теста (секунды)
+sodium.options.actinium.benchmark_duration_seconds.tooltip=Измеряет производительность отрисовки в течение указанного реального времени, затем завершает Minecraft. При значении 0 открывает мир и оставляет клиент работающим.
 sodium.options.actinium.production_diagnostics.tooltip=Записывает в лог информацию об окружении Actinium, конфигурации и ключевых применённых миксах. Полезно для сравнения поведения в среде разработки и в сборке.
 sodium.options.actinium.entity_render_diagnostics.name=Диагностика рендеринга сущностей
 sodium.options.actinium.entity_render_diagnostics.tooltip=Записывает причины отказа пакетного рендеринга, немедленную отрисовку выброшенных предметов и причины отказа пакетного рендеринга огня. Увеличивает объём лога, по умолчанию отключено. Чтобы записать в лог сведения о рендерерах, уже исключённых из пакетного рендеринга, включите эту опцию и перезапустите клиент.
@@ -232,3 +238,12 @@ options.actinium.resource_packs.extended_textures=Расширенные тек�
 options.actinium.resource_packs.extended_textures.tooltip=Применяет анимации текстур, пользовательские шрифты, циферблаты, панорамы и фоны загрузки.
 options.actinium.fpsReducer.guiWorldLimit=FPS мира за игровым меню
 options.actinium.fpsReducer.guiWorldLimit.tooltip=Ограничивает частоту отрисовки мира при открытом игровом экране. Интерфейс использует обычное ограничение FPS. Значение 0 отключает ограничение мира.
+
+sodium.options.actinium.gpu_cube_data.name=Данные моделей на GPU
+sodium.options.actinium.gpu_cube_data.tooltip=Хранит общую геометрию и позы моделей на GPU и выполняет поддерживаемые вычисления вершин. Использует дополнительные буферы GPU. Доступность зависит от активного бэкенда и шейдерной программы. По умолчанию отключено. Требуется перезапуск игры.
+
+sodium.options.actinium.model_face_culling.name=Удаление прозрачных граней статических моделей
+sodium.options.actinium.model_face_culling.tooltip=Кэширует геометрию стандартных статических моделей с отсечением по прозрачности и удаляет полностью прозрачные грани. Увеличивает расход памяти на кэш. Работает без набора шейдеров и только с подходящими статическими текстурами. По умолчанию отключено.
+
+sodium.options.actinium.gpu_shadow_projection.name=Проекция теней на GPU
+sodium.options.actinium.gpu_shadow_projection.tooltip=Вычисляет UV-координаты и непрозрачность теней сущностей на GPU независимо от данных моделей. Использует дополнительные буферы GPU. Требуется поддержка бэкенда и шейдерной программы. По умолчанию отключено. Требуется перезапуск игры.

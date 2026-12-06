@@ -6,19 +6,14 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
-import java.util.Arrays;
-import java.util.Set;
-
 /** Uncaptured state changes draw the queued batch before the mutation takes effect. */
 final class BatchStateFallback {
     private static final Logger LOGGER = LogManager.getLogger("BatchStateFallback");
-    private static final Set<String> LOGGED_STATE_SITES = new ObjectOpenHashSet<>();
     private static final Runnable FLUSH = BatchStateFallback::flush;
 
     static void install() {
@@ -34,13 +29,13 @@ final class BatchStateFallback {
         if (!models.isActive() && !tesrs.hasPendingGeometry()) return;
         // Pass setup may establish defaults after beginPass, before any renderer or queued draw.
         if (!models.hasQueuedGeometry() && !tesrs.hasQueuedGeometry() && !BatchEligibility.insideRenderer()) return;
-        if (models.entityPassActive() && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics) {
+        if (models.entityPassActive() && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
             final boolean inside = BatchEligibility.insideRenderer();
             final Throwable trace = new Throwable();
             if (inside) {
                 logStateChangeSite(trace);
             }
-            GLStateManager.warnOnce("batch-fallback-entities:" + inside, "Uncaptured state change {} a renderer flushed the entity batch early",
+            LOGGER.warn("Uncaptured state change {} a renderer flushed the entity batch early",
                 inside ? "inside" : "between", trace);
         }
         final int mode = GLSMMatrices.getMatrixMode().getMode();
@@ -70,10 +65,7 @@ final class BatchStateFallback {
                 continue;
             }
             final String site = frame.toString();
-            final String key = Arrays.toString(stack);
-            if (LOGGED_STATE_SITES.add(key)) {
-                LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] uncapturedStateChange site={} stack", site, trace);
-            }
+            LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] uncapturedStateChange site={} stack", site, trace);
             return;
         }
     }
