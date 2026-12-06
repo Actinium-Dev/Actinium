@@ -38,6 +38,10 @@ moltenvk（独立分发，不参与主 jar 合并）
 - `celeritas-common`：`api project(':glsm')`，无 resources。
 - `shader`：`api project(':glsm') + project(':GTNHLib') + project(':celeritas-common')`，无 resources。
 - `lwjgl2-backend`、`sdl-gpu`：渲染后端，依赖 `glsm`。
+- GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
+  查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
+  地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
+  上下文销毁前删除当前查询；原生销毁已完成时取消对应记录，禁止访问其他上下文的同号查询。
 - `moltenvk`：只打包 core plugin 与 macOS 原生库，输出独立 jar。
 
 ### 打包

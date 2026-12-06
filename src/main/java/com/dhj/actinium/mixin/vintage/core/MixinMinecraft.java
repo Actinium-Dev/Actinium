@@ -25,6 +25,8 @@ import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
@@ -76,8 +78,7 @@ public class MixinMinecraft {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
         }
-        long frameId = RenderFrames.begin();
-        GlFlightRecording.beginFrame(frameId);
+        GlFlightRecording.beginFrame(RenderFrames.current());
         SdlFrameLifecycle.beginFrame();
         EndPortalCompositeRenderer.beginFrame();
         GlintClock.beginFrame(Minecraft.getSystemTime());
@@ -175,15 +176,28 @@ public class MixinMinecraft {
         // The pacer owns the cadence, so the vanilla limiter's sleep-and-yield loop is not called.
     }
 
-    @Inject(method = "runGameLoop", at = @At("RETURN"))
-    private void actinium$finishFlightRecorderFrame(CallbackInfo ci) {
-        GlFlightRecording.endFrame();
-        RenderFrames.end();
+    @WrapMethod(method = "runGameLoop")
+    private void actinium$recordRenderFrame(Operation<Void> original) {
+        RenderFrames.begin();
+        try {
+            original.call();
+        } finally {
+            try {
+                GpuTimings.poll();
+            } finally {
+                try {
+                    GlFlightRecording.endFrame();
+                } finally {
+                    RenderFrames.end();
+                }
+            }
+        }
     }
 
     @Inject(method = "shutdownMinecraftApplet",
         at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;destroy()V", remap = false))
     private void actinium$closeFlightRecorder(CallbackInfo ci) {
+        GpuTimings.closeCurrentContext();
         GlFlightRecording.closeNormally();
     }
 

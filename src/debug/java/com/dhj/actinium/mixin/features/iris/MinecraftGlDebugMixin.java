@@ -1,6 +1,10 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.EntityRenderer;
+import net.minecraft.client.shader.Framebuffer;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.dhj.actinium.debug.MinecraftFrameDiagnostics;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
@@ -81,19 +85,17 @@ public class MinecraftGlDebugMixin {
         }
     }
 
-    @Inject(
+    @WrapOperation(
         method = "runGameLoop",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;updateCameraAndRender(FJ)V")
     )
-    private void actinium$startFrameRenderTimer(CallbackInfo ci) {
+    private void actinium$timeFrameRender(EntityRenderer renderer, float partialTicks, long finishTimeNano, Operation<Void> original) {
         this.actinium$diagnostics.startFrameRenderTimer();
-    }
-
-    @Inject(
-        method = "runGameLoop",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;updateCameraAndRender(FJ)V", shift = At.Shift.AFTER)
-    )
-    private void actinium$checkAfterGameRenderer(CallbackInfo ci) {
+        try {
+            original.call(renderer, partialTicks, finishTimeNano);
+        } finally {
+            this.actinium$diagnostics.finishFrameRenderTimer();
+        }
         this.actinium$diagnostics.checkAfterGameRenderer();
     }
 
@@ -153,19 +155,17 @@ public class MinecraftGlDebugMixin {
         this.actinium$diagnostics.probeAfterMainFramebufferBind();
     }
 
-    @Inject(
+    @WrapOperation(
         method = "runGameLoop",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;framebufferRender(II)V")
     )
-    private void actinium$startFrameOutputTimer(CallbackInfo ci) {
+    private void actinium$timeFrameOutput(Framebuffer framebuffer, int width, int height, Operation<Void> original) {
         this.actinium$diagnostics.startFrameOutputTimer();
-    }
-
-    @Inject(
-        method = "runGameLoop",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;framebufferRender(II)V", shift = At.Shift.AFTER)
-    )
-    private void actinium$checkAfterFramebufferRender(CallbackInfo ci) {
+        try {
+            original.call(framebuffer, width, height);
+        } finally {
+            this.actinium$diagnostics.finishFrameOutputTimer();
+        }
         this.actinium$diagnostics.checkAfterFramebufferRender();
     }
 

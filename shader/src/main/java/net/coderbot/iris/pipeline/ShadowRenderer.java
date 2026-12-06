@@ -1,5 +1,9 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
+
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
@@ -783,13 +787,18 @@ public class ShadowRenderer {
 	}
 
 	public void renderShadows(EntityRenderer levelRenderer, Camera playerCamera) {
+		long view = GpuTimings.beginView(RenderViewKind.SHADOW);
+		long gpuToken = GpuTimings.begin(GpuStage.SHADOW_RENDER);
 		final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
 		final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_RENDER) : 0L;
 		try {
 			renderShadowsInternal(levelRenderer, playerCamera, perfDebugEnabled);
 		} finally {
-			if (perfDebugEnabled) {
-				GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+			try {
+				GpuTimings.end(gpuToken);
+				if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+			} finally {
+				GpuTimings.endView(view);
 			}
 		}
 	}

@@ -3,14 +3,14 @@ package dhj.embeddedt.embeddium.impl.render.chunk;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.common.util.TimeUtil;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
-import dhj.embeddedt.embeddium.impl.gl.profiling.TimerQueryManager;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
@@ -51,7 +51,6 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
@@ -168,7 +167,6 @@ public abstract class RenderSectionManager {
 
     protected final ReferenceSet<RenderSection> sectionsWithGlobalEntities = new ReferenceOpenHashSet<>();
 
-    private final Object2ObjectOpenHashMap<TerrainRenderPass, TimerQueryManager> renderPassDrawTimers = new Object2ObjectOpenHashMap<>();
 
     protected final ReferenceSet<RenderSection> sectionsRequestingUpdate = new ReferenceOpenHashSet<>();
 
@@ -248,9 +246,6 @@ public abstract class RenderSectionManager {
             task.run();
         }
 
-        if (RenderDebugHooksHolder.shouldCaptureGpuPerfTiming()) {
-            this.renderPassDrawTimers.values().forEach(TimerQueryManager::updateTime);
-        }
     }
 
     /**
@@ -584,21 +579,11 @@ public abstract class RenderSectionManager {
         RenderDevice device = RenderDevice.INSTANCE;
         CommandList commandList = device.createCommandList();
 
-        boolean shouldProfile = isDebugInfoShown() && RenderDebugHooksHolder.shouldCaptureGpuPerfTiming();
-
-        TimerQueryManager timer = null;
-
-        if (shouldProfile) {
-            timer = renderPassDrawTimers.computeIfAbsent(pass, $ -> new TimerQueryManager());
-            timer.startProfiling();
-        }
-
+        long token = GpuTimings.begin(gpuStage(pass), pass.name());
         try {
             this.chunkRenderer.render(matrices, commandList, this.getCurrentRenderListManager().getRenderLists(), pass, occlusionCamera, camera);
         } finally {
-            if (shouldProfile) {
-                timer.finishProfiling();
-            }
+            GpuTimings.end(token);
         }
 
         commandList.flush();
@@ -1078,8 +1063,6 @@ public abstract class RenderSectionManager {
             this.chunkRenderer.delete(commandList);
         }
 
-        this.renderPassDrawTimers.values().forEach(TimerQueryManager::close);
-        this.renderPassDrawTimers.clear();
 
         this.sectionsWithGlobalEntities.clear();
     }
@@ -1303,11 +1286,20 @@ public abstract class RenderSectionManager {
 
     private Object2LongMap<TerrainRenderPass> computeRenderPassTimingsMap() {
         Object2LongOpenHashMap<TerrainRenderPass> map = new Object2LongOpenHashMap<>();
-        for (var iterator = FastutilIterators.fastIterator(renderPassDrawTimers); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            map.put(entry.getKey(), entry.getValue().getLastTime());
-        }
+        this.renderPassConfiguration.getAllKnownRenderPasses().forEach(pass -> {
+            var timing = GpuTimings.latest(gpuStage(pass), pass.name());
+            if (timing != null) map.put(pass, timing.gpuNanos());
+        });
         return map;
+    }
+
+    private static GpuStage gpuStage(TerrainRenderPass pass) {
+        return switch (pass.semantic()) {
+            case SOLID -> GpuStage.TERRAIN_SOLID;
+            case CUTOUT -> GpuStage.TERRAIN_CUTOUT;
+            case TRANSLUCENT -> GpuStage.TERRAIN_TRANSLUCENT;
+            case WATER -> GpuStage.TERRAIN_WATER;
+        };
     }
 
     protected final Supplier<Object2LongMap<TerrainRenderPass>> renderPassTimingsDebounced = new ExpiringSupplier<>(this::computeRenderPassTimingsMap, 1, TimeUnit.SECONDS);

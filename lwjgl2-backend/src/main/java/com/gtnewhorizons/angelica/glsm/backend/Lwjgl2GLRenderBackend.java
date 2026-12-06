@@ -1529,8 +1529,17 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
     public boolean supportsGpuProfiling() {
-        if (!caps.OpenGL33 && !caps.GL_ARB_timer_query) return false;
-        return GL15.glGetQuery(GL33.GL_TIMESTAMP, GL15.GL_QUERY_COUNTER_BITS) > 0;
+        return timestampCounterBits() > 0;
+    }
+
+    @Override
+    public Object timestampContext() { return GLStateManager.getBoundContextToken(); }
+
+    @Override
+    public int timestampCounterBits() {
+        var current = GLContext.getCapabilities();
+        return current.OpenGL33 || current.GL_ARB_timer_query
+            ? GL15.glGetQuery(GL33.GL_TIMESTAMP, GL15.GL_QUERY_COUNTER_BITS) : 0;
     }
 
     public int genQuery() {
@@ -1572,10 +1581,10 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     @Override public void waitSync(long sync, int flags, long timeout) { LWJGL.glWaitSync(sync, flags, timeout); }
     @Override public int getSynci(long sync, int pname, IntBuffer length) { return LWJGL.glGetSynci(sync, pname, length); }
     @Override public void queryCounter(int id, int target) {
-        if (caps.OpenGL33) GL33.glQueryCounter(id, target); else ARBTimerQuery.glQueryCounter(id, target);
+        if (GLContext.getCapabilities().OpenGL33) GL33.glQueryCounter(id, target); else ARBTimerQuery.glQueryCounter(id, target);
     }
     @Override public long getQueryObjectui64(int id, int pname) {
-        return caps.OpenGL33 ? GL33.glGetQueryObjectui64(id, pname) : ARBTimerQuery.glGetQueryObjectui64(id, pname);
+        return GLContext.getCapabilities().OpenGL33 ? GL33.glGetQueryObjectui64(id, pname) : ARBTimerQuery.glGetQueryObjectui64(id, pname);
     }
     @Override public void uniform3fv(int location, float[] values) { GL20.glUniform3f(location, values[0], values[1], values[2]); }
     @Override public void uniform4fv(int location, float[] values) { GL20.glUniform4f(location, values[0], values[1], values[2], values[3]); }
@@ -1908,4 +1917,3 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
 }
-

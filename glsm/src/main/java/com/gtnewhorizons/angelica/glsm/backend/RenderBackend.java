@@ -1031,6 +1031,10 @@ public abstract class RenderBackend {
     public int getQueryObjectui(int id, int pname) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public int getQueryObjecti(int id, int pname) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public void getQueryObjecti(int id, int pname, IntBuffer params) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
+    /** Returns the current timestamp-capable context identity, or null for unsupported backends. */
+    public Object timestampContext() { return null; }
+    /** Reports the precision of the current context's timestamp counter. */
+    public int timestampCounterBits() { return 0; }
     public void queryCounter(int id, int target) { throw new UnsupportedOperationException("timer queries unsupported"); }
     public long getQueryObjectui64(int id, int pname) { throw new UnsupportedOperationException("timer queries unsupported"); }
 

@@ -54,30 +54,11 @@ public final class IrisGlDebug {
 	private static long lastShadowPassLogTime;
     private static long compositeTimingWindowStart;
     private static int compositeTimingFrames;
-    private static int compositeTimingGpuFrames;
     private static long compositeTimingCpuTotal;
     private static long compositeTimingCpuCenterDepth;
     private static long compositeTimingCpuComposite;
     private static long compositeTimingCpuFinal;
     private static long compositeTimingCpuMax;
-    private static long compositeTimingGpuTotal;
-    private static long compositeTimingGpuComposite;
-    private static long compositeTimingGpuFinal;
-    private static long compositeTimingGpuMax;
-    private static long frameOutputTimingWindowStart;
-    private static int frameOutputTimingFrames;
-    private static int frameOutputTimingGpuFrames;
-    private static long frameOutputTimingCpuTotal;
-    private static long frameOutputTimingCpuMax;
-    private static long frameOutputTimingGpuTotal;
-    private static long frameOutputTimingGpuMax;
-    private static long frameRenderTimingWindowStart;
-    private static int frameRenderTimingFrames;
-    private static int frameRenderTimingGpuFrames;
-    private static long frameRenderTimingCpuTotal;
-	private static long frameRenderTimingCpuMax;
-	private static long frameRenderTimingGpuTotal;
-	private static long frameRenderTimingGpuMax;
 	private static long gameLoopTimingWindowStart;
 	private static int gameLoopTimingFrames;
 	private static final Map<String, WorldPassStageTiming> GAME_LOOP_STAGE_TIMINGS = new ConcurrentHashMap<>();
@@ -394,10 +375,7 @@ public final class IrisGlDebug {
 		long cpuTotalNanos,
 		long cpuCenterDepthNanos,
 		long cpuCompositeNanos,
-		long cpuFinalNanos,
-		long gpuTotalNanos,
-		long gpuCompositeNanos,
-		long gpuFinalNanos
+		long cpuFinalNanos
 	) {
 		if (!shouldCapturePerfTiming()) {
 			return;
@@ -415,138 +393,31 @@ public final class IrisGlDebug {
 		compositeTimingCpuFinal += cpuFinalNanos;
 		compositeTimingCpuMax = Math.max(compositeTimingCpuMax, cpuTotalNanos);
 
-		if (gpuTotalNanos > 0L) {
-			compositeTimingGpuFrames++;
-			compositeTimingGpuTotal += gpuTotalNanos;
-			compositeTimingGpuComposite += Math.max(0L, gpuCompositeNanos);
-			compositeTimingGpuFinal += Math.max(0L, gpuFinalNanos);
-			compositeTimingGpuMax = Math.max(compositeTimingGpuMax, gpuTotalNanos);
-		}
 
 		if (now - compositeTimingWindowStart < 1000L) {
 			return;
 		}
 
 		int frames = Math.max(1, compositeTimingFrames);
-		int gpuFrames = Math.max(1, compositeTimingGpuFrames);
 		LOGGER.info(
-			"composite-output-timing frames={} gpuFrames={} cpuMs[avg={},max={},center={},composite={},final={}] gpuMs[avg={},max={},composite={},final={}]",
+			"composite-output-timing frames={} cpuMs[avg={},max={},center={},composite={},final={}]",
 			compositeTimingFrames,
-			compositeTimingGpuFrames,
 			formatNanos(compositeTimingCpuTotal / frames),
 			formatNanos(compositeTimingCpuMax),
 			formatNanos(compositeTimingCpuCenterDepth / frames),
 			formatNanos(compositeTimingCpuComposite / frames),
-			formatNanos(compositeTimingCpuFinal / frames),
-			compositeTimingGpuFrames == 0 ? "pending" : formatNanos(compositeTimingGpuTotal / gpuFrames),
-			compositeTimingGpuFrames == 0 ? "pending" : formatNanos(compositeTimingGpuMax),
-			compositeTimingGpuFrames == 0 ? "pending" : formatNanos(compositeTimingGpuComposite / gpuFrames),
-			compositeTimingGpuFrames == 0 ? "pending" : formatNanos(compositeTimingGpuFinal / gpuFrames)
+			formatNanos(compositeTimingCpuFinal / frames)
 		);
 
 		compositeTimingWindowStart = now;
 		compositeTimingFrames = 0;
-		compositeTimingGpuFrames = 0;
 		compositeTimingCpuTotal = 0L;
 		compositeTimingCpuCenterDepth = 0L;
 		compositeTimingCpuComposite = 0L;
 		compositeTimingCpuFinal = 0L;
 		compositeTimingCpuMax = 0L;
-		compositeTimingGpuTotal = 0L;
-		compositeTimingGpuComposite = 0L;
-		compositeTimingGpuFinal = 0L;
-		compositeTimingGpuMax = 0L;
 	}
 
-	public static void logFrameOutputTiming(long cpuNanos, long gpuNanos) {
-		if (!shouldCapturePerfTiming()) {
-			return;
-		}
-
-		long now = System.currentTimeMillis();
-		if (frameOutputTimingWindowStart == 0L) {
-			frameOutputTimingWindowStart = now;
-		}
-
-		frameOutputTimingFrames++;
-		frameOutputTimingCpuTotal += cpuNanos;
-		frameOutputTimingCpuMax = Math.max(frameOutputTimingCpuMax, cpuNanos);
-
-		if (gpuNanos > 0L) {
-			frameOutputTimingGpuFrames++;
-			frameOutputTimingGpuTotal += gpuNanos;
-			frameOutputTimingGpuMax = Math.max(frameOutputTimingGpuMax, gpuNanos);
-		}
-
-		if (now - frameOutputTimingWindowStart < 1000L) {
-			return;
-		}
-
-		int frames = Math.max(1, frameOutputTimingFrames);
-		int gpuFrames = Math.max(1, frameOutputTimingGpuFrames);
-		LOGGER.info(
-			"frame-output-timing frames={} gpuFrames={} cpuMs[avg={},max={}] gpuMs[avg={},max={}]",
-			frameOutputTimingFrames,
-			frameOutputTimingGpuFrames,
-			formatNanos(frameOutputTimingCpuTotal / frames),
-			formatNanos(frameOutputTimingCpuMax),
-			frameOutputTimingGpuFrames == 0 ? "pending" : formatNanos(frameOutputTimingGpuTotal / gpuFrames),
-			frameOutputTimingGpuFrames == 0 ? "pending" : formatNanos(frameOutputTimingGpuMax)
-		);
-
-		frameOutputTimingWindowStart = now;
-		frameOutputTimingFrames = 0;
-		frameOutputTimingGpuFrames = 0;
-		frameOutputTimingCpuTotal = 0L;
-		frameOutputTimingCpuMax = 0L;
-		frameOutputTimingGpuTotal = 0L;
-		frameOutputTimingGpuMax = 0L;
-	}
-
-	public static void logFrameRenderTiming(long cpuNanos, long gpuNanos) {
-		if (!shouldCapturePerfTiming()) {
-			return;
-		}
-
-		long now = System.currentTimeMillis();
-		if (frameRenderTimingWindowStart == 0L) {
-			frameRenderTimingWindowStart = now;
-		}
-
-		frameRenderTimingFrames++;
-		frameRenderTimingCpuTotal += cpuNanos;
-		frameRenderTimingCpuMax = Math.max(frameRenderTimingCpuMax, cpuNanos);
-
-		if (gpuNanos > 0L) {
-			frameRenderTimingGpuFrames++;
-			frameRenderTimingGpuTotal += gpuNanos;
-			frameRenderTimingGpuMax = Math.max(frameRenderTimingGpuMax, gpuNanos);
-		}
-
-		if (now - frameRenderTimingWindowStart < 1000L) {
-			return;
-		}
-
-		int frames = Math.max(1, frameRenderTimingFrames);
-		int gpuFrames = Math.max(1, frameRenderTimingGpuFrames);
-		LOGGER.info(
-			"frame-render-timing frames={} gpuFrames={} cpuMs[avg={},max={}] gpuMs[avg={},max={}]",
-			frameRenderTimingFrames,
-			frameRenderTimingGpuFrames,
-			formatNanos(frameRenderTimingCpuTotal / frames),
-			formatNanos(frameRenderTimingCpuMax),
-			frameRenderTimingGpuFrames == 0 ? "pending" : formatNanos(frameRenderTimingGpuTotal / gpuFrames),
-			frameRenderTimingGpuFrames == 0 ? "pending" : formatNanos(frameRenderTimingGpuMax)
-		);
-
-		frameRenderTimingWindowStart = now;
-		frameRenderTimingFrames = 0;
-		frameRenderTimingGpuFrames = 0;
-		frameRenderTimingCpuTotal = 0L;
-		frameRenderTimingCpuMax = 0L;
-		frameRenderTimingGpuTotal = 0L;
-		frameRenderTimingGpuMax = 0L;
-	}
 
 	private static final class TerrainRendererTiming {
 		private int samples;
@@ -690,7 +561,7 @@ public final class IrisGlDebug {
 	}
 
 	public static boolean shouldCaptureGpuPerfTiming() {
-		return isGpuPerfDebugEnabled() && shouldCapturePerfTiming();
+		return isGpuPerfDebugEnabled();
 	}
 
 	public static boolean shouldCheckPreRenderGlErrors() {

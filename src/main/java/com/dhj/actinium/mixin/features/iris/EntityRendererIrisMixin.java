@@ -1,5 +1,8 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
+
 import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
@@ -96,6 +99,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     // sequential portal views are served by PipelineManager's per-dimension cache, not this guard.
     @WrapMethod(method = "renderWorldPass(IFJ)V")
     private void actinium$guardRenderWorldPassRecursion(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
+        long view = GpuTimings.beginView(RenderViewKind.WORLD);
         RenderWorldRecursionGuard.enter();
         boolean outerPass = !RenderWorldRecursionGuard.isNested();
         boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
@@ -124,6 +128,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
                 }
             } finally {
                 RenderWorldRecursionGuard.exit();
+                GpuTimings.endView(view);
             }
         }
     }

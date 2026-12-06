@@ -1,16 +1,13 @@
 package com.dhj.actinium.debug;
 
 import net.coderbot.iris.debug.IrisGlDebug;
-import dhj.embeddedt.embeddium.impl.gl.profiling.TimerQueryManager;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 
 /** Owns diagnostic state outside transformed Minecraft classes. */
 public final class MinecraftFrameDiagnostics {
-    private TimerQueryManager frameOutputTimer;
-    private TimerQueryManager frameRenderTimer;
-    private long frameOutputCpuStart;
-    private long frameRenderCpuStart;
-    private boolean frameOutputProfiling;
-    private boolean frameRenderProfiling;
+    private long frameOutputToken;
+    private long frameRenderToken;
     private long gameLoopStart;
     private long runTickStart;
     private long gameRendererStart;
@@ -83,29 +80,16 @@ public final class MinecraftFrameDiagnostics {
     public void startFrameRenderTimer() {
         IrisGlDebug.recordGameLoopStageTiming("fml-render-tick-start", this.fmlRenderTickStartStart);
         this.gameRendererStart = IrisGlDebug.beginGameLoopStageTiming();
-        if (!IrisGlDebug.shouldCaptureGpuPerfTiming()) {
-            this.frameRenderProfiling = false;
-            return;
-        }
+        this.frameRenderToken = GpuTimings.begin(GpuStage.FRAME_RENDER);
+    }
 
-        if (this.frameRenderTimer == null) {
-            this.frameRenderTimer = new TimerQueryManager();
-        }
-
-        this.frameRenderTimer.updateTime();
-        this.frameRenderCpuStart = System.nanoTime();
-        this.frameRenderProfiling = true;
-        this.frameRenderTimer.startProfiling();
+    public void finishFrameRenderTimer() {
+        GpuTimings.end(this.frameRenderToken);
+        this.frameRenderToken = 0;
+        IrisGlDebug.recordGameLoopStageTiming("game-renderer", this.gameRendererStart);
     }
 
     public void checkAfterGameRenderer() {
-        if (this.frameRenderProfiling) {
-            this.frameRenderTimer.finishProfiling();
-            IrisGlDebug.logFrameRenderTiming(System.nanoTime() - this.frameRenderCpuStart, this.frameRenderTimer.getLastTime());
-            this.frameRenderProfiling = false;
-        }
-        IrisGlDebug.recordGameLoopStageTiming("game-renderer", this.gameRendererStart);
-
         IrisGlDebug.logWhiteScreenProbe("after-game-renderer");
         IrisGlDebug.check("minecraft:after-game-renderer");
     }
@@ -140,29 +124,16 @@ public final class MinecraftFrameDiagnostics {
 
     public void startFrameOutputTimer() {
         this.frameOutputStart = IrisGlDebug.beginGameLoopStageTiming();
-        if (!IrisGlDebug.shouldCaptureGpuPerfTiming()) {
-            this.frameOutputProfiling = false;
-            return;
-        }
+        this.frameOutputToken = GpuTimings.begin(GpuStage.FRAME_OUTPUT);
+    }
 
-        if (this.frameOutputTimer == null) {
-            this.frameOutputTimer = new TimerQueryManager();
-        }
-
-        this.frameOutputTimer.updateTime();
-        this.frameOutputCpuStart = System.nanoTime();
-        this.frameOutputProfiling = true;
-        this.frameOutputTimer.startProfiling();
+    public void finishFrameOutputTimer() {
+        GpuTimings.end(this.frameOutputToken);
+        this.frameOutputToken = 0;
+        IrisGlDebug.recordGameLoopStageTiming("framebuffer-output", this.frameOutputStart);
     }
 
     public void checkAfterFramebufferRender() {
-        if (this.frameOutputProfiling) {
-            this.frameOutputTimer.finishProfiling();
-            IrisGlDebug.logFrameOutputTiming(System.nanoTime() - this.frameOutputCpuStart, this.frameOutputTimer.getLastTime());
-            this.frameOutputProfiling = false;
-        }
-        IrisGlDebug.recordGameLoopStageTiming("framebuffer-output", this.frameOutputStart);
-
         IrisGlDebug.logWhiteScreenProbe("after-framebuffer-render");
         IrisGlDebug.markStage("minecraft:after-framebuffer-render");
     }

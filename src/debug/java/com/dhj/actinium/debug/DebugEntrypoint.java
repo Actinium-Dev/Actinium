@@ -8,6 +8,10 @@ import net.coderbot.iris.debug.flight.GlFlightRecordingImpl;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.Presentations;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.debugger.gpu.BackendGpuQueryAccessImpl;
+import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingLogImpl;
+import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.gl.GlDiagnosticsImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.client.Minecraft;
@@ -25,6 +29,8 @@ public final class DebugEntrypoint {
     }
 
     public static void initialize() {
+        GpuTimings.install(new OpenGlGpuProfilerImpl.Builder(new BackendGpuQueryAccessImpl(),
+            () -> ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug(), new GpuTimingLogImpl()).build());
         GlFlightRecordingImpl recording = new GlFlightRecordingImpl(
             () -> ActiniumRuntime.options().debug.enableCrashRecording(), Path.of("diagnostics"));
         GlFlightRecording.install(recording);
@@ -43,6 +49,7 @@ public final class DebugEntrypoint {
     }
 
     public static void shutdown() {
+        GpuTimings.closeCurrentContext();
         GlFlightRecording.closeNormally();
     }
 }

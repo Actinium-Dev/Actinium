@@ -18,6 +18,8 @@ import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
+import java.util.Locale;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 
 /** Builds the diagnostic controls shipped in DEBUG artifacts. */
 public final class DebugOptionPage {
@@ -151,7 +153,9 @@ public final class DebugOptionPage {
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.ACTINIUM_GPU_PERF_DEBUG.cast())
                         .setName(TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.tooltip"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.tooltip",
+                            TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.status."
+                                + GpuTimings.status().capability().name().toLowerCase(Locale.ROOT))))
                         .setControl(TickBoxControl::new)
                         .setImpact(OptionImpact.HIGH)
                         .setBinding((opts, value) -> opts.debug.enableActiniumGpuPerfDebug = value, opts -> opts.debug.enableActiniumGpuPerfDebug)

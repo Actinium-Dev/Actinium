@@ -11,10 +11,18 @@ GLSMDebug 诊断与 flight 文件实现已迁入 debugger；异步呈现关联�
 
 2026-12-06 已运行串行 `check build --no-daemon --no-parallel --max-workers=1`。
 根项目测试、普通版专属类型引用检查、Java 21/25 变体入口验证及两种 Jar 的
-Forge/LaunchClassLoader 加载验证通过。最终构建耗时 5 分 18 秒，普通版为 19,896,820 字节，DEBUG 版为
-19,970,496 字节，差值 73,676 字节；尚未包含 JGDT。实机渲染验证待用户执行。
+Forge/LaunchClassLoader 加载验证通过。GPU 查询池的 12 项逻辑测试通过，覆盖未就绪结果、原始帧与视图、
+上下文销毁和线程转移、采样开关、容量耗尽及计数器回绕。最终构建耗时 4 分 37 秒，普通版为
+19,904,693 字节，DEBUG 版为 20,000,622 字节，差值 95,929 字节；尚未包含 JGDT。
+实机验证需检查 OpenGL 的 GPU 单独开启、F3 开关、光影重载与退出世界，及 SDL GPU 的不可用状态。
 
-仍需完成统一 CPU 采样、非阻塞 GPU timestamp 与原始帧归属、其余诊断实现隔离、
+GPU timestamp 已改为 debugger 中的统一查询池，主帧、帧输出、光影合成、阴影和地形通过
+`GpuTimings` 提交区间。仅在起止查询均就绪后读取结果，保留原始帧、视图、阶段、地形通道名称、
+线程和上下文代次。查询池耗尽记录 OVERFLOW，上下文销毁记录 CANCELLED；已结束区间允许
+上下文转移后继续读取。GPU 开关独立于 CPU 计时和 F3，SDL GPU 显式显示 timestamp 不可用。
+主循环使用 finally 完成帧记录和查询轮询，相关 GPU 区间也在异常路径完成配对。
+
+仍需完成统一 CPU 采样、其余诊断实现隔离、
 设备创建前初始化、完整异常退出和上下文生命周期、自动 low 帧取证、JFR 与 ZIP/HTML 报告。
 JGDT 输出和 native 接入等待上游 Maven 准备完成。以下章节继续作为完整目标与验收要求。
 
@@ -177,7 +185,7 @@ build 同时生成两种完整产物。apiElements、runtimeElements 与 Maven �
 | `SodiumGameOptions`、`ActiniumGameOptionPages`、语言资源 | 按产物注册 DEBUG 页，默认关闭诊断项，保留用户显式选择，迁移普通功能选项，显示生效时机和不可用原因。 |
 | `settings.gradle`、`build.gradle`、依赖脚本与归档校验 | 注册 debugger，隔离双产物及 dev 变体，固定 JGDT 来源，完成 DEBUG 降级后合并、发布元数据和生产类加载验证。 |
 
-本地依据：[GLSMPerfDebug](../glsm/src/main/java/com/gtnewhorizons/angelica/glsm/debug/GLSMPerfDebug.java#L102)、[Mixin 计时](../src/main/java/com/dhj/actinium/mixin/features/iris/MinecraftGlDebugMixin.java#L140)、[TimerQueryManager](../celeritas-common/src/main/java/dhj/embeddedt/embeddium/impl/gl/profiling/TimerQueryManager.java#L72)、[SDL query](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L4378)、[异步呈现](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/frame/Presenter.java#L67)、[早期入口](../src/main/java/com/dhj/actinium/mixins/MixinEarly.java#L88)、[当前 recorder 安装](../src/main/java/com/dhj/actinium/mixin/vintage/core/startup/MixinOpenGlHelper.java#L33)。
+本地依据：[GLSMPerfDebug](../glsm/src/main/java/com/gtnewhorizons/angelica/glsm/debug/GLSMPerfDebug.java#L102)、[Mixin 计时](../src/debug/java/com/dhj/actinium/mixin/features/iris/MinecraftGlDebugMixin.java)、[OpenGlGpuProfilerImpl](../debugger/src/main/java/com/gtnewhorizons/angelica/debugger/gpu/OpenGlGpuProfilerImpl.java)、[SDL query](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.java#L4378)、[异步呈现](../sdl-gpu/src/main/java/com/gtnewhorizons/angelica/sdlgpu/frame/Presenter.java#L67)、[早期入口](../src/main/java/com/dhj/actinium/mixins/MixinEarly.java#L88)、[当前 recorder 安装](../src/main/java/com/dhj/actinium/mixin/vintage/core/startup/MixinOpenGlHelper.java#L33)。
 
 ## 执行依赖与验收
 
