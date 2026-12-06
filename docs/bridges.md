@@ -21,7 +21,8 @@
 | `WorldRendererCompatBridge` | shader `net.coderbot.iris.celeritas` | 阴影 pass 的地形渲染面（绘制/视口/图脏/统计） | `Actinium.onConstruct` | shader |
 | `InstancingSupportProvider` | shader `net.coderbot.iris.pipeline` | cube instancing 开关（决定 CUBE 变体是否可用） | `Actinium.onConstruct` | shader |
 | `EmbeddiumRuntimeOptions` | celeritas-common | chunk multi-draw 模式 | `Actinium.onConstruct` | celeritas |
-| `GLSMPerfDebugHooks` | glsm `hooks` | perf 统计、开关与监听 | `Actinium.onConstruct` | glsm |
+| `GLSMPerfDebugHooks` | glsm `debug` | 补充统计 provider、GUI 开关与监听 | `Actinium.onConstruct` | glsm、debugger |
+| `GlPerfDiagnostics` / `GLSMPerfDebug` | glsm `debug` | GL 计时、显式绘制来源、上传字节与 fence 汇总；实现委托统一 CPU 采样 | DEBUG `DebugEntrypoint.initialize` | 根项目、glsm、shader、celeritas-common |
 | `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
 | `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
 | `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |

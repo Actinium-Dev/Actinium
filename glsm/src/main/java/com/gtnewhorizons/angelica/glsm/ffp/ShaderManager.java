@@ -141,37 +141,38 @@ public final class ShaderManager {
         if (RenderSystem.isClipDistanceEmulated()) GLSMHooks.resolvePendingProgram();
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.FFP_PREDRAW) : 0L;
-        GLStateManager.flushDeferredVertexAttribs();
-        GLStateManager.flushEntityIds(GLStateManager.ctx());
-        final DeferredBlendHandler bh = GLSMHooks.blendHandler;
-        if (bh != null) bh.flushDeferredBlend();
+        try {
+            GLStateManager.flushDeferredVertexAttribs();
+            GLStateManager.flushEntityIds(GLStateManager.ctx());
+            final DeferredBlendHandler bh = GLSMHooks.blendHandler;
+            if (bh != null) bh.flushDeferredBlend();
 
-        if (!active) {
-            if (enabled) {
-                final int currentProgramId = GLStateManager.getActiveProgram();
-                if (currentProgramId != 0) {
-                    CompatUniformManager.onUseProgram(currentProgramId);
+            if (!active) {
+                if (enabled) {
+                    final int currentProgramId = GLStateManager.getActiveProgram();
+                    if (currentProgramId != 0) {
+                        CompatUniformManager.onUseProgram(currentProgramId);
+                        notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
+                        return;
+                    }
+                    active = true;
+                } else {
                     notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-                    if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
                     return;
                 }
-                active = true;
-            } else {
-                notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-                if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
-                return;
             }
-        }
 
-        final int fkLen = FragmentKey.packFromState(currentFKScratch);
-        final int fragUnitMask = FragmentKey.unitMaskFromPacked(currentFKScratch, fkLen);
-        final long vkPacked = VertexKey.packFromState(hasColor, hasNormal, hasTexCoord, hasLightmap, fragUnitMask);
-        if (!isCurrentVariant(currentVertexKeyPacked, currentFKPacked, currentFKLen, vkPacked, currentFKScratch, fkLen)) {
-            commitVariant(vkPacked, fkLen);
+            final int fkLen = FragmentKey.packFromState(currentFKScratch);
+            final int fragUnitMask = FragmentKey.unitMaskFromPacked(currentFKScratch, fkLen);
+            final long vkPacked = VertexKey.packFromState(hasColor, hasNormal, hasTexCoord, hasLightmap, fragUnitMask);
+            if (!isCurrentVariant(currentVertexKeyPacked, currentFKPacked, currentFKLen, vkPacked, currentFKScratch, fkLen)) {
+                commitVariant(vkPacked, fkLen);
+            }
+            uploadUniforms();
+            notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
+        } finally {
+            GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
         }
-        uploadUniforms();
-        notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-        if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
     }
 
     private static void notifyDrawObserver(boolean hasColor, boolean hasNormal, boolean hasTexCoord, boolean hasLightmap) {
@@ -250,12 +251,15 @@ public final class ShaderManager {
         if (currentProgram == null) return;
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.FFP_UNIFORMS) : 0L;
-        uniforms.upload(currentProgram);
-        if (currentProgram.getFragmentKey().depthPeel()) currentProgram.syncPeelMode(DepthPeel.shaderMode());
-        if (currentProgram.hasCoverMode()) {
-            currentProgram.syncCoverMode(CoverageDiscard.drawMode());
+        try {
+            uniforms.upload(currentProgram);
+            if (currentProgram.getFragmentKey().depthPeel()) currentProgram.syncPeelMode(DepthPeel.shaderMode());
+            if (currentProgram.hasCoverMode()) {
+                currentProgram.syncCoverMode(CoverageDiscard.drawMode());
+            }
+        } finally {
+            GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_UNIFORMS, perfStart);
         }
-        if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_UNIFORMS, perfStart);
     }
 
     /** Applies coverage discard to an immediate depth echo. The native draw must preserve the bound program. */

@@ -1659,11 +1659,12 @@ public class GLStateManager {
     static void prepareClientArrays(int first, int count) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.GL_PREPARE_CLIENT_ARRAYS) : 0L;
-        final VAOManager vaos = ctx().vaos;
-        if (ShaderManager.isEnabled() && vaos.hasAnyClientSideEnabledAttrib()) {
-            vaos.uploadClientArraysToVBO(first, count);
-        }
-        if (perfDebugEnabled) {
+        try {
+            final VAOManager vaos = ctx().vaos;
+            if (ShaderManager.isEnabled() && vaos.hasAnyClientSideEnabledAttrib()) {
+                vaos.uploadClientArraysToVBO(first, count);
+            }
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.GL_PREPARE_CLIENT_ARRAYS, perfStart);
         }
     }

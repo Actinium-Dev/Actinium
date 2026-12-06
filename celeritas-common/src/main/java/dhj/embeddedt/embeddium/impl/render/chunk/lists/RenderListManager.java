@@ -1,7 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import lombok.Getter;
 import lombok.Setter;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
@@ -25,6 +27,7 @@ import java.util.function.Supplier;
  * and search thread are shared between passes through {@link SectionGraph}.
  */
 public class RenderListManager {
+    private static final ProfilePoint OCCLUSION_SEARCH = new ProfilePoint("chunk.occlusionSearch");
     @Getter
     @NotNull
     private SortedRenderLists renderLists;
@@ -160,8 +163,18 @@ public class RenderListManager {
         var visitor = new VisibleChunkCollector(this.lattice, this.renderListPool.beginSearch(regionIdsLength),
                 frame, targetQueueSize, viewport.getBlockCoord());
 
+        final long submittedFrame = RenderFrames.current();
+        final boolean timed = RenderProfiling.isEnabled();
+        final long submittedAt = timed ? System.nanoTime() : 0;
         Supplier<VisibleChunkCollector> occlusionTask = () -> {
-            this.pendingVisibilitySnapshot = search.apply(visitor);
+            final long token = timed ? RenderProfiling.beginCpu(OCCLUSION_SEARCH, submittedFrame,
+                Math.max(0, System.nanoTime() - submittedAt)) : 0;
+            try {
+                if (token != 0) RenderProfiling.detail(token, this.shadow ? "shadow" : "terrain");
+                this.pendingVisibilitySnapshot = search.apply(visitor);
+            } finally {
+                RenderProfiling.endCpu(token);
+            }
 
             // Sort the rebuild lists here rather than on the render thread when the result is joined
             visitor.finishRebuildLists();
@@ -188,14 +201,6 @@ public class RenderListManager {
     public void finishPreviousGraphUpdate() {
         if (currentOcclusionFuture != null) {
             VisibleChunkCollector visitor = currentOcclusionFuture.join();
-
-            // The join establishes happens-before with the search thread, so the timing the search recorded
-            // into the culler is visible here. Consume it on the render thread: GLSMPerfDebug's counters are
-            // single-threaded and must never be written from the search thread.
-            final long[] searchTiming = this.lattice.pollLastSearchTiming();
-            if (searchTiming != null) {
-                GLSMPerfDebug.record(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH, searchTiming[0], searchTiming[1]);
-            }
 
             this.renderLists = visitor.createRenderLists();
             this.rebuildLists = visitor.getRebuildLists();

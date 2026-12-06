@@ -1,212 +1,78 @@
 package com.gtnewhorizons.angelica.glsm.debug;
 
-import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import java.util.Objects;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-
+/** Exposes GL measurement points while the DEBUG artifact owns collection and reporting. */
 public final class GLSMPerfDebug {
-    private static final Logger LOGGER = LogManager.getLogger("GLSMPerfDebug");
-    private static final long REPORT_INTERVAL_NS = 1_000_000_000L;
-    private static final int SAMPLE_MASK = 255;
-    private static final String ENABLED_OVERRIDE = System.getProperty("actinium.glsmPerfDebug");
-    private static volatile boolean enabled = resolveEnabled(ENABLED_OVERRIDE, false);
-
-    private static final long[] totalNanos = new long[Stage.VALUES.length];
-    private static final long[] maxNanos = new long[Stage.VALUES.length];
-    private static final int[] sampledCounts = new int[Stage.VALUES.length];
-    private static final int[] observedCounts = new int[Stage.VALUES.length];
-    private static final int[] sourceCounts = new int[Source.VALUES.length];
-    private static final Object2IntMap<String> bufferBuilderSourceCounts = new Object2IntOpenHashMap<>();
-    private static final Object2IntMap<String> bufferBuilderStackSamples = new Object2IntOpenHashMap<>();
-    private static final Object2IntMap<String> clientArrayStackSamples = new Object2IntOpenHashMap<>();
-
-    public static void countBufferBuilder(String source, int drawMode, int vertexCount) {
-        if (!isEnabled()) return;
-        final String sourceKey = source + "/mode=" + drawMode;
-        bufferBuilderSourceCounts.mergeInt(sourceKey, 1, Integer::sum);
-        final int observed = observedCounts[Stage.BUFFERBUILDER_STREAM_DRAW.ordinal()];
-        if ((observed & SAMPLE_MASK) == 0) {
-            final String stackKey = sourceKey + "/" + findBufferBuilderCaller() + "/vertices~" + bucketVertexCount(vertexCount);
-            bufferBuilderStackSamples.mergeInt(stackKey, 1, Integer::sum);
-        }
-    }
-
-    /**
-     * Attributes a client-array VBO upload to its draw-call origin. Sampled at the same cadence
-     * as the stage timer; the key carries the first non-glsm caller and a power-of-two bucket of
-     * the uploaded byte total, so the periodic report shows who drives large uploads.
-     */
-    public static void countClientArrayUpload(int totalBytes) {
-        if (!isEnabled()) return;
-        final int observed = observedCounts[Stage.GL_CLIENT_ARRAY_UPLOAD.ordinal()];
-        if ((observed & SAMPLE_MASK) == 0) {
-            final String stackKey = findClientArrayCaller() + "/bytes~" + bucketVertexCount(totalBytes);
-            clientArrayStackSamples.mergeInt(stackKey, 1, Integer::sum);
-        }
-    }
-    private static long fenceReclaimedBytes;
-    private static int fenceReclaimedRegions;
-    private static int fenceQueuePeak;
-    private static long lastReportNanos;
+    private static volatile GlPerfDiagnostics diagnostics;
 
     private GLSMPerfDebug() {}
 
+    /** Installs the diagnostic receiver before GUI settings are applied. */
+    public static void install(GlPerfDiagnostics receiver) {
+        diagnostics = Objects.requireNonNull(receiver);
+    }
+
     public static boolean isEnabled() {
-        return enabled;
+        GlPerfDiagnostics active = diagnostics;
+        return active != null && active.isEnabled();
     }
 
-    static boolean setConfiguredEnabled(boolean configuredEnabled) {
-        boolean resolvedEnabled = resolveEnabled(ENABLED_OVERRIDE, configuredEnabled);
-        if (enabled == resolvedEnabled) {
-            return false;
-        }
-
-        enabled = false;
-        resetStats();
-        enabled = resolvedEnabled;
-        return true;
+    static boolean setConfiguredEnabled(boolean enabled) {
+        GlPerfDiagnostics active = diagnostics;
+        return active != null && active.configure(enabled);
     }
 
-    static boolean resolveEnabled(String explicitOverride, boolean configuredEnabled) {
-        return explicitOverride != null ? Boolean.parseBoolean(explicitOverride) : configuredEnabled;
-    }
-
-    static int getSampledCount(Stage stage) {
-        return sampledCounts[stage.ordinal()];
-    }
-
-    private static void resetStats() {
-        Arrays.fill(totalNanos, 0L);
-        Arrays.fill(maxNanos, 0L);
-        Arrays.fill(sampledCounts, 0);
-        Arrays.fill(observedCounts, 0);
-        Arrays.fill(sourceCounts, 0);
-        bufferBuilderSourceCounts.clear();
-        bufferBuilderStackSamples.clear();
-        clientArrayStackSamples.clear();
-        fenceReclaimedBytes = 0L;
-        fenceReclaimedRegions = 0;
-        fenceQueuePeak = 0;
-        lastReportNanos = 0L;
-        DebugCounters.advanceReportBaseline();
-    }
+    public static long now() { return System.nanoTime(); }
 
     public static long begin(Stage stage) {
-        final int index = stage.ordinal();
-        observedCounts[index]++;
-        if (!stage.alwaysSample && (observedCounts[index] & SAMPLE_MASK) != 0) {
-            return 0L;
-        }
-        return System.nanoTime();
+        GlPerfDiagnostics active = diagnostics;
+        return active == null ? 0L : active.begin(stage);
     }
 
-    public static void end(Stage stage, long startNanos) {
-        if (startNanos == 0L) return;
-        final long endNanos = System.nanoTime();
-        recordSample(stage, endNanos, endNanos - startNanos);
+    public static void end(Stage stage, long token) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.end(stage, token);
     }
 
-    public static long now() {
-        return System.nanoTime();
+    public static void record(Stage stage, long startNanos, long endNanos) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.record(stage, startNanos, endNanos);
     }
 
     public static void count(Source source) {
-        sourceCounts[source.ordinal()]++;
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.count(source);
     }
 
-    /**
-     * Text of the report for the current window, covering stage samples, source counts, fence
-     * statistics, the registered extra stats providers and the {@link DebugCounters} deltas.
-     * Consumes the window statistics and returns an empty string when nothing was recorded.
-     */
-    static String drainReport() {
-        final StringBuilder sb = new StringBuilder(512);
-        sb.append("GLSM perf:");
-        boolean hasContent = false;
-        final Stage[] stages = Stage.VALUES;
-        for (int i = 0; i < stages.length; i++) {
-            final int observed = observedCounts[i];
-            final int sampled = sampledCounts[i];
-            if (observed == 0) continue;
-            hasContent = true;
-            sb.append(' ')
-              .append(stages[i].label)
-              .append("[count=").append(observed)
-              .append(",samples=").append(sampled)
-              .append(",avgUs=").append(sampled == 0 ? "n/a" : formatMicros(totalNanos[i] / sampled))
-              .append(",maxUs=").append(formatMicros(maxNanos[i]))
-              .append(",totalMs=").append(formatMillis(totalNanos[i]))
-              .append(']');
-            observedCounts[i] = 0;
-            sampledCounts[i] = 0;
-            totalNanos[i] = 0L;
-            maxNanos[i] = 0L;
-        }
-        final Source[] sources = Source.VALUES;
-        for (int i = 0; i < sources.length; i++) {
-            final int count = sourceCounts[i];
-            if (count == 0) continue;
-            hasContent = true;
-            sb.append(' ')
-              .append(sources[i].label)
-              .append("[count=").append(count).append(']');
-            sourceCounts[i] = 0;
-        }
-        if (!bufferBuilderSourceCounts.isEmpty()
-            || !bufferBuilderStackSamples.isEmpty()
-            || !clientArrayStackSamples.isEmpty()) {
-            hasContent = true;
-        }
-        appendEntries(sb, "bufferbuilder.source", bufferBuilderSourceCounts);
-        appendEntries(sb, "bufferbuilder.stackSample", bufferBuilderStackSamples);
-        appendEntries(sb, "clientArray.stackSample", clientArrayStackSamples);
-        if (fenceReclaimedRegions != 0 || fenceQueuePeak != 0) {
-            hasContent = true;
-            sb.append(" stream.fence[")
-              .append("reclaimedRegions=").append(fenceReclaimedRegions)
-              .append(",reclaimedBytes=").append(fenceReclaimedBytes)
-              .append(",queuePeak=").append(fenceQueuePeak)
-              .append(']');
-            fenceReclaimedRegions = 0;
-            fenceReclaimedBytes = 0L;
-            fenceQueuePeak = 0;
-        }
-        String extraStats = GLSMPerfDebugHooks.getExtraStats();
-        if (extraStats != null && !extraStats.isEmpty()) {
-            hasContent = true;
-            sb.append(' ').append(extraStats);
-        }
-        final String counterStats = DebugCounters.dumpDeltaAndAdvance();
-        if (!counterStats.isEmpty()) {
-            hasContent = true;
-            sb.append(' ').append(counterStats);
-        }
-        if (!hasContent) {
-            return "";
-        }
-        return sb.toString();
+    public static void countBufferBuilder(String source, int drawMode, int vertexCount) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.countBufferBuilder(source, drawMode, vertexCount);
     }
 
-    private static void appendEntries(StringBuilder sb, String label, Object2IntMap<String> counts) {
-        var entries = new ArrayList<>(counts.object2IntEntrySet());
-        entries.sort(Comparator.<Object2IntMap.Entry<String>>comparingInt(Object2IntMap.Entry::getIntValue)
-            .reversed().thenComparing(Object2IntMap.Entry::getKey));
-        for (var entry : entries) {
-            sb.append(' ')
-              .append(label)
-              .append('[')
-              .append(entry.getKey())
-              .append(",count=")
-              .append(entry.getIntValue())
-              .append(']');
-        }
-        counts.clear();
+    public static void countClientArrayUpload(String source, int totalBytes) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.countClientArrayUpload(source, totalBytes);
+    }
+
+    public static void recordFencePoll(FenceSource source, long startNanos, long endNanos) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.recordFencePoll(source, startNanos, endNanos);
+    }
+
+    public static void recordFenceReclaim(int bytes) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.recordFenceReclaim(bytes);
+    }
+
+    public static void recordFenceQueueDepth(int depth) {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.recordFenceQueueDepth(depth);
+    }
+
+    public static void pollCounters() {
+        GlPerfDiagnostics active = diagnostics;
+        if (active != null) active.pollCounters();
     }
 
     /** Identifies the buffer owner in the fence poll report. */
@@ -216,124 +82,12 @@ public final class GLSMPerfDebug {
         ENTITY_INSTANCES(Stage.STREAM_FENCE_POLL_ENTITY_INSTANCES),
         UNATTRIBUTED(Stage.STREAM_FENCE_POLL);
 
-        private final Stage stage;
+        /** Associates a fence owner with its CPU measurement point. */
+        public final Stage stage;
 
         FenceSource(Stage stage) {
             this.stage = stage;
         }
-    }
-
-    /** Records one poll in both its source bucket and the aggregate window. */
-    public static void recordFencePoll(FenceSource source, long startNanos, long endNanos) {
-        if (startNanos == 0L) return;
-        if (source.stage != Stage.STREAM_FENCE_POLL) {
-            observedCounts[source.stage.ordinal()]++;
-            accumulateSample(source.stage, endNanos - startNanos);
-        }
-        record(Stage.STREAM_FENCE_POLL, startNanos, endNanos);
-    }
-
-    public static void recordFenceReclaim(int bytes) {
-        fenceReclaimedRegions++;
-        fenceReclaimedBytes += bytes;
-    }
-
-    public static void recordFenceQueueDepth(int depth) {
-        if (depth > fenceQueuePeak) {
-            fenceQueuePeak = depth;
-        }
-    }
-
-    static int getFenceReclaimedRegions() {
-        return fenceReclaimedRegions;
-    }
-
-    static long getFenceReclaimedBytes() {
-        return fenceReclaimedBytes;
-    }
-
-    static int getFenceQueuePeak() {
-        return fenceQueuePeak;
-    }
-
-    public static void record(Stage stage, long startNanos, long endNanos) {
-        if (startNanos == 0L) return;
-        observedCounts[stage.ordinal()]++;
-        recordSample(stage, endNanos, endNanos - startNanos);
-    }
-
-    private static void recordSample(Stage stage, long now, long elapsed) {
-        accumulateSample(stage, elapsed);
-        if (lastReportNanos == 0L) {
-            lastReportNanos = now;
-        } else if (now - lastReportNanos >= REPORT_INTERVAL_NS) {
-            report(now);
-        }
-    }
-
-    private static void accumulateSample(Stage stage, long elapsed) {
-        final int index = stage.ordinal();
-        totalNanos[index] += elapsed;
-        sampledCounts[index]++;
-        if (elapsed > maxNanos[index]) {
-            maxNanos[index] = elapsed;
-        }
-    }
-
-    private static void report(long now) {
-        lastReportNanos = now;
-        drainAndLog();
-    }
-
-    /**
-     * Emits the report for the current window when the report interval has elapsed and the window
-     * recorded something. Called once per rendered frame so a window in which only
-     * {@link DebugCounters} moved still produces a report, for example the PBR animation counters
-     * with shaders disabled.
-     *
-     * <p>The emptiness check runs before {@link #drainReport()} so an idle window does not invoke
-     * the registered extra stats providers, which reset their own counters on every call.
-     */
-    public static void pollCounters() {
-        pollCountersAt(System.nanoTime());
-    }
-
-    static String pollCountersAt(long nowNanos) {
-        if (lastReportNanos == 0L) {
-            lastReportNanos = nowNanos;
-            return "";
-        }
-        if (nowNanos - lastReportNanos < REPORT_INTERVAL_NS || !hasUnreportedSamples()) {
-            return "";
-        }
-        lastReportNanos = nowNanos;
-        return drainAndLog();
-    }
-
-    private static String drainAndLog() {
-        final String text = drainReport();
-        if (!text.isEmpty()) {
-            LOGGER.info(text);
-        }
-        return text;
-    }
-
-    private static boolean hasUnreportedSamples() {
-        for (int observed : observedCounts) {
-            if (observed != 0) return true;
-        }
-        for (int count : sourceCounts) {
-            if (count != 0) return true;
-        }
-        if (!bufferBuilderSourceCounts.isEmpty()
-            || !bufferBuilderStackSamples.isEmpty()
-            || !clientArrayStackSamples.isEmpty()) {
-            return true;
-        }
-        if (fenceReclaimedRegions != 0 || fenceQueuePeak != 0) {
-            return true;
-        }
-        return DebugCounters.hasDeltaSinceLastReport();
     }
 
     public enum Stage {
@@ -380,8 +134,10 @@ public final class GLSMPerfDebug {
          */
         public static final Stage[] VALUES = values();
 
-        private final String label;
-        private final boolean alwaysSample;
+        /** Stable profiling name shared across collectors and reports. */
+        public final String label;
+        /** Keeps infrequent or frame-level operations out of fine-grained sampling. */
+        public final boolean alwaysSample;
 
         Stage(String label) {
             this(label, false);
@@ -404,74 +160,12 @@ public final class GLSMPerfDebug {
          */
         public static final Source[] VALUES = values();
 
-        private final String label;
+        /** Stable source name used in supplemental counters. */
+        public final String label;
 
         Source(String label) {
             this.label = label;
         }
     }
 
-    private static String findBufferBuilderCaller() {
-        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
-        for (StackTraceElement element : stack) {
-            String className = element.getClassName();
-            if (className.startsWith("com.gtnewhorizons.angelica.glsm.debug.")
-                || className.startsWith("com.dhj.actinium.render.")
-                || className.startsWith("com.dhj.actinium.mixin.vintage.core.")
-                || isBufferBuilderBridge(className, element.getMethodName())
-                || className.equals("java.lang.Thread")) {
-                continue;
-            }
-            return shortenClassName(className) + "#" + element.getMethodName();
-        }
-        return "unknown";
-    }
-
-    private static boolean isBufferBuilderBridge(String className, String methodName) {
-        return (className.equals("net.minecraft.client.renderer.Tessellator")
-            || className.equals("net.minecraft.client.renderer.WorldVertexBufferUploader"))
-            && (methodName.equals("draw") || methodName.startsWith("handler$"));
-    }
-
-    /**
-     * Like {@link #findBufferBuilderCaller()} but additionally skips all glsm frames: the
-     * client-array upload is triggered from GLStateManager draw entry points, so the first
-     * interesting frame is the Minecraft/mod code that issued the draw.
-     */
-    private static String findClientArrayCaller() {
-        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
-        for (StackTraceElement element : stack) {
-            String className = element.getClassName();
-            if (className.startsWith("com.gtnewhorizons.angelica.glsm.")
-                || className.startsWith("com.dhj.actinium.render.")
-                || className.startsWith("com.dhj.actinium.mixin.vintage.core.")
-                || className.equals("java.lang.Thread")) {
-                continue;
-            }
-            return shortenClassName(className) + "#" + element.getMethodName();
-        }
-        return "unknown";
-    }
-
-    private static String shortenClassName(String className) {
-        int index = className.lastIndexOf('.');
-        return index >= 0 ? className.substring(index + 1) : className;
-    }
-
-    private static int bucketVertexCount(int vertexCount) {
-        if (vertexCount <= 0) return 0;
-        int bucket = 1;
-        while (bucket < vertexCount && bucket < 16384) {
-            bucket <<= 1;
-        }
-        return bucket;
-    }
-
-    private static String formatMicros(long nanos) {
-        return String.format("%.2f", nanos / 1_000.0);
-    }
-
-    private static String formatMillis(long nanos) {
-        return String.format("%.3f", nanos / 1_000_000.0);
-    }
 }

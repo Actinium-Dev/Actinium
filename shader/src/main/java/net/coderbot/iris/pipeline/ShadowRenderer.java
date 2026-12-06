@@ -798,8 +798,11 @@ public class ShadowRenderer {
 			renderShadowsInternal(levelRenderer, playerCamera, perfDebugEnabled);
 		} finally {
 			try {
-				GpuTimings.end(gpuToken);
-				if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+				try {
+					GpuTimings.end(gpuToken);
+				} finally {
+					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+				}
 			} finally {
 				try {
 					GpuTimings.endView(view);

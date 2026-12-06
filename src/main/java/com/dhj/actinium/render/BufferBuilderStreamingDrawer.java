@@ -58,26 +58,24 @@ public final class BufferBuilderStreamingDrawer {
     public static void draw(BufferBuilder bufferBuilder, String debugSource) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.BUFFERBUILDER_STREAM_DRAW) : 0L;
-        if (bufferBuilder.getVertexCount() <= 0) {
-            bufferBuilder.reset();
-            if (perfDebugEnabled) {
-                GLSMPerfDebug.end(GLSMPerfDebug.Stage.BUFFERBUILDER_STREAM_DRAW, perfStart);
+        try {
+            if (bufferBuilder.getVertexCount() <= 0) {
+                bufferBuilder.reset();
+                return;
             }
-            return;
-        }
 
-        VertexFormat format = bufferBuilder.getVertexFormat();
-        int vertexCount = bufferBuilder.getVertexCount();
-        int drawMode = bufferBuilder.getDrawMode();
-        if (perfDebugEnabled) {
-            GLSMPerfDebug.countBufferBuilder(debugSource, drawMode, vertexCount);
-        }
-        // drawRaw already creates the bounded view and leaves the source buffer untouched.
-        drawRaw(bufferBuilder.getByteBuffer(), format, vertexCount, drawMode, debugSource,
-            TessellatorEntityIds.runsFor(bufferBuilder, vertexCount));
-        TessellatorEntityIds.onReset(bufferBuilder);
-        bufferBuilder.reset();
-        if (perfDebugEnabled) {
+            VertexFormat format = bufferBuilder.getVertexFormat();
+            int vertexCount = bufferBuilder.getVertexCount();
+            int drawMode = bufferBuilder.getDrawMode();
+            if (perfDebugEnabled) {
+                GLSMPerfDebug.countBufferBuilder(debugSource, drawMode, vertexCount);
+            }
+            // drawRaw already creates the bounded view and leaves the source buffer untouched.
+            drawRaw(bufferBuilder.getByteBuffer(), format, vertexCount, drawMode, debugSource,
+                TessellatorEntityIds.runsFor(bufferBuilder, vertexCount));
+            TessellatorEntityIds.onReset(bufferBuilder);
+            bufferBuilder.reset();
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.BUFFERBUILDER_STREAM_DRAW, perfStart);
         }
     }

@@ -9,7 +9,18 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.Stage;
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
+import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
@@ -22,137 +33,86 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Timeout(10)
 class GLSMPerfDebugTest {
-    /**
-     * Larger than any default sampling cadence used by the perf debug stages: within one batch
-     * the default cadence must skip events while an always-sample stage must time all of them.
-     */
-    private static final int EVENTS_PER_BATCH = 1024;
-    private static final List<GLSMPerfDebug.Stage> SHADOW_STAGES = List.of(
-        GLSMPerfDebug.Stage.SHADOW_RENDER,
-        GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN,
-        GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN,
-        GLSMPerfDebug.Stage.SHADOW_ENTITIES,
-        GLSMPerfDebug.Stage.SHADOW_TRANSLUCENT_TERRAIN,
-        GLSMPerfDebug.Stage.SHADOW_COMPOSITE
-    );
-    private static final List<GLSMPerfDebug.Stage> BUFFERBUILDER_DRAW_PHASES = List.of(
-        GLSMPerfDebug.Stage.BUFFERBUILDER_INITIAL_VAO_BIND,
-        GLSMPerfDebug.Stage.BUFFERBUILDER_PREPARE_DRAW,
-        GLSMPerfDebug.Stage.BUFFERBUILDER_CHECK_DRAW_ERRORS,
-        GLSMPerfDebug.Stage.BUFFERBUILDER_RESTORE_BINDINGS
-    );
+    private final AtomicBoolean available = new AtomicBoolean(true);
+    private final AtomicLong clock = new AtomicLong(100);
+    private final List<CpuTiming> timings = new ArrayList<>();
+    private final List<String> reports = new ArrayList<>();
+    private final RenderProfiler profiler = new LocalRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
+        @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
+        @Override public void snapshot(ProfileSnapshot snapshot) {}
+    });
+    private final GlPerfDiagnostics diagnostics = new GlPerfDiagnosticsImpl(profiler, available::get, clock::get,
+        GLSMPerfDebugHooks::getExtraStats, reports::add);
+
+    @BeforeEach
+    void install() {
+        GLSMPerfDebug.install(diagnostics);
+        GLSMPerfDebugHooks.setConfiguredEnabled(true);
+    }
 
     @AfterEach
-    void disableConfiguredDebug() {
+    void cleanup() {
         GLSMPerfDebugHooks.setConfiguredEnabled(false);
         GLSMPerfDebugHooks.setExtraStatsSupplier(null);
+        GLSMPerfDebugHooks.setEnabledChangeListener(null);
     }
 
     @Test
-    void explicitPropertyValueOverridesConfiguredValue() {
-        assertTrue(GLSMPerfDebug.resolveEnabled("true", false));
-        assertFalse(GLSMPerfDebug.resolveEnabled("false", true));
-        assertTrue(GLSMPerfDebug.resolveEnabled(null, true));
-        assertFalse(GLSMPerfDebug.resolveEnabled(null, false));
-    }
-
-    @Test
-    void appliesConfigurationChangesAtRuntime() {
+    void appliesRuntimeConfigurationAndArtifactCapability() {
+        assertTrue(GLSMPerfDebug.isEnabled());
         GLSMPerfDebugHooks.setConfiguredEnabled(false);
         assertFalse(GLSMPerfDebug.isEnabled());
-
+        assertEquals(0, GLSMPerfDebug.begin(Stage.STREAM_FENCE_CREATE));
+        available.set(false);
+        GLSMPerfDebugHooks.setConfiguredEnabled(true);
+        assertFalse(GLSMPerfDebug.isEnabled());
+        available.set(true);
         GLSMPerfDebugHooks.setConfiguredEnabled(true);
         assertTrue(GLSMPerfDebug.isEnabled());
-
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        assertFalse(GLSMPerfDebug.isEnabled());
     }
 
     @Test
     void closesEmptyTessellatorDrawSample() {
-        primeNextSample(GLSMPerfDebug.Stage.STREAM_DRAW);
-        EmptyTessellatorData tessellator = new EmptyTessellatorData();
-
-        assertEquals(28, TessellatorStreamingDrawer.draw(tessellator));
-
-        assertTrue(tessellator.reset);
-        assertFalse(tessellator.drawing);
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_DRAW));
+        runUntilSampled(Stage.STREAM_DRAW, () -> {
+            EmptyTessellatorData tessellator = new EmptyTessellatorData();
+            assertEquals(28, TessellatorStreamingDrawer.draw(tessellator));
+            assertTrue(tessellator.reset);
+            assertFalse(tessellator.drawing);
+        });
     }
 
     @Test
     void failedTessellatorReadStillResetsTheDrawAndClosesItsSample() {
-        primeNextSample(GLSMPerfDebug.Stage.STREAM_DRAW);
-        final EmptyTessellatorData tessellator = new EmptyTessellatorData();
-        final IllegalStateException failure = new IllegalStateException("Unreadable vertex index");
-        tessellator.readFailure = failure;
-
-        assertSame(failure, assertThrows(IllegalStateException.class,
-            () -> TessellatorStreamingDrawer.draw(tessellator)));
-
-        assertTrue(tessellator.reset);
-        assertFalse(tessellator.drawing);
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_DRAW));
+        runUntilSampled(Stage.STREAM_DRAW, () -> {
+            EmptyTessellatorData tessellator = new EmptyTessellatorData();
+            IllegalStateException failure = new IllegalStateException("Unreadable vertex index");
+            tessellator.readFailure = failure;
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> TessellatorStreamingDrawer.draw(tessellator)));
+            assertTrue(tessellator.reset);
+            assertFalse(tessellator.drawing);
+        });
     }
 
     @Test
     void closesMissingFormatDirectDrawSample() {
-        primeNextSample(GLSMPerfDebug.Stage.STREAM_DRAW_DIRECT);
         DirectTessellator tessellator = new DirectTessellator(ByteBuffer.allocateDirect(1));
-
-        TessellatorStreamingDrawer.drawDirect(tessellator);
-
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_DRAW_DIRECT));
+        runUntilSampled(Stage.STREAM_DRAW_DIRECT, () -> TessellatorStreamingDrawer.drawDirect(tessellator));
     }
 
     @Test
     void closesEmptyDirectDrawSample() {
-        primeNextSample(GLSMPerfDebug.Stage.STREAM_DRAW_DIRECT);
         DirectTessellator tessellator = new DirectTessellator(ByteBuffer.allocateDirect(1));
         tessellator.setVertexFormat(DefaultVertexFormat.ALL_FORMATS[0]);
-
-        TessellatorStreamingDrawer.drawDirect(tessellator);
-
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_DRAW_DIRECT));
+        runUntilSampled(Stage.STREAM_DRAW_DIRECT, () -> TessellatorStreamingDrawer.drawDirect(tessellator));
     }
 
     @Test
     void closesEmptyQuadElementsSample() {
-        primeNextSample(GLSMPerfDebug.Stage.QUAD_ELEMENTS);
-
-        QuadConverter.drawQuadElementsAsTriangles(0, GL11.GL_UNSIGNED_INT, 0L);
-
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.QUAD_ELEMENTS));
-    }
-
-    @Test
-    void accumulatesPersistentFenceReclaimAndQueueMetrics() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        GLSMPerfDebug.recordFenceReclaim(128);
-        GLSMPerfDebug.recordFenceReclaim(384);
-        GLSMPerfDebug.recordFenceQueueDepth(2);
-        GLSMPerfDebug.recordFenceQueueDepth(5);
-        GLSMPerfDebug.recordFenceQueueDepth(3);
-
-        assertEquals(2, GLSMPerfDebug.getFenceReclaimedRegions());
-        assertEquals(512L, GLSMPerfDebug.getFenceReclaimedBytes());
-        assertEquals(5, GLSMPerfDebug.getFenceQueuePeak());
-    }
-
-    @Test
-    void samplesEveryLowFrequencyFenceEvent() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        long first = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE, first);
-        long second = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE, second);
-
-        assertEquals(2, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE));
+        runUntilSampled(Stage.QUAD_ELEMENTS,
+            () -> QuadConverter.drawQuadElementsAsTriangles(0, GL11.GL_UNSIGNED_INT, 0L));
     }
 
     @Test
@@ -194,189 +154,110 @@ class GLSMPerfDebugTest {
     }
 
     @Test
-    void samplesEveryChunkUpdateChunksEvent() {
+    void stagesUseSharedCollectorAndCloseAfterDisabling() {
+        long outer = GLSMPerfDebug.begin(Stage.SHADOW_RENDER);
+        clock.addAndGet(30);
+        long inner = GLSMPerfDebug.begin(Stage.SHADOW_ENTITIES);
+        clock.addAndGet(50);
         GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        long first = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPDATE_CHUNKS);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPDATE_CHUNKS, first);
-        long second = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPDATE_CHUNKS);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPDATE_CHUNKS, second);
-
-        assertEquals(2, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.CHUNK_UPDATE_CHUNKS));
+        GLSMPerfDebug.end(Stage.SHADOW_ENTITIES, inner);
+        GLSMPerfDebug.end(Stage.SHADOW_RENDER, outer);
+        assertEquals(2, timings.size());
+        assertEquals(outer, timings.getFirst().parentToken());
+        assertEquals(50, timings.getFirst().elapsedNanos());
+        assertEquals(80, timings.getLast().elapsedNanos());
+        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
     }
 
     @Test
-    void samplesEveryChunkOcclusionSearchEvent() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        long first = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH, first);
-        long second = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH, second);
-
-        assertEquals(2, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.CHUNK_OCCLUSION_SEARCH));
-    }
-
-    @Test
-    void samplesEveryShadowStageEventWithoutCadenceSkipping() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        for (GLSMPerfDebug.Stage stage : SHADOW_STAGES) {
-            for (int i = 0; i < EVENTS_PER_BATCH; i++) {
-                final long start = GLSMPerfDebug.begin(stage);
-                assertTrue(start != 0L, stage.name() + " must be timed on every event");
-                GLSMPerfDebug.end(stage, start);
-            }
-
-            assertEquals(EVENTS_PER_BATCH, GLSMPerfDebug.getSampledCount(stage), stage.name() + " sample count");
+    void fineStagesSampleWhileShadowStagesRecordEveryCall() {
+        for (int i = 0; i < 1000; i++) {
+            GLSMPerfDebug.end(Stage.STREAM_DRAW, GLSMPerfDebug.begin(Stage.STREAM_DRAW));
+            GLSMPerfDebug.end(Stage.SHADOW_RENDER, GLSMPerfDebug.begin(Stage.SHADOW_RENDER));
         }
+        assertTrue(sampled(Stage.STREAM_DRAW) > 0);
+        assertTrue(sampled(Stage.STREAM_DRAW) < sampled(Stage.SHADOW_RENDER));
+        assertEquals(1000, sampled(Stage.SHADOW_RENDER));
     }
 
     @Test
-    void keepsBufferBuilderDrawPhasesAtDefaultCadence() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        for (GLSMPerfDebug.Stage stage : BUFFERBUILDER_DRAW_PHASES) {
-            int timed = 0;
-            for (int i = 0; i < EVENTS_PER_BATCH; i++) {
-                final long start = GLSMPerfDebug.begin(stage);
-                if (start != 0L) {
-                    timed++;
-                    GLSMPerfDebug.end(stage, start);
-                }
-            }
-
-            assertTrue(timed > 0, stage.name() + " must be timed at least once per batch");
-            assertTrue(timed < EVENTS_PER_BATCH, stage.name() + " must keep skipping events at the default cadence");
-            assertEquals(timed, GLSMPerfDebug.getSampledCount(stage), stage.name() + " sample count");
-        }
+    void explicitFenceTimingsPreserveDurationsAndOwner() {
+        GLSMPerfDebug.recordFencePoll(FenceSource.BUFFER_BUILDER, 100, 120);
+        GLSMPerfDebug.recordFencePoll(FenceSource.UNATTRIBUTED, 200, 260);
+        assertEquals(3, timings.size());
+        assertEquals(20, timings.getFirst().elapsedNanos());
+        assertEquals("stream.fencePoll.bufferBuilder.measured", timings.getFirst().point().name());
+        assertEquals(60, timings.getLast().elapsedNanos());
     }
 
     @Test
-    void samplesChunkUploadAtDefaultCadence() {
-        primeNextSample(GLSMPerfDebug.Stage.CHUNK_UPLOAD);
-
-        long start = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPLOAD);
-        assertTrue(start != 0L);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPLOAD, start);
-
-        assertEquals(1, GLSMPerfDebug.getSampledCount(GLSMPerfDebug.Stage.CHUNK_UPLOAD));
+    void supplementalReportIncludesSourcesBytesAndQueuePeak() {
+        GLSMPerfDebug.countBufferBuilder("particles", 7, 32);
+        GLSMPerfDebug.countClientArrayUpload("direct", 96);
+        GLSMPerfDebug.recordFenceReclaim(128);
+        GLSMPerfDebug.recordFenceReclaim(384);
+        GLSMPerfDebug.recordFenceQueueDepth(2);
+        GLSMPerfDebug.recordFenceQueueDepth(5);
+        GLSMPerfDebug.recordFenceQueueDepth(3);
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        String report = reports.getFirst();
+        assertTrue(report.contains("particles/mode=7"), report);
+        assertTrue(report.contains("clientArray.uploadBytes[direct]"), report);
+        assertTrue(report.contains("count=512"), report);
+        assertTrue(report.contains("queuePeak=5"), report);
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertEquals(1, reports.size());
     }
 
     @Test
-    void reportsCountersWhenOnlyThePbrCountersMoved() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
+    void reportsCountersWithIndependentBaselineAndResetsOnToggle() {
+        DebugCounters.PBR_ANIM_UPDATES.add(6);
         DebugCounters.advanceReportBaseline();
-
-        DebugCounters.PBR_ANIM_UPDATES.add(3L);
-
-        assertTrue(GLSMPerfDebug.drainReport().contains("debugCounters[pbrAnimUpdates=3]"));
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertTrue(reports.getFirst().contains("pbrAnimUpdates=6"));
+        DebugCounters.PBR_ANIM_UPDATES.add(3);
+        GLSMPerfDebugHooks.setConfiguredEnabled(false);
+        GLSMPerfDebugHooks.setConfiguredEnabled(true);
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertEquals(1, reports.size());
     }
 
     @Test
-    void reportCarriesStageSamplesAndCounterDeltasFromTheSameWindow() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        primeNextSample(GLSMPerfDebug.Stage.CHUNK_UPLOAD);
-        long start = GLSMPerfDebug.begin(GLSMPerfDebug.Stage.CHUNK_UPLOAD);
-        GLSMPerfDebug.end(GLSMPerfDebug.Stage.CHUNK_UPLOAD, start);
-        DebugCounters.PBR_ANIM_DRY_RUNS.add(2L);
-
-        final String report = GLSMPerfDebug.drainReport();
-        assertTrue(report.contains("chunk.upload["), report);
-        assertTrue(report.contains("debugCounters[pbrAnimDryRuns=2]"), report);
+    void threadMeasurementsMergeAndRetiredThreadsDoNotReplay() throws Exception {
+        Thread worker = new Thread(() -> {
+            for (int i = 0; i < 200; i++) {
+                GLSMPerfDebug.count(GLSMPerfDebug.Source.DIRECT_EXTERNAL);
+                GLSMPerfDebug.end(Stage.SHADOW_RENDER, GLSMPerfDebug.begin(Stage.SHADOW_RENDER));
+            }
+        });
+        worker.start();
+        worker.join();
+        assertEquals(200, sampled(Stage.SHADOW_RENDER));
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertTrue(reports.getFirst().contains("thread=" + worker.threadId() + ",count=200"));
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertEquals(1, reports.size());
     }
 
-    @Test
-    void fencePollCountsEachSourceOnceAndKeepsUnattributedPollsInTheTotal() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        GLSMPerfDebug.recordFencePoll(FenceSource.BUFFER_BUILDER, 100L, 120L);
-        GLSMPerfDebug.recordFencePoll(FenceSource.ENTITY_INSTANCES, 200L, 250L);
-        GLSMPerfDebug.recordFencePoll(FenceSource.UNATTRIBUTED, 300L, 400L);
-
-        assertEquals(3, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL));
-        assertEquals(1, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL_BUFFER_BUILDER));
-        assertEquals(1, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL_ENTITY_INSTANCES));
-        assertEquals(0, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL_TESSELLATOR));
-
-        GLSMPerfDebug.drainReport();
-
-        assertEquals(0, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL));
-        assertEquals(0, GLSMPerfDebug.getSampledCount(Stage.STREAM_FENCE_POLL_ENTITY_INSTANCES));
+    private long sampled(Stage stage) {
+        return profiler.snapshot().totals().entrySet().stream()
+            .filter(entry -> entry.getKey().name().equals(stage.label))
+            .mapToLong(entry -> entry.getValue().sampled()).sum();
     }
 
-    @Test
-    void drainReportConsumesTheWindowSoTheNextIntervalStartsEmpty() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-        DebugCounters.PBR_ANIM_UPDATES.add(1L);
-
-        assertFalse(GLSMPerfDebug.drainReport().isEmpty());
-        assertEquals("", GLSMPerfDebug.drainReport());
-    }
-
-    @Test
-    void quietWindowProducesNoReport() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-        DebugCounters.advanceReportBaseline();
-
-        assertEquals("", GLSMPerfDebug.drainReport());
-    }
-
-    @Test
-    void pollReportsPbrCountersWithoutAnyStageSample() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        // First call only starts the report clock.
-        assertEquals("", GLSMPerfDebug.pollCountersAt(10_000L));
-        DebugCounters.PBR_ANIM_UPDATES.add(6L);
-
-        // Still inside the interval: nothing is emitted and the window is left intact.
-        assertEquals("", GLSMPerfDebug.pollCountersAt(20_000L));
-        assertEquals("", GLSMPerfDebug.pollCountersAt(500_000_000L));
-
-        final String report = GLSMPerfDebug.pollCountersAt(1_500_000_000L);
-        assertTrue(report.contains("debugCounters[pbrAnimUpdates=6]"), report);
-        assertEquals("", GLSMPerfDebug.pollCountersAt(3_000_000_000L), "the window was consumed");
-    }
-
-    @Test
-    void pollStaysSilentWhenTheWindowRecordedNothing() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-        GLSMPerfDebug.pollCountersAt(10_000L);
-
-        assertEquals("", GLSMPerfDebug.pollCountersAt(5_000_000_000L));
-    }
-
-    @Test
-    void disablingPerfDebugDropsCountersCollectedWhileEnabled() {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-        DebugCounters.PBR_ANIM_UPDATES.add(5L);
-
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-
-        assertEquals("", GLSMPerfDebug.drainReport());
-    }
-
-    private static void primeNextSample(GLSMPerfDebug.Stage stage) {
-        GLSMPerfDebugHooks.setConfiguredEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
-        for (int i = 0; i < 255; i++) {
-            assertEquals(0L, GLSMPerfDebug.begin(stage));
+    private void runUntilSampled(Stage stage, Runnable action) {
+        while (sampled(stage) == 0) {
+            assertFalse(Thread.currentThread().isInterrupted(), "Timed out waiting for a CPU sample");
+            action.run();
+            assertTrue(profiler.snapshot().threads().stream().allMatch(thread -> thread.depth() == 0));
         }
+        assertEquals(1, sampled(stage));
     }
 
     private static final class EmptyTessellatorData implements ITessellatorData {

@@ -124,6 +124,34 @@ public final class LocalRenderProfilerImpl implements RenderProfiler {
     }
 
     @Override
+    public void recordCpu(ProfilePoint point, long frameId, long startNanos, long endNanos, String detail) {
+        if (!isEnabled()) return;
+        Objects.requireNonNull(point);
+        if (endNanos < startNanos) throw new IllegalArgumentException("CPU interval ends before it starts");
+        State state = local.get();
+        if (state == null) {
+            state = new State(Thread.currentThread());
+            states.put(state.threadId, state);
+            local.set(state);
+        }
+        CpuTiming timing;
+        synchronized (state) {
+            Stats stats = state.points.computeIfAbsent(point, ignored -> new Stats());
+            stats.observed++;
+            stats.sampled++;
+            long elapsed = endNanos - startNanos;
+            stats.total += elapsed;
+            stats.maximum = Math.max(stats.maximum, elapsed);
+            long parent = state.depth == 0 ? 0 : state.tokens[state.depth - 1];
+            long frame = state.depth == 0 ? frameId : state.frames[state.depth - 1];
+            timing = new CpuTiming(sequence.incrementAndGet(), parent, frame, state.threadId,
+                point, startNanos, endNanos, -1, detail);
+        }
+        output.timing(timing);
+        dirty.set(true);
+    }
+
+    @Override
     public void detail(long token, String detail) {
         if (token == 0) return;
         Objects.requireNonNull(detail);

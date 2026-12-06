@@ -12,6 +12,8 @@ public interface RenderProfiler {
     long beginCpu(ProfilePoint point, long frameId, long queueWaitNanos);
     /** Ends a token on its issuing thread in reverse nesting order, even after disabling collection. */
     void endCpu(long token);
+    /** Imports measured timestamps without resampling; inherits the active parent frame or uses frameId. */
+    void recordCpu(ProfilePoint point, long frameId, long startNanos, long endNanos, String detail);
     /** Attaches sampled interval context without registering dynamic profiling point names. */
     void detail(long token, String detail);
     /** Adds a nonnegative quantity to a cumulative counter. */

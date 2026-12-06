@@ -14,6 +14,11 @@ import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingLogImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileLogImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import org.apache.logging.log4j.LogManager;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.debugger.gl.GlDiagnosticsImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
@@ -32,8 +37,11 @@ public final class DebugEntrypoint {
     }
 
     public static void initialize() {
-        RenderProfiling.install(new LocalRenderProfilerImpl(
-            () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl()));
+        RenderProfiler cpu = new LocalRenderProfilerImpl(
+            () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
+        RenderProfiling.install(cpu);
+        GLSMPerfDebug.install(new GlPerfDiagnosticsImpl(cpu, DebugCapabilities::isAvailable, System::nanoTime,
+            GLSMPerfDebugHooks::getExtraStats, LogManager.getLogger("GLSMPerfDebug")::info));
         GpuTimings.install(new OpenGlGpuProfilerImpl.Builder(new BackendGpuQueryAccessImpl(),
             () -> ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug(), new GpuTimingLogImpl()).build());
         GlFlightRecordingImpl recording = new GlFlightRecordingImpl(

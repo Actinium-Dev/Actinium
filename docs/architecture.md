@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-12-02。
+最后更新：2026-12-06。
 
 ## 概述
 
@@ -46,6 +46,10 @@ moltenvk（独立分发，不参与主 jar 合并）
   云网格、TESR、实体重放和 SDL 后端沿同一接口提交区间与指标；异步云任务和 SDL 上传
   在入队时保存帧号与可选时间戳，子区间继承父任务帧号。动态对象说明仅写入采样区间的 detail。
   SDL 帧指标按 FrameState 分别保存，传输指标按线程对象保存，生命周期结束时移除。
+  `GLSMPerfDebug` 经 `GlPerfDiagnostics` 委托 debugger 中的 GL 诊断实现，FFP、流式绘制、
+  客户端数组上传与 fence 时间进入同一个 CPU collector。已测量的起止时间直接录入，
+  保留执行线程和父区间帧号。辅助来源计数按线程汇总，使用独立的全局计数器基线；
+  来源由调用方显式提供。遮挡搜索在执行线程结束区间，并记录提交帧和排队耗时。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
@@ -639,9 +643,9 @@ SSBO 缓存同时保存 generic 绑定和 indexed range 的 offset、size；base
 - **`backend/`**：渲染后端抽象，包括 `RenderBackend`、`BackendManager`、`DebugMessageHandler`。
 - **`compat/`**：`FogHelper`（雾色状态捕获）；`compat/lwjgl/`：`AngelicaCylinder/Disk/
   PartialDisk/Sphere`（替代 LWJGL2 GLU quadric 形状）。
-- **`debug/`**：`GLSMDebug`（详细 draw 日志）、`GLSMPerfDebug` + `GLSMPerfDebugHooks`
-  （周期性能采样；stats provider 列表扩展点允许 celeritas-common 注册调度器/遮挡剔除
-  统计段，主模组注册 fastLit/shadow 段）、`GpuCheckpointTracker`（GPU fence 环形检查点）。
+- **`debug/`**：`GLSMDebug` 和 `GLSMPerfDebug` 向 debugger 提交诊断事件；
+  `GLSMPerfDebugHooks` 的 stats provider 允许 celeritas-common 注册调度器和遮挡剔除统计，
+  主模组注册 fastLit/shadow 统计。`GpuCheckpointTracker` 管理 GPU fence 环形检查点。
 - **`dsa/`**：`DSAAccess` 接口 + `DSACore/DSAARB/DSAEXT/DSAUnsupported` —— Direct State
   Access 分层实现。
 - **`ffp/`**（固定管线模拟）：`ShaderManager`、`Program`/`ProgramUniformState`、

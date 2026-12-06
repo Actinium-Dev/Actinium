@@ -26,6 +26,9 @@ public final class RenderProfiling {
         return profiler == null ? 0 : profiler.beginCpu(point, frameId, queueWaitNanos);
     }
     public static void endCpu(long token) { if (token != 0) profiler.endCpu(token); }
+    public static void recordCpu(ProfilePoint point, long frameId, long startNanos, long endNanos, String detail) {
+        if (profiler != null) profiler.recordCpu(point, frameId, startNanos, endNanos, detail);
+    }
     public static void detail(long token, String detail) { if (token != 0) profiler.detail(token, detail); }
     public static void add(ProfileCounter counter, long amount) { if (profiler != null) profiler.add(counter, amount); }
     public static void set(ProfileGauge gauge, long value) { if (profiler != null) profiler.set(gauge, value); }

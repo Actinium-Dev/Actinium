@@ -208,10 +208,64 @@ class LocalRenderProfilerTest {
     }
 
     @Test
+    void measuredIntervalsKeepTimestampsAndParentWithoutChangingTheStack() {
+        ProfilePoint measured = new ProfilePoint("measured");
+        long outer = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 71);
+        clock.addAndGet(80);
+        profiler.recordCpu(measured, 99, 110, 145, "upload");
+        CpuTiming child = output.timings.getFirst();
+        assertEquals(110, child.startNanos());
+        assertEquals(145, child.endNanos());
+        assertEquals(outer, child.parentToken());
+        assertEquals(71, child.frameId());
+        assertEquals(Thread.currentThread().threadId(), child.threadId());
+        assertEquals("upload", child.detail());
+        assertEquals(1, profiler.snapshot().threads().getFirst().depth());
+        profiler.endCpu(outer);
+        assertEquals(80, output.timings.getLast().elapsedNanos());
+        var stats = profiler.snapshot().totals().get(measured);
+        assertEquals(1, stats.observed());
+        assertEquals(1, stats.sampled());
+        assertEquals(35, stats.totalNanos());
+        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
+    }
+
+    @Test
+    void measuredIntervalsRetainWorkerFrameAndTotalsAfterThreadExit() throws InterruptedException {
+        ProfilePoint measured = new ProfilePoint("worker.measured");
+        Thread worker = new Thread(() -> {
+            profiler.recordCpu(measured, 42, 10, 30, null);
+            profiler.recordCpu(measured, 43, 50, 80, null);
+        });
+        worker.start();
+        worker.join();
+        assertEquals(List.of(42L, 43L), output.timings.stream().map(CpuTiming::frameId).toList());
+        assertTrue(output.timings.stream().allMatch(timing ->
+            timing.threadId() == worker.threadId() && timing.parentToken() == 0));
+        var stats = profiler.snapshot().totals().get(measured);
+        assertEquals(2, stats.sampled());
+        assertEquals(50, stats.totalNanos());
+        assertEquals(30, stats.maximumNanos());
+        assertEquals(stats, profiler.snapshot().totals().get(measured));
+    }
+
+    @Test
+    void invalidMeasuredIntervalLeavesParentAndStatsIntact() {
+        ProfilePoint measured = new ProfilePoint("invalid");
+        long outer = profiler.beginCpu(ProfilePoint.FRAME, 1);
+        assertThrows(IllegalArgumentException.class, () -> profiler.recordCpu(measured, 1, 20, 10, null));
+        assertFalse(profiler.snapshot().totals().containsKey(measured));
+        assertEquals(1, profiler.snapshot().threads().getFirst().depth());
+        profiler.endCpu(outer);
+        assertEquals(1, output.timings.size());
+    }
+
+    @Test
     void disabledCallsDoNotCreateThreadStateOrUpdateCounters() {
         enabled.set(false);
         assertEquals(0, profiler.beginCpu(ProfilePoint.FRAME, 1));
         profiler.endCpu(0);
+        profiler.recordCpu(ProfilePoint.FRAME, 1, 10, 20, null);
         profiler.add(ProfileCounter.CHUNK_JOBS_SUBMITTED, 1);
         profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, 2);
         profiler.poll(true);
