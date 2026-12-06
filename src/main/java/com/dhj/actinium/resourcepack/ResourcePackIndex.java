@@ -89,7 +89,7 @@ public final class ResourcePackIndex {
                 continue;
             }
             int priority = i;
-            var file = filePack.getResourcePackFile();
+            var file = filePack.resourcePackFile;
             if (file == null) {
                 continue;
             }

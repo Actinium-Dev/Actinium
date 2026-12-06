@@ -5,19 +5,23 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
 
-/** Reproduces the Forge adapter API on the Cleanroom test classpath. */
+/** Reproduces the Forge resource pack APIs on the Cleanroom test classpath. */
 public final class LegacyResourcePackTransformer implements IClassTransformer {
     @Override
     public byte[] transform(String name, String transformedName, byte[] bytes) {
-        if (!"net.minecraft.client.resources.LegacyV2Adapter".equals(transformedName)) {
+        String getter = switch (transformedName) {
+            case "net.minecraft.client.resources.LegacyV2Adapter" -> "getUnadaptedPack";
+            case "net.minecraft.client.resources.AbstractResourcePack" -> "getResourcePackFile";
+            default -> null;
+        };
+        if (getter == null) {
             return bytes;
         }
-        var adapter = new ClassNode();
-        new ClassReader(bytes).accept(adapter, 0);
-        adapter.methods.removeIf(method -> method.name.equals("getUnadaptedPack")
-                && method.desc.equals("()Lnet/minecraft/client/resources/IResourcePack;"));
+        var resourcePack = new ClassNode();
+        new ClassReader(bytes).accept(resourcePack, 0);
+        resourcePack.methods.removeIf(method -> method.name.equals(getter) && method.desc.startsWith("()"));
         var writer = new ClassWriter(0);
-        adapter.accept(writer);
+        resourcePack.accept(writer);
         return writer.toByteArray();
     }
 }
