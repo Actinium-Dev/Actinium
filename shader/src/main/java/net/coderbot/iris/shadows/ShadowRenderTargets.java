@@ -242,10 +242,10 @@ public class ShadowRenderTargets {
 			return createEmptyFramebuffer();
 		}
 
-        IntSet stageWritesToMain = IntSets.emptySet();
+        IntSet stageWritesToMain = IntSets.EMPTY_SET;
 
 		if (!clearsAlt) {
-            stageWritesToMain = invert(IntSets.emptySet(), drawBuffers);
+            stageWritesToMain = invert(IntSets.EMPTY_SET, drawBuffers);
 		}
 
 		return createColorFramebufferWithDepth(stageWritesToMain, drawBuffers);

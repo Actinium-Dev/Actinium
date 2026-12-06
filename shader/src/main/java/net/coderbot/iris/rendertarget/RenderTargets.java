@@ -1,7 +1,6 @@
 package net.coderbot.iris.rendertarget;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -267,10 +266,10 @@ public class RenderTargets {
 	}
 
 	public GlFramebuffer createClearFramebuffer(boolean alt, int[] clearBuffers) {
-        IntSet stageWritesToMain = IntSets.emptySet();
+        IntSet stageWritesToMain = IntSets.EMPTY_SET;
 
 		if (!alt) {
-            stageWritesToMain = invert(IntSets.emptySet(), clearBuffers);
+            stageWritesToMain = invert(IntSets.EMPTY_SET, clearBuffers);
 		}
 
 		return createColorFramebuffer(stageWritesToMain, clearBuffers);
@@ -335,10 +334,10 @@ public class RenderTargets {
 			return createEmptyFramebuffer();
 		}
 
-        IntSet stageWritesToMain = IntSets.emptySet();
+        IntSet stageWritesToMain = IntSets.EMPTY_SET;
 
 		if (!clearsAlt) {
-            stageWritesToMain = invert(IntSets.emptySet(), drawBuffers);
+            stageWritesToMain = invert(IntSets.EMPTY_SET, drawBuffers);
 		}
 
 		return createColorFramebufferWithDepth(stageWritesToMain, drawBuffers);

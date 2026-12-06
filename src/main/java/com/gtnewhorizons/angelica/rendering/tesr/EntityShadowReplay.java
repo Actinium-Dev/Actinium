@@ -186,7 +186,13 @@ public final class EntityShadowReplay {
 
     static boolean isExcluded(Class<?> type) {
         if (type == lastType) return lastExcluded;
-        boolean result = excluded.computeBooleanIfAbsent(type, EntityShadowReplay::computeExcluded);
+        boolean result;
+        if (excluded.containsKey(type)) {
+            result = excluded.getBoolean(type);
+        } else {
+            result = computeExcluded(type);
+            excluded.put(type, result);
+        }
         lastType = type;
         lastExcluded = result;
         return result;

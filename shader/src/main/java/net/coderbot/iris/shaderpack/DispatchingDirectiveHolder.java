@@ -1,7 +1,5 @@
 package net.coderbot.iris.shaderpack;
 
-import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
-import it.unimi.dsi.fastutil.floats.FloatConsumer;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.IrisLogging;
@@ -14,10 +12,10 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 public class DispatchingDirectiveHolder implements DirectiveHolder {
-	private final Map<String, BooleanConsumer> booleanConstVariables;
+	private final Map<String, Consumer<Boolean>> booleanConstVariables;
 	private final Map<String, Consumer<String>> stringConstVariables;
 	private final Map<String, IntConsumer> intConstVariables;
-	private final Map<String, FloatConsumer> floatConstVariables;
+	private final Map<String, Consumer<Float>> floatConstVariables;
 	private final Map<String, Consumer<Vector2f>> vec2ConstVariables;
 	private final Map<String, Consumer<Vector3i>> ivec3ConstVariables;
 	private final Map<String, Consumer<Vector4f>> vec4ConstVariables;
@@ -38,7 +36,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 		final String value = directive.getValue();
 
 		if (type == ConstDirectiveParser.Type.BOOL) {
-			BooleanConsumer consumer = booleanConstVariables.get(key);
+			Consumer<Boolean> consumer = booleanConstVariables.get(key);
 
 			if (consumer != null) {
 				if ("true".equals(value)) {
@@ -92,7 +90,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 			typeCheckHelper("float", floatConstVariables, directive);
 			typeCheckHelper("vec4", vec4ConstVariables, directive);
 		} else if (type == ConstDirectiveParser.Type.FLOAT) {
-			FloatConsumer consumer = floatConstVariables.get(key);
+			Consumer<Float> consumer = floatConstVariables.get(key);
 
 			if (consumer != null) {
 				try {
@@ -279,7 +277,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	}
 
 	@Override
-	public void acceptCommentFloatDirective(String name, FloatConsumer consumer) {
+	public void acceptCommentFloatDirective(String name, Consumer<Float> consumer) {
 		// TODO
 		if (IrisLogging.ENABLE_SPAM) {
 			Iris.logger.warn("Not looking for a comment float directive with the name " + name + " since this type of directive is not currently supported.");
@@ -287,7 +285,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	}
 
 	@Override
-	public void acceptConstBooleanDirective(String name, BooleanConsumer consumer) {
+	public void acceptConstBooleanDirective(String name, Consumer<Boolean> consumer) {
 		booleanConstVariables.put(name, consumer);
 	}
 
@@ -302,7 +300,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	}
 
 	@Override
-	public void acceptConstFloatDirective(String name, FloatConsumer consumer) {
+	public void acceptConstFloatDirective(String name, Consumer<Float> consumer) {
 		floatConstVariables.put(name, consumer);
 	}
 

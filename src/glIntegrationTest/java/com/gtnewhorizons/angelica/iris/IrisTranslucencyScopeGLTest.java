@@ -91,8 +91,8 @@ class IrisTranslucencyScopeGLTest extends GLStateManagerIntegrationFixture {
                 GbufferPrograms.setTranslucencyDeclaration(initial);
                 observed.clear();
                 GLSMDraws.glCallList(list);
-                assertEquals(ByteList.of((byte) 0, (byte) 1, (byte) -1, (byte) 1, (byte) 0,
-                        initial == null ? (byte) -1 : initial ? (byte) 1 : (byte) 0),
+                assertEquals(new ByteArrayList(new byte[]{(byte) 0, (byte) 1, (byte) -1, (byte) 1, (byte) 0,
+                        initial == null ? (byte) -1 : initial ? (byte) 1 : (byte) 0}),
                     observed);
                 assertEquals(initial, GbufferPrograms.getDeclaredTranslucency());
             }

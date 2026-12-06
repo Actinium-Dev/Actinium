@@ -4,10 +4,10 @@ import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibi
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
 import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-import com.gtnewhorizons.angelica.rendering.items.ItemModelGeometry;
-import com.gtnewhorizons.angelica.rendering.items.ItemTintColors;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.rendering.items.ItemModelGeometry;
+import com.gtnewhorizons.angelica.rendering.items.ItemTintColors;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -377,7 +377,7 @@ public final class FastLitItemDisplayListCache {
     }
 
     private static void incrementSample(Object2IntMap<String> samples, String key) {
-        samples.mergeInt(key, 1, Integer::sum);
+        samples.put(key, samples.getInt(key) + 1);
     }
 
     private static String appendTopSamples(String label, Object2IntMap<String> samples) {

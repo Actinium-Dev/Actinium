@@ -83,7 +83,7 @@ public class NbtConditionalIdMap<K> {
     }
 
 	public void addCondition(K key, Map<String, PropertiesTokenizer.NbtValue> nbtProperties, int shaderId) {
-        addCondition(key, nbtProperties, shaderId, IntSets.emptySet());
+        addCondition(key, nbtProperties, shaderId, IntSets.EMPTY_SET);
 	}
 
     /**

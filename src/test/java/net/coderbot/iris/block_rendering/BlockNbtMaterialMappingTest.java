@@ -1,7 +1,7 @@
 package net.coderbot.iris.block_rendering;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.shaderpack.materialmap.BlockEntry;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.shaderpack.materialmap.PropertiesTokenizer;
@@ -35,9 +35,9 @@ class BlockNbtMaterialMappingTest {
     private static BlockRenderingSettings settings() {
         BlockRenderingSettings settings = new BlockRenderingSettings();
         NbtConditionalIdMap<Block> map = new NbtConditionalIdMap<>();
-        map.addCondition(Blocks.FURNACE, condition(), 101, IntSet.of(2));
-        map.addCondition(Blocks.FURNACE, condition(), 102, IntSet.of(3));
-        map.addCondition(Blocks.CHEST, condition(), 201, IntSet.of(2));
+        map.addCondition(Blocks.FURNACE, condition(), 101, IntSets.singleton(2));
+        map.addCondition(Blocks.FURNACE, condition(), 102, IntSets.singleton(3));
+        map.addCondition(Blocks.CHEST, condition(), 201, IntSets.singleton(2));
         settings.setBlockNbtMap(map);
         return settings;
     }
@@ -115,7 +115,7 @@ class BlockNbtMaterialMappingTest {
     void blockAndNamespacedRegistrationPreserveMetadataConstraints() {
         NamespacedId furnace = new NamespacedId("minecraft", "furnace");
         Int2ObjectOpenHashMap<List<BlockEntry>> entries = new Int2ObjectOpenHashMap<>();
-        entries.put(101, List.of(new BlockEntry(furnace, IntSet.of(2), Map.of(), condition())));
+        entries.put(101, List.of(new BlockEntry(furnace, IntSets.singleton(2), Map.of(), condition())));
 
         NBTTagCompound nbt = new NBTTagCompound();
         nbt.setString("mode", "active");
@@ -136,7 +136,7 @@ class BlockNbtMaterialMappingTest {
         assertEquals(101, settings.resolveBlockNbtId(Blocks.FURNACE, 2, tileEntity));
 
         NbtConditionalIdMap<Block> replacement = new NbtConditionalIdMap<>();
-        replacement.addCondition(Blocks.FURNACE, condition(), 301, IntSet.of(2));
+        replacement.addCondition(Blocks.FURNACE, condition(), 301, IntSets.singleton(2));
         settings.setBlockNbtMap(replacement);
         assertEquals(301, settings.resolveBlockNbtId(Blocks.FURNACE, 2, tileEntity));
         assertEquals(2, tileEntity.serializations);

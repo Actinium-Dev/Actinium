@@ -75,7 +75,8 @@ public final class GeometryPrimitives {
                     ordinal = ordinals[slot] - 1;
                     if (ordinal < 0) ordinals[slot] = vertices.size() + 1;
                 } else {
-                    ordinal = distinct.putIfAbsent(vertex, vertices.size());
+                    ordinal = distinct.get(vertex);
+                    if (ordinal < 0) distinct.put(vertex, vertices.size());
                 }
                 if (ordinal < 0) {
                     ordinal = vertices.size();

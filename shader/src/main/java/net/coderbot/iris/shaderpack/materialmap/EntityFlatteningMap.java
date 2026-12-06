@@ -76,30 +76,30 @@ public final class EntityFlatteningMap {
         simple("MinecartTNT", "tnt_minecart");
 
         MODERN_TO_LEGACY_NBT.put("skeleton", new BlockEntry(
-            new NamespacedId("Skeleton"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Skeleton"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("SkeletonType", new PropertiesTokenizer.NbtValue("0", false))));
         MODERN_TO_LEGACY_NBT.put("wither_skeleton", new BlockEntry(
-            new NamespacedId("Skeleton"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Skeleton"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("SkeletonType", new PropertiesTokenizer.NbtValue("1", false))));
 
         MODERN_TO_LEGACY_NBT.put("horse", new BlockEntry(
-            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("0", false))));
         MODERN_TO_LEGACY_NBT.put("donkey", new BlockEntry(
-            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("1", false))));
         MODERN_TO_LEGACY_NBT.put("mule", new BlockEntry(
-            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("2", false))));
         MODERN_TO_LEGACY_NBT.put("zombie_horse", new BlockEntry(
-            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("3", false))));
         MODERN_TO_LEGACY_NBT.put("skeleton_horse", new BlockEntry(
-            new NamespacedId("EntityHorse"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("EntityHorse"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("Type", new PropertiesTokenizer.NbtValue("4", false))));
 
         MODERN_TO_LEGACY_NBT.put("zombie_villager", new BlockEntry(
-            new NamespacedId("Zombie"), IntSets.emptySet(), Collections.emptyMap(),
+            new NamespacedId("Zombie"), IntSets.EMPTY_SET, Collections.emptyMap(),
                 Map.of("IsVillager", new PropertiesTokenizer.NbtValue("1", false))));
     }
 

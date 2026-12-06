@@ -192,7 +192,9 @@ final class ComputeImageBindings {
     }
 
     private void require(View view, int flags) {
-        if (view != null) usage.mergeInt(view.texture, flags, (a, b) -> a | b);
+        if (view != null) {
+            usage.put(view.texture, usage.get(view.texture) | flags);
+        }
     }
 
     private View view(ContextState st, int unit, int target, int access) {

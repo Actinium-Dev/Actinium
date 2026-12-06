@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
@@ -46,12 +47,12 @@ public final class DerivativeHoisting {
 
     private static final Object2ObjectMap<String, IntSet> BUILTIN_OUT_PARAMS = Object2ObjectMaps.unmodifiable(
         new Object2ObjectOpenHashMap<>(Map.of(
-            "modf", IntSet.of(1),
-            "frexp", IntSet.of(1),
-            "uaddCarry", IntSet.of(2),
-            "usubBorrow", IntSet.of(2),
-            "umulExtended", ReadOnlyIntSets.view(IntSet.of(2, 3)),
-            "imulExtended", ReadOnlyIntSets.view(IntSet.of(2, 3)))));
+            "modf", IntSets.singleton(1),
+            "frexp", IntSets.singleton(1),
+            "uaddCarry", IntSets.singleton(2),
+            "usubBorrow", IntSets.singleton(2),
+            "umulExtended", ReadOnlyIntSets.view(new IntOpenHashSet(new int[]{2, 3})),
+            "imulExtended", ReadOnlyIntSets.view(new IntOpenHashSet(new int[]{2, 3})))));
 
     private static final String UNKNOWN = "*";
 

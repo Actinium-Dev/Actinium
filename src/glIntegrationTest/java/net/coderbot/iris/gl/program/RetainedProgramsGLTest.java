@@ -134,7 +134,7 @@ class RetainedProgramsGLTest extends GLStateManagerIntegrationFixture {
         assertTrue(GL20.glIsProgram(failed));
         assertEquals(failed, RetainedPrograms.take(sourcesByProgram.get(failed)));
         assertEquals(0, RetainedPrograms.take(sourcesByProgram.get(failed)));
-        int unvisited = created.intStream().filter(program -> program != deleted && program != failed).findFirst().orElseThrow();
+        int unvisited = created.stream().mapToInt(Integer::intValue).filter(program -> program != deleted && program != failed).findFirst().orElseThrow();
         assertTrue(GL20.glIsProgram(unvisited));
         failSecondDeletion = false;
         RetainedPrograms.afterPipelineBuilt();

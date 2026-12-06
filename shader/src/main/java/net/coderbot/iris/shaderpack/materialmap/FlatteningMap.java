@@ -623,7 +623,7 @@ public final class FlatteningMap {
                 Set<Integer> metasB = entryB.getMetas();
 
                 if (metasA.isEmpty() && metasB.isEmpty()) {
-                    result.add(new BlockEntry(entryA.getId(), IntSets.emptySet()));
+                    result.add(new BlockEntry(entryA.getId(), IntSets.EMPTY_SET));
                 } else if (metasA.isEmpty()) {
                     result.add(new BlockEntry(entryA.getId(), metasB));
                 } else if (metasB.isEmpty()) {
@@ -644,7 +644,7 @@ public final class FlatteningMap {
     }
 
     private static void rename(String modern, String legacy) {
-        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), IntSets.emptySet())));
+        MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(new NamespacedId("minecraft", legacy), IntSets.EMPTY_SET)));
     }
 
     private static void meta(String modern, String legacy, int meta) {
@@ -659,7 +659,7 @@ public final class FlatteningMap {
     private static void pot(String modern, String itemName, int data) {
         MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(
                 new NamespacedId("minecraft", "flower_pot"),
-            IntSets.emptySet(),
+            IntSets.EMPTY_SET,
                 Collections.emptyMap(),
                 Map.of(
                         "Item", new PropertiesTokenizer.NbtValue("minecraft:" + itemName, false),
@@ -670,7 +670,7 @@ public final class FlatteningMap {
     private static void head(String modern, int skullType) {
         MODERN_TO_LEGACY.put(modern, List.of(new BlockEntry(
                 new NamespacedId("minecraft", "skull"),
-            IntSets.emptySet(),
+            IntSets.EMPTY_SET,
                 Collections.emptyMap(),
                 Map.of("SkullType", new PropertiesTokenizer.NbtValue(String.valueOf(skullType), false))
         )));
@@ -695,7 +695,7 @@ public final class FlatteningMap {
     }
 
     private static BlockEntry entry(String legacyName) {
-        return new BlockEntry(new NamespacedId("minecraft", legacyName), IntSets.emptySet());
+        return new BlockEntry(new NamespacedId("minecraft", legacyName), IntSets.EMPTY_SET);
     }
 
     private static BlockEntry entryMetas(String legacyName, int... metaValues) {

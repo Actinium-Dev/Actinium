@@ -3,7 +3,6 @@ package net.coderbot.iris.shaderpack;
 import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
@@ -188,7 +187,7 @@ class IdMapTest {
 
         IdMap idMap = new IdMap(tempDir, createOptions(), LEGACY_ENVIRONMENT);
 
-        assertEquals(IntList.of(10004, 10005), new IntArrayList(idMap.getBlockProperties().keySet()));
+        assertEquals(new IntArrayList(new int[]{10004, 10005}), new IntArrayList(idMap.getBlockProperties().keySet()));
     }
 
     @Test

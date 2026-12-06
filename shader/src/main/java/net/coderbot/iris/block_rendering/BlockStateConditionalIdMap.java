@@ -29,7 +29,7 @@ public class BlockStateConditionalIdMap {
             return;
         }
         if (stateProperties.isEmpty()) return;
-        IntSet conditionMetas = metas.isEmpty() ? IntSets.emptySet() : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas));
+        IntSet conditionMetas = metas.isEmpty() ? IntSets.EMPTY_SET : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas));
         addConditionSnapshot(block, conditionMetas, stateProperties, shaderId);
     }
 
@@ -41,7 +41,7 @@ public class BlockStateConditionalIdMap {
             return;
         }
 
-        IntSet conditionMetas = metas.isEmpty() ? IntSets.emptySet() : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas));
+        IntSet conditionMetas = metas.isEmpty() ? IntSets.EMPTY_SET : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(metas));
         addConditionSnapshot(block, conditionMetas, stateProperties, shaderId);
     }
 

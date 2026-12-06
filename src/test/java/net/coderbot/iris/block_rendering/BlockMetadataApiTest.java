@@ -94,11 +94,11 @@ class BlockMetadataApiTest {
 
         var parsed = PropertiesTokenizer.parseBlockIdentifier("minecraft:furnace:2,3");
         IntSet primitive = (IntSet) parsed.metas();
-        assertEquals(IntSet.of(2, 3), primitive);
+        assertEquals(new IntOpenHashSet(new int[]{2, 3}), primitive);
         assertThrows(UnsupportedOperationException.class, () -> primitive.add(4));
         var iterator = primitive.intIterator();
         iterator.nextInt();
         assertThrows(UnsupportedOperationException.class, iterator::remove);
-        assertEquals(IntSet.of(2, 3), parsed.metas());
+        assertEquals(new IntOpenHashSet(new int[]{2, 3}), parsed.metas());
     }
 }

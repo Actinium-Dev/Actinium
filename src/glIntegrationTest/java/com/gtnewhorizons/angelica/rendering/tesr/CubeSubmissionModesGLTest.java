@@ -2,8 +2,9 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.cel.api.util.NormI8;
-import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
@@ -12,16 +13,15 @@ import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.UnitCubeMesh;
+import com.gtnewhorizons.angelica.glsm.streaming.BenchmarkOptions;
 import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
-import com.gtnewhorizons.angelica.glsm.streaming.BenchmarkOptions;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
-import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
-import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
@@ -173,7 +173,7 @@ class CubeSubmissionModesGLTest extends GLStateManagerIntegrationFixture {
                 final var patched = TransformPatcher.patchAttributesInstanced(VERTEX, null, null, null,
                     FRAGMENT, InputAvailability.of(true, true), mode.kind);
                 final ProgramBuilder builder = ProgramBuilder.begin("cubeSubmission" + mode, patched.get(PatchShaderType.VERTEX),
-                    null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+                    null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
                 builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", Matrix4f::new);
                 builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));
                 builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase, GpuModelDrawState::setPartBaseListener);
