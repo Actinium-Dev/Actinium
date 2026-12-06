@@ -806,14 +806,10 @@ public class GLStateManager {
         if (BYPASS_CACHE) {
             LOGGER.info("GLStateManager cache bypassed");
         }
-        if (initConfig != null && (initConfig.isLwjglDebug() || CaptureGate.enabledAtStartup())) {
-            if (initConfig.isLwjglDebug()) {
-                LOGGER.info("LWJGL debug context requested; installing synchronous high-severity driver output");
-                GLDebug.setupDebugMessageCallback();
-            }
-
-            GLDebug.initDebugState();
-
+        GLDebug.initDebugState();
+        if (initConfig != null && initConfig.isLwjglDebug()) {
+            LOGGER.info("LWJGL debug context requested; installing synchronous high-severity driver output");
+            GLDebug.setupDebugMessageCallback();
             GLDebug.debugMessage("Actinium Debug Annotator Initialized");
         }
 

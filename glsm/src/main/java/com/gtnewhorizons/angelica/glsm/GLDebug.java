@@ -602,7 +602,7 @@ public final class GLDebug {
 
     public static void initDebugState() {
         final GLSMInitConfig cfg = GLStateManager.getInitConfig();
-        final boolean userRequested = cfg != null && (cfg.isLwjglDebug() || CaptureGate.enabledAtStartup());
+        final boolean userRequested = cfg != null && cfg.isLwjglDebug();
         if (userRequested && BackendManager.RENDER_BACKEND.supportsDebugOutput()) {
             debugState = new KHRDebugState();
         } else {
@@ -611,44 +611,42 @@ public final class GLDebug {
     }
 
     public static void nameObject(int id, int object, String name) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.nameObject(id, object, name);
         }
     }
 
-    /**
-     * Overload that lets you gate the String concat behind the debugState
-     */
+    /** Defers label concatenation until annotations are enabled on the render thread. */
     public static void pushGroup(String prefix, int value) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.pushGroup(prefix + value);
         }
     }
 
     public static boolean isActive() {
-        return debugState instanceof KHRDebugState && CaptureGate.markersThisFrame && Thread.currentThread() == GLStateManager.getMainThread();
+        return debugState instanceof KHRDebugState && Thread.currentThread() == GLStateManager.getMainThread();
     }
 
     public static void pushGroup(String group) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.pushGroup(group);
         }
     }
 
     public static void popGroup() {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.popGroup();
         }
     }
 
     public static void debugMessage(String message) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.debugMessage(message);
         }
     }
 
     public static String getObjectLabel(int glProgram, int program) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             return debugState.getObjectLabel(glProgram, program);
         }
         return "";

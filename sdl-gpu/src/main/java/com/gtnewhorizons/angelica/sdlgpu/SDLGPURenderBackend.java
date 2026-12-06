@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-import com.gtnewhorizons.angelica.glsm.CaptureGate;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -327,10 +326,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void init() {
         final boolean lwjglDebugFlag = GLStateManager.getInitConfig() != null && GLStateManager.getInitConfig().isLwjglDebug();
-        final boolean enableMarkers = lwjglDebugFlag || GLSMDebug.isEnabled() || CaptureGate.enabledAtStartup();
+        final boolean guiDebug = GLSMDebug.isEnabled();
+        final boolean enableMarkers = lwjglDebugFlag || guiDebug;
         debugLabels = new DebugLabels(frameManager, enableMarkers);
         if (enableMarkers) {
-            LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
+            LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={})", lwjglDebugFlag, guiDebug);
         }
         frameManager.setResourceManager(resourceManager);
         samplerBinder.setSampledViews(sampledViews);
