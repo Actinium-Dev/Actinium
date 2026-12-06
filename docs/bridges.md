@@ -31,6 +31,7 @@
 | `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
 | `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、父区间帧号继承、对象说明、区块和 SDL 工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、sdl-gpu |
 | `GpuProfiler` / `GpuTimings` | glsm `profiling` | 非阻塞 GPU 区间、视图与上下文生命周期 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、glsm |
+| `RenderInventoryFactory` / `RenderInventories` | glsm `debug` | 地形位置历史、世界实体统计与异步报告会话；只接收标识字符串和数值 | DEBUG `DebugEntrypoint.initialize` | 根项目世界与区块渲染回调 |
 
 ### 服务提供（ServiceLoader 模式）
 

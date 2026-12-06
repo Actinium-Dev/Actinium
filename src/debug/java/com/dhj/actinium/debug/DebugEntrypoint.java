@@ -31,6 +31,8 @@ import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.debug.IrisGlDebug;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
+import com.gtnewhorizons.angelica.debugger.inventory.RenderInventoryFactoryImpl;
+import com.gtnewhorizons.angelica.glsm.debug.RenderInventories;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
@@ -51,6 +53,7 @@ public final class DebugEntrypoint {
     }
 
     public static void initialize() {
+        RenderInventories.install(new RenderInventoryFactoryImpl());
         PBRDebug.install(new PbrDiagnosticsImpl(IrisDebugOptions::pbrDebugEnabled,
             new LogDiagnosticOutputImpl("ActiniumPBR")));
         ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,
