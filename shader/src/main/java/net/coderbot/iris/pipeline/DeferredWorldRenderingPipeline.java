@@ -2199,12 +2199,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		isRenderingFullScreenPass = true;
 
         long finalizeToken = GpuTimings.begin(GpuStage.WORLD_FINALIZE);
-        boolean profileCpu = IrisGlDebug.shouldCapturePerfTiming();
-        long cpuStart = profileCpu ? System.nanoTime() : 0;
+        long finalizeCpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD_FINALIZE);
         try {
             IrisGlDebug.check("level:finalize:before-center-depth");
-            centerDepthSampler.sampleCenterDepth();
-            long cpuAfterCenterDepth = profileCpu ? System.nanoTime() : 0;
+            long centerCpuToken = RenderProfiling.beginCpu(ProfilePoint.CENTER_DEPTH);
+            try {
+                centerDepthSampler.sampleCenterDepth();
+            } finally {
+                RenderProfiling.endCpu(centerCpuToken);
+            }
             IrisGlDebug.check("level:finalize:center-depth");
             IrisGlDebug.check("level:finalize:before-composite");
             IrisGlDebug.beginFramebufferSamplePhase("finalize-after-terrain");
@@ -2220,7 +2223,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                         RenderProfiling.endCpu(compositeCpuToken);
                     }
                 }
-                long cpuAfterComposite = profileCpu ? System.nanoTime() : 0;
                 IrisGlDebug.check("level:finalize:before-final");
                 long finalToken = GpuTimings.begin(GpuStage.FINAL_PASS);
                 long finalCpuToken = RenderProfiling.beginCpu(ProfilePoint.FINAL_PASS);
@@ -2233,12 +2235,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                         RenderProfiling.endCpu(finalCpuToken);
                     }
                 }
-                if (profileCpu) {
-                    long cpuAfterFinal = System.nanoTime();
-                    IrisGlDebug.logCompositeOutputTiming(cpuAfterFinal - cpuStart,
-                        cpuAfterCenterDepth - cpuStart, cpuAfterComposite - cpuAfterCenterDepth,
-                        cpuAfterFinal - cpuAfterComposite);
-                }
             } finally {
                 IrisGlDebug.endFramebufferSamplePhase();
             }
@@ -2246,8 +2242,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             try {
                 GpuTimings.end(finalizeToken);
             } finally {
-                if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
-                isRenderingFullScreenPass = false;
+                try {
+                    RenderProfiling.endCpu(finalizeCpuToken);
+                } finally {
+                    if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
+                    isRenderingFullScreenPass = false;
+                }
             }
         }
         IrisGlDebug.check("level:finalized");

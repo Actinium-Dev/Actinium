@@ -1,6 +1,7 @@
 package com.dhj.actinium.debug;
 
 import net.coderbot.iris.debug.IrisGlDebug;
+import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorder;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -12,63 +13,44 @@ public final class MinecraftFrameDiagnostics {
     private long frameRenderToken;
     private long frameRenderCpuToken;
     private long frameOutputCpuToken;
-    private long gameLoopStart;
-    private long runTickStart;
-    private long gameRendererStart;
-    private long frameOutputStart;
-    private long streamIndicatorStart;
-    private long updateDisplayStart;
-    private long scheduledTasksStart;
-    private long preRenderGlErrorStart;
-    private long soundListenerStart;
-    private long renderSetupStart;
-    private long fmlRenderTickStartStart;
-    private long toastStart;
-    private long fmlRenderTickEndStart;
-    private long debugInfoStart;
-    private long postRenderGlErrorStart;
-    private long pauseStateStart;
-    private long frameTimerStart;
+    private final CpuStageRecorder stages;
 
-    public void startGameLoopTiming() {
-        this.gameLoopStart = IrisGlDebug.beginGameLoopStageTiming();
+    public MinecraftFrameDiagnostics(CpuStageRecorder stages) {
+        this.stages = stages;
     }
 
     public void finishGameLoopTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("total", this.gameLoopStart);
-        IrisGlDebug.incrementGameLoopFrameCount();
+        stages.finish();
     }
 
-    public void startRunTickTiming() {
-        this.runTickStart = IrisGlDebug.beginGameLoopStageTiming();
-    }
-
-    public void finishRunTickTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("run-tick", this.runTickStart);
+    public void finishScheduledTasksTiming() {
+        stages.end("scheduled-tasks");
     }
 
     public void startScheduledTasksTiming() {
-        this.scheduledTasksStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("scheduled-tasks");
     }
 
-    public void finishScheduledTasksAndStartPreRenderGlErrorTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("scheduled-tasks", this.scheduledTasksStart);
-        this.preRenderGlErrorStart = IrisGlDebug.beginGameLoopStageTiming();
+    public void startPreRenderGlErrorTiming() {
+        stages.begin("pre-render-gl-error");
     }
 
     public void finishPreRenderGlErrorAndStartSoundTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("pre-render-gl-error", this.preRenderGlErrorStart);
-        this.soundListenerStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.end("pre-render-gl-error");
+        stages.begin("sound-listener");
     }
 
     public void finishSoundAndStartRenderSetupTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("sound-listener", this.soundListenerStart);
-        this.renderSetupStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.end("sound-listener");
+        stages.begin("render-setup");
     }
 
-    public void finishRenderSetupAndStartFmlRenderTickStartTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("render-setup", this.renderSetupStart);
-        this.fmlRenderTickStartStart = IrisGlDebug.beginGameLoopStageTiming();
+    public void finishRenderSetupTiming() {
+        stages.end("render-setup");
+    }
+
+    public void startFmlRenderTickStartTiming() {
+        stages.begin("fml-render-tick-start");
     }
 
     public boolean markGlErrorCheck(String message) {
@@ -82,8 +64,6 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void startFrameRenderTimer() {
-        IrisGlDebug.recordGameLoopStageTiming("fml-render-tick-start", this.fmlRenderTickStartStart);
-        this.gameRendererStart = IrisGlDebug.beginGameLoopStageTiming();
         this.frameRenderToken = GpuTimings.begin(GpuStage.FRAME_RENDER);
         this.frameRenderCpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME_RENDER);
     }
@@ -93,7 +73,6 @@ public final class MinecraftFrameDiagnostics {
         this.frameRenderCpuToken = 0;
         GpuTimings.end(this.frameRenderToken);
         this.frameRenderToken = 0;
-        IrisGlDebug.recordGameLoopStageTiming("game-renderer", this.gameRendererStart);
     }
 
     public void checkAfterGameRenderer() {
@@ -102,27 +81,31 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void startToastTiming() {
-        this.toastStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("toast");
+    }
+
+    public void finishFmlRenderTickStartTiming() {
+        stages.end("fml-render-tick-start");
     }
 
     public void finishToastTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("toast", this.toastStart);
+        stages.end("toast");
     }
 
     public void startFmlRenderTickEndTiming() {
-        this.fmlRenderTickEndStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("fml-render-tick-end");
     }
 
     public void finishFmlRenderTickEndTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("fml-render-tick-end", this.fmlRenderTickEndStart);
+        stages.end("fml-render-tick-end");
     }
 
     public void startDebugInfoTiming() {
-        this.debugInfoStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("debug-info");
     }
 
     public void finishDebugInfoTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("debug-info", this.debugInfoStart);
+        stages.end("debug-info");
     }
 
     public void probeAfterMainFramebufferBind() {
@@ -130,7 +113,6 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void startFrameOutputTimer() {
-        this.frameOutputStart = IrisGlDebug.beginGameLoopStageTiming();
         this.frameOutputToken = GpuTimings.begin(GpuStage.FRAME_OUTPUT);
         this.frameOutputCpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME_OUTPUT);
     }
@@ -140,7 +122,6 @@ public final class MinecraftFrameDiagnostics {
         this.frameOutputCpuToken = 0;
         GpuTimings.end(this.frameOutputToken);
         this.frameOutputToken = 0;
-        IrisGlDebug.recordGameLoopStageTiming("framebuffer-output", this.frameOutputStart);
     }
 
     public void checkAfterFramebufferRender() {
@@ -149,40 +130,38 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void startStreamIndicatorTiming() {
-        this.streamIndicatorStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("stream-indicator");
     }
 
     public void checkAfterStreamIndicator() {
-        IrisGlDebug.recordGameLoopStageTiming("stream-indicator", this.streamIndicatorStart);
+        stages.end("stream-indicator");
         IrisGlDebug.markStage("minecraft:after-stream-indicator");
     }
 
     public void markBeforeUpdateDisplay() {
-        this.updateDisplayStart = IrisGlDebug.beginGameLoopStageTiming();
         IrisGlDebug.markStage("minecraft:before-update-display");
     }
 
     public void checkAfterUpdateDisplay() {
-        IrisGlDebug.recordGameLoopStageTiming("update-display", this.updateDisplayStart);
         IrisGlDebug.markStage("minecraft:after-update-display");
         IrisGlDebug.logWhiteScreenProbe("after-update-display");
     }
 
     public void startPostRenderGlErrorTiming() {
-        this.postRenderGlErrorStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.begin("post-render-gl-error");
     }
 
     public void finishPostRenderGlErrorAndStartPauseStateTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("post-render-gl-error", this.postRenderGlErrorStart);
-        this.pauseStateStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.end("post-render-gl-error");
+        stages.begin("pause-state");
     }
 
     public void finishPauseStateAndStartFrameTimerTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("pause-state", this.pauseStateStart);
-        this.frameTimerStart = IrisGlDebug.beginGameLoopStageTiming();
+        stages.end("pause-state");
+        stages.begin("frame-timer");
     }
 
     public void finishFrameTimerTiming() {
-        IrisGlDebug.recordGameLoopStageTiming("frame-timer", this.frameTimerStart);
+        stages.end("frame-timer");
     }
 }

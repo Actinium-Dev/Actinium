@@ -5,53 +5,35 @@ import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.shader.Framebuffer;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.dhj.actinium.debug.MinecraftFrameDiagnostics;
+import com.dhj.actinium.debug.DebugEntrypoint;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(Minecraft.class)
 public class MinecraftGlDebugMixin {
-    @Unique
-    private final MinecraftFrameDiagnostics actinium$diagnostics = new MinecraftFrameDiagnostics();
-
-    @Inject(method = "runGameLoop", at = @At("HEAD"))
-    private void actinium$startGameLoopTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startGameLoopTiming();
-    }
-
-    @Inject(method = "runGameLoop", at = @At("RETURN"))
-    private void actinium$finishGameLoopTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishGameLoopTiming();
-    }
-
-    @Inject(method = "runTick()V", at = @At("HEAD"))
-    private void actinium$startRunTickTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startRunTickTiming();
-    }
-
-    @Inject(method = "runTick()V", at = @At("RETURN"))
-    private void actinium$finishRunTickTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishRunTickTiming();
-    }
-
     @Inject(
         method = "runGameLoop",
         at = @At(value = "INVOKE", target = "Ljava/util/Queue;isEmpty()Z")
     )
     private void actinium$startScheduledTasksTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startScheduledTasksTiming();
+        DebugEntrypoint.frameDiagnostics().startScheduledTasksTiming();
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/profiler/Profiler;endSection()V", ordinal = 0))
+    private void actinium$finishScheduledTasksTiming(CallbackInfo ci) {
+        DebugEntrypoint.frameDiagnostics().finishScheduledTasksTiming();
     }
 
     @Inject(
         method = "runGameLoop",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;checkGLError(Ljava/lang/String;)V", ordinal = 0)
     )
-    private void actinium$finishScheduledTasksAndStartPreRenderGlErrorTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishScheduledTasksAndStartPreRenderGlErrorTiming();
+    private void actinium$startPreRenderGlErrorTiming(CallbackInfo ci) {
+        DebugEntrypoint.frameDiagnostics().startPreRenderGlErrorTiming();
     }
 
     @Inject(
@@ -59,7 +41,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/audio/SoundHandler;setListener(Lnet/minecraft/entity/Entity;F)V")
     )
     private void actinium$finishPreRenderGlErrorAndStartSoundTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishPreRenderGlErrorAndStartSoundTiming();
+        DebugEntrypoint.frameDiagnostics().finishPreRenderGlErrorAndStartSoundTiming();
     }
 
     @Inject(
@@ -67,20 +49,33 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;pushMatrix()V", ordinal = 0)
     )
     private void actinium$finishSoundAndStartRenderSetupTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishSoundAndStartRenderSetupTiming();
+        DebugEntrypoint.frameDiagnostics().finishSoundAndStartRenderSetupTiming();
     }
 
     @Inject(
         method = "runGameLoop",
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/common/FMLCommonHandler;onRenderTickStart(F)V", remap = false)
     )
-    private void actinium$finishRenderSetupAndStartFmlRenderTickStartTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishRenderSetupAndStartFmlRenderTickStartTiming();
+    private void actinium$startFmlRenderTickStartTiming(CallbackInfo ci) {
+        DebugEntrypoint.frameDiagnostics().startFmlRenderTickStartTiming();
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/GlStateManager;enableTexture2D()V", shift = At.Shift.AFTER))
+    private void actinium$finishRenderSetupTiming(CallbackInfo ci) {
+        DebugEntrypoint.frameDiagnostics().finishRenderSetupTiming();
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraftforge/fml/common/FMLCommonHandler;onRenderTickStart(F)V",
+        shift = At.Shift.AFTER, remap = false))
+    private void actinium$finishFmlRenderTickStartTiming(CallbackInfo ci) {
+        DebugEntrypoint.frameDiagnostics().finishFmlRenderTickStartTiming();
     }
 
     @Inject(method = "checkGLError(Ljava/lang/String;)V", at = @At("HEAD"), cancellable = true)
     private void actinium$markGlErrorCheck(String message, CallbackInfo ci) {
-        if (this.actinium$diagnostics.markGlErrorCheck(message)) {
+        if (DebugEntrypoint.frameDiagnostics().markGlErrorCheck(message)) {
             ci.cancel();
         }
     }
@@ -90,13 +85,13 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;updateCameraAndRender(FJ)V")
     )
     private void actinium$timeFrameRender(EntityRenderer renderer, float partialTicks, long finishTimeNano, Operation<Void> original) {
-        this.actinium$diagnostics.startFrameRenderTimer();
+        DebugEntrypoint.frameDiagnostics().startFrameRenderTimer();
         try {
             original.call(renderer, partialTicks, finishTimeNano);
         } finally {
-            this.actinium$diagnostics.finishFrameRenderTimer();
+            DebugEntrypoint.frameDiagnostics().finishFrameRenderTimer();
         }
-        this.actinium$diagnostics.checkAfterGameRenderer();
+        DebugEntrypoint.frameDiagnostics().checkAfterGameRenderer();
     }
 
     @Inject(
@@ -104,7 +99,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/toasts/GuiToast;drawToast(Lnet/minecraft/client/gui/ScaledResolution;)V")
     )
     private void actinium$startToastTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startToastTiming();
+        DebugEntrypoint.frameDiagnostics().startToastTiming();
     }
 
     @Inject(
@@ -112,7 +107,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/toasts/GuiToast;drawToast(Lnet/minecraft/client/gui/ScaledResolution;)V", shift = At.Shift.AFTER)
     )
     private void actinium$finishToastTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishToastTiming();
+        DebugEntrypoint.frameDiagnostics().finishToastTiming();
     }
 
     @Inject(
@@ -120,7 +115,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/common/FMLCommonHandler;onRenderTickEnd(F)V", remap = false)
     )
     private void actinium$startFmlRenderTickEndTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startFmlRenderTickEndTiming();
+        DebugEntrypoint.frameDiagnostics().startFmlRenderTickEndTiming();
     }
 
     @Inject(
@@ -128,7 +123,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/common/FMLCommonHandler;onRenderTickEnd(F)V", shift = At.Shift.AFTER, remap = false)
     )
     private void actinium$finishFmlRenderTickEndTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishFmlRenderTickEndTiming();
+        DebugEntrypoint.frameDiagnostics().finishFmlRenderTickEndTiming();
     }
 
     @Inject(
@@ -136,7 +131,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;displayDebugInfo(J)V")
     )
     private void actinium$startDebugInfoTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startDebugInfoTiming();
+        DebugEntrypoint.frameDiagnostics().startDebugInfoTiming();
     }
 
     @Inject(
@@ -144,7 +139,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;displayDebugInfo(J)V", shift = At.Shift.AFTER)
     )
     private void actinium$finishDebugInfoTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishDebugInfoTiming();
+        DebugEntrypoint.frameDiagnostics().finishDebugInfoTiming();
     }
 
     @Inject(
@@ -152,7 +147,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebuffer(Z)V", shift = At.Shift.AFTER)
     )
     private void actinium$probeAfterMainFramebufferBind(CallbackInfo ci) {
-        this.actinium$diagnostics.probeAfterMainFramebufferBind();
+        DebugEntrypoint.frameDiagnostics().probeAfterMainFramebufferBind();
     }
 
     @WrapOperation(
@@ -160,13 +155,13 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;framebufferRender(II)V")
     )
     private void actinium$timeFrameOutput(Framebuffer framebuffer, int width, int height, Operation<Void> original) {
-        this.actinium$diagnostics.startFrameOutputTimer();
+        DebugEntrypoint.frameDiagnostics().startFrameOutputTimer();
         try {
             original.call(framebuffer, width, height);
         } finally {
-            this.actinium$diagnostics.finishFrameOutputTimer();
+            DebugEntrypoint.frameDiagnostics().finishFrameOutputTimer();
         }
-        this.actinium$diagnostics.checkAfterFramebufferRender();
+        DebugEntrypoint.frameDiagnostics().checkAfterFramebufferRender();
     }
 
     @Inject(
@@ -174,7 +169,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;renderStreamIndicator(F)V")
     )
     private void actinium$startStreamIndicatorTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startStreamIndicatorTiming();
+        DebugEntrypoint.frameDiagnostics().startStreamIndicatorTiming();
     }
 
     @Inject(
@@ -182,7 +177,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;renderStreamIndicator(F)V", shift = At.Shift.AFTER)
     )
     private void actinium$checkAfterStreamIndicator(CallbackInfo ci) {
-        this.actinium$diagnostics.checkAfterStreamIndicator();
+        DebugEntrypoint.frameDiagnostics().checkAfterStreamIndicator();
     }
 
     @Inject(
@@ -190,7 +185,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;updateDisplay()V")
     )
     private void actinium$markBeforeUpdateDisplay(CallbackInfo ci) {
-        this.actinium$diagnostics.markBeforeUpdateDisplay();
+        DebugEntrypoint.frameDiagnostics().markBeforeUpdateDisplay();
     }
 
     @Inject(
@@ -198,7 +193,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;updateDisplay()V", shift = At.Shift.AFTER)
     )
     private void actinium$checkAfterUpdateDisplay(CallbackInfo ci) {
-        this.actinium$diagnostics.checkAfterUpdateDisplay();
+        DebugEntrypoint.frameDiagnostics().checkAfterUpdateDisplay();
     }
 
     @Inject(
@@ -206,7 +201,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "INVOKE", target = "Ljava/lang/Thread;yield()V", shift = At.Shift.AFTER)
     )
     private void actinium$startPostRenderGlErrorTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.startPostRenderGlErrorTiming();
+        DebugEntrypoint.frameDiagnostics().startPostRenderGlErrorTiming();
     }
 
     @Inject(
@@ -214,7 +209,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;fpsCounter:I", ordinal = 0)
     )
     private void actinium$finishPostRenderGlErrorAndStartPauseStateTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishPostRenderGlErrorAndStartPauseStateTiming();
+        DebugEntrypoint.frameDiagnostics().finishPostRenderGlErrorAndStartPauseStateTiming();
     }
 
     @Inject(
@@ -222,7 +217,7 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;frameTimer:Lnet/minecraft/util/FrameTimer;", ordinal = 0)
     )
     private void actinium$finishPauseStateAndStartFrameTimerTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishPauseStateAndStartFrameTimerTiming();
+        DebugEntrypoint.frameDiagnostics().finishPauseStateAndStartFrameTimerTiming();
     }
 
     @Inject(
@@ -230,6 +225,6 @@ public class MinecraftGlDebugMixin {
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;startNanoTime:J", opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER)
     )
     private void actinium$finishFrameTimerTiming(CallbackInfo ci) {
-        this.actinium$diagnostics.finishFrameTimerTiming();
+        DebugEntrypoint.frameDiagnostics().finishFrameTimerTiming();
     }
 }

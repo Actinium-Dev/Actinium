@@ -28,10 +28,18 @@ import com.gtnewhorizons.angelica.debugger.shader.PbrDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.shader.ShaderDiagnosticsImpl;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.PBRDebug;
+import net.coderbot.iris.debug.IrisGlDebug;
+import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
+    private static final RenderProfiler CPU = new LocalRenderProfilerImpl(
+        () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
+    private static final MinecraftFrameDiagnostics FRAMES =
+        new MinecraftFrameDiagnostics(new CpuStageRecorderImpl(CPU, System::nanoTime));
+
     private DebugEntrypoint() {}
 
     public static boolean isAvailable() {
@@ -47,9 +55,10 @@ public final class DebugEntrypoint {
             new LogDiagnosticOutputImpl("ActiniumPBR")));
         ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,
             new LogDiagnosticOutputImpl("ActiniumShaderDebug")));
-        RenderProfiler cpu = new LocalRenderProfilerImpl(
-            () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
+        RenderProfiler cpu = CPU;
         RenderProfiling.install(cpu);
+        IrisGlDebug.installTimings(new RenderStageDiagnosticsImpl(cpu, System::nanoTime,
+            workload -> LogManager.getLogger("Actinium CPU workload").info("{}", workload)));
         GLSMPerfDebug.install(new GlPerfDiagnosticsImpl(cpu, DebugCapabilities::isAvailable, System::nanoTime,
             GLSMPerfDebugHooks::getExtraStats, LogManager.getLogger("GLSMPerfDebug")::info));
         GpuTimings.install(new OpenGlGpuProfilerImpl.Builder(new BackendGpuQueryAccessImpl(),
@@ -71,7 +80,17 @@ public final class DebugEntrypoint {
         pages.add(DebugOptionPage.create());
     }
 
+    public static MinecraftFrameDiagnostics frameDiagnostics() {
+        return FRAMES;
+    }
+
+    public static void endFrame() {
+        FRAMES.finishGameLoopTiming();
+        IrisGlDebug.pollTimings(false);
+    }
+
     public static void shutdown() {
+        IrisGlDebug.pollTimings(true);
         GpuTimings.closeCurrentContext();
         GlFlightRecording.closeNormally();
     }

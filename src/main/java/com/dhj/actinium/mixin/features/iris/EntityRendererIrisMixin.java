@@ -96,9 +96,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     private void addRainParticles() {
     }
 
-    // A truly nested renderWorldPass would observe the swapped Minecraft.world and flip the active
-    // pipeline mid-pass; the guard lets the Iris injections below skip nested passes. BPR-style
-    // sequential portal views are served by PipelineManager's per-dimension cache, not this guard.
     @WrapMethod(method = "renderWorldPass(IFJ)V")
     private void actinium$guardRenderWorldPassRecursion(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
         long view = GpuTimings.beginView(RenderViewKind.WORLD);
@@ -106,6 +103,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         RenderWorldRecursionGuard.enter();
         boolean outerPass = !RenderWorldRecursionGuard.isNested();
         boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
+        long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
         try {
             if (layerFrame) {
                 TranslucencyLayers.INSTANCE.beginFrame();
@@ -134,18 +132,21 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
                 try {
                     GpuTimings.endView(view);
                 } finally {
-                    RenderProfiling.endCpu(cpuToken);
+                    try {
+                        IrisGlDebug.finishWorldPassTiming(stageScope);
+                    } finally {
+                        RenderProfiling.endCpu(cpuToken);
+                    }
                 }
             }
         }
     }
 
     @Inject(method = "renderWorldPass(IFJ)V", at = @At("HEAD"))
-    private void actinium$beginWorldPassTiming(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+    private void actinium$beginWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
         if (RenderWorldRecursionGuard.isNested()) {
             return;
         }
-        IrisGlDebug.beginWorldPassTiming(pass);
         if (Iris.shouldActivateWireframe() && this.mc.isSingleplayer()) {
             GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
             this.actinium$wireframeActive = true;
@@ -153,7 +154,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     }
 
     @Inject(method = "renderWorldPass(IFJ)V", at = @At("RETURN"))
-    private void actinium$finishWorldPassTiming(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+    private void actinium$finishWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
         if (RenderWorldRecursionGuard.isNested()) {
             return;
         }
@@ -161,7 +162,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
             this.actinium$wireframeActive = false;
         }
-        IrisGlDebug.finishWorldPassTiming();
     }
 
     @Inject(

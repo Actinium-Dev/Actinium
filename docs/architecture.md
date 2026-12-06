@@ -54,6 +54,11 @@ moltenvk（独立分发，不参与主 jar 合并）
   shader 读取游戏对象和材质映射，并复制颜色、坐标、阶段和材质 ID；debugger 保存计数并输出日志。
   普通产物未安装接收器，关闭诊断时跳过对象读取。DEBUG 入口注入实时 GUI 开关，
   重复事件逐次输出，异常事件保留原始异常对象。
+- Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
+  finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间
+  作为独立工作量，按线程、阶段和 pass 输出总量、最大值、样本数及帧范围。
+  主循环细分阶段由 debugger 保存时间戳，在帧区间结束前清理未结束阶段；任务队列计时保留首次
+  条件检查的开始时间，并在 tick 之前结束。跳过世界渲染时，渲染准备阶段仍正常结束。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。

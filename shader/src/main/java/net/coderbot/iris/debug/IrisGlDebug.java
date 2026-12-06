@@ -25,7 +25,8 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Collection;
-import java.util.Comparator;
+import java.util.Objects;
+import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -42,33 +43,14 @@ public final class IrisGlDebug {
 	private static final Map<String, Long> SAMPLER_INIT_COUNTS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> GLSM_EVENT_COUNTS = new ConcurrentHashMap<>();
     private static final Map<String, Long> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, WorldPassStageTiming> WORLD_PASS_STAGE_TIMINGS = new ConcurrentHashMap<>();
-	private static final Map<String, WorldPassStageTiming> RENDER_GLOBAL_STAGE_TIMINGS = new ConcurrentHashMap<>();
-	private static final Map<String, RenderGlobalCounterTiming> RENDER_GLOBAL_COUNTER_TIMINGS = new ConcurrentHashMap<>();
-	private static final Map<String, TerrainRendererTiming> TERRAIN_RENDERER_TIMINGS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
 	private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
 	private static final boolean ENABLE_TEXTURE_UNIT_LOGS = Boolean.getBoolean("actinium.debug.textureUnitLogs");
 	private static final boolean ENABLE_PORTAL_RENDER_LOGS = Boolean.getBoolean("actinium.debug.portalRenderLogs");
 	private static long lastShadowEntityLogTime;
 	private static long lastShadowPassLogTime;
-    private static long compositeTimingWindowStart;
-    private static int compositeTimingFrames;
-    private static long compositeTimingCpuTotal;
-    private static long compositeTimingCpuCenterDepth;
-    private static long compositeTimingCpuComposite;
-    private static long compositeTimingCpuFinal;
-    private static long compositeTimingCpuMax;
-	private static long gameLoopTimingWindowStart;
-	private static int gameLoopTimingFrames;
-	private static final Map<String, WorldPassStageTiming> GAME_LOOP_STAGE_TIMINGS = new ConcurrentHashMap<>();
-	private static long worldPassTimingWindowStart;
-    private static long worldPassStageStartNanos;
-    private static String worldPassCurrentStage;
-    private static int worldPassCurrentPass;
-    private static long renderGlobalTimingWindowStart;
-    private static long renderGlobalCounterTimingWindowStart;
-    private static long terrainRendererTimingWindowStart;
+    private static volatile RenderStageDiagnostics timings;
+
     private static String lastStage = "startup";
     private static String framebufferSamplePhase;
     private static long lastLogTime;
@@ -78,21 +60,11 @@ public final class IrisGlDebug {
     }
 
     public static boolean isEnabled() {
-
-        try {
-            return IrisDebugOptions.enableActiniumGlDebug();
-        } catch (RuntimeException ignored) {
-            return false;
-        }
+        return IrisDebugOptions.enableActiniumGlDebug();
     }
 
     public static boolean isCloudControlDebugEnabled() {
-
-        try {
-            return IrisDebugOptions.enableCloudControlDebug();
-        } catch (RuntimeException ignored) {
-            return false;
-        }
+        return IrisDebugOptions.enableCloudControlDebug();
     }
 
     public static void logDebugInfo(String message, Object... params) {
@@ -113,394 +85,44 @@ public final class IrisGlDebug {
 		return ENABLE_PORTAL_RENDER_LOGS;
 	}
 
-	public static void beginWorldPassTiming(int pass) {
-		if (!shouldCapturePerfTiming()) {
-			worldPassCurrentStage = null;
-			return;
-		}
+    public static synchronized void installTimings(RenderStageDiagnostics receiver) {
+        if (timings != null) throw new IllegalStateException("Render stage diagnostics already installed");
+        timings = Objects.requireNonNull(receiver);
+    }
 
-		worldPassCurrentPass = pass;
-		worldPassCurrentStage = "start";
-		worldPassStageStartNanos = System.nanoTime();
-	}
+    public static long beginWorldPassTiming(int pass) {
+        return timings == null ? 0 : timings.beginWorld(pass);
+    }
 
-	public static void recordWorldPassStage(String nextStage) {
-		if (!shouldCapturePerfTiming() || worldPassCurrentStage == null) {
-			return;
-		}
+    public static void recordWorldPassStage(String stage) {
+        if (timings != null) timings.nextWorldStage(stage);
+    }
 
-		long nowNanos = System.nanoTime();
-		recordWorldPassStageTiming(worldPassCurrentStage, nowNanos - worldPassStageStartNanos);
-		worldPassCurrentStage = nextStage;
-		worldPassStageStartNanos = nowNanos;
-	}
+    public static void finishWorldPassTiming(long scope) {
+        if (scope != 0) timings.endWorld(scope);
+    }
 
-	public static void finishWorldPassTiming() {
-		if (!shouldCapturePerfTiming() || worldPassCurrentStage == null) {
-			return;
-		}
+    public static long beginRenderGlobalStageTiming() {
+        return shouldCapturePerfTiming() ? System.nanoTime() : 0;
+    }
 
-		long nowNanos = System.nanoTime();
-		recordWorldPassStageTiming(worldPassCurrentStage, nowNanos - worldPassStageStartNanos);
-		worldPassCurrentStage = null;
-		logWorldPassStageTimingIfReady(nowNanos);
-	}
+    public static void recordRenderGlobalStageTiming(String stage, int pass, long startNanos) {
+        if (timings != null) timings.renderGlobal(stage, pass, startNanos);
+    }
 
-	private static void recordWorldPassStageTiming(String stage, long nanos) {
-		String key = "pass" + worldPassCurrentPass + ":" + stage;
-		WORLD_PASS_STAGE_TIMINGS.computeIfAbsent(key, ignored -> new WorldPassStageTiming()).add(nanos);
-	}
+    public static void recordRenderGlobalCounterTiming(String stage, int pass, long nanos,
+                                                       int checked, int visible, int rendered, int outlined, int multipass) {
+        if (timings != null) timings.entities(stage, pass, nanos, checked, visible, rendered, outlined, multipass);
+    }
 
-	private static void logWorldPassStageTimingIfReady(long nowNanos) {
-		long nowMillis = System.currentTimeMillis();
-		if (worldPassTimingWindowStart == 0L) {
-			worldPassTimingWindowStart = nowMillis;
-		}
+    public static void recordTerrainRendererTiming(String pass, long total, long fill, long tessellation,
+                                                   long uniforms, long draw, int regions, int batches, int commands) {
+        if (timings != null) timings.terrain(pass, total, fill, tessellation, uniforms, draw, regions, batches, commands);
+    }
 
-		if (nowMillis - worldPassTimingWindowStart < 1000L || WORLD_PASS_STAGE_TIMINGS.isEmpty()) {
-			return;
-		}
-
-		String timings = WORLD_PASS_STAGE_TIMINGS.entrySet().stream()
-			.sorted(Comparator.comparingLong((Map.Entry<String, WorldPassStageTiming> entry) -> entry.getValue().totalNanos).reversed())
-			.map(entry -> entry.getKey() + "[avg=" + formatNanos(entry.getValue().averageNanos()) + ",max=" + formatNanos(entry.getValue().maxNanos) + ",n=" + entry.getValue().samples + "]")
-			.collect(Collectors.joining(" "));
-
-		LOGGER.info("world-pass-stage-timing {}", timings);
-		WORLD_PASS_STAGE_TIMINGS.clear();
-		worldPassTimingWindowStart = nowMillis;
-	}
-
-	public static long beginRenderGlobalStageTiming() {
-		return shouldCapturePerfTiming() ? System.nanoTime() : 0L;
-	}
-
-	public static void recordRenderGlobalStageTiming(String stage, int pass, long startNanos) {
-		if (!shouldCapturePerfTiming() || startNanos == 0L) {
-			return;
-		}
-
-		long nowNanos = System.nanoTime();
-		String key = "pass" + pass + ":" + stage;
-		RENDER_GLOBAL_STAGE_TIMINGS.computeIfAbsent(key, ignored -> new WorldPassStageTiming()).add(nowNanos - startNanos);
-		logRenderGlobalStageTimingIfReady();
-	}
-
-	private static void logRenderGlobalStageTimingIfReady() {
-		long nowMillis = System.currentTimeMillis();
-		if (renderGlobalTimingWindowStart == 0L) {
-			renderGlobalTimingWindowStart = nowMillis;
-		}
-
-		if (nowMillis - renderGlobalTimingWindowStart < 1000L || RENDER_GLOBAL_STAGE_TIMINGS.isEmpty()) {
-			return;
-		}
-
-		String timings = RENDER_GLOBAL_STAGE_TIMINGS.entrySet().stream()
-			.sorted(Comparator.comparingLong((Map.Entry<String, WorldPassStageTiming> entry) -> entry.getValue().totalNanos).reversed())
-			.map(entry -> entry.getKey() + "[avg=" + formatNanos(entry.getValue().averageNanos()) + ",max=" + formatNanos(entry.getValue().maxNanos) + ",n=" + entry.getValue().samples + "]")
-			.collect(Collectors.joining(" "));
-
-		LOGGER.info("render-global-stage-timing {}", timings);
-		RENDER_GLOBAL_STAGE_TIMINGS.clear();
-		renderGlobalTimingWindowStart = nowMillis;
-	}
-
-	public static void recordRenderGlobalCounterTiming(
-		String stage,
-		int pass,
-		long nanos,
-		int checked,
-		int visible,
-		int rendered,
-		int outlined,
-		int multipass
-	) {
-		if (!shouldCapturePerfTiming()) {
-			return;
-		}
-
-		String key = "pass" + pass + ":" + stage;
-		RENDER_GLOBAL_COUNTER_TIMINGS.computeIfAbsent(key, ignored -> new RenderGlobalCounterTiming())
-			.add(nanos, checked, visible, rendered, outlined, multipass);
-		logRenderGlobalCounterTimingIfReady();
-	}
-
-	private static void logRenderGlobalCounterTimingIfReady() {
-		long nowMillis = System.currentTimeMillis();
-		if (renderGlobalCounterTimingWindowStart == 0L) {
-			renderGlobalCounterTimingWindowStart = nowMillis;
-		}
-
-		if (nowMillis - renderGlobalCounterTimingWindowStart < 1000L || RENDER_GLOBAL_COUNTER_TIMINGS.isEmpty()) {
-			return;
-		}
-
-		String timings = RENDER_GLOBAL_COUNTER_TIMINGS.entrySet().stream()
-			.sorted(Comparator.comparingLong((Map.Entry<String, RenderGlobalCounterTiming> entry) -> entry.getValue().totalNanos).reversed())
-			.map(entry -> entry.getKey()
-				+ "[avg=" + formatNanos(entry.getValue().averageNanos())
-				+ ",max=" + formatNanos(entry.getValue().maxNanos)
-				+ ",n=" + entry.getValue().samples
-				+ ",checked=" + entry.getValue().averageChecked()
-				+ ",visible=" + entry.getValue().averageVisible()
-				+ ",rendered=" + entry.getValue().averageRendered()
-				+ ",outlined=" + entry.getValue().averageOutlined()
-				+ ",multipass=" + entry.getValue().averageMultipass()
-				+ "]")
-			.collect(Collectors.joining(" "));
-
-		LOGGER.info("render-global-counter-timing {}", timings);
-		RENDER_GLOBAL_COUNTER_TIMINGS.clear();
-		renderGlobalCounterTimingWindowStart = nowMillis;
-	}
-
-	public static void recordTerrainRendererTiming(
-		String passName,
-		long totalNanos,
-		long fillNanos,
-		long tessellationNanos,
-		long uniformsNanos,
-		long drawNanos,
-		int regions,
-		int batches,
-		int commands
-	) {
-		if (!shouldCapturePerfTiming()) {
-			return;
-		}
-
-		TERRAIN_RENDERER_TIMINGS.computeIfAbsent(passName, ignored -> new TerrainRendererTiming())
-			.add(totalNanos, fillNanos, tessellationNanos, uniformsNanos, drawNanos, regions, batches, commands);
-		logTerrainRendererTimingIfReady();
-	}
-
-	private static void logTerrainRendererTimingIfReady() {
-		long nowMillis = System.currentTimeMillis();
-		if (terrainRendererTimingWindowStart == 0L) {
-			terrainRendererTimingWindowStart = nowMillis;
-		}
-
-		if (nowMillis - terrainRendererTimingWindowStart < 1000L || TERRAIN_RENDERER_TIMINGS.isEmpty()) {
-			return;
-		}
-
-		String timings = TERRAIN_RENDERER_TIMINGS.entrySet().stream()
-			.sorted(Comparator.comparingLong((Map.Entry<String, TerrainRendererTiming> entry) -> entry.getValue().totalNanos).reversed())
-			.map(entry -> {
-				TerrainRendererTiming value = entry.getValue();
-				return entry.getKey()
-					+ "[avg=" + formatNanos(value.averageNanos(value.totalNanos))
-					+ ",fill=" + formatNanos(value.averageNanos(value.fillNanos))
-					+ ",tess=" + formatNanos(value.averageNanos(value.tessellationNanos))
-					+ ",uniforms=" + formatNanos(value.averageNanos(value.uniformsNanos))
-					+ ",draw=" + formatNanos(value.averageNanos(value.drawNanos))
-					+ ",max=" + formatNanos(value.maxNanos)
-					+ ",n=" + value.samples
-					+ ",regions=" + value.averageRegions()
-					+ ",batches=" + value.averageBatches()
-					+ ",commands=" + value.averageCommands()
-					+ "]";
-			})
-			.collect(Collectors.joining(" "));
-
-		LOGGER.info("terrain-renderer-timing {}", timings);
-		TERRAIN_RENDERER_TIMINGS.clear();
-		terrainRendererTimingWindowStart = nowMillis;
-	}
-
-	private static final class WorldPassStageTiming {
-		private int samples;
-		private long totalNanos;
-		private long maxNanos;
-
-		private void add(long nanos) {
-			this.samples++;
-			this.totalNanos += nanos;
-			this.maxNanos = Math.max(this.maxNanos, nanos);
-		}
-
-		private long averageNanos() {
-			return this.samples == 0 ? 0L : this.totalNanos / this.samples;
-		}
-	}
-
-	private static final class RenderGlobalCounterTiming {
-		private int samples;
-		private long totalNanos;
-		private long maxNanos;
-		private long checked;
-		private long visible;
-		private long rendered;
-		private long outlined;
-		private long multipass;
-
-		private void add(long nanos, int checked, int visible, int rendered, int outlined, int multipass) {
-			this.samples++;
-			this.totalNanos += nanos;
-			this.maxNanos = Math.max(this.maxNanos, nanos);
-			this.checked += checked;
-			this.visible += visible;
-			this.rendered += rendered;
-			this.outlined += outlined;
-			this.multipass += multipass;
-		}
-
-		private long averageNanos() {
-			return this.samples == 0 ? 0L : this.totalNanos / this.samples;
-		}
-
-		private long averageChecked() {
-			return this.samples == 0 ? 0L : this.checked / this.samples;
-		}
-
-		private long averageVisible() {
-			return this.samples == 0 ? 0L : this.visible / this.samples;
-		}
-
-		private long averageRendered() {
-			return this.samples == 0 ? 0L : this.rendered / this.samples;
-		}
-
-		private long averageOutlined() {
-			return this.samples == 0 ? 0L : this.outlined / this.samples;
-		}
-
-		private long averageMultipass() {
-			return this.samples == 0 ? 0L : this.multipass / this.samples;
-		}
-	}
-
-	public static void logCompositeOutputTiming(
-		long cpuTotalNanos,
-		long cpuCenterDepthNanos,
-		long cpuCompositeNanos,
-		long cpuFinalNanos
-	) {
-		if (!shouldCapturePerfTiming()) {
-			return;
-		}
-
-		long now = System.currentTimeMillis();
-		if (compositeTimingWindowStart == 0L) {
-			compositeTimingWindowStart = now;
-		}
-
-		compositeTimingFrames++;
-		compositeTimingCpuTotal += cpuTotalNanos;
-		compositeTimingCpuCenterDepth += cpuCenterDepthNanos;
-		compositeTimingCpuComposite += cpuCompositeNanos;
-		compositeTimingCpuFinal += cpuFinalNanos;
-		compositeTimingCpuMax = Math.max(compositeTimingCpuMax, cpuTotalNanos);
-
-
-		if (now - compositeTimingWindowStart < 1000L) {
-			return;
-		}
-
-		int frames = Math.max(1, compositeTimingFrames);
-		LOGGER.info(
-			"composite-output-timing frames={} cpuMs[avg={},max={},center={},composite={},final={}]",
-			compositeTimingFrames,
-			formatNanos(compositeTimingCpuTotal / frames),
-			formatNanos(compositeTimingCpuMax),
-			formatNanos(compositeTimingCpuCenterDepth / frames),
-			formatNanos(compositeTimingCpuComposite / frames),
-			formatNanos(compositeTimingCpuFinal / frames)
-		);
-
-		compositeTimingWindowStart = now;
-		compositeTimingFrames = 0;
-		compositeTimingCpuTotal = 0L;
-		compositeTimingCpuCenterDepth = 0L;
-		compositeTimingCpuComposite = 0L;
-		compositeTimingCpuFinal = 0L;
-		compositeTimingCpuMax = 0L;
-	}
-
-
-	private static final class TerrainRendererTiming {
-		private int samples;
-		private long totalNanos;
-		private long fillNanos;
-		private long tessellationNanos;
-		private long uniformsNanos;
-		private long drawNanos;
-		private long maxNanos;
-		private long regions;
-		private long batches;
-		private long commands;
-
-		private void add(long totalNanos, long fillNanos, long tessellationNanos, long uniformsNanos, long drawNanos, int regions, int batches, int commands) {
-			this.samples++;
-			this.totalNanos += totalNanos;
-			this.fillNanos += fillNanos;
-			this.tessellationNanos += tessellationNanos;
-			this.uniformsNanos += uniformsNanos;
-			this.drawNanos += drawNanos;
-			this.maxNanos = Math.max(this.maxNanos, totalNanos);
-			this.regions += regions;
-			this.batches += batches;
-			this.commands += commands;
-		}
-
-		private long averageNanos(long nanos) {
-			return this.samples == 0 ? 0L : nanos / this.samples;
-		}
-
-		private long averageRegions() {
-			return this.samples == 0 ? 0L : this.regions / this.samples;
-		}
-
-		private long averageBatches() {
-			return this.samples == 0 ? 0L : this.batches / this.samples;
-		}
-
-		private long averageCommands() {
-			return this.samples == 0 ? 0L : this.commands / this.samples;
-		}
-	}
-
-	public static long beginGameLoopStageTiming() {
-		return shouldCapturePerfTiming() ? System.nanoTime() : 0L;
-	}
-
-	public static void recordGameLoopStageTiming(String stage, long startNanos) {
-		if (!shouldCapturePerfTiming() || startNanos == 0L) {
-			return;
-		}
-
-		GAME_LOOP_STAGE_TIMINGS.computeIfAbsent(stage, ignored -> new WorldPassStageTiming())
-			.add(System.nanoTime() - startNanos);
-		logGameLoopStageTimingIfReady();
-	}
-
-	public static void incrementGameLoopFrameCount() {
-		if (shouldCapturePerfTiming()) {
-			gameLoopTimingFrames++;
-		}
-	}
-
-	private static void logGameLoopStageTimingIfReady() {
-		long nowMillis = System.currentTimeMillis();
-		if (gameLoopTimingWindowStart == 0L) {
-			gameLoopTimingWindowStart = nowMillis;
-		}
-
-		if (nowMillis - gameLoopTimingWindowStart < 1000L || GAME_LOOP_STAGE_TIMINGS.isEmpty()) {
-			return;
-		}
-
-		String timings = GAME_LOOP_STAGE_TIMINGS.entrySet().stream()
-			.sorted(Comparator.comparingLong((Map.Entry<String, WorldPassStageTiming> entry) -> entry.getValue().totalNanos).reversed())
-			.map(entry -> entry.getKey() + "[avg=" + formatNanos(entry.getValue().averageNanos()) + ",max=" + formatNanos(entry.getValue().maxNanos) + ",n=" + entry.getValue().samples + "]")
-			.collect(Collectors.joining(" "));
-
-		LOGGER.info("game-loop-stage-timing frames={} {}", gameLoopTimingFrames, timings);
-		GAME_LOOP_STAGE_TIMINGS.clear();
-		gameLoopTimingFrames = 0;
-		gameLoopTimingWindowStart = nowMillis;
-	}
+    public static void pollTimings(boolean force) {
+        if (timings != null) timings.poll(force);
+    }
 
 	public static void checkDrawError(String stage, String source, int drawMode, int vertexFlags, int stride, int vertexCount, String format, int vao, int vbo) {
 		if (!shouldCaptureGlState()) {
@@ -553,12 +175,8 @@ public final class IrisGlDebug {
 	}
 
 	public static boolean shouldCapturePerfTiming() {
-		if (!(isPerfDebugEnabled() || isEnabled()) || !Iris.isWorldReadyForShaderpackLoad()) {
-			return false;
-		}
-
-		return true;
-	}
+        return timings != null && timings.isEnabled();
+    }
 
 	public static boolean shouldCaptureGpuPerfTiming() {
 		return isGpuPerfDebugEnabled();
@@ -582,14 +200,6 @@ public final class IrisGlDebug {
 		}
 	}
 
-	private static boolean isPerfDebugEnabled() {
-
-		try {
-			return IrisDebugOptions.enableActiniumPerfDebug();
-		} catch (RuntimeException ignored) {
-			return false;
-		}
-	}
 
 	private static boolean isGpuPerfDebugEnabled() {
 
@@ -1574,9 +1184,6 @@ public final class IrisGlDebug {
         return VIEWPORT.get(3);
     }
 
-    private static String formatNanos(long nanos) {
-        return String.format(java.util.Locale.ROOT, "%.3f", nanos / 1_000_000.0D);
-    }
 
     public static void logFullscreenProgram(String stageName, String sourceName, int program, int[] drawBuffers) {
         if (!shouldCaptureGlState()) {

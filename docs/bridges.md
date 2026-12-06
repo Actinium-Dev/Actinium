@@ -26,6 +26,7 @@
 | `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
 | `PbrDiagnostics` / `PBRDebug` | glsm `debug` 接口、shader `debug` 状态读取 | PBR 资源加载、缺失、失败与 atlas 生命周期日志 | DEBUG `DebugEntrypoint.initialize` | shader |
 | `ShaderDiagnostics` / `ShaderRegressionDebug` | glsm `debug` 接口、shader `debug` 状态读取 | 实体与物品颜色、渲染阶段、地形材质 ID 和 metadata 查询；debugger 负责计数和格式化 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader |
+| `RenderStageDiagnostics` / `IrisGlDebug` | glsm `debug` 接口、shader 阶段调用 | 世界阶段与 RenderGlobal 连续区间、实体与地形累计工作量；debugger 按线程保存嵌套状态并汇总 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common |
 | `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
 | `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
 | `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、父区间帧号继承、对象说明、区块和 SDL 工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、sdl-gpu |

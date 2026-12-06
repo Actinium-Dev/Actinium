@@ -25,6 +25,8 @@ import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import com.dhj.actinium.debug.DebugEntrypoint;
+import net.coderbot.iris.debug.IrisGlDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
@@ -191,7 +193,11 @@ public class MixinMinecraft {
             original.call();
         } finally {
             try {
-                RenderProfiling.endCpu(cpuToken);
+                try {
+                    DebugEntrypoint.endFrame();
+                } finally {
+                    RenderProfiling.endCpu(cpuToken);
+                }
                 RenderProfiling.poll(false);
                 GpuTimings.poll();
             } finally {
@@ -207,6 +213,7 @@ public class MixinMinecraft {
     @Inject(method = "shutdownMinecraftApplet",
         at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;destroy()V", remap = false))
     private void actinium$closeFlightRecorder(CallbackInfo ci) {
+        IrisGlDebug.pollTimings(true);
         RenderProfiling.poll(true);
         GpuTimings.closeCurrentContext();
         GlFlightRecording.closeNormally();
