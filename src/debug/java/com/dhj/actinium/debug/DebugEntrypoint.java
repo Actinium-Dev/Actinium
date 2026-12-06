@@ -21,6 +21,8 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
 import org.apache.logging.log4j.LogManager;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.debugger.gl.GlDiagnosticsImpl;
+import com.gtnewhorizons.angelica.debugger.gl.GlStateAccessImpl;
+import com.gtnewhorizons.angelica.debugger.gl.RenderStateDiagnosticsImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.client.Minecraft;
 import com.gtnewhorizons.angelica.debugger.shader.LogDiagnosticOutputImpl;
@@ -54,6 +56,9 @@ public final class DebugEntrypoint {
 
     public static void initialize() {
         RenderInventories.install(new RenderInventoryFactoryImpl());
+        IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(new GlStateAccessImpl(),
+            IrisGlDebug::shouldCaptureGlState, IrisGlDebug::mainFramebufferSnapshot,
+            new LogDiagnosticOutputImpl("ActiniumGLDebug")));
         PBRDebug.install(new PbrDiagnosticsImpl(IrisDebugOptions::pbrDebugEnabled,
             new LogDiagnosticOutputImpl("ActiniumPBR")));
         ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,

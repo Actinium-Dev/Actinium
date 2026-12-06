@@ -17,7 +17,6 @@ import org.apache.logging.log4j.Logger;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
@@ -27,31 +26,26 @@ import java.nio.IntBuffer;
 import java.util.Collection;
 import java.util.Objects;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
+import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics;
+import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.MainFramebuffer;
+import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.TargetPair;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 public final class IrisGlDebug {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumGLDebug");
     private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(4);
-	private static final Map<String, Long> FRAMEBUFFER_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> TEXTURE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> MATERIAL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> ENTITY_PHASE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> SAMPLER_INIT_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> GLSM_EVENT_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> FRAMEBUFFER_SAMPLE_COUNTS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> TEXTURE_SAMPLE_COUNTS = new ConcurrentHashMap<>();
     private static final Map<String, Long> CLOUD_CONTROL_SAMPLE_COUNTS = new ConcurrentHashMap<>();
-	private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
-	private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
-	private static long lastShadowEntityLogTime;
-	private static long lastShadowPassLogTime;
+    private static final Map<String, Long> WHITE_SCREEN_PROBE_TIMES = new ConcurrentHashMap<>();
+    private static final Map<String, Long> WHITE_SCREEN_PROBE_COUNTS = new ConcurrentHashMap<>();
     private static volatile RenderStageDiagnostics timings;
+    private static volatile RenderStateDiagnostics state;
 
-    private static String lastStage = "startup";
     private static String framebufferSamplePhase;
-    private static long lastLogTime;
     private static int debugFramebuffer;
 
     private IrisGlDebug() {
@@ -66,22 +60,33 @@ public final class IrisGlDebug {
     }
 
     public static void logDebugInfo(String message, Object... params) {
-		if (shouldCaptureGlState()) {
-			LOGGER.info(message, params);
-		}
-	}
+        if (state != null) state.logDebugInfo(message, params);
+    }
 
-	public static boolean shouldLogGlsmEvent() {
-		return shouldCaptureGlState();
-	}
+    public static boolean shouldLogGlsmEvent() {
+        return shouldCaptureGlState();
+    }
 
-	public static boolean shouldLogTextureUnitEvents() {
-		return IrisDebugOptions.enableTextureUnitDebug();
-	}
+    public static boolean shouldLogTextureUnitEvents() {
+        return IrisDebugOptions.enableTextureUnitDebug();
+    }
 
-	public static boolean shouldLogPortalRenderEvents() {
-		return IrisDebugOptions.enablePortalRenderDebug();
-	}
+    public static boolean shouldLogPortalRenderEvents() {
+        return IrisDebugOptions.enablePortalRenderDebug();
+    }
+
+    public static synchronized void installStateDiagnostics(RenderStateDiagnostics receiver) {
+        if (state != null) throw new IllegalStateException("Render state diagnostics already installed");
+        state = Objects.requireNonNull(receiver);
+    }
+
+    public static MainFramebuffer mainFramebufferSnapshot() {
+        Minecraft client = Minecraft.getMinecraft();
+        Framebuffer main = client.getFramebuffer();
+        return new MainFramebuffer(main == null ? -1 : main.framebufferObject,
+            main == null ? -1 : main.framebufferTexture, main == null ? -1 : main.framebufferWidth,
+            main == null ? -1 : main.framebufferHeight, client.displayWidth, client.displayHeight);
+    }
 
     public static synchronized void installTimings(RenderStageDiagnostics receiver) {
         if (timings != null) throw new IllegalStateException("Render stage diagnostics already installed");
@@ -122,178 +127,56 @@ public final class IrisGlDebug {
         if (timings != null) timings.poll(force);
     }
 
-	public static void checkDrawError(String stage, String source, int drawMode, int vertexFlags, int stride, int vertexCount, String format, int vao, int vbo) {
-		if (!shouldCaptureGlState()) {
-			return;
-		}
+    public static void checkDrawError(String stage, String source, int drawMode, int vertexFlags, int stride, int vertexCount, String format, int vao, int vbo) {
+        if (state != null) state.checkDrawError(stage, source, drawMode, vertexFlags, stride, vertexCount, format, vao, vbo);
+    }
 
-		int error = GL11.glGetError();
-		if (error == 0) {
-			return;
-		}
+    public static boolean shouldCaptureGlState() {
+        if (!isEnabled() || !Iris.isWorldReadyForShaderpackLoad()) {
+            return false;
+        }
 
-		String label = "draw-error:" + stage + ":" + source + ":" + error + ":" + drawMode + ":" + vertexFlags + ":" + stride;
-		long count = GLSM_EVENT_COUNTS.merge(label, 1L, Long::sum);
+        return true;
+    }
 
-		VIEWPORT.clear();
-		GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-		LOGGER.error(
-			"draw-error stage={} source={} count={} error={} mode={} flags=0x{} stride={} vertices={} vao={} vbo={} currentVao={} currentVbo={} currentEbo={} program={} fb={} drawBuffer={} readBuffer={} viewport=[{},{},{},{}] format={}",
-			stage,
-			source,
-			count,
-			error,
-			drawMode,
-			Integer.toHexString(vertexFlags),
-			stride,
-			vertexCount,
-			vao,
-			vbo,
-			GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),
-			GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING),
-			GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING),
-			GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-			GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-			GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-			GL11.glGetInteger(GL11.GL_READ_BUFFER),
-			VIEWPORT.get(0),
-			VIEWPORT.get(1),
-			VIEWPORT.get(2),
-			VIEWPORT.get(3),
-			format
-		);
-	}
-
-	public static boolean shouldCaptureGlState() {
-		if (!isEnabled() || !Iris.isWorldReadyForShaderpackLoad()) {
-			return false;
-		}
-
-		return true;
-	}
-
-	public static boolean shouldCapturePerfTiming() {
+    public static boolean shouldCapturePerfTiming() {
         return timings != null && timings.isEnabled();
     }
 
-	public static boolean shouldCaptureGpuPerfTiming() {
-		return isGpuPerfDebugEnabled();
-	}
+    public static boolean shouldCaptureGpuPerfTiming() {
+        return isGpuPerfDebugEnabled();
+    }
 
-	public static boolean shouldCheckPreRenderGlErrors() {
+    public static boolean shouldCheckPreRenderGlErrors() {
+        return IrisDebugOptions.enableFrameGlErrorCheck();
+    }
 
-		try {
-			return IrisDebugOptions.enableFrameGlErrorCheck();
-		} catch (RuntimeException ignored) {
-			return false;
-		}
-	}
+    public static boolean shouldCheckPostRenderGlErrors() {
+        return IrisDebugOptions.enablePostRenderGlErrorCheck();
+    }
 
-	public static boolean shouldCheckPostRenderGlErrors() {
+    private static boolean isGpuPerfDebugEnabled() {
+        return IrisDebugOptions.enableActiniumGpuPerfDebug();
+    }
 
-		try {
-			return IrisDebugOptions.enablePostRenderGlErrorCheck();
-		} catch (RuntimeException ignored) {
-			return false;
-		}
-	}
+    public static void logSamplerInitialization(int program, String mode, String name, int location, int assignedUnit) {
+        if (state != null) state.logSamplerInitialization(program, mode, name, location, assignedUnit);
+    }
 
+    public static void logSamplerIntercept(int program, String mode, int requestedUnit, boolean override, String... names) {
+        if (state != null) state.logSamplerIntercept(program, mode, requestedUnit, override, names);
+    }
 
-	private static boolean isGpuPerfDebugEnabled() {
+    public static void logPipelineInputs(String stage, String phase, String availability, boolean shadow, boolean mainBound, boolean fullscreen, boolean postChain) {
+        if (state != null) state.logPipelineInputs(stage, phase, availability, shadow, mainBound, fullscreen, postChain);
+    }
 
-		try {
-			return IrisDebugOptions.enableActiniumGpuPerfDebug();
-		} catch (RuntimeException ignored) {
-			return false;
-		}
-	}
-
-	public static void logSamplerInitialization(int program, String mode, String name, int location, int assignedUnit) {
-		if (!shouldCaptureGlState()) {
-            return;
-        }
-
-		String label = "sampler-init:" + program + ":" + mode + ":" + name + ":" + assignedUnit;
-		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
-
-		logDebugInfo(
-			"sampler-init program={} mode={} name={} count={} location={} unit={}",
-			program,
-			mode,
-			name,
-			count,
-			location,
-			assignedUnit
-		);
-	}
-
-	public static void logSamplerIntercept(int program, String mode, int requestedUnit, boolean override, String... names) {
-		if (!shouldCaptureGlState()) {
-            return;
-        }
-
-		String joinedNames = String.join(",", names);
-		String label = "sampler-intercept:" + program + ":" + mode + ":" + requestedUnit + ":" + override + ":" + joinedNames;
-		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
-
-		logDebugInfo(
-			"sampler-intercept program={} mode={} requestedUnit={} override={} count={} names=[{}]",
-			program,
-			mode,
-			requestedUnit,
-			override,
-			count,
-			joinedNames
-		);
-	}
-
-	public static void logPipelineInputs(String stage, String phase, String availability, boolean shadow, boolean mainBound, boolean fullscreen, boolean postChain) {
-		if (!shouldCaptureGlState()) {
-            return;
-        }
-
-		String label = "pipeline-inputs:" + stage + ":" + phase + ":" + availability + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain;
-		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
-
-		logDebugInfo(
-			"pipeline-inputs stage={} phase={} availability={} count={} shadow={} mainBound={} fullscreen={} postChain={}",
-			stage,
-			phase,
-			availability,
-			count,
-			shadow,
-			mainBound,
-			fullscreen,
-			postChain
-		);
-	}
-
-	public static void logProgramSamplerState(String stage, int program, String availability, String phase) {
-		if (!shouldCaptureGlState()) {
-            return;
-        }
-
-		String label = "program-sampler-state:" + stage + ":" + program + ":" + availability + ":" + phase;
-		long count = SAMPLER_INIT_COUNTS.merge(label, 1L, Long::sum);
-
-		logDebugInfo(
-			"program-sampler-state stage={} program={} phase={} availability={} count={} values[tex={}, lightmap={}, gaux4={}, shadowtex0={}, shadowtex1={}, shadowcolor0={}]",
-			stage,
-			program,
-			phase,
-			availability,
-			count,
-			getSamplerUniform(program, "tex"),
-			getSamplerUniform(program, "lightmap"),
-			getSamplerUniform(program, "gaux4"),
-			getSamplerUniform(program, "shadowtex0"),
-			getSamplerUniform(program, "shadowtex1"),
-			getSamplerUniform(program, "shadowcolor0")
-		);
-	}
+    public static void logProgramSamplerState(String stage, int program, String availability, String phase) {
+        if (state != null) state.logProgramSamplerState(stage, program, availability, phase);
+    }
 
     public static void markStage(String stage) {
-        lastStage = stage;
+        if (state != null) state.markStage(stage);
         GlFlightRecording.markStage(stage);
         if (GlFlightRecording.isEnabled()
             && (stage.endsWith(":end") || stage.endsWith(":done") || stage.endsWith(":return"))) {
@@ -320,65 +203,13 @@ public final class IrisGlDebug {
     }
 
     public static void logMinecraftGlError(String message, int error) {
-        if (error == 0) {
-            return;
-        }
-
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        if (now - lastLogTime < 1000L) {
-            return;
-        }
-        lastLogTime = now;
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        Minecraft mc = Minecraft.getMinecraft();
-        Framebuffer main = mc.getFramebuffer();
-        int mainFbo = main != null ? main.framebufferObject : -1;
-        int mainTex = main != null ? main.framebufferTexture : -1;
-        int mainWidth = main != null ? main.framebufferWidth : -1;
-        int mainHeight = main != null ? main.framebufferHeight : -1;
-
-        LOGGER.error(
-            "message={} error={} lastStage={} fb={} readFb={} drawFb={} drawBuffer={} readBuffer={} program={} vao={} viewport=[{},{},{},{}] mainFbo={} mainTex={} mainSize={}x{} display={}x{}",
-            message,
-            error,
-            lastStage,
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            GL11.glGetInteger(GL11.GL_READ_BUFFER),
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            mainFbo,
-            mainTex,
-            mainWidth,
-            mainHeight,
-            mc.displayWidth,
-            mc.displayHeight
-        );
+        if (state != null) state.logMinecraftGlError(message, error);
     }
 
     public static void check(String stage) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
+        if (!shouldCaptureGlState()) return;
         markStage(stage);
-        int error = GL11.glGetError();
-        if (error != 0) {
-            logGlState(stage, error);
-        }
+        if (state != null) state.check(stage);
     }
 
     public static void logWhiteScreenProbe(String label) {
@@ -468,141 +299,17 @@ public final class IrisGlDebug {
     }
 
     public static void logCeleritasProgram(String passName, int program, Collection<GlVertexAttribute> attributes) {
-        if (!shouldCaptureGlState()) {
-            return;
+        if (state != null && shouldCaptureGlState()) {
+            state.logCeleritasProgram(passName, program, attributes.stream().map(GlVertexAttribute::getName).toList());
         }
-
-
-        String attributeLocations = attributes.stream()
-            .map(attribute -> attribute.getName() + "=" + GL20.glGetAttribLocation(program, attribute.getName()))
-            .collect(Collectors.joining(", "));
-
-        logDebugInfo(
-            "celeritas-program pass={} program={} attrs=[{}] uniforms=[tex={}, lightmap={}, colortex0={}, gaux4={}, shadowtex0={}, shadowtex1={}, shadowcolor0={}, iris_ModelViewMatrix={}, iris_ProjectionMatrix={}, iris_TextureMatrix={}, iris_LightmapTextureMatrix={}, iris_NormalMatrix={}, u_RegionOffset={}, frameMod={}, frameCounter={}, cameraPosition={}, previousCameraPosition={}, sunPosition={}, moonPosition={}, viewWidth={}, viewHeight={}, pixelSizeX={}, pixelSizeY={}, worldTime={}, gbufferModelView={}, gbufferProjection={}, gbufferPreviousModelView={}, gbufferPreviousProjection={}]",
-            passName,
-            program,
-            attributeLocations,
-            GL20.glGetUniformLocation(program, "tex"),
-            GL20.glGetUniformLocation(program, "lightmap"),
-            GL20.glGetUniformLocation(program, "colortex0"),
-            GL20.glGetUniformLocation(program, "gaux4"),
-            GL20.glGetUniformLocation(program, "shadowtex0"),
-            GL20.glGetUniformLocation(program, "shadowtex1"),
-            GL20.glGetUniformLocation(program, "shadowcolor0"),
-            GL20.glGetUniformLocation(program, "iris_ModelViewMatrix"),
-            GL20.glGetUniformLocation(program, "iris_ProjectionMatrix"),
-            GL20.glGetUniformLocation(program, "iris_TextureMatrix"),
-            GL20.glGetUniformLocation(program, "iris_LightmapTextureMatrix"),
-            GL20.glGetUniformLocation(program, "iris_NormalMatrix"),
-            GL20.glGetUniformLocation(program, "u_RegionOffset"),
-            GL20.glGetUniformLocation(program, "frameMod"),
-            GL20.glGetUniformLocation(program, "frameCounter"),
-            GL20.glGetUniformLocation(program, "cameraPosition"),
-            GL20.glGetUniformLocation(program, "previousCameraPosition"),
-            GL20.glGetUniformLocation(program, "sunPosition"),
-            GL20.glGetUniformLocation(program, "moonPosition"),
-            GL20.glGetUniformLocation(program, "viewWidth"),
-            GL20.glGetUniformLocation(program, "viewHeight"),
-            GL20.glGetUniformLocation(program, "pixelSizeX"),
-            GL20.glGetUniformLocation(program, "pixelSizeY"),
-            GL20.glGetUniformLocation(program, "worldTime"),
-            GL20.glGetUniformLocation(program, "gbufferModelView"),
-            GL20.glGetUniformLocation(program, "gbufferProjection"),
-            GL20.glGetUniformLocation(program, "gbufferPreviousModelView"),
-            GL20.glGetUniformLocation(program, "gbufferPreviousProjection")
-        );
     }
 
     public static void logCeleritasTerrainState(String passName, int program, boolean hasAlphaTestOverride, float expectedAlphaReference) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
-        int texSampler = getSamplerUniform(program, "tex");
-        int lightmapSampler = getSamplerUniform(program, "lightmap");
-        int shadow0Sampler = getSamplerUniform(program, "shadowtex0");
-        int shadow1Sampler = getSamplerUniform(program, "shadowtex1");
-        int shadowColorSampler = getSamplerUniform(program, "shadowcolor0");
-        int texture0 = getBoundTexture2D(0);
-        int texture1 = getBoundTexture2D(1);
-        int texture2 = getBoundTexture2D(2);
-        int texture3 = getBoundTexture2D(3);
-        int frameMod = getIntUniform(program, "frameMod");
-        int frameCounter = getIntUniform(program, "frameCounter");
-        float viewWidth = getFloatUniform(program, "viewWidth");
-        float viewHeight = getFloatUniform(program, "viewHeight");
-        float pixelSizeX = getFloatUniform(program, "pixelSizeX");
-        float pixelSizeY = getFloatUniform(program, "pixelSizeY");
-        float actualAlphaTestReference = getFloatUniform(program, "iris_currentAlphaTest");
-        String textureMatrix = getMatrixUniform(program, "iris_TextureMatrix");
-        String lightmapTextureMatrix = getMatrixUniform(program, "iris_LightmapTextureMatrix");
-
-        logDebugInfo(
-            "celeritas-state pass={} program={} currentProgram={} fb={} readFb={} drawFb={} drawBuffer={} readBuffer={} viewport=[{},{},{},{}] activeTex={} samplers[tex={}, lightmap={}, shadow0={}, shadow1={}, shadowColor0={}] textures[0={}, 1={}, 2={}, 3={}] values[frameMod={}, frameCounter={}, viewWidth={}, viewHeight={}, pixelSizeX={}, pixelSizeY={}, hasAlphaTestOverride={}, expectedAlphaReference={}, actualAlphaTestReference={}] matrices[tex={}, lightmap={}]",
-            passName,
-            program,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            GL11.glGetInteger(GL11.GL_READ_BUFFER),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            activeTexture,
-            texSampler,
-            lightmapSampler,
-            shadow0Sampler,
-            shadow1Sampler,
-            shadowColorSampler,
-            texture0,
-            texture1,
-            texture2,
-            texture3,
-            frameMod,
-            frameCounter,
-            viewWidth,
-            viewHeight,
-            pixelSizeX,
-            pixelSizeY,
-            hasAlphaTestOverride,
-            expectedAlphaReference,
-            actualAlphaTestReference,
-            textureMatrix,
-            lightmapTextureMatrix
-        );
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
+        if (state != null) state.logCeleritasTerrainState(passName, program, hasAlphaTestOverride, expectedAlphaReference);
     }
 
     public static void logTerrainMaterialSample(String source, int blockId, int renderType, int lightValue, int localX, int localY, int localZ, float u, float v) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = source + ":" + blockId + ":" + renderType;
-        long count = MATERIAL_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "terrain-material source={} count={} blockId={} renderType={} lightValue={} local=[{},{},{}] uv=[{},{}]",
-            source,
-            count,
-            blockId,
-            renderType,
-            lightValue,
-            localX,
-            localY,
-            localZ,
-            u,
-            v
-        );
+        if (state != null) state.logTerrainMaterialSample(source, blockId, renderType, lightValue, localX, localY, localZ, u, v);
     }
 
     public static boolean shouldLogTerrainMidTex(int blockId) {
@@ -623,650 +330,88 @@ public final class IrisGlDebug {
         float[] vertexUs,
         float[] vertexVs
     ) {
-        logDebugInfo(
-            "terrain-mid-tex blockId={} local=[{},{},{}] midU={} midV={} vertices=[v0=({},{}), v1=({},{}), v2=({},{}), v3=({},{})]",
-            blockId,
-            localX,
-            localY,
-            localZ,
-            midU,
-            midV,
-            vertexUs[0],
-            vertexVs[0],
-            vertexUs[1],
-            vertexVs[1],
-            vertexUs[2],
-            vertexVs[2],
-            vertexUs[3],
-            vertexVs[3]
-        );
+        if (state != null) state.logTerrainMidTexSample(blockId, localX, localY, localZ, midU, midV, vertexUs, vertexVs);
     }
 
     public static void logShadowPassState(String stage, boolean terrain, boolean translucent, boolean entities, boolean player, boolean blockEntities, int visibleChunks, int renderedEntities, int renderedBlockEntities) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        if (now - lastShadowPassLogTime < 1000L && !"after-render".equals(stage)) {
-            return;
-        }
-        lastShadowPassLogTime = now;
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        logDebugInfo(
-            "shadow-pass stage={} terrain={} translucent={} entities={} player={} blockEntities={} visibleChunks={} renderedEntities={} renderedBlockEntities={} program={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            terrain,
-            translucent,
-            entities,
-            player,
-            blockEntities,
-            visibleChunks,
-            renderedEntities,
-            renderedBlockEntities,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3)
-        );
+        if (state != null) state.logShadowPassState(stage, terrain, translucent, entities, player, blockEntities, visibleChunks, renderedEntities, renderedBlockEntities);
     }
 
     public static void logShadowTerrainLayer(String stage, String passName, int visibleChunks) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "shadow-terrain-layer:" + stage + ":" + passName + ":" + visibleChunks;
-        long count = FRAMEBUFFER_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "shadow-terrain-layer stage={} pass={} visibleChunks={} program={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            passName,
-            visibleChunks,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logShadowTerrainLayer(stage, passName, visibleChunks);
     }
 
     public static void logShadowEntityState(String stage, double cameraX, double cameraY, double cameraZ, double renderPosX, double renderPosY, double renderPosZ, double viewerPosX, double viewerPosY, double viewerPosZ, int entityCount) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        if (now - lastShadowEntityLogTime < 1000L) {
-            return;
-        }
-        lastShadowEntityLogTime = now;
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        logDebugInfo(
-            "shadow-entity-state stage={} camera=[{},{},{}] renderPos=[{},{},{}] viewerPos=[{},{},{}] entities={} modelviewDepth={} projectionDepth={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            cameraX,
-            cameraY,
-            cameraZ,
-            renderPosX,
-            renderPosY,
-            renderPosZ,
-            viewerPosX,
-            viewerPosY,
-            viewerPosZ,
-            entityCount,
-            GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH),
-            GL11.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3)
-        );
+        if (state != null) state.logShadowEntityState(stage, cameraX, cameraY, cameraZ, renderPosX, renderPosY, renderPosZ, viewerPosX, viewerPosY, viewerPosZ, entityCount);
     }
 
     public static void logShadowEntityDraw(String entityType, double x, double y, double z, float yaw, float partialTicks) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = entityType + ":" + GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "shadow-entity-draw entity={} count={} relative=[{},{},{}] yaw={} partialTicks={} program={} fb={} modelview={} projection={}",
-            entityType,
-            count,
-            x,
-            y,
-            z,
-            yaw,
-            partialTicks,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            getMatrixModeMatrix(GL11.GL_MODELVIEW_MATRIX),
-            getMatrixModeMatrix(GL11.GL_PROJECTION_MATRIX)
-        );
+        if (state != null) state.logShadowEntityDraw(entityType, x, y, z, yaw, partialTicks);
     }
 
     public static void logEntityCullSample(String reason, String entityType, int pass) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "entity-cull:" + reason + ":" + entityType + ":" + pass;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "entity-cull reason={} entity={} pass={} count={} program={} fb={} viewport=[{},{},{},{}]",
-            reason,
-            entityType,
-            pass,
-            count,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logEntityCullSample(reason, entityType, pass);
     }
 
     public static void logEntityLoopSummary(String stage, int pass, int gathered, int rendered, int shadowSkipped, int frustumSkipped, int celeritasSkipped, int blockSkipped, boolean irisEntities, String phase) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "entity-loop:" + stage + ":" + pass + ":" + gathered + ":" + rendered + ":" + shadowSkipped + ":" + frustumSkipped + ":" + celeritasSkipped + ":" + blockSkipped;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "entity-loop stage={} pass={} count={} gathered={} rendered={} skipped[shadow={}, frustum={}, celeritas={}, block={}] irisEntities={} phase={} program={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            pass,
-            count,
-            gathered,
-            rendered,
-            shadowSkipped,
-            frustumSkipped,
-            celeritasSkipped,
-            blockSkipped,
-            irisEntities,
-            phase,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logEntityLoopSummary(stage, pass, gathered, rendered, shadowSkipped, frustumSkipped, celeritasSkipped, blockSkipped, irisEntities, phase);
     }
 
     public static void logEntityPhase(String entityType, String previousPhase, boolean beganEntityPhase, String uniformModelView, String uniformProjection) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = entityType + ":" + previousPhase + ":" + beganEntityPhase;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "entity-phase entity={} count={} previousPhase={} beganEntityPhase={} program={} fb={} viewport=[{},{},{},{}] uniforms[modelView={}, projection={}]",
-            entityType,
-            count,
-            previousPhase,
-            beganEntityPhase,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight(),
-            uniformModelView,
-            uniformProjection
-        );
+        if (state != null) state.logEntityPhase(entityType, previousPhase, beganEntityPhase, uniformModelView, uniformProjection);
     }
 
     public static void logEntityRenderCall(String stage, String entityType, String rendererType, String phase, int entityId) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "entity-render:" + stage + ":" + entityType + ":" + rendererType;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "entity-render stage={} entity={} renderer={} phase={} entityId={} count={} program={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            entityType,
-            rendererType,
-            phase,
-            entityId,
-            count,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logEntityRenderCall(stage, entityType, rendererType, phase, entityId);
     }
 
     public static void logWorldPassState(String stage, String phase, String subject) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "world-pass-state:" + stage + ":" + phase + ":" + subject;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        final var blend = GLStateManager.getBlendState();
-        final var alpha = GLStateManager.getAlphaState();
-        final var depth = GLStateManager.getDepthState();
-        final var alphaTest = GLStateManager.getAlphaTest();
-        final var colorMask = GLStateManager.getColorMask();
-
-        logDebugInfo(
-            "world-pass-state stage={} subject={} phase={} count={} program={} fb={} viewport=[{},{},{},{}] blend[enabled={}, srcRgb={}, dstRgb={}, srcAlpha={}, dstAlpha={}] alphaTest[enabled={}, func={}, ref={}] depth[enabled={}, func={}, mask={}] colorMask=[{},{},{},{}] cullEnabled={}",
-            stage,
-            subject,
-            phase,
-            count,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight(),
-            blend.isEnabled(),
-            blend.getSrcRgb(),
-            blend.getDstRgb(),
-            blend.getSrcAlpha(),
-            blend.getDstAlpha(),
-            alphaTest.isEnabled(),
-            alpha.getFunction(),
-            alpha.getReference(),
-            depth.isEnabled(),
-            depth.getFunc(),
-            GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),
-            colorMask.red,
-            colorMask.green,
-            colorMask.blue,
-            colorMask.alpha,
-            GL11.glIsEnabled(GL11.GL_CULL_FACE)
-        );
+        if (state != null) state.logWorldPassState(stage, phase, subject);
     }
 
     public static void logActiveTextureBindings(String stage, String phase, String subject) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "texture-bindings:" + stage + ":" + phase + ":" + subject;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
-        int texUnit = getSamplerUniform(program, "tex");
-        int lightmapUnit = getSamplerUniform(program, "lightmap");
-
-        logDebugInfo(
-            "texture-bindings stage={} subject={} phase={} count={} program={} activeTex={} samplers[tex={}, lightmap={}] textures[0={}, 1={}, 2={}, 3={}]",
-            stage,
-            subject,
-            phase,
-            count,
-            program,
-            activeTexture,
-            texUnit,
-            lightmapUnit,
-            getBoundTexture2D(0),
-            getBoundTexture2D(1),
-            getBoundTexture2D(2),
-            getBoundTexture2D(3)
-        );
+        if (state != null) state.logActiveTextureBindings(stage, phase, subject);
     }
 
     public static void logPipelineSkip(String stage, String phase, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "pipeline-skip:" + stage + ":" + phase + ":" + shadow + ":" + mainBound + ":" + renderingWorld + ":" + fullscreen + ":" + postChain;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "pipeline-skip stage={} count={} phase={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            count,
-            phase,
-            shadow,
-            mainBound,
-            renderingWorld,
-            fullscreen,
-            postChain,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logPipelineSkip(stage, phase, shadow, mainBound, renderingWorld, fullscreen, postChain);
     }
 
     public static void logPassBind(String stage, String phase, int previousProgram, int nextProgram) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "pass-bind:" + stage + ":" + phase + ":" + previousProgram + ":" + nextProgram;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "pass-bind stage={} count={} phase={} previousProgram={} nextProgram={} currentProgram={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            count,
-            phase,
-            previousProgram,
-            nextProgram,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logPassBind(stage, phase, previousProgram, nextProgram);
     }
 
     public static void logPhaseChange(String stage, String previousPhase, String nextPhase, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, String inputs) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "phase-change:" + stage + ":" + previousPhase + ":" + nextPhase + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain + ":" + inputs;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "phase-change stage={} count={} previousPhase={} nextPhase={} inputs={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            count,
-            previousPhase,
-            nextPhase,
-            inputs,
-            shadow,
-            mainBound,
-            renderingWorld,
-            fullscreen,
-            postChain,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logPhaseChange(stage, previousPhase, nextPhase, shadow, mainBound, renderingWorld, fullscreen, postChain, inputs);
     }
 
     public static void logProgramOverrideDecision(String stage, String phase, int oldProgram, int newProgram, int activePassProgram, boolean shouldOverrideShaders, boolean renderingLevel, boolean ownedProgram, boolean unlockedDepthColor, boolean invokedOverride) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "program-override:" + stage + ":" + phase + ":" + oldProgram + ":" + newProgram + ":" + activePassProgram + ":" + shouldOverrideShaders + ":" + renderingLevel + ":" + ownedProgram + ":" + unlockedDepthColor + ":" + invokedOverride;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "program-override stage={} count={} phase={} oldProgram={} newProgram={} activePassProgram={} shouldOverride={} renderingLevel={} ownedProgram={} unlockedDepthColor={} invokedOverride={} currentProgram={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            count,
-            phase,
-            oldProgram,
-            newProgram,
-            activePassProgram,
-            shouldOverrideShaders,
-            renderingLevel,
-            ownedProgram,
-            unlockedDepthColor,
-            invokedOverride,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logProgramOverrideDecision(stage, phase, oldProgram, newProgram, activePassProgram, shouldOverrideShaders, renderingLevel, ownedProgram, unlockedDepthColor, invokedOverride);
     }
 
     public static void logModProgramOverride(String stage, String phase, String inputs, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int previousProgram, int activePassProgram) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "mod-program-override:" + stage + ":" + phase + ":" + previousProgram + ":" + activePassProgram + ":" + shadow + ":" + mainBound + ":" + fullscreen + ":" + postChain + ":" + inputs;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        logDebugInfo(
-            "mod-program-override stage={} count={} phase={} inputs={} previousProgram={} activePassProgram={} shadow={} mainBound={} world={} fullscreen={} postChain={} currentProgram={} fb={} viewport=[{},{},{},{}]",
-            stage,
-            count,
-            phase,
-            inputs,
-            previousProgram,
-            activePassProgram,
-            shadow,
-            mainBound,
-            renderingWorld,
-            fullscreen,
-            postChain,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight()
-        );
+        if (state != null) state.logModProgramOverride(stage, phase, inputs, shadow, mainBound, renderingWorld, fullscreen, postChain, previousProgram, activePassProgram);
     }
 
     public static void logCurrentFramebufferAttachments(String stage, String phase, int maxAttachments) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = "fb-attachments:" + stage + ":" + phase;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        StringBuilder attachments = new StringBuilder();
-        for (int i = 0; i < maxAttachments; i++) {
-            int objectType = GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_FRAMEBUFFER,
-                GL30.GL_COLOR_ATTACHMENT0 + i,
-                GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
-            );
-            int objectName = GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_FRAMEBUFFER,
-                GL30.GL_COLOR_ATTACHMENT0 + i,
-                GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
-            );
-            attachments.append(" att").append(i)
-                .append("[type=").append(objectType)
-                .append(", tex=").append(objectName)
-                .append("]");
-        }
-
-        int depthType = GL30.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER,
-            GL30.GL_DEPTH_ATTACHMENT,
-            GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
-        );
-        int depthName = GL30.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER,
-            GL30.GL_DEPTH_ATTACHMENT,
-            GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
-        );
-
-        logDebugInfo(
-            "fb-attachments stage={} phase={} count={} fb={} drawBuffer={} readBuffer={}{} depth[type={}, tex={}]",
-            stage,
-            phase,
-            count,
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            GL11.glGetInteger(GL11.GL_READ_BUFFER),
-            attachments,
-            depthType,
-            depthName
-        );
+        if (state != null) state.logCurrentFramebufferAttachments(stage, phase, maxAttachments);
     }
 
     public static void logPipelineMatch(String stage, String phase, String condition, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int program) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-        String label = stage + ":" + phase + ":" + condition + ":" + shadow + ":" + mainBound + ":" + program;
-        long count = ENTITY_PHASE_SAMPLE_COUNTS.merge(label, 1L, Long::sum);
-
-        final var blend = GLStateManager.getBlendState();
-
-        logDebugInfo(
-            "pipeline-match stage={} count={} phase={} condition={} shadow={} mainBound={} world={} fullscreen={} postChain={} program={} currentProgram={} fb={} viewport=[{},{},{},{}] blendEnabled={} blend=[{},{},{},{}]",
-            stage,
-            count,
-            phase,
-            condition,
-            shadow,
-            mainBound,
-            renderingWorld,
-            fullscreen,
-            postChain,
-            program,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            currentViewportX(),
-            currentViewportY(),
-            currentViewportWidth(),
-            currentViewportHeight(),
-            GLStateManager.getBlendMode().isEnabled(),
-            blend.getSrcRgb(),
-            blend.getDstRgb(),
-            blend.getSrcAlpha(),
-            blend.getDstAlpha()
-        );
+        if (state != null) state.logPipelineMatch(stage, phase, condition, shadow, mainBound, renderingWorld, fullscreen, postChain, program);
     }
-
-    private static int currentViewportX() {
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-        return VIEWPORT.get(0);
-    }
-
-    private static int currentViewportY() {
-        return VIEWPORT.get(1);
-    }
-
-    private static int currentViewportWidth() {
-        return VIEWPORT.get(2);
-    }
-
-    private static int currentViewportHeight() {
-        return VIEWPORT.get(3);
-    }
-
 
     public static void logFullscreenProgram(String stageName, String sourceName, int program, int[] drawBuffers) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-
-        logDebugInfo(
-            "fullscreen-program stage={} source={} program={} drawBuffers={} uniforms=[colortex1={}, colortex3={}, colortex12={}, colortex14={}, depthtex1={}, dhDepthTex={}, dhDepthTex1={}, frameMod={}, cameraPosition={}, previousCameraPosition={}, gbufferProjection={}, gbufferProjectionInverse={}, dhProjection={}, dhProjectionInverse={}, gbufferModelViewInverse={}, gbufferPreviousModelView={}, gbufferPreviousProjection={}, dhNearPlane={}, dhFarPlane={}, dhRenderDistance={}, pixelSizeX={}, pixelSizeY={}]",
-            stageName,
-            sourceName,
-            program,
-            java.util.Arrays.toString(drawBuffers),
-            GL20.glGetUniformLocation(program, "colortex1"),
-            GL20.glGetUniformLocation(program, "colortex3"),
-            GL20.glGetUniformLocation(program, "colortex12"),
-            GL20.glGetUniformLocation(program, "colortex14"),
-            GL20.glGetUniformLocation(program, "depthtex1"),
-            GL20.glGetUniformLocation(program, "dhDepthTex"),
-            GL20.glGetUniformLocation(program, "dhDepthTex1"),
-            GL20.glGetUniformLocation(program, "frameMod"),
-            GL20.glGetUniformLocation(program, "cameraPosition"),
-            GL20.glGetUniformLocation(program, "previousCameraPosition"),
-            GL20.glGetUniformLocation(program, "gbufferProjection"),
-            GL20.glGetUniformLocation(program, "gbufferProjectionInverse"),
-            GL20.glGetUniformLocation(program, "dhProjection"),
-            GL20.glGetUniformLocation(program, "dhProjectionInverse"),
-            GL20.glGetUniformLocation(program, "gbufferModelViewInverse"),
-            GL20.glGetUniformLocation(program, "gbufferPreviousModelView"),
-            GL20.glGetUniformLocation(program, "gbufferPreviousProjection"),
-            GL20.glGetUniformLocation(program, "dhNearPlane"),
-            GL20.glGetUniformLocation(program, "dhFarPlane"),
-            GL20.glGetUniformLocation(program, "dhRenderDistance"),
-            GL20.glGetUniformLocation(program, "pixelSizeX"),
-            GL20.glGetUniformLocation(program, "pixelSizeY")
-        );
+        if (state != null) state.logFullscreenProgram(stageName, sourceName, program, drawBuffers);
     }
 
-    public static void logFullscreenPassState(String stageName, String sourceName, int program, int[] drawBuffers, IntSet readsFromAlt, RenderTargets renderTargets) {
-        if (!shouldCaptureGlState()) {
-            return;
-        }
-
-
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
+    public static void logFullscreenPassState(String stageName, String sourceName, int program, int[] drawBuffers,
+                                               IntSet readsFromAlt, RenderTargets renderTargets) {
+        if (state == null || !shouldCaptureGlState()) return;
         RenderTarget history = renderTargets.getRenderTargetCount() > 3 ? renderTargets.get(3) : null;
-        int historyRead = history == null ? -1 : (readsFromAlt.contains(3) ? history.getAltTexture() : history.getMainTexture());
-        int historyWrite = history == null ? -1 : (readsFromAlt.contains(3) ? history.getMainTexture() : history.getAltTexture());
-
-        logDebugInfo(
-            "fullscreen-state stage={} source={} program={} currentProgram={} drawBuffers={} readsFromAlt={} fb={} drawBuffer={} viewport=[{},{},{},{}] colortex3[main={}, alt={}, sampled={}, written={}] samplers[colortex1={}, colortex3={}, colortex12={}, colortex14={}, depthtex1={}, dhDepthTex={}, dhDepthTex1={}] values[frameMod={}, pixelSizeX={}, pixelSizeY={}, dhNearPlane={}, dhFarPlane={}, dhRenderDistance={}] dhState[loaded={}, renderingEnabled={}]",
-            stageName,
-            sourceName,
-            program,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            java.util.Arrays.toString(drawBuffers),
-            readsFromAlt,
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            history == null ? -1 : history.getMainTexture(),
-            history == null ? -1 : history.getAltTexture(),
-            historyRead,
-            historyWrite,
-            getSamplerUniform(program, "colortex1"),
-            getSamplerUniform(program, "colortex3"),
-            getSamplerUniform(program, "colortex12"),
-            getSamplerUniform(program, "colortex14"),
-            getSamplerUniform(program, "depthtex1"),
-            getSamplerUniform(program, "dhDepthTex"),
-            getSamplerUniform(program, "dhDepthTex1"),
-            getIntUniform(program, "frameMod"),
-            getFloatUniform(program, "pixelSizeX"),
-            getFloatUniform(program, "pixelSizeY"),
-            getFloatUniform(program, "dhNearPlane"),
-            getFloatUniform(program, "dhFarPlane"),
-            getIntUniform(program, "dhRenderDistance"),
-            DHCompat.isDistantHorizonsLoaded(),
-            DHCompat.hasRenderingEnabled()
-        );
+        TargetPair pair = history == null ? null : new TargetPair(history.getMainTexture(), history.getAltTexture());
+        state.logFullscreenPassState(stageName, sourceName, program, drawBuffers, readsFromAlt, pair,
+            DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
     }
 
     public static void logFullscreenSamplerSamples(String stageName, String sourceName, int program) {
@@ -1334,9 +479,9 @@ public final class IrisGlDebug {
     }
 
     public static void logCurrentFramebufferSamples(String label, int localColorAttachments) {
-		if (!shouldCaptureGlState()) {
-			return;
-		}
+        if (!shouldCaptureGlState()) {
+            return;
+        }
 
         if (framebufferSamplePhase == null) {
             return;
@@ -1776,40 +921,6 @@ public final class IrisGlDebug {
         return GL20.glGetUniformf(program, location);
     }
 
-    private static String getMatrixUniform(int program, String name) {
-        if (program <= 0) {
-            return "missing";
-        }
-
-        int location = GL20.glGetUniformLocation(program, name);
-        if (location < 0) {
-            return "missing";
-        }
-
-        FloatBuffer values = BufferUtils.createFloatBuffer(16);
-        GL20.glGetUniformfv(program, location, values);
-        return String.format(
-            java.util.Locale.ROOT,
-            "[%.6f,%.6f,%.6f,%.6f|%.6f,%.6f,%.6f,%.6f|%.6f,%.6f,%.6f,%.6f|%.6f,%.6f,%.6f,%.6f]",
-            values.get(0),
-            values.get(1),
-            values.get(2),
-            values.get(3),
-            values.get(4),
-            values.get(5),
-            values.get(6),
-            values.get(7),
-            values.get(8),
-            values.get(9),
-            values.get(10),
-            values.get(11),
-            values.get(12),
-            values.get(13),
-            values.get(14),
-            values.get(15)
-        );
-    }
-
     private static String getMatrixModeMatrix(int pname) {
         FloatBuffer values = BufferUtils.createFloatBuffer(16);
         GL11.glGetFloatv(pname, values);
@@ -2141,41 +1252,6 @@ public final class IrisGlDebug {
         }
 
         return String.format(Locale.ROOT, "%.4f", value);
-    }
-
-    private static void logGlState(String stage, int error) {
-        VIEWPORT.clear();
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
-
-        Minecraft mc = Minecraft.getMinecraft();
-        Framebuffer main = mc.getFramebuffer();
-        int mainFbo = main != null ? main.framebufferObject : -1;
-        int mainTex = main != null ? main.framebufferTexture : -1;
-        int mainWidth = main != null ? main.framebufferWidth : -1;
-        int mainHeight = main != null ? main.framebufferHeight : -1;
-
-        LOGGER.error(
-            "checkpoint={} error={} fb={} readFb={} drawFb={} drawBuffer={} readBuffer={} program={} vao={} viewport=[{},{},{},{}] mainFbo={} mainTex={} mainSize={}x{} display={}x{}",
-            stage,
-            error,
-            GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),
-            GL11.glGetInteger(GL11.GL_DRAW_BUFFER),
-            GL11.glGetInteger(GL11.GL_READ_BUFFER),
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),
-            VIEWPORT.get(0),
-            VIEWPORT.get(1),
-            VIEWPORT.get(2),
-            VIEWPORT.get(3),
-            mainFbo,
-            mainTex,
-            mainWidth,
-            mainHeight,
-            mc.displayWidth,
-            mc.displayHeight
-        );
     }
 
     private static final class DepthPixels {

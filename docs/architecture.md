@@ -63,6 +63,9 @@ moltenvk（独立分发，不参与主 jar 合并）
   作为独立工作量，按线程、阶段和 pass 输出总量、最大值、样本数及帧范围。
   主循环细分阶段由 debugger 保存时间戳，在帧区间结束前清理未结束阶段；任务队列计时保留首次
   条件检查的开始时间，并在 tick 之前结束。跳过世界渲染时，渲染准备阶段仍正常结束。
+- GL 状态诊断经 `RenderStateDiagnostics` 进入 debugger，shader 复制主 framebuffer、
+  顶点属性名和 fullscreen 历史纹理等数据。debugger 保存阶段和事件计数，使用 GLSM 查询状态，
+  临时纹理单元在 finally 中恢复。实时开关关闭时跳过查询，重复事件逐条输出。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
