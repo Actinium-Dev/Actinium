@@ -50,6 +50,10 @@ moltenvk（独立分发，不参与主 jar 合并）
   客户端数组上传与 fence 时间进入同一个 CPU collector。已测量的起止时间直接录入，
   保留执行线程和父区间帧号。辅助来源计数按线程汇总，使用独立的全局计数器基线；
   来源由调用方显式提供。遮挡搜索在执行线程结束区间，并记录提交帧和排队耗时。
+- PBR 资源和 shader 回归诊断经 `PbrDiagnostics`、`ShaderDiagnostics` 进入 debugger。
+  shader 读取游戏对象和材质映射，并复制颜色、坐标、阶段和材质 ID；debugger 保存计数并输出日志。
+  普通产物未安装接收器，关闭诊断时跳过对象读取。DEBUG 入口注入实时 GUI 开关，
+  重复事件逐次输出，异常事件保留原始异常对象。
 - GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。

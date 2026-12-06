@@ -23,6 +23,12 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.debugger.gl.GlDiagnosticsImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.client.Minecraft;
+import com.gtnewhorizons.angelica.debugger.shader.LogDiagnosticOutputImpl;
+import com.gtnewhorizons.angelica.debugger.shader.PbrDiagnosticsImpl;
+import com.gtnewhorizons.angelica.debugger.shader.ShaderDiagnosticsImpl;
+import net.coderbot.iris.debug.IrisDebugOptions;
+import net.coderbot.iris.debug.PBRDebug;
+import net.coderbot.iris.debug.ShaderRegressionDebug;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
@@ -37,6 +43,10 @@ public final class DebugEntrypoint {
     }
 
     public static void initialize() {
+        PBRDebug.install(new PbrDiagnosticsImpl(IrisDebugOptions::pbrDebugEnabled,
+            new LogDiagnosticOutputImpl("ActiniumPBR")));
+        ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,
+            new LogDiagnosticOutputImpl("ActiniumShaderDebug")));
         RenderProfiler cpu = new LocalRenderProfilerImpl(
             () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
         RenderProfiling.install(cpu);

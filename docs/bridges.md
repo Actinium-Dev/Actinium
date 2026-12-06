@@ -24,6 +24,8 @@
 | `GLSMPerfDebugHooks` | glsm `debug` | 补充统计 provider、GUI 开关与监听 | `Actinium.onConstruct` | glsm、debugger |
 | `GlPerfDiagnostics` / `GLSMPerfDebug` | glsm `debug` | GL 计时、显式绘制来源、上传字节与 fence 汇总；实现委托统一 CPU 采样 | DEBUG `DebugEntrypoint.initialize` | 根项目、glsm、shader、celeritas-common |
 | `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
+| `PbrDiagnostics` / `PBRDebug` | glsm `debug` 接口、shader `debug` 状态读取 | PBR 资源加载、缺失、失败与 atlas 生命周期日志 | DEBUG `DebugEntrypoint.initialize` | shader |
+| `ShaderDiagnostics` / `ShaderRegressionDebug` | glsm `debug` 接口、shader `debug` 状态读取 | 实体与物品颜色、渲染阶段、地形材质 ID 和 metadata 查询；debugger 负责计数和格式化 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader |
 | `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
 | `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
 | `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、父区间帧号继承、对象说明、区块和 SDL 工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、sdl-gpu |

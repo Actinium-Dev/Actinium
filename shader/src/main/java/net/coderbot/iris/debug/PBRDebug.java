@@ -1,80 +1,58 @@
 package net.coderbot.iris.debug;
 
+import com.gtnewhorizons.angelica.glsm.debug.PbrDiagnostics;
+import java.util.Objects;
 import net.coderbot.iris.texture.pbr.PBRAtlasTexture;
 import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.data.AnimationMetadataSection;
 import net.minecraft.util.ResourceLocation;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
-/**
- * Diagnostics for PBR resource loading and atlas lifecycle events.
- * The debug option is read for every event so the video settings screen takes
- * effect without requiring a client restart.
- */
+/** Extracts PBR resource facts only when the installed DEBUG receiver accepts them. */
 public final class PBRDebug {
-    private static final Logger LOGGER = LogManager.getLogger("ActiniumPBR");
+    private static volatile PbrDiagnostics diagnostics;
 
-    private PBRDebug() {
-    }
+    private PBRDebug() {}
+
+    /** Installs the DEBUG implementation before resource loading begins. */
+    public static void install(PbrDiagnostics receiver) { diagnostics = Objects.requireNonNull(receiver); }
 
     public static void spriteLoaded(PBRType type, ResourceLocation location, TextureAtlasSprite sprite) {
-        if (!enabled()) {
-            return;
-        }
-
+        PbrDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
         AnimationMetadataSection metadata = sprite.animationMetadata;
-        LOGGER.info("pbr-sprite-loaded type={} location={} size={}x{} frames={} metadata={}",
-            type, location, sprite.getIconWidth(), sprite.getIconHeight(), sprite.getFrameCount(),
-            metadata == null ? "none" : metadata.getFrameCount());
+        active.spriteLoaded(type.toString(), location.toString(), sprite.getIconWidth(), sprite.getIconHeight(),
+            sprite.getFrameCount(), metadata == null ? -1 : metadata.getFrameCount());
     }
 
     public static void textureLoaded(PBRType type, ResourceLocation location) {
-        if (!enabled()) {
-            return;
-        }
-
-        LOGGER.info("pbr-texture-loaded type={} location={}", type, location);
+        PbrDiagnostics active = diagnostics;
+        if (active != null && active.isEnabled()) active.textureLoaded(type.toString(), location.toString());
     }
 
     public static void spriteMissing(PBRType type, ResourceLocation location, Exception exception) {
-        if (!enabled()) {
-            return;
+        PbrDiagnostics active = diagnostics;
+        if (active != null && active.isEnabled()) {
+            active.spriteMissing(type.toString(), location.toString(), exception.getClass().getSimpleName());
         }
-
-        LOGGER.debug("pbr-sprite-missing type={} location={} reason={}", type, location,
-            exception.getClass().getSimpleName());
     }
 
     public static void spriteFailed(PBRType type, ResourceLocation location, Throwable exception) {
-        if (!enabled()) {
-            return;
-        }
-
-        LOGGER.warn("pbr-sprite-failed type={} location={}", type, location, exception);
+        PbrDiagnostics active = diagnostics;
+        if (active != null && active.isEnabled()) active.spriteFailed(type.toString(), location.toString(), exception);
     }
 
     public static void atlasUploaded(PBRAtlasTexture atlas, int atlasWidth, int atlasHeight, int mipLevel,
                                      int spriteCount, int animatedSpriteCount) {
-        if (!enabled()) {
-            return;
+        PbrDiagnostics active = diagnostics;
+        if (active != null && active.isEnabled()) {
+            active.atlasUploaded(atlas.getType().toString(), atlas.getAtlasId().toString(),
+                atlasWidth, atlasHeight, mipLevel, spriteCount, animatedSpriteCount);
         }
-
-        LOGGER.info("pbr-atlas-uploaded type={} id={} size={}x{} mipLevel={} sprites={} animatedSprites={}",
-            atlas.getType(), atlas.getAtlasId(), atlasWidth, atlasHeight, mipLevel, spriteCount, animatedSpriteCount);
     }
 
     public static void atlasClosed(PBRAtlasTexture atlas) {
-        if (!enabled()) {
-            return;
-        }
-
-        LOGGER.info("pbr-atlas-closed type={} id={}", atlas.getType(), atlas.getAtlasId());
+        PbrDiagnostics active = diagnostics;
+        if (active != null && active.isEnabled()) active.atlasClosed(atlas.getType().toString(), atlas.getAtlasId().toString());
     }
-
-    private static boolean enabled() {
-        return IrisDebugOptions.pbrDebugEnabled();
-    }
-
 }

@@ -1,7 +1,16 @@
 package net.coderbot.iris.debug;
 
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.BlockIds;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.Color;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.MetadataSample;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.Position;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.RenderState;
+import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.ResolvedIds;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import java.util.ArrayList;
+import java.util.Objects;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -13,229 +22,84 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.joml.Vector4f;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
+/** Copies shader-owned state for the independently installed regression diagnostics. */
 public final class ShaderRegressionDebug {
-    private static final String DEBUG_OVERRIDE = System.getProperty("actinium.glDebug");
-    private static final boolean DEBUG_OVERRIDE_ENABLED = Boolean.parseBoolean(DEBUG_OVERRIDE);
-    private static final Logger LOGGER = LogManager.getLogger("ActiniumShaderDebug");
-    private static final Map<String, Long> ENTITY_COLOR_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> ENTITY_PHASE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> ITEM_STATE_COUNTS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> TERRAIN_STATE_COUNTS = new ConcurrentHashMap<>();
+    private static volatile ShaderDiagnostics diagnostics;
 
-    private ShaderRegressionDebug() {
-    }
+    private ShaderRegressionDebug() {}
+
+    /** Installs the DEBUG receiver before any render events are collected. */
+    public static void install(ShaderDiagnostics receiver) { diagnostics = Objects.requireNonNull(receiver); }
 
     public static boolean isEnabled() {
-        if (DEBUG_OVERRIDE != null) return DEBUG_OVERRIDE_ENABLED;
-
-        return IrisDebugOptions.enableActiniumGlDebug();
+        ShaderDiagnostics active = diagnostics;
+        return active != null && active.isEnabled();
     }
 
     public static void logEntityColor(String stage, EntityLivingBase entity, float r, float g, float b, float a) {
-        if (!isEnabled()) {
-            return;
-        }
-
-        String label = stage + ":" + entity.getClass().getName();
-        long count = ENTITY_COLOR_COUNTS.merge(label, 1L, Long::sum);
-
-        LOGGER.info(
-                "entity-color stage={} entity={} count={} color=[{},{},{},{}] hurtTime={} deathTime={} phase={} renderedEntity={} renderedItem={}",
-                stage,
-                entity.getClass().getName(),
-                count,
-                r,
-                g,
-                b,
-                a,
-                entity.hurtTime,
-                entity.deathTime,
-                GbufferPrograms.getCurrentPhase(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedEntity(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedItem()
-        );
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
+        active.entityColor(stage, entity.getClass().getName(), new Color(r, g, b, a),
+            entity.hurtTime, entity.deathTime, state());
     }
 
     public static void logEntityPhase(String stage, Entity entity, Render<?> renderer, String previousPhase, boolean beganEntityPhase) {
-        if (!isEnabled()) {
-            return;
-        }
-
-        // A call can wrap an entity whose class has no registered renderer: the render manager
-        // then skips the entity itself, but the enclosing render entry point still reaches here.
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
+        // The enclosing render entry can run even when the entity has no registered renderer.
         String rendererName = renderer == null ? "<none>" : renderer.getClass().getName();
-        String label = stage + ":" + entity.getClass().getName() + ":" + rendererName + ":" + previousPhase + ":" + beganEntityPhase;
-        long count = ENTITY_PHASE_COUNTS.merge(label, 1L, Long::sum);
-
-        LOGGER.info(
-                "entity-phase stage={} entity={} renderer={} count={} previousPhase={} beganEntityPhase={} currentPhase={} renderedEntity={} renderedItem={}",
-                stage,
-                entity.getClass().getName(),
-                rendererName,
-                count,
-                previousPhase,
-                beganEntityPhase,
-                GbufferPrograms.getCurrentPhase(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedEntity(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedItem()
-        );
+        active.entityPhase(stage, entity.getClass().getName(), rendererName, previousPhase, beganEntityPhase, state());
     }
 
     public static void logItemState(String stage, ItemStack stack) {
-        if (!isEnabled()) {
-            return;
-        }
-
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
         Vector4f color = CapturedRenderingState.INSTANCE.getCurrentEntityColor();
-        boolean tinted = Math.abs(color.w()) > 0.0001F
-                || Math.abs(color.x()) > 0.0001F
-                || Math.abs(color.y()) > 0.0001F
-                || Math.abs(color.z()) > 0.0001F;
-        String label = stage + ":" + tinted;
-        long count = ITEM_STATE_COUNTS.merge(label, 1L, Long::sum);
-
         String itemName = "empty";
         if (stack != null && !stack.isEmpty() && stack.getItem() != null) {
             itemName = String.valueOf(stack.getItem().getRegistryName());
         }
-
-        LOGGER.info(
-                "item-state stage={} item={} count={} entityColor=[{},{},{},{}] phase={} renderedEntity={} renderedItem={}",
-                stage,
-                itemName,
-                count,
-                color.x(),
-                color.y(),
-                color.z(),
-                color.w(),
-                GbufferPrograms.getCurrentPhase(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedEntity(),
-                CapturedRenderingState.INSTANCE.getCurrentRenderedItem()
-        );
+        active.itemState(stage, itemName, new Color(color.x(), color.y(), color.z(), color.w()), state());
     }
 
-    public static void logTerrainState(
-            String stage,
-            Block block,
-            BlockPos pos,
-            BlockRenderLayer layer,
-            int metadata,
-            int shaderMetadata,
-            int vanillaBlockId,
-            int shaderBlockId,
-            short renderType,
-            byte lightValue
-    ) {
-        if (!isEnabled()) {
-            return;
-        }
-
-        String label = stage
-                + ":" + String.valueOf(block.getRegistryName())
-                + ":" + layer
-                + ":" + metadata
-                + ":" + shaderMetadata
-                + ":" + vanillaBlockId
-                + ":" + shaderBlockId
-                + ":" + renderType;
-        long count = TERRAIN_STATE_COUNTS.merge(label, 1L, Long::sum);
-
-        LOGGER.info(
-                "terrain-state stage={} block={} count={} pos=[{},{},{}] layer={} metadata={} shaderMetadata={} vanillaBlockId={} shaderBlockId={} renderType={} lightValue={}",
-                stage,
-                String.valueOf(block.getRegistryName()),
-                count,
-                pos.getX(),
-                pos.getY(),
-                pos.getZ(),
-                layer,
-                metadata,
-                shaderMetadata,
-                vanillaBlockId,
-                shaderBlockId,
-                renderType,
-                lightValue
-        );
+    public static void logTerrainState(String stage, Block block, BlockPos pos, BlockRenderLayer layer,
+                                       int metadata, int shaderMetadata, int vanillaBlockId, int shaderBlockId,
+                                       short renderType, byte lightValue) {
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
+        active.terrainState(stage, String.valueOf(block.getRegistryName()), position(pos), String.valueOf(layer),
+            new BlockIds(metadata, shaderMetadata, vanillaBlockId, shaderBlockId), renderType, lightValue);
     }
 
-    public static void logTerrainIdResolution(
-            Block block,
-            BlockPos pos,
-            int metadata,
-            int shaderMetadata,
-            int providerId,
-            int actualStateId,
-            int nbtId,
-            int resolvedId
-    ) {
-        if (!isEnabled()) {
-            return;
-        }
-
-        String label = "resolve:"
-                + String.valueOf(block.getRegistryName())
-                + ":" + metadata
-                + ":" + shaderMetadata
-                + ":" + providerId
-                + ":" + actualStateId
-                + ":" + nbtId
-                + ":" + resolvedId;
-        long count = TERRAIN_STATE_COUNTS.merge(label, 1L, Long::sum);
-
-        LOGGER.info(
-                "terrain-id-resolve block={} count={} pos=[{},{},{}] metadata={} shaderMetadata={} providerId={} actualStateId={} nbtId={} resolvedId={}",
-                String.valueOf(block.getRegistryName()),
-                count,
-                pos.getX(),
-                pos.getY(),
-                pos.getZ(),
-                metadata,
-                shaderMetadata,
-                providerId,
-                actualStateId,
-                nbtId,
-                resolvedId
-        );
+    public static void logTerrainIdResolution(Block block, BlockPos pos, int metadata, int shaderMetadata,
+                                              int providerId, int actualStateId, int nbtId, int resolvedId) {
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled()) return;
+        active.terrainIdResolution(String.valueOf(block.getRegistryName()), position(pos), metadata, shaderMetadata,
+            new ResolvedIds(providerId, actualStateId, nbtId, resolvedId));
     }
 
     public static void logBlockMetaMap(String label, Block block, int... metadataKeys) {
-        if (!isEnabled() || block == null) {
-            return;
-        }
-
-
-        Reference2ObjectMap<Block, Int2IntMap> blockMetaMatches = BlockRenderingSettings.INSTANCE.getBlockMetaMatches();
-        Int2IntMap metaMap = blockMetaMatches != null ? blockMetaMatches.get(block) : null;
-        StringBuilder builder = new StringBuilder();
+        ShaderDiagnostics active = diagnostics;
+        if (active == null || !active.isEnabled() || block == null) return;
+        Reference2ObjectMap<Block, Int2IntMap> matches = BlockRenderingSettings.INSTANCE.getBlockMetaMatches();
+        Int2IntMap metaMap = matches != null ? matches.get(block) : null;
+        var samples = new ArrayList<MetadataSample>();
         if (metadataKeys != null) {
-            for (int i = 0; i < metadataKeys.length; i++) {
-                int metadata = metadataKeys[i];
-                if (i > 0) {
-                    builder.append(", ");
-                }
-                int direct = metaMap != null ? metaMap.get(metadata) : -1;
-                int resolved = metaMap != null ? BlockMaterialMapping.resolveId(metaMap, metadata) : -1;
-                builder.append(metadata)
-                        .append("->")
-                        .append(direct)
-                        .append("/")
-                        .append(resolved);
+            for (int metadata : metadataKeys) {
+                samples.add(new MetadataSample(metadata, metaMap == null ? -1 : metaMap.get(metadata),
+                    metaMap == null ? -1 : BlockMaterialMapping.resolveId(metaMap, metadata)));
             }
         }
-
-        LOGGER.info(
-                "block-meta-map label={} block={} present={} samples=[{}]",
-                label,
-                String.valueOf(block.getRegistryName()),
-                metaMap != null,
-                builder
-        );
+        active.blockMetaMap(label, String.valueOf(block.getRegistryName()), metaMap != null, samples);
     }
+
+    private static RenderState state() {
+        return new RenderState(String.valueOf(GbufferPrograms.getCurrentPhase()),
+            CapturedRenderingState.INSTANCE.getCurrentRenderedEntity(), CapturedRenderingState.INSTANCE.getCurrentRenderedItem());
+    }
+
+    private static Position position(BlockPos pos) { return new Position(pos.getX(), pos.getY(), pos.getZ()); }
 }
