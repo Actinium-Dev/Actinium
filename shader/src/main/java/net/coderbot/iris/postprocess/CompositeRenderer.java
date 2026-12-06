@@ -196,6 +196,11 @@ public class CompositeRenderer {
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
 	}
 
+	/** Returns whether this stage contains at least one active fragment or compute pass. */
+	public boolean hasPasses() {
+		return !this.passes.isEmpty();
+	}
+
     private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
         ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
         directives.getBufferBlendOverrides().forEach(information -> {
