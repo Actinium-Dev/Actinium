@@ -234,6 +234,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private final boolean shouldRenderWeatherParticles;
 	private final boolean shouldWriteRainAndSnowToDepthBuffer;
 	private final boolean shouldRenderParticlesBeforeDeferred;
+	private final boolean shouldRenderPassOneEntitiesBeforeDeferred;
 	private final boolean shouldRenderPrepareBeforeShadow;
 	private final boolean oldLighting;
 	private final boolean allowConcurrentCompute;
@@ -469,6 +470,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         flippedAfterPrepare = flipper.snapshot();
 
         this.deferredRenderer = new CompositeRenderer(programs.getDeferred(), programs.getDeferredCompute(), flipper, deferredBuildContext, programs.getPackDirectives().getExplicitFlips("deferred_pre"), deferredTransformFutures, "deferred", TextureStage.DEFERRED);
+        this.shouldRenderPassOneEntitiesBeforeDeferred = shouldRenderPassOneEntitiesBeforeDeferred(
+            this.deferredRenderer.hasPasses(),
+            programs.getGbuffersEntitiesTrans().isPresent(),
+            packDirectives.shouldUseSeparateEntityDraws()
+        );
 
         flippedAfterTranslucent = flipper.snapshot();
 
@@ -1114,6 +1120,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     @Override
     public boolean shouldRenderParticlesBeforeDeferred() {
         return shouldRenderParticlesBeforeDeferred;
+    }
+
+    @Override
+    public boolean shouldRenderPassOneEntitiesBeforeDeferred() {
+        return shouldRenderPassOneEntitiesBeforeDeferred;
+    }
+
+    static boolean shouldRenderPassOneEntitiesBeforeDeferred(
+        boolean hasDeferredPasses,
+        boolean hasEntitiesTranslucentProgram,
+        boolean separateEntityDraws
+    ) {
+        return hasDeferredPasses && !hasEntitiesTranslucentProgram && !separateEntityDraws;
     }
 
     @Override
