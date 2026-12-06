@@ -9,12 +9,15 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.AbstractObjectIterator;
 import it.unimi.dsi.fastutil.objects.AbstractObjectSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.ObjectSets;
 
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -57,7 +60,7 @@ public final class ReadOnlyIntMaps {
             @Override
             public ObjectIterator<E> iterator() {
                 ObjectIterator<E> iterator = delegate.iterator();
-                return new ObjectIterator<>() {
+                return new AbstractObjectIterator<>() {
                     @Override
                     public boolean hasNext() {
                         return iterator.hasNext();
@@ -90,6 +93,62 @@ public final class ReadOnlyIntMaps {
         }
 
         @Override
+        public boolean defaultReturnValue() {
+            return map.defaultReturnValue();
+        }
+
+        @Override
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        public ObjectSet<Map.Entry<Integer, Boolean>> entrySet() {
+            return (ObjectSet) int2BooleanEntrySet();
+        }
+
+        @Override
+        public Boolean putIfAbsent(Integer key, Boolean value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean remove(Object key, Object value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Boolean replace(Integer key, Boolean value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean replace(Integer key, Boolean oldValue, Boolean newValue) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void replaceAll(BiFunction<? super Integer, ? super Boolean, ? extends Boolean> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Boolean computeIfAbsent(Integer key, Function<? super Integer, ? extends Boolean> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Boolean computeIfPresent(Integer key, BiFunction<? super Integer, ? super Boolean, ? extends Boolean> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Boolean compute(Integer key, BiFunction<? super Integer, ? super Boolean, ? extends Boolean> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Boolean merge(Integer key, Boolean value, BiFunction<? super Boolean, ? super Boolean, ? extends Boolean> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public IntSet keySet() {
             if (keys == null) {
                 keys = ReadOnlyIntSets.view(map.keySet());
@@ -114,8 +173,18 @@ public final class ReadOnlyIntMaps {
         }
 
         @Override
+        public Integer getKey() {
+            return getIntKey();
+        }
+
+        @Override
         public int getIntKey() {
             return delegate.getIntKey();
+        }
+
+        @Override
+        public Boolean getValue() {
+            return getBooleanValue();
         }
 
         @Override
@@ -160,6 +229,67 @@ public final class ReadOnlyIntMaps {
         }
 
         @Override
+        public V defaultReturnValue() {
+            return delegate.defaultReturnValue();
+        }
+
+        @Override
+        public V put(Integer key, V value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        public ObjectSet<Map.Entry<Integer, V>> entrySet() {
+            return (ObjectSet) int2ObjectEntrySet();
+        }
+
+        @Override
+        public V putIfAbsent(Integer key, V value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean remove(Object key, Object value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public V replace(Integer key, V value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean replace(Integer key, V oldValue, V newValue) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void replaceAll(BiFunction<? super Integer, ? super V, ? extends V> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public V computeIfAbsent(Integer key, Function<? super Integer, ? extends V> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public V computeIfPresent(Integer key, BiFunction<? super Integer, ? super V, ? extends V> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public V compute(Integer key, BiFunction<? super Integer, ? super V, ? extends V> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public V merge(Integer key, V value, BiFunction<? super V, ? super V, ? extends V> function) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public IntSet keySet() {
             if (keys == null) {
                 keys = ReadOnlyIntSets.view(map.keySet());
@@ -181,6 +311,11 @@ public final class ReadOnlyIntMaps {
 
         private ObjectEntryImpl(Int2ObjectMap.Entry<V> delegate) {
             this.delegate = delegate;
+        }
+
+        @Override
+        public Integer getKey() {
+            return getIntKey();
         }
 
         @Override

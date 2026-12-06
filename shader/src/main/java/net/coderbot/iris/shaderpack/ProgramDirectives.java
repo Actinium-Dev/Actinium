@@ -2,7 +2,6 @@ package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
-import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
@@ -17,6 +16,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 public class ProgramDirectives {
 	private static final ImmutableList<String> LEGACY_RENDER_TARGETS = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS;
@@ -92,7 +92,7 @@ public class ProgramDirectives {
 		final DispatchingDirectiveHolder directiveHolder = new DispatchingDirectiveHolder();
 
         for (int index : supportedRenderTargets) {
-			final BooleanConsumer mipmapHandler = shouldMipmap -> {
+			final Consumer<Boolean> mipmapHandler = shouldMipmap -> {
 				if (shouldMipmap) {
 					mipmappedBuffers.add(index);
 				} else {

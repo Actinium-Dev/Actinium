@@ -23,8 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.system.MemoryUtil;
@@ -81,7 +81,7 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
             "#version 330\nvarying vec4 result; void main() { gl_FragData[0] = result; }",
             InputAvailability.of(true, true), Instancing.SHARED_CUBE);
         final ProgramBuilder builder = ProgramBuilder.begin("sharedCubeBackend", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
         builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", Matrix4f::new);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));
         builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase, GpuModelDrawState::setPartBaseListener);

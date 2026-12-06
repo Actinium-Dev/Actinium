@@ -74,7 +74,7 @@ class CommonUniformsRegistrationTest {
         );
         ShaderPackOptions options = new ShaderPackOptions(graph, Map.of());
         ShaderProperties properties = new ShaderProperties("", options, List.<StringPair>of(), () -> true);
-        return new PackDirectives(IntSets.emptySet(), properties);
+        return new PackDirectives(IntSets.EMPTY_SET, properties);
     }
 
     private static final class RecordingUniformHolder implements DynamicUniformHolder {

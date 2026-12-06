@@ -47,7 +47,7 @@ public class ProgramSamplers {
     }
 
     public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds) {
-        return customTextureSamplerInterceptor(samplerHolder, customTextureIds, IntSets.emptySet());
+        return customTextureSamplerInterceptor(samplerHolder, customTextureIds, IntSets.EMPTY_SET);
     }
 
     public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, IntSet flippedAtLeastOnceSnapshot) {

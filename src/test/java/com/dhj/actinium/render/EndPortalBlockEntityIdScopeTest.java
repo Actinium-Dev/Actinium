@@ -23,7 +23,7 @@ class EndPortalBlockEntityIdScopeTest {
             () -> assertEquals(0, currentId[0])
         );
 
-        assertEquals(IntList.of(0, 5025), notifications);
+        assertEquals(new IntArrayList(new int[]{0, 5025}), notifications);
         assertEquals(5025, currentId[0]);
     }
 
@@ -43,7 +43,7 @@ class EndPortalBlockEntityIdScopeTest {
             }
         ));
 
-        assertEquals(IntList.of(0, 9000), notifications);
+        assertEquals(new IntArrayList(new int[]{0, 9000}), notifications);
         assertEquals(9000, currentId[0]);
     }
 
@@ -66,7 +66,7 @@ class EndPortalBlockEntityIdScopeTest {
             }
         ));
 
-        assertEquals(IntList.of(0, 119), notifications);
+        assertEquals(new IntArrayList(new int[]{0, 119}), notifications);
         assertEquals(119, currentId[0]);
     }
 }

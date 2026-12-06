@@ -22,7 +22,7 @@ class FenceReleaserTest {
         final FenceReleaser r = ops.releaser();
         ops.signaled.add(7L);
         r.release(7L);
-        assertEquals(LongArrayList.of(7L), ops.released);
+        assertEquals(new LongArrayList(new long[]{7L}), ops.released);
     }
 
     @Test
@@ -46,9 +46,9 @@ class FenceReleaserTest {
         assertTrue(ops.released.isEmpty());
         ops.signaled.add(2L);
         r.drain();
-        assertEquals(LongArrayList.of(2L), ops.released);
+        assertEquals(new LongArrayList(new long[]{2L}), ops.released);
         r.drain();
-        assertEquals(LongArrayList.of(2L), ops.released);
+        assertEquals(new LongArrayList(new long[]{2L}), ops.released);
     }
 
     @Test
@@ -79,10 +79,10 @@ class FenceReleaserTest {
         ops.signaled.add(1L);
         r.drain();
         r.releaseAll();
-        assertEquals(LongArrayList.of(1L, 2L), ops.released);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), ops.released);
         ops.signaled.add(2L);
         r.drain();
         r.releaseAll();
-        assertEquals(LongArrayList.of(1L, 2L), ops.released);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), ops.released);
     }
 }

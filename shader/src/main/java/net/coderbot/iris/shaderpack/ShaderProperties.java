@@ -1,7 +1,6 @@
 package net.coderbot.iris.shaderpack;
 
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
-import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
@@ -504,7 +503,7 @@ public class ShaderProperties {
 		});
 	}
 
-	private static void handleBooleanValue(String key, String value, BooleanConsumer handler) {
+	private static void handleBooleanValue(String key, String value, Consumer<Boolean> handler) {
 		if ("true".equals(value) || "1".equals(value)) {
 			handler.accept(true);
 		} else if ("false".equals(value) || "0".equals(value)) {

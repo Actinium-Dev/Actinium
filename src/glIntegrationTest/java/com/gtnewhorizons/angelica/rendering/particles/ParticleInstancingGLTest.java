@@ -157,7 +157,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         ParticleInstancer.endLayer();
         assertTrue(submissions.isEmpty(), "the tagged quad must not produce an instance draw");
         assertTrue(TessellatorDrawRouter.draw(run, null));
-        assertEquals(IntList.of(4), submissions, "the run submits all four tagged vertices together");
+        assertEquals(new IntArrayList(new int[]{4}), submissions, "the run submits all four tagged vertices together");
     }
 
     @Test

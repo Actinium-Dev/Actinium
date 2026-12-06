@@ -360,7 +360,7 @@ class EntityShadowInstancesGLTest extends GLStateManagerIntegrationFixture {
             void main() { gl_FragData[0] = result; }
             """, InputAvailability.of(true, true), Instancing.SHADOW);
         final ProgramBuilder builder = ProgramBuilder.begin("shadowInstanceInputs", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));
         final Program program = builder.build();
         final ByteBuffer data = BufferUtils.createByteBuffer(ShadowInstancedAttribs.STRIDE);

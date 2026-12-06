@@ -10,7 +10,7 @@ primitive key/value 数据使用对应 fastutil map、set 和 list。读取可�
 
 fastutil 7.0.0 和 7.1.0 的 `Object2ObjectMaps` 等工具类没有 `fastIterator` 静态方法。生产代码的 entry 遍历统一使用 GTNHLib 的 `FastutilIterators.fastIterator`，按对应 `FastEntrySet` 选择快速或普通迭代器，仅依赖两个主版本共有的接口。primitive key/value 读取使用 `getIntKey`、`getLongKey`、`getIntValue` 等 primitive accessor。fast entry 会在后续 `next()` 或 `remove()` 后复用，循环不保存 entry；需要排序的统计项先复制到独立记录再排序。`GLSMTextureLifetime` 的删除循环在 `remove()` 前保存纹理 id，再清理关联表。
 
-共享工具的同一编译产物分别在 fastutil 7.0.0、7.1.0 和 8.5.18 的独立 JVM 验证全部重载，检查快速 entry 复用、删除、普通 singleton 和空 map 的行为。模组其余功能继续使用项目共用的 8.5.18，Forge 加载路径沿用已有的类升级设施。`ReadOnlyIntMapsTest` 直接调用 8 的静态 helper，验证这些公开遍历入口同样禁止修改只读视图。
+项目以 fastutil 7.1.0 编译，调用必须同时存在于 7.1.0 与 8.5。运行时由加载器提供 fastutil。`ReadOnlyIntMapsTest` 通过 `FastutilIterators`、primitive entry set 和 JDK entry set 验证只读行为。使用 `-PfastutilTestVersion=8.5.18` 可切换测试运行时，编译依赖仍固定为 7.1.0。
 
 图算法中的索引表使用 primitive list/map。`SimpleFeedbackArcSetProvider` 的洗牌仍按原 Fisher-Yates 次序消耗随机数；`TgfExporter` 缺少顶点编号时仍输出原来的 `null` 文本。两者保留原许可证头。
 
@@ -42,7 +42,6 @@ NBT 与方块状态条件入口接受 `Set<Integer>`，内部复制为只读 `In
 | `ConcurrentHashMap` 计数器、一次性标记和并发缓存 | 调用方依赖线程安全的并发更新、`compute` 或原子值。具体位置为 `AODebug`、`GLDebug`、`ShaderRegressionDebug`、`IrisGlDebug`、`DeferredWorldRenderingPipeline.mvBuiltinsMemo`、`VanillaVertexBufferRenderer`、`PipelineStore`、`VertexAttribs`、`DynamicLightHandlers`、`GlowReplayExclusions`、`UnsupportedOptionRow`。 |
 | `WeakHashMap` 生命周期表 | key 不再被其它对象引用时会自动回收；普通 fastutil map 不具备弱引用回收。 |
 | `IdentityHashMap` 实例表与集合 | 需按引用身份比较对象；对应内部实现改为 fastutil reference map/set，保留 identity 比较。 |
-| `MixinEarly.getASMTransformerClass` transformer 名称列表 | 创建列表时 `FastutilUpgraderTransformer` 尚未注册，保留 `ArrayList`，避免提前加载 Forge fastutil 7 类。 |
 | ExtraUtils2 的 `@Shadow ArrayList` 与 `@Redirect HashMap` | Mixin 字段和调用接收者要求精确 JVM 描述符。 |
 
 `Object2ObjectOpenHashMap` 与 `HashMap` 对 mapped-null 执行 `putIfAbsent` 的行为不同。使用该操作且依赖具体更新规则的代码保留 `HashMap`；只进行已经核实的 get、put、containsKey 或业务明确区分缺席的调用可使用 fastutil object map。

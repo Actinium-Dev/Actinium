@@ -10,8 +10,8 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.tileentity.TileEntity;
 import org.junit.jupiter.api.BeforeAll;
@@ -98,8 +98,8 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(read, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
                 final int[] viewport = new int[4];
                 GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-                assertEquals(IntList.of(expectedViewport.x, expectedViewport.y, expectedViewport.width, expectedViewport.height),
-                    IntList.of(viewport[0], viewport[1], viewport[2], viewport[3]));
+                assertEquals(new IntArrayList(new int[]{expectedViewport.x, expectedViewport.y, expectedViewport.width, expectedViewport.height}),
+                    new IntArrayList(new int[]{viewport[0], viewport[1], viewport[2], viewport[3]}));
             });
         } finally {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, oldDraw);
@@ -153,13 +153,13 @@ class TesrGlowReplayGLTest extends GLStateManagerIntegrationFixture {
             });
             PendingTesrDraws.flush();
             assertFalse(DepthEcho.endTracking());
-            assertEquals(IntList.of(source, glow, source, glow), targets);
+            assertEquals(new IntArrayList(new int[]{source, glow, source, glow}), targets);
             assertTrue(DepthEcho.takeEchoed());
 
             DepthEcho.beginTracking();
             draw.run();
             assertTrue(DepthEcho.endTracking());
-            assertEquals(IntList.of(source, glow, source, glow, source), targets);
+            assertEquals(new IntArrayList(new int[]{source, glow, source, glow, source}), targets);
         } finally {
             DepthEcho.disarm();
             DepthEcho.takeEchoed();

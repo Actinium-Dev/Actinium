@@ -34,7 +34,7 @@ class TextureDebugLabelsTest {
         texture.attachmentId = 73;
         TextureDebugLabels.nameTextureObject(texture, labeledIds::add);
 
-        assertEquals(IntList.of(42, 73), labeledIds);
+        assertEquals(new IntArrayList(new int[]{42, 73}), labeledIds);
     }
 
     /** Matches Betweenlands GeometryBuffer's no-op load and framebuffer-owned texture ID. */

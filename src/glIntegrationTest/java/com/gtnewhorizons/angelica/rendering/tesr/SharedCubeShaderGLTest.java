@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
@@ -23,8 +23,8 @@ import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -84,7 +84,7 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
         final var patched = TransformPatcher.patchAttributesInstanced(header + VERTEX, null, null, null,
             header + FRAGMENT, InputAvailability.of(true, true), Instancing.SHARED_CUBE);
         final ProgramBuilder builder = ProgramBuilder.begin("sharedCubePackInputs", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
         builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", Matrix4f::new);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));
         builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase,
@@ -170,7 +170,7 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
             null, null, null, fragmentHeader + FRAGMENT,
             InputAvailability.of(true, true), Instancing.PROJECTED_SHADOW);
         final ProgramBuilder builder = ProgramBuilder.begin("projectedShadowInputs", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
         builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", () -> new Matrix4f().rotateX((float) (Math.PI / 2)));
         builder.uniformMatrix(ONCE, "iris_ModelViewMatrix", Matrix4f::new);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));

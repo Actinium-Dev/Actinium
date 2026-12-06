@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.debug;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -31,11 +30,11 @@ public final class GLSMPerfDebug {
     public static void countBufferBuilder(String source, int drawMode, int vertexCount) {
         if (!isEnabled()) return;
         final String sourceKey = source + "/mode=" + drawMode;
-        bufferBuilderSourceCounts.mergeInt(sourceKey, 1, Integer::sum);
+        bufferBuilderSourceCounts.put(sourceKey, bufferBuilderSourceCounts.getInt(sourceKey) + 1);
         final int observed = observedCounts[Stage.BUFFERBUILDER_STREAM_DRAW.ordinal()];
         if ((observed & SAMPLE_MASK) == 0) {
             final String stackKey = sourceKey + "/" + findBufferBuilderCaller() + "/vertices~" + bucketVertexCount(vertexCount);
-            bufferBuilderStackSamples.mergeInt(stackKey, 1, Integer::sum);
+            bufferBuilderStackSamples.put(stackKey, bufferBuilderStackSamples.getInt(stackKey) + 1);
         }
     }
 
@@ -49,7 +48,7 @@ public final class GLSMPerfDebug {
         final int observed = observedCounts[Stage.GL_CLIENT_ARRAY_UPLOAD.ordinal()];
         if ((observed & SAMPLE_MASK) == 0) {
             final String stackKey = findClientArrayCaller() + "/bytes~" + bucketVertexCount(totalBytes);
-            clientArrayStackSamples.mergeInt(stackKey, 1, Integer::sum);
+            clientArrayStackSamples.put(stackKey, clientArrayStackSamples.getInt(stackKey) + 1);
         }
     }
     private static long fenceReclaimedBytes;

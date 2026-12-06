@@ -300,7 +300,7 @@ class WeatherInstancingGLTest extends GLStateManagerIntegrationFixture {
             }
             """, InputAvailability.of(true, true), Instancing.WEATHER);
         final ProgramBuilder builder = ProgramBuilder.begin("weatherTest", patched.get(PatchShaderType.VERTEX),
-            null, patched.get(PatchShaderType.FRAGMENT), IntSets.emptySet());
+            null, patched.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
         builder.uniformMatrix(ONCE, "iris_ModelViewMatrix", Matrix4f::new);
         builder.uniformMatrix(ONCE, "iris_ProjectionMatrix", Matrix4f::new);
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1.0F));

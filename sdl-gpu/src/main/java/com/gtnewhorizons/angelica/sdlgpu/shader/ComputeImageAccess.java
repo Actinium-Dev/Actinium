@@ -96,8 +96,8 @@ public final class ComputeImageAccess {
                     switch (words.get(o + 2)) {
                         case Spv.SpvDecorationDescriptorSet -> sets.put(id, words.get(o + 3));
                         case Spv.SpvDecorationBinding -> bindings.put(id, words.get(o + 3));
-                        case Spv.SpvDecorationNonReadable -> prohibitedAccess.mergeInt(id, READ, (a, b) -> a | b);
-                        case Spv.SpvDecorationNonWritable -> prohibitedAccess.mergeInt(id, WRITE, (a, b) -> a | b);
+                        case Spv.SpvDecorationNonReadable -> prohibitedAccess.put(id, prohibitedAccess.get(id) | READ);
+                        case Spv.SpvDecorationNonWritable -> prohibitedAccess.put(id, prohibitedAccess.get(id) | WRITE);
                         case Spv.SpvDecorationCoherent, Spv.SpvDecorationVolatile -> unorderedStores = false;
                     }
                 }

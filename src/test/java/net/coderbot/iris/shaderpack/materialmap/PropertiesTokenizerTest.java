@@ -1,6 +1,6 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
-import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.shaderpack.materialmap.PropertiesTokenizer.ParsedBlockIdentifier;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +17,7 @@ class PropertiesTokenizerTest {
 		// because the second colon segment is empty.
 		ParsedBlockIdentifier parsed = assertDoesNotThrow(() -> PropertiesTokenizer.parseBlockIdentifier("minecraft::1"));
 		assertEquals("minecraft", parsed.id().getNamespace());
-        assertEquals(IntSet.of(1), parsed.metas());
+        assertEquals(IntSets.singleton(1), parsed.metas());
 	}
 
 	@Test
@@ -25,7 +25,7 @@ class PropertiesTokenizerTest {
 		ParsedBlockIdentifier parsed = PropertiesTokenizer.parseBlockIdentifier("minecraft:stone:1");
 		assertEquals("minecraft", parsed.id().getNamespace());
 		assertEquals("stone", parsed.id().getName());
-        assertEquals(IntSet.of(1), parsed.metas());
+        assertEquals(IntSets.singleton(1), parsed.metas());
 		assertTrue(parsed.stateProperties().isEmpty());
 	}
 

@@ -13,7 +13,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
@@ -379,11 +379,11 @@ public final class ShadowFastTesrProbe {
         assertEquals(0, tile.ordinary);
         assertEquals(0, tile.fast);
         assertEquals(1, provider.builds);
-        assertEquals(IntList.of(NBT_ID), provider.ids);
+        assertEquals(new IntArrayList(new int[]{NBT_ID}), provider.ids);
         assertTrue(uploads.isEmpty());
         shadow(tile);
         assertEquals(1, provider.builds);
-        assertEquals(IntList.of(NBT_ID, NBT_ID), provider.ids);
+        assertEquals(new IntArrayList(new int[]{NBT_ID, NBT_ID}), provider.ids);
         provider.enabled = false;
         shadow(tile);
         assertEquals(1, tile.fast);
@@ -421,7 +421,7 @@ public final class ShadowFastTesrProbe {
             quad(buffer, 2);
         });
         shadow(tile);
-        assertEquals(IntList.of(CALLER_ID, NBT_ID), submittedIds);
+        assertEquals(new IntArrayList(new int[]{CALLER_ID, NBT_ID}), submittedIds);
         assertEquals(List.of("pending:" + CALLER_ID, "pending:" + NBT_ID, "atlas"), events);
         assertEquals(CALLER_ID, id());
         assertTrue(PendingTesrDraws.canDefer());
@@ -496,9 +496,9 @@ public final class ShadowFastTesrProbe {
         BlockRenderingSettings.INSTANCE.setBlockMetaMatches(matches);
         NbtConditionalIdMap<Block> nbt = new NbtConditionalIdMap<>();
         nbt.addCondition(Blocks.STONE, Map.of("material", new PropertiesTokenizer.NbtValue("parent", true)),
-            NBT_ID, IntSet.of(2));
+            NBT_ID, IntSets.singleton(2));
         nbt.addCondition(Blocks.STONE, Map.of("material", new PropertiesTokenizer.NbtValue("child", true)),
-            CHILD_ID, IntSet.of(2));
+            CHILD_ID, IntSets.singleton(2));
         BlockRenderingSettings.INSTANCE.setBlockNbtMap(nbt);
     }
 

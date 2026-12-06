@@ -1,7 +1,6 @@
 package me.flashyreese.mods.reeses_sodium_options.client.search;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -103,7 +102,7 @@ public final class SearchSession<T> {
         final Object[] gramArray = queryGrams instanceof ObjectArrayList<?> list ? list.elements() : null;
         for (int gramIndex = 0; gramIndex < gramSize; gramIndex++) {
             String gram = gramArray == null ? queryGrams.get(gramIndex) : (String) gramArray[gramIndex];
-            queryTermCounts.mergeInt(gram, 1, Integer::sum);
+            queryTermCounts.put(gram, queryTermCounts.getInt(gram) + 1);
         }
         double queryWeightSum = 0.0;
         for (var iterator = FastutilIterators.fastIterator(queryTermCounts); iterator.hasNext(); ) {
@@ -190,7 +189,7 @@ public final class SearchSession<T> {
         final Object[] gramArray = grams instanceof ObjectArrayList<?> list ? list.elements() : null;
         for (int gramIndex = 0; gramIndex < gramSize; gramIndex++) {
             String gram = gramArray == null ? grams.get(gramIndex) : (String) gramArray[gramIndex];
-            tokenTermCounts.mergeInt(gram, 1, Integer::sum);
+            tokenTermCounts.put(gram, tokenTermCounts.getInt(gram) + 1);
         }
 
         int total = 0;
