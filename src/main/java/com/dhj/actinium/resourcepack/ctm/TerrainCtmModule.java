@@ -309,7 +309,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                 } else {
                     for (var resource : index.manager().getAllResources(manifest)) {
                         try (resource; var reader = new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8)) {
-                            collectLogicNames(JsonParser.parseReader(reader).getAsJsonObject(), names);
+                            collectLogicNames(new JsonParser().parse(reader).getAsJsonObject(), names);
                         } catch (Exception ex) {
                             CtmRuleTypes.LOGGER.warn("Invalid CTM manifest {} in {}", manifest, resource.getResourcePackName(), ex);
                         }
@@ -338,7 +338,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
                             throw new IOException("Missing bundled CTM definition " + path);
                         }
                         try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                            definition = JsonParser.parseReader(reader).getAsJsonObject();
+                            definition = new JsonParser().parse(reader).getAsJsonObject();
                         }
                     }
                 } else {
@@ -362,7 +362,7 @@ final class TerrainCtmModule implements ResourcePackReload.Module<TerrainCtmModu
 
     private static JsonObject readJson(ResourcePackIndex index, ResourceLocation id) throws IOException {
         try (var input = index.open(id); var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader).getAsJsonObject();
+            return new JsonParser().parse(reader).getAsJsonObject();
         }
     }
 

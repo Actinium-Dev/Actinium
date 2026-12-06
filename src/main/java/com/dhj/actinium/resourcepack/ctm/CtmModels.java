@@ -9,6 +9,7 @@ import java.util.Map;
 
 import javax.annotation.Nullable;
 
+import com.dhj.actinium.resourcepack.JsonCopies;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmCustomLogic;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmDefinition;
@@ -44,7 +45,7 @@ final class CtmModels {
         if (json == null) {
             if (!index.exists(file)) return model;
             try (var input = index.open(file); var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-                json = JsonParser.parseReader(reader).getAsJsonObject();
+                json = new JsonParser().parse(reader).getAsJsonObject();
             } catch (IOException ex) {
                 throw new UncheckedIOException("Failed to read CTM model " + file, ex);
             }
@@ -62,7 +63,7 @@ final class CtmModels {
                 if (!value.isJsonObject() && !(value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())) {
                     throw new JsonParseException("Expected CTM texture or metadata for tint index " + entry.getKey() + " in " + file);
                 }
-                overrides.put(Integer.parseInt(entry.getKey()), value.deepCopy());
+                overrides.put(Integer.parseInt(entry.getKey()), JsonCopies.copy(value));
             }
         }
         if (overrides.isEmpty()) {

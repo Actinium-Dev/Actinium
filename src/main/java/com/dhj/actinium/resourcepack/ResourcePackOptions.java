@@ -46,7 +46,7 @@ public final class ResourcePackOptions {
         }
 
         try (var reader = Files.newBufferedReader(path)) {
-            applyContinuityOptions(JsonParser.parseReader(reader).getAsJsonObject(), settings);
+            applyContinuityOptions(new JsonParser().parse(reader).getAsJsonObject(), settings);
             settings.continuityOptionsImported = true;
             options.writeChanges();
         } catch (IOException | JsonParseException | IllegalStateException ex) {
