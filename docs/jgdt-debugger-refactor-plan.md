@@ -182,6 +182,16 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 修复后三项回归通过，串行 `check build` 通过，耗时 4 分 49 秒，
 日志为 `build/debug-translation-fix.log`，产物版本为 `beta-0.1.1-a2be94049`。
 
+2026-12-07 16:00 的实机日志记录了开启崩溃记录时的启动异常。Java 8 降级将
+`ProcessHandle.current().pid()` 改写为依赖 `WMIC.exe` 的实现，该系统缺少此程序。
+文件头与录制生命周期统一通过 `ProcessIdentity` 取得进程号；该类独立编译为 Java 21，
+在 DEBUG 降级完成后加入最终产物，并跳过 LaunchClassLoader 的 transformer。
+最终 Jar 检查新增录制启动、一帧写入、正常关闭和解码，核对文件头及开始、结束事件的进程号。
+修复前，该检查在本机复现了相同的 `WMIC.exe` 缺失异常。
+修复后的最终 Jar 在 Java 21/25 下均通过录制启动、关闭及解码检查。
+串行 `check build` 通过，耗时 5 分 10 秒，日志为 `build/flight-pid-fix.log`；
+产物版本为 `beta-0.1.1-6d4fcdc0b`，实例内开启崩溃记录待实机复测。
+
 交付代码提交为 `677fdc622`。本次完整构建在该提交前执行，产物版本标识仍为
 `beta-0.1.1-e633c7a56`，已包含本地 CPU 计时优化与视频设置页面修复。
 普通 Jar 为 19,840,403 字节，DEBUG Jar 为 21,879,938 字节，增量为 2,039,535 字节。

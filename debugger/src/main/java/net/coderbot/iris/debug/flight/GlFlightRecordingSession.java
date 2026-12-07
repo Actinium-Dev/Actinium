@@ -1,5 +1,6 @@
 package net.coderbot.iris.debug.flight;
 
+import com.gtnewhorizons.angelica.debugger.runtime.ProcessIdentity;
 import com.gtnewhorizons.angelica.glsm.debug.GpuCheckpointTracker;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCheckpointType;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
@@ -32,7 +33,7 @@ final class GlFlightRecordingSession implements AutoCloseable, GpuCommandRecorde
             GlFlightEventPhase.BEGIN,
             GlFlightStage.LIFECYCLE,
             -1L,
-            ProcessHandle.current().pid(),
+            ProcessIdentity.currentId(),
             0L,
             0L,
             0L
@@ -294,7 +295,7 @@ final class GlFlightRecordingSession implements AutoCloseable, GpuCommandRecorde
                 GlFlightEventPhase.END,
                 GlFlightStage.LIFECYCLE,
                 currentFrame,
-                ProcessHandle.current().pid(),
+                ProcessIdentity.currentId(),
                 0L,
                 0L,
                 0L

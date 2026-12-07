@@ -26,6 +26,9 @@ import net.morphismmc.jgdt.nvtx.Nvtx;
 import net.morphismmc.jgdt.pix.Pix;
 import net.morphismmc.jgdt.renderdoc.RenderDoc;
 import net.morphismmc.jgdt.signpost.Signpost;
+import net.coderbot.iris.debug.flight.GlFlightRecordingImpl;
+import net.coderbot.iris.debug.flight.GlFlightRecordingReader;
+import net.coderbot.iris.debug.flight.GlFlightEventKind;
 
 /** Exercises selected JGDT native output and actual JFR events from the installed artifact. */
 public final class JgdtProbeImpl implements Runnable {
@@ -34,6 +37,7 @@ public final class JgdtProbeImpl implements Runnable {
         DebugEntrypoint.initializeEarly();
         JgdtBootstrap.initialize();
         var artifact = artifactLocation(DebugEntrypoint.class);
+        verifyFlightRecording();
         for (Class<?> module : List.of(Profiler.class, Tracy.class, Itt.class, Jfr.class,
             Nvtx.class, Pix.class, RenderDoc.class, Signpost.class, Aftermath.class)) {
             if (!artifact.equals(artifactLocation(module))) {
@@ -73,6 +77,38 @@ public final class JgdtProbeImpl implements Runnable {
             }
             System.out.println("JGDT artifact probe passed: java=" + Runtime.version().feature()
                 + " tracyFfm=" + Tracy.isFfmActive());
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static void verifyFlightRecording() {
+        try {
+            Path directory = Files.createTempDirectory("actinium-flight-probe-");
+            var recording = new GlFlightRecordingImpl(() -> true, directory);
+            try {
+                recording.beginFrame(73);
+                recording.endFrame();
+            } finally {
+                recording.closeNormally();
+            }
+            try (var files = Files.list(directory)) {
+                var captures = files.toList();
+                if (captures.size() != 1) throw new AssertionError("Expected one flight recording");
+                var timeline = GlFlightRecordingReader.read(captures.getFirst());
+                long pid = ProcessHandle.current().pid();
+                if (!timeline.cleanClose() || timeline.processId() != pid) {
+                    throw new AssertionError("Invalid flight recording header");
+                }
+                var lifecycle = timeline.events().stream()
+                    .filter(event -> event.kind() == GlFlightEventKind.LIFECYCLE).toList();
+                if (lifecycle.size() != 2 || lifecycle.stream().anyMatch(event -> event.argument0() != pid)) {
+                    throw new AssertionError("Invalid flight recording lifecycle process IDs");
+                }
+                Files.delete(captures.getFirst());
+            }
+            Files.delete(directory);
+            System.out.println("Flight recording artifact probe passed");
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

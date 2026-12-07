@@ -1,5 +1,6 @@
 package net.coderbot.iris.debug.flight;
 
+import com.gtnewhorizons.angelica.debugger.runtime.ProcessIdentity;
 import java.io.IOException;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
@@ -167,7 +168,7 @@ final class MappedGlFlightRecorder implements GlFlightRecorder {
         mapped.putInt(GlFlightFormat.HEADER_SLOT_COUNT, slotCount);
         mapped.putInt(GlFlightFormat.HEADER_MODE, mode.code());
         mapped.putInt(GlFlightFormat.HEADER_CLEAN_CLOSE, 0);
-        mapped.putLong(GlFlightFormat.HEADER_PROCESS_ID, ProcessHandle.current().pid());
+        mapped.putLong(GlFlightFormat.HEADER_PROCESS_ID, ProcessIdentity.currentId());
         mapped.putLong(GlFlightFormat.HEADER_START_EPOCH_MILLIS, System.currentTimeMillis());
         mapped.putLong(GlFlightFormat.HEADER_START_NANOS, System.nanoTime());
     }

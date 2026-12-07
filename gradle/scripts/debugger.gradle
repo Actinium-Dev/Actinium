@@ -53,13 +53,15 @@ def debugJava8 = tasks.register('debugDowngradeJar', downgradeType) {
 def debugDistribution = tasks.register('debugDistributionJar', Jar) {
     group = 'build'
     description = 'Builds the installable DEBUG mod, including ordinary gameplay.'
-    dependsOn debugJava8, tasks.named('vector25ShadowJar'), jgdtBundle, ':debugger:jfrClasses'
+    dependsOn debugJava8, tasks.named('vector25ShadowJar'), jgdtBundle, ':debugger:jfrClasses', ':debugger:compileRuntimeJava'
     archiveClassifier.set('debug')
     destinationDirectory.set(layout.buildDirectory.dir('libs'))
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(debugJava8.map { zipTree(it.archiveFile) }) {
         exclude 'META-INF/MANIFEST.MF'
+        exclude 'com/gtnewhorizons/angelica/debugger/runtime/**'
     }
+    from(project(':debugger').tasks.named('compileRuntimeJava').flatMap { it.destinationDirectory })
     from(jgdtBundle.map { zipTree(it.archiveFile) }) {
         exclude 'META-INF/MANIFEST.MF'
         filesMatching(['META-INF/LICENSE', 'META-INF/NOTICE']) {

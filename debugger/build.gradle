@@ -73,3 +73,11 @@ tasks.named('compileJfrJava', JavaCompile) {
     options.release.set(21)
     options.encoding = 'UTF-8'
 }
+
+tasks.register('compileRuntimeJava', JavaCompile) {
+    source = fileTree('src/main/java') { include 'com/gtnewhorizons/angelica/debugger/runtime/**/*.java' }
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir('classes/java/runtime'))
+    options.release.set(21)
+    options.encoding = 'UTF-8'
+}

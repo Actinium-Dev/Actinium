@@ -74,6 +74,7 @@ public final class DebugEntrypoint {
         if (DebugEntrypoint.class.getClassLoader() instanceof LaunchClassLoader loader) {
             loader.addTransformerExclusion("net.morphismmc.jgdt.");
             loader.addTransformerExclusion("com.gtnewhorizons.angelica.debugger.jfr.");
+            loader.addTransformerExclusion("com.gtnewhorizons.angelica.debugger.runtime.");
             loader.addClassLoaderExclusion("jdk.jfr.");
         }
     }
