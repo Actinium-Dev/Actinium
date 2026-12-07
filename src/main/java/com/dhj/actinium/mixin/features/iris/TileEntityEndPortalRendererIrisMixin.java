@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import java.util.Map;
 import com.dhj.actinium.render.EndPortalRenderPolicy;
 import com.dhj.actinium.render.EndPortalRenderer;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
@@ -32,15 +33,12 @@ public abstract class TileEntityEndPortalRendererIrisMixin {
             CallbackInfo ci
     ) {
         if (!EndPortalRenderPolicy.shouldUseReplacementRenderer(te, IrisApiV0Impl.INSTANCE.isShaderPackInUse())) {
-            // Synthetic render call without a world (e.g. BetterPortals' starfield overlay)
-            // while no shader pack is active: keep the legacy vanilla path so its blend
-            // state hooks apply through the glsm fixed-function simulation.
             return;
         }
         ci.cancel();
 
         if (IrisGlDebug.shouldLogPortalRenderEvents()) {
-            IrisGlDebug.logDebugInfo("end-portal-core-profile type={} pos=[{},{},{}]", te.getClass().getName(), x, y, z);
+            IrisGlDebug.event("end_portal", Map.of("type", te.getClass().getName(), "relativePosition", new double[]{x, y, z}));
         }
 
         double distanceSq = x * x + y * y + z * z;

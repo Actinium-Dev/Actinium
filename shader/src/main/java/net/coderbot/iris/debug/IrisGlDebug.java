@@ -4,7 +4,6 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import it.unimi.dsi.fastutil.ints.IntSet;
-import net.coderbot.iris.Iris;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -34,11 +33,12 @@ public final class IrisGlDebug {
     }
 
     public static boolean isEnabled() {
-        return IrisDebugOptions.enableActiniumGlDebug();
+        return RenderCaptures.wants(CaptureEvidence.STATE);
     }
 
-    public static void logDebugInfo(String message, Object... params) {
-        if (state != null) state.logDebugInfo(message, params);
+    /** Records game decisions within the selected manual operation. */
+    public static void event(String type, Map<String, ?> data) {
+        RenderCaptures.event(CaptureEvidence.STATE, type, data, CaptureStackSite.DETECTION);
     }
 
     public static boolean shouldLogGlsmEvent() {
@@ -46,11 +46,11 @@ public final class IrisGlDebug {
     }
 
     public static boolean shouldLogTextureUnitEvents() {
-        return IrisDebugOptions.enableTextureUnitDebug();
+        return isEnabled();
     }
 
     public static boolean shouldLogPortalRenderEvents() {
-        return IrisDebugOptions.enablePortalRenderDebug();
+        return isEnabled();
     }
 
     public static synchronized void installPixelDiagnostics(RenderPixelDiagnostics receiver) {
@@ -115,11 +115,7 @@ public final class IrisGlDebug {
     }
 
     public static boolean shouldCaptureGlState() {
-        if (!isEnabled() || !Iris.isWorldReadyForShaderpackLoad()) {
-            return false;
-        }
-
-        return true;
+        return isEnabled();
     }
 
     public static boolean shouldCapturePerfTiming() {
@@ -224,32 +220,8 @@ public final class IrisGlDebug {
         if (state != null) state.logShadowEntityState(stage, cameraX, cameraY, cameraZ, renderPosX, renderPosY, renderPosZ, viewerPosX, viewerPosY, viewerPosZ, entityCount);
     }
 
-    public static void logShadowEntityDraw(String entityType, double x, double y, double z, float yaw, float partialTicks) {
-        if (state != null) state.logShadowEntityDraw(entityType, x, y, z, yaw, partialTicks);
-    }
-
-    public static void logEntityCullSample(String reason, String entityType, int pass) {
-        if (state != null) state.logEntityCullSample(reason, entityType, pass);
-    }
-
-    public static void logEntityLoopSummary(String stage, int pass, int gathered, int rendered, int shadowSkipped, int frustumSkipped, int celeritasSkipped, int blockSkipped, boolean irisEntities, String phase) {
-        if (state != null) state.logEntityLoopSummary(stage, pass, gathered, rendered, shadowSkipped, frustumSkipped, celeritasSkipped, blockSkipped, irisEntities, phase);
-    }
-
-    public static void logEntityPhase(String entityType, String previousPhase, boolean beganEntityPhase, String uniformModelView, String uniformProjection) {
-        if (state != null) state.logEntityPhase(entityType, previousPhase, beganEntityPhase, uniformModelView, uniformProjection);
-    }
-
-    public static void logEntityRenderCall(String stage, String entityType, String rendererType, String phase, int entityId) {
-        if (state != null) state.logEntityRenderCall(stage, entityType, rendererType, phase, entityId);
-    }
-
     public static void logWorldPassState(String stage, String phase, String subject) {
         if (state != null) state.logWorldPassState(stage, phase, subject);
-    }
-
-    public static void logActiveTextureBindings(String stage, String phase, String subject) {
-        if (state != null) state.logActiveTextureBindings(stage, phase, subject);
     }
 
     public static void logPipelineSkip(String stage, String phase, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain) {
@@ -270,10 +242,6 @@ public final class IrisGlDebug {
 
     public static void logModProgramOverride(String stage, String phase, String inputs, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int previousProgram, int activePassProgram) {
         if (state != null) state.logModProgramOverride(stage, phase, inputs, shadow, mainBound, renderingWorld, fullscreen, postChain, previousProgram, activePassProgram);
-    }
-
-    public static void logCurrentFramebufferAttachments(String stage, String phase, int maxAttachments) {
-        if (state != null) state.logCurrentFramebufferAttachments(stage, phase, maxAttachments);
     }
 
     public static void logPipelineMatch(String stage, String phase, String condition, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int program) {

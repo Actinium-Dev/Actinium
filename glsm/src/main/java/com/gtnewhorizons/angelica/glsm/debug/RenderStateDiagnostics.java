@@ -14,9 +14,6 @@ public interface RenderStateDiagnostics {
     /** Copies the two history textures selected by the fullscreen pass. */
     record TargetPair(int mainTexture, int altTexture) {}
 
-    /** Publishes a host diagnostic message while state capture is enabled. */
-    void logDebugInfo(String message, Object... params);
-
     /** Consumes and reports a draw error with submitted and current buffer state. */
     void checkDrawError(String stage, String source, int drawMode, int vertexFlags, int stride, int vertexCount, String format, int vao, int vbo);
 
@@ -71,26 +68,8 @@ public interface RenderStateDiagnostics {
     /** Reports camera and renderer origins used for shadow entities. */
     void logShadowEntityState(String stage, double cameraX, double cameraY, double cameraZ, double renderPosX, double renderPosY, double renderPosZ, double viewerPosX, double viewerPosY, double viewerPosZ, int entityCount);
 
-    /** Records an entity shadow draw and its matrices. */
-    void logShadowEntityDraw(String entityType, double x, double y, double z, float yaw, float partialTicks);
-
-    /** Records the reason an entity was excluded from a pass. */
-    void logEntityCullSample(String reason, String entityType, int pass);
-
-    /** Reports per-pass entity selection and skip counts. */
-    void logEntityLoopSummary(String stage, int pass, int gathered, int rendered, int shadowSkipped, int frustumSkipped, int celeritasSkipped, int blockSkipped, boolean irisEntities, String phase);
-
-    /** Records phase entry and the supplied entity matrix uniforms. */
-    void logEntityPhase(String entityType, String previousPhase, boolean beganEntityPhase, String uniformModelView, String uniformProjection);
-
-    /** Records the renderer chosen for a world entity. */
-    void logEntityRenderCall(String stage, String entityType, String rendererType, String phase, int entityId);
-
     /** Reports blend, alpha, depth, and color-mask state for a world stage. */
     void logWorldPassState(String stage, String phase, String subject);
-
-    /** Reads sampler assignments and the first four texture bindings. */
-    void logActiveTextureBindings(String stage, String phase, String subject);
 
     /** Records why the host skipped selecting a shader pipeline. */
     void logPipelineSkip(String stage, String phase, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain);
@@ -106,9 +85,6 @@ public interface RenderStateDiagnostics {
 
     /** Records external program replacement in the current world phase. */
     void logModProgramOverride(String stage, String phase, String inputs, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int previousProgram, int activePassProgram);
-
-    /** Reports color and depth attachment identities. */
-    void logCurrentFramebufferAttachments(String stage, String phase, int maxAttachments);
 
     /** Records the selected pipeline condition and effective blend state. */
     void logPipelineMatch(String stage, String phase, String condition, boolean shadow, boolean mainBound, boolean renderingWorld, boolean fullscreen, boolean postChain, int program);

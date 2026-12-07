@@ -98,8 +98,8 @@ public final class DebugEntrypoint {
         RenderCaptures.install(SCENE);
         configureScene();
         RenderInventories.install(new RenderInventoryFactoryImpl());
-        IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(new GlStateAccessImpl(),
-            IrisGlDebug::shouldCaptureGlState, IrisGlDebug::mainFramebufferSnapshot,
+        IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(SCENE, new GlStateAccessImpl(), new BackendCaptureGraphicsImpl(),
+            IrisGlDebug::mainFramebufferSnapshot,
             new LogDiagnosticOutputImpl("ActiniumGLDebug")));
         var pixelOutput = new LogDiagnosticOutputImpl("ActiniumPixels");
         IrisGlDebug.installPixelDiagnostics(new RenderPixelDiagnosticsImpl(SCENE, new PixelAccessImpl(),

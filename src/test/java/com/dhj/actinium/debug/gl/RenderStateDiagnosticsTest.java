@@ -1,175 +1,183 @@
 package com.dhj.actinium.debug.gl;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.gtnewhorizons.angelica.debugger.gl.GlStateAccess;
 import com.gtnewhorizons.angelica.debugger.gl.RenderStateDiagnosticsImpl;
-import com.gtnewhorizons.angelica.debugger.shader.DiagnosticOutput;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureGraphics;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureStatus;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.MainFramebuffer;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.TargetPair;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.message.ParameterizedMessage;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@Timeout(10)
 class RenderStateDiagnosticsTest {
-    private final AtomicBoolean enabled = new AtomicBoolean(true);
+    @TempDir Path directory;
     private final Access gl = new Access();
-    private final Output output = new Output();
     private int framebufferReads;
-    private final RenderStateDiagnostics diagnostics = new RenderStateDiagnosticsImpl(gl, enabled::get, () -> {
-        framebufferReads++;
-        return new MainFramebuffer(41, 42, 800, 600, 1600, 1200);
-    }, output);
+    private int errorLogs;
+    private int snapshots;
 
-    @Test
-    void disabledDiagnosticsSkipQueriesSnapshotsAndInputDecoding() {
-        enabled.set(false);
-        diagnostics.check("disabled");
-        diagnostics.logMinecraftGlError("disabled", GL11.GL_INVALID_OPERATION);
-        diagnostics.logTerrainMidTexSample(1, 0, 0, 0, 0, 0, null, null);
-        diagnostics.logCeleritasProgram("disabled", 1, null);
-        diagnostics.logSamplerIntercept(1, "disabled", 0, false, (String[]) null);
-        diagnostics.logCeleritasTerrainState("disabled", 1, false, 0);
-        diagnostics.logFullscreenPassState("disabled", "source", 1, null, null, null, false, false);
-        diagnostics.logWorldPassState("disabled", "phase", "subject");
-        assertEquals(0, gl.calls);
-        assertEquals(0, framebufferReads);
-        assertTrue(output.events.isEmpty());
+    private CaptureSession start() {
+        CaptureSession session = CaptureSession.create(directory);
+        session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.PASS, "name=selected"),
+            EnumSet.of(CaptureEvidence.STATE)));
+        assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+        session.beginFrame(1, Map::of);
+        return session;
     }
 
-    @Test
-    void repeatedSamplerAndMaterialEventsRemainVisibleAcrossOptionChanges() {
-        for (int i = 0; i < 1200; i++) {
-            diagnostics.logSamplerInitialization(7, "mode", "tex", 3, 2);
-            diagnostics.logTerrainMaterialSample("block", 8, 1, 15, 2, 3, 4, .25f, .75f);
+    private RenderStateDiagnostics diagnostics(CaptureSession session) {
+        return new RenderStateDiagnosticsImpl(session, gl, new CaptureGraphics() {
+            @Override public Map<String, ?> snapshot() { snapshots++; return Map.of("driver", Map.of("program", 7)); }
+            @Override public boolean mark(String label) { return false; }
+        }, () -> {
+            framebufferReads++;
+            return new MainFramebuffer(41, 42, 800, 600, 1600, 1200);
+        }, (level, message, failure, arguments) -> errorLogs++);
+    }
+
+    private static CaptureScope pass(CaptureSession session, String name) {
+        return session.open(new RenderSubject(RenderSubject.Kind.PASS, Map.of("name", name)), "pass", 1, false);
+    }
+
+    private static List<JsonObject> events(CaptureSession session, String type) throws Exception {
+        return Files.readAllLines(session.status().file()).stream().map(line -> JsonParser.parseString(line).getAsJsonObject())
+            .filter(record -> type.equals(record.get("type").getAsString())).toList();
+    }
+
+    @Test void unselectedAndStoppedCaptureSkipQueriesAndInputDecoding() {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "other")) {
+                diagnostics.check("disabled");
+                diagnostics.logMinecraftGlError("disabled", GL11.GL_INVALID_OPERATION);
+                diagnostics.logTerrainMidTexSample(1, 0, 0, 0, 0, 0, null, null);
+                diagnostics.logCeleritasProgram("disabled", 1, null);
+                diagnostics.logSamplerIntercept(1, "disabled", 0, false, (String[]) null);
+                diagnostics.logCeleritasTerrainState("disabled", 1, false, 0);
+                diagnostics.logFullscreenPassState("disabled", "source", 1, null, null, null, false, false);
+                diagnostics.logWorldPassState("disabled", "phase", "subject");
+            }
+            session.stop("manual");
+            diagnostics.check("stopped");
+            assertEquals(0, gl.calls);
+            assertEquals(0, framebufferReads);
+            assertEquals(0, snapshots);
+            assertEquals(0, errorLogs);
         }
-        assertEquals(2400, output.events.size());
-        for (int i = 0; i < 1200; i++) {
-            assertEquals(i + 1L, output.events.get(i * 2).arguments()[3]);
-            assertEquals(i + 1L, output.events.get(i * 2 + 1).arguments()[1]);
+    }
+
+    @Test void repeatedEventsKeepIndividualOperationAssociation() throws Exception {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "selected")) {
+                for (int i = 0; i < 1200; i++) {
+                    diagnostics.logSamplerInitialization(7, "mode", "tex", 3, 2);
+                    diagnostics.logTerrainMaterialSample("block", 8, 1, 15, 2, 3, 4, .25f, .75f);
+                }
+                diagnostics.logSamplerIntercept(7, "mode", 2, true, "a", "b");
+            }
+            session.stop("manual");
+            List<JsonObject> samplers = events(session, "sampler_initialization");
+            assertEquals(1200, samplers.size());
+            assertEquals(1200, events(session, "terrain_material_sample").size());
+            assertEquals(2, samplers.getLast().getAsJsonObject("data").get("assignedUnit").getAsInt());
+            assertTrue(samplers.getLast().get("operationId").getAsLong() > 0);
+            assertEquals(List.of("a", "b"), events(session, "sampler_intercept").getFirst().getAsJsonObject("data")
+                .getAsJsonArray("names").asList().stream().map(e -> e.getAsString()).toList());
+            assertEquals(0, gl.calls);
         }
-        enabled.set(false);
-        diagnostics.logSamplerInitialization(7, "mode", "tex", 3, 2);
-        enabled.set(true);
-        diagnostics.logSamplerInitialization(7, "mode", "tex", 3, 2);
-        assertEquals(1201L, output.events.getLast().arguments()[3]);
-        assertEquals(0, gl.calls);
     }
 
-    @Test
-    void countKeysPreserveStringAndSamplerNameBoundaries() {
-        diagnostics.logPipelineInputs("world:opaque", "terrain", "all", false, true, false, false);
-        diagnostics.logPipelineInputs("world", "opaque:terrain", "all", false, true, false, false);
-        assertEquals(1L, output.events.get(0).arguments()[3]);
-        assertEquals(1L, output.events.get(1).arguments()[3]);
-        String[] names = {"a", "b"};
-        diagnostics.logSamplerIntercept(1, "mode", 0, true, names);
-        names[0] = "changed";
-        diagnostics.logSamplerIntercept(1, "mode", 0, true, "a,b");
-        diagnostics.logSamplerIntercept(1, "mode", 0, true, "a", "b");
-        assertEquals(1L, output.events.get(2).arguments()[4]);
-        assertEquals(1L, output.events.get(3).arguments()[4]);
-        assertEquals(2L, output.events.get(4).arguments()[4]);
-    }
-
-    @Test
-    void suppliedErrorsRetainStageAndFramebufferWithoutConsumingDriverErrors() {
-        diagnostics.logMinecraftGlError("clean", 0);
-        assertEquals(0, gl.calls);
-        assertEquals(0, framebufferReads);
-        diagnostics.markStage("terrain:end");
-        for (int i = 0; i < 100; i++) diagnostics.logMinecraftGlError("draw", GL11.GL_INVALID_OPERATION);
-        assertEquals(100, output.events.size());
-        assertEquals(100, framebufferReads);
-        assertEquals(0, gl.errorReads);
-        Event event = output.events.getLast();
-        assertEquals(Level.ERROR, event.level());
-        assertTrue(event.formatted().contains("lastStage=terrain:end"));
-        assertTrue(event.formatted().contains("viewport=[3,5,800,600] mainFbo=41 mainTex=42 mainSize=800x600 display=1600x1200"));
-    }
-
-    @Test
-    void checkpointsConsumeErrorsAndUpdateTheStageForLaterGameErrors() {
-        gl.nextError = GL11.GL_INVALID_ENUM;
-        diagnostics.check("composite");
-        assertEquals(1, gl.errorReads);
-        assertTrue(output.events.getFirst().formatted().contains("checkpoint=composite error=" + GL11.GL_INVALID_ENUM));
-        diagnostics.check("present");
-        assertEquals(2, gl.errorReads);
-        assertEquals(1, output.events.size());
-        diagnostics.logMinecraftGlError("later", GL11.GL_INVALID_VALUE);
-        assertTrue(output.events.getLast().formatted().contains("lastStage=present"));
-    }
-
-    @Test
-    void repeatedShadowPassAndEntityEventsAreNotTimeFiltered() {
-        for (int i = 0; i < 100; i++) {
-            diagnostics.logShadowPassState("shadow", true, false, true, true, true, 20, 30, 4);
-            diagnostics.logShadowEntityState("shadow", 1, 2, 3, 4, 5, 6, 7, 8, 9, 30);
+    @Test void checkpointsAndSuppliedErrorsRetainEveryOccurrence() throws Exception {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "selected")) {
+                diagnostics.logMinecraftGlError("clean", 0);
+                assertEquals(0, framebufferReads);
+                gl.nextError = GL11.GL_INVALID_ENUM;
+                diagnostics.check("composite");
+                diagnostics.check("present");
+                for (int i = 0; i < 100; i++) diagnostics.logMinecraftGlError("draw", GL11.GL_INVALID_VALUE);
+            }
+            session.stop("manual");
+            assertEquals(2, gl.errorReads);
+            assertEquals(101, errorLogs);
+            assertEquals(101, snapshots);
+            assertEquals(1, events(session, "gl_checkpoint_error").size());
+            List<JsonObject> errors = events(session, "game_gl_error");
+            assertEquals(100, errors.size());
+            JsonObject data = errors.getLast().getAsJsonObject("data");
+            assertEquals("present", data.get("lastStage").getAsString());
+            assertEquals(41, data.getAsJsonObject("mainFramebuffer").get("framebuffer").getAsInt());
+            assertEquals(7, data.getAsJsonObject("state").getAsJsonObject("driver").get("program").getAsInt());
         }
-        assertEquals(200, output.events.size());
-        assertTrue(output.events.get(0).formatted().contains("visibleChunks=20 renderedEntities=30 renderedBlockEntities=4"));
-        assertTrue(output.events.getLast().formatted().contains("camera=[1.0,2.0,3.0] renderPos=[4.0,5.0,6.0] viewerPos=[7.0,8.0,9.0]"));
     }
 
-    @Test
-    void textureUnitIsRestoredWhenBindingQueryFails() {
-        int original = gl.activeUnit;
-        gl.bindingFailure = new IllegalStateException("binding unavailable");
-        assertSame(gl.bindingFailure, assertThrows(IllegalStateException.class,
-            () -> diagnostics.logCeleritasTerrainState("terrain", 7, true, .5f)));
-        assertEquals(original, gl.activeUnit);
-        assertTrue(output.events.isEmpty());
+    @Test void uniformsKeepNumericMatricesAndSkipMissingLocations() throws Exception {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "selected")) {
+                gl.uniformsPresent = true;
+                diagnostics.logCeleritasTerrainState("terrain", 7, true, .5f);
+                assertTrue(gl.uniformReads > 0);
+                gl.uniformsPresent = false;
+                gl.uniformReads = 0;
+                diagnostics.logCeleritasTerrainState("terrain", 7, false, 0);
+                assertEquals(0, gl.uniformReads);
+            }
+            session.stop("manual");
+            List<JsonObject> records = events(session, "celeritas_terrain_state");
+            assertEquals(.25f, records.getFirst().getAsJsonObject("data").getAsJsonArray("textureMatrix").get(0).getAsFloat());
+            assertTrue(records.getLast().getAsJsonObject("data").get("textureMatrix").isJsonNull());
+        }
     }
 
-    @Test
-    void uniformsAndMatrixValuesAreCopiedAndMissingLocationsAreNotRead() {
-        gl.uniformsPresent = true;
-        int original = gl.activeUnit;
-        diagnostics.logCeleritasTerrainState("terrain", 7, true, .5f);
-        assertEquals(original, gl.activeUnit);
-        assertTrue(output.events.getLast().formatted().contains("textures[0=100, 1=101, 2=102, 3=103]"));
-        assertTrue(output.events.getLast().formatted().contains("[0.250000,1.250000,2.250000,3.250000|"));
-        assertTrue(gl.uniformReads > 0);
-        gl.uniformsPresent = false;
-        gl.uniformReads = 0;
-        diagnostics.logCeleritasTerrainState("terrain", 7, false, 0);
-        assertEquals(0, gl.uniformReads);
-        assertTrue(output.events.getLast().formatted().contains("matrices[tex=missing, lightmap=missing]"));
+    @Test void fullscreenHistoryAndOverridePredicatesRemainStructured() throws Exception {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "selected")) {
+                diagnostics.logFullscreenPassState("composite", "source", 7, new int[]{3}, Set.of(3), new TargetPair(91, 92), true, false);
+                diagnostics.logFullscreenPassState("composite", "source", 7, new int[]{3}, Set.of(), new TargetPair(91, 92), true, false);
+                diagnostics.logProgramOverrideDecision("program", "terrain", 1, 2, 3, true, true, false, true, true);
+            }
+            session.stop("manual");
+            List<JsonObject> states = events(session, "fullscreen_pass_state");
+            assertEquals(92, states.getFirst().getAsJsonObject("data").get("historyRead").getAsInt());
+            assertEquals(91, states.getLast().getAsJsonObject("data").get("historyRead").getAsInt());
+            assertTrue(events(session, "program_override_decision").getFirst().getAsJsonObject("data").get("invokedOverride").getAsBoolean());
+        }
     }
 
-    @Test
-    void fullscreenHistoryDirectionUsesTheCopiedTexturePair() {
-        TargetPair history = new TargetPair(91, 92);
-        diagnostics.logFullscreenPassState("composite", "source", 7, new int[]{3}, Set.of(3), history, true, false);
-        assertTrue(output.events.getLast().formatted().contains("colortex3[main=91, alt=92, sampled=92, written=91]"));
-        diagnostics.logFullscreenPassState("composite", "source", 7, new int[]{3}, Set.of(), history, true, false);
-        assertTrue(output.events.getLast().formatted().contains("colortex3[main=91, alt=92, sampled=91, written=92]"));
-        diagnostics.logFullscreenPassState("composite", "source", 7, new int[]{3}, Set.of(), null, false, false);
-        assertTrue(output.events.getLast().formatted().contains("colortex3[main=-1, alt=-1, sampled=-1, written=-1]"));
-    }
-
-    private record Event(Level level, String message, Object[] arguments) {
-        String formatted() { return new ParameterizedMessage(message, arguments).getFormattedMessage(); }
-    }
-
-    private static final class Output implements DiagnosticOutput {
-        final List<Event> events = new ArrayList<>();
-        @Override
-        public void log(Level level, String message, Throwable failure, Object... arguments) {
-            events.add(new Event(level, message, arguments.clone()));
+    @Test void queryFailureEndsRecordingAndReportsFailure() {
+        try (CaptureSession session = start()) {
+            RenderStateDiagnostics diagnostics = diagnostics(session);
+            try (CaptureScope ignored = pass(session, "selected")) {
+                gl.uniformFailure = new IllegalStateException("uniform unavailable");
+                diagnostics.logCeleritasTerrainState("terrain", 7, true, .5f);
+                assertEquals(CaptureStatus.State.FAILED, session.status().state());
+            }
         }
     }
 
@@ -181,6 +189,7 @@ class RenderStateDiagnosticsTest {
         int uniformReads;
         boolean uniformsPresent;
         RuntimeException bindingFailure;
+        RuntimeException uniformFailure;
 
         @Override
         public int error() {
@@ -216,7 +225,7 @@ class RenderStateDiagnosticsTest {
         @Override
         public boolean enabled(int capability) { calls++; return true; }
         @Override
-        public int uniformLocation(int program, String name) { calls++; return uniformsPresent ? 2 : -1; }
+        public int uniformLocation(int program, String name) { calls++; if (uniformFailure != null) throw uniformFailure; return uniformsPresent ? 2 : -1; }
         @Override
         public int uniformInt(int program, int location) { calls++; uniformReads++; return 6; }
         @Override
