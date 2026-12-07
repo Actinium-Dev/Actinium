@@ -138,7 +138,9 @@ GL 对象编号必须结合上下文与资源代次使用。删除、重新分�
 - 原工作区已提交，计划提交为 `7cb0a9a35`。JitPack 切换记录与已验证依赖恢复分别为 `1c1d64660`、`e10ed4d31`。
 - 第一批已完成代码修改：删除自动掉帧检测、报告与专用日志，清理相关配置和三语选项；崩溃呈现记录直接接收呈现事件，JFR 保留手动录制与导出。
 - 第一批完整 `check build --no-daemon --no-parallel --max-workers=1` 通过。Java 21/25 的普通与 DEBUG 产物加载、JGDT 打包、Tracy 两次连接及 GPU 数据导出验证通过；JFR、旧配置加载、崩溃呈现关联及公共 HUD 测试通过。验证日志为 `build/debugger-remove-low-frame-check.log`，实机验证待用户执行。
-- 第二至第五批待实施。JitPack 统一版本切换待远端构建成功后独立验证。
+- 第一批已提交为 `d2bf1fc11`。
+- 第二批已合并性能分析设置：JFR 录制统一启用游戏事件，Tracy 与 JVM 指标使用同组入口；清理 ITT、NVTX、Signpost 的配置与装配，JGDT 完整打包保留。完整 `check build`、Java 21/25 双产物与 Tracy 实际抓取验证通过，日志为 `build/debugger-profiler-options-check.log`。CPU/GPU 文本报表及其计时启用条件待继续调整。
+- 第三至第五批待实施。JitPack 统一版本切换待远端构建成功后独立验证。
 
 ## 验收
 

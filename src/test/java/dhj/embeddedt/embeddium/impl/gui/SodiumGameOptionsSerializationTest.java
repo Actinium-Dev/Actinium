@@ -83,6 +83,7 @@ class SodiumGameOptionsSerializationTest {
     void olderDiagnosticConfigurationPreservesManualRecordingChoices() throws IOException {
         Files.writeString(testConfigPath, """
                 {"debug":{"low_frame_monitoring":true,"low_frame_before_seconds":8,
+                "profiler_itt":true,"profiler_nvtx":true,"profiler_signpost":true,"profiler_jfr":true,
                 "jfr_recording":true,"jfr_history_seconds":75,"profiler_tracy":true}}
                 """);
 

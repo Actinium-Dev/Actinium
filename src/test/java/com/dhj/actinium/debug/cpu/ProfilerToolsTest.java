@@ -49,13 +49,13 @@ class ProfilerToolsTest {
             if (tool == ProfilerTool.JFR) throw new UnsatisfiedLinkError("missing test runtime");
             return unavailable;
         })) {
-            Set<ProfilerTool> selection = Set.of(ProfilerTool.JFR, ProfilerTool.NVTX);
+            Set<ProfilerTool> selection = Set.of(ProfilerTool.JFR, ProfilerTool.TRACY);
             tools.configure(selection, false);
             tools.configure(selection, false);
             assertEquals(2, attempts.size());
             assertEquals(ToolStatus.State.FAILED, tools.status().get(ProfilerTool.JFR).state());
             assertTrue(tools.status().get(ProfilerTool.JFR).detail().contains("missing test runtime"));
-            assertEquals(ToolStatus.State.UNAVAILABLE, tools.status().get(ProfilerTool.NVTX).state());
+            assertEquals(ToolStatus.State.UNAVAILABLE, tools.status().get(ProfilerTool.TRACY).state());
             assertFalse(Profiler.getActiveBackends().contains(unavailable));
         }
     }

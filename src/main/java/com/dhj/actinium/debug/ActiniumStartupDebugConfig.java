@@ -48,7 +48,6 @@ public final class ActiniumStartupDebugConfig {
     public static boolean enableRenderDoc() { return SNAPSHOT.renderDoc; }
     public static boolean enableRenderDocVulkanLayer() { return SNAPSHOT.renderDocVulkanLayer; }
     public static String renderDocPath() { return SNAPSHOT.renderDocPath; }
-    public static String ittPath() { return SNAPSHOT.ittPath; }
 
     private static Snapshot loadSnapshot() {
         Path path = Files.isRegularFile(CONFIG_PATH) ? CONFIG_PATH : LEGACY_CONFIG_PATH;
@@ -74,8 +73,7 @@ public final class ActiniumStartupDebugConfig {
                 getBoolean(debug, "enable_lwjgl_debug"),
                 getBoolean(debug, "render_doc"),
                 getBoolean(debug, "render_doc_vulkan_layer"),
-                getString(debug, "render_doc_path"),
-                getString(debug, "profiler_itt_path")
+                getString(debug, "render_doc_path")
             );
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("Failed to read startup debug options from {}", path, e);
@@ -94,7 +92,7 @@ public final class ActiniumStartupDebugConfig {
     }
 
     private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug,
-                            boolean renderDoc, boolean renderDocVulkanLayer, String renderDocPath, String ittPath) {
-        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false, false, false, "", "");
+                            boolean renderDoc, boolean renderDocVulkanLayer, String renderDocPath) {
+        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false, false, false, "");
     }
 }

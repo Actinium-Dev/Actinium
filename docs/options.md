@@ -63,19 +63,17 @@ DEBUG 页显示打开页面时的能力状态。OpenGL 结果按原始帧号、�
 SDL GPU 显示不支持。关闭开关后停止创建区间，已提交查询继续非阻塞读取，完成后释放查询对象。
 每个上下文最多保留 256 对查询，耗尽时记录缺失证据；该预算只限制待处理查询，日志持续输出。
 
-## JGDT 工具与掉帧采集
+## 性能分析与手动抓帧
 
-DEBUG 页分别启用 Tracy、ITT、JFR 事件、NVTX、signpost 和 JVM 指标。Tracy GPU 时间线
-需要同时选择 Tracy 输出，使用现有 OpenGL 查询结果。SDL GPU 当前报告 timestamp 不可用。
-ITT 库路径在页面编辑，重启后生效。工具状态显示启用、关闭、不可用或失败。
+DEBUG 页的性能分析组提供 Tracy、Tracy GPU、JFR 录制与导出、JVM 指标。
+Tracy GPU 时间线需要同时选择 Tracy 输出，使用现有 OpenGL 查询结果。SDL GPU 当前报告 timestamp 不可用。
+JFR 录制同时启用 JGDT 游戏事件。工具状态显示启用、关闭、不可用或失败。
 DEBUG Jar 内置全部 JGDT 库模块及其原生桥接库，使用者无需另装 JGDT。
-RenderDoc、VTune 等外部工具及其运行库由对应工具安装提供。
+RenderDoc 等外部工具及其运行库由对应工具安装提供。
 
-低帧监测记录尖峰及持续下降，页面提供绝对阈值、相对阈值、比较窗口、预热、触发前后时间、
-冷却时间、采样内存、报告存储预算和 GPU 结果等待时间。报告写入 `diagnostics/reports/`，
-包含离线 HTML、JSON 和触发会话的完整日志；日志源文件保存在 `diagnostics/logs/`。
-会话日志无条数限制。JFR 录制单独开启，页面设置历史时长及容量，导出按钮保存当前快照，
-关闭录制时保存保留历史至 `diagnostics/jfr/`。录制启用期间的掉帧报告附带 JFR。
+JFR 手动开启，页面设置历史时长及容量，导出按钮保存当前快照，关闭录制时保存保留历史至
+`diagnostics/jfr/`。JVM 指标每 250 毫秒采样一次，输出到已启用且可用的工具；关闭全部工具时停止采样。
+诊断事件逐条进入游戏日志，无条数限制。
 
 RenderDoc 开关、Vulkan 层及库路径在重启后生效，库在图形设备创建前通过 JGDT 加载。
 抓帧按钮提交单帧请求，帧边界调用 RenderDoc，结果写入 `diagnostics/captures/`。

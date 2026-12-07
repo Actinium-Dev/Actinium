@@ -40,7 +40,7 @@ public final class DebugOptionPage {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
-            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "jfr_recording_group"))
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "performance_analysis"))
             .add(toggleOption("jfr_recording", (opts, value) -> opts.jfrRecording = value, opts -> opts.jfrRecording))
             .add(numberOption("jfr_history_seconds", 10, 600, 10, 120,
                 (opts, value) -> opts.jfrHistorySeconds = value, opts -> opts.jfrHistorySeconds))
@@ -54,18 +54,8 @@ public final class DebugOptionPage {
                     TextComponent.translatable("sodium.options.actinium.jfr_export.button")))
                 .setBinding((opts, value) -> {}, opts -> null)
                 .build())
-            .build());
-
-        groups.add(OptionGroup.createBuilder()
-            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_tools"))
             .add(toolOption(ProfilerTool.TRACY, (opts, value) -> opts.profilerTracy = value, opts -> opts.profilerTracy))
             .add(toggleOption("profiler_tracy_gpu", (opts, value) -> opts.profilerTracyGpu = value, opts -> opts.profilerTracyGpu))
-            .add(toolOption(ProfilerTool.ITT, (opts, value) -> opts.profilerItt = value, opts -> opts.profilerItt))
-            .add(libraryOption("profiler_itt_path", () -> sodiumOpts.debug.profilerIttPath,
-                value -> sodiumOpts.debug.profilerIttPath = value))
-            .add(toolOption(ProfilerTool.JFR, (opts, value) -> opts.profilerJfr = value, opts -> opts.profilerJfr))
-            .add(toolOption(ProfilerTool.NVTX, (opts, value) -> opts.profilerNvtx = value, opts -> opts.profilerNvtx))
-            .add(toolOption(ProfilerTool.SIGNPOST, (opts, value) -> opts.profilerSignpost = value, opts -> opts.profilerSignpost))
             .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                 .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_jvm_metrics", boolean.class))
                 .setName(TextComponent.translatable("sodium.options.actinium.profiler_jvm_metrics.name"))

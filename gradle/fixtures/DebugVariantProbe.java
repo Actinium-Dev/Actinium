@@ -94,18 +94,13 @@ public final class DebugVariantProbe {
 
     private static void verifyProfilerSelections(boolean debug) throws Exception {
         var defaults = new SodiumGameOptions.DebugSettings();
-        if (defaults.collectCpuProfiles() || defaults.profilerTracy || defaults.profilerItt
-            || defaults.profilerJfr || defaults.profilerNvtx || defaults.profilerSignpost
+        if (defaults.collectCpuProfiles() || defaults.profilerTracy
             || defaults.profilerJvmMetrics || defaults.profilerTracyGpu || defaults.renderDoc
             || defaults.renderDocVulkanLayer || defaults.jfrRecording) {
             throw new AssertionError("New settings selected a diagnostic tool");
         }
         List<Consumer<SodiumGameOptions.DebugSettings>> selections = List.of(
             options -> options.profilerTracy = true,
-            options -> options.profilerItt = true,
-            options -> options.profilerJfr = true,
-            options -> options.profilerNvtx = true,
-            options -> options.profilerSignpost = true,
             options -> options.jfrRecording = true);
         for (var selection : selections) {
             var options = new SodiumGameOptions.DebugSettings();
@@ -125,15 +120,12 @@ public final class DebugVariantProbe {
             options.debug.renderDoc = true;
             options.debug.renderDocVulkanLayer = true;
             options.debug.renderDocPath = "capture runtime";
-            options.debug.profilerIttPath = "profiler runtime";
             options.save();
             var restored = SodiumGameOptions.load(name).debug;
-            if (!restored.profilerTracy || !restored.profilerItt || !restored.profilerJfr
-                || !restored.profilerNvtx || !restored.profilerSignpost
+            if (!restored.profilerTracy
                 || !restored.jfrRecording || !restored.profilerJvmMetrics || !restored.profilerTracyGpu
                 || !restored.renderDoc || !restored.renderDocVulkanLayer
-                || !restored.renderDocPath.equals(options.debug.renderDocPath)
-                || !restored.profilerIttPath.equals(options.debug.profilerIttPath)) {
+                || !restored.renderDocPath.equals(options.debug.renderDocPath)) {
                 throw new AssertionError("Saved diagnostic choices were lost");
             }
             if (restored.collectCpuProfiles() != debug) {

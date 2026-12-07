@@ -57,7 +57,6 @@ import net.minecraft.launchwrapper.LaunchClassLoader;
 import com.gtnewhorizons.angelica.debugger.capture.FrameCapture;
 import com.gtnewhorizons.angelica.debugger.capture.FrameCaptureImpl;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
-import com.gtnewhorizons.angelica.debugger.tools.JgdtBootstrap;
 import com.gtnewhorizons.angelica.debugger.gpu.TracyGpuTimelineImpl;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 
@@ -90,7 +89,6 @@ public final class DebugEntrypoint {
             }
             @Override public void snapshot(ProfileSnapshot snapshot) {
                 if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.snapshot(snapshot);
-                TOOLS.metrics(snapshot);
             }
         });
     private static final MinecraftFrameDiagnostics FRAMES =
@@ -104,7 +102,6 @@ public final class DebugEntrypoint {
 
     public static void initializeEarly() {
         DebugCapabilities.install(true);
-        JgdtBootstrap.configureIttPath(ActiniumStartupDebugConfig.ittPath());
         CAPTURE.initialize(ActiniumStartupDebugConfig.enableRenderDoc(), ActiniumStartupDebugConfig.renderDocPath(),
             ActiniumStartupDebugConfig.enableRenderDocVulkanLayer());
     }
@@ -174,10 +171,7 @@ public final class DebugEntrypoint {
         var settings = ActiniumRuntime.options().debug;
         Set<ProfilerTool> selected = EnumSet.noneOf(ProfilerTool.class);
         if (settings.profilerTracy) selected.add(ProfilerTool.TRACY);
-        if (settings.profilerItt) selected.add(ProfilerTool.ITT);
-        if (settings.profilerJfr || settings.jfrRecording) selected.add(ProfilerTool.JFR);
-        if (settings.profilerNvtx) selected.add(ProfilerTool.NVTX);
-        if (settings.profilerSignpost) selected.add(ProfilerTool.SIGNPOST);
+        if (settings.jfrRecording) selected.add(ProfilerTool.JFR);
         TOOLS.configure(selected, settings.profilerJvmMetrics);
         CAPTURE.beginFrame(RenderFrames.current());
         RECORDINGS.configure(settings.jfrRecording, settings.jfrHistoryMiB * 1024L * 1024,

@@ -1,22 +1,14 @@
 package com.gtnewhorizons.angelica.debugger.tools;
 
-import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import java.util.EnumMap;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import net.morphismmc.jgdt.itt.Itt;
-import net.morphismmc.jgdt.itt.IttCounter;
-import net.morphismmc.jgdt.itt.IttCounterType;
-import net.morphismmc.jgdt.itt.IttProfilerBackend;
 import net.morphismmc.jgdt.jfr.JfrProfilerBackend;
-import net.morphismmc.jgdt.nvtx.NvtxProfilerBackend;
 import net.morphismmc.jgdt.profiler.JvmMetricsMonitor;
 import net.morphismmc.jgdt.profiler.Profiler;
 import net.morphismmc.jgdt.profiler.ProfilerBackend;
-import net.morphismmc.jgdt.signpost.SignpostProfilerBackend;
 import net.morphismmc.jgdt.tracy.TracyProfilerBackend;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -28,7 +20,6 @@ public final class ProfilerToolsImpl implements ProfilerTools {
     private final Supplier<String> renderBackend;
     private final Map<ProfilerTool, ProfilerBackend> backends = new EnumMap<>(ProfilerTool.class);
     private final Map<ProfilerTool, ToolStatus> statuses = new EnumMap<>(ProfilerTool.class);
-    private final Map<String, IttCounter> counters = new HashMap<>();
     private Set<ProfilerTool> selected = Set.of();
     private JvmMetricsMonitor monitor;
     private boolean closed;
@@ -45,10 +36,7 @@ public final class ProfilerToolsImpl implements ProfilerTools {
     private ProfilerToolsImpl(Supplier<String> renderBackend) {
         this(tool -> switch (tool) {
             case TRACY -> new TracyProfilerBackend();
-            case ITT -> new IttProfilerBackend();
             case JFR -> new JfrProfilerBackend();
-            case NVTX -> new NvtxProfilerBackend();
-            case SIGNPOST -> new SignpostProfilerBackend();
         }, renderBackend);
     }
 
@@ -76,15 +64,16 @@ public final class ProfilerToolsImpl implements ProfilerTools {
             } else {
                 Profiler.unregisterBackend(backends.get(tool));
                 statuses.put(tool, new ToolStatus(ToolStatus.State.DISABLED, ""));
-                if (tool == ProfilerTool.ITT) closeCounters();
             }
         }
         if (!selected.equals(next)) JgdtBootstrap.outputsChanged();
         selected = next;
-        if (jvmMetrics && monitor == null) {
+        boolean collectMetrics = jvmMetrics && statuses.values().stream()
+            .anyMatch(status -> status.state() == ToolStatus.State.ACTIVE);
+        if (collectMetrics && monitor == null) {
             monitor = new JvmMetricsMonitor();
             monitor.start(250);
-        } else if (!jvmMetrics && monitor != null) {
+        } else if (!collectMetrics && monitor != null) {
             monitor.close();
             monitor = null;
         }
@@ -120,30 +109,9 @@ public final class ProfilerToolsImpl implements ProfilerTools {
     }
 
     @Override
-    public synchronized void metrics(ProfileSnapshot snapshot) {
-        if (statuses.get(ProfilerTool.ITT).state() != ToolStatus.State.ACTIVE) return;
-        snapshot.counters().forEach((key, value) -> counter(key.name()).setValue(value));
-        snapshot.gauges().forEach((key, value) -> counter(key.name()).setValue(value));
-    }
-
-    private IttCounter counter(String name) {
-        return counters.computeIfAbsent(name, key -> {
-            IttCounter counter = Itt.counter(key, "Actinium", IttCounterType.U64);
-            if (!counter.isAvailable()) LOGGER.warn("ITT counter unavailable: {}", key);
-            return counter;
-        });
-    }
-
-    private void closeCounters() {
-        counters.values().forEach(IttCounter::close);
-        counters.clear();
-    }
-
-    @Override
     public synchronized void close() {
         if (closed) return;
         configure(Set.of(), false);
-        closeCounters();
         backends.clear();
         closed = true;
     }

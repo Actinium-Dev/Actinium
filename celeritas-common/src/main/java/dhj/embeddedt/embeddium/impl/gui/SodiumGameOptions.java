@@ -285,10 +285,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     public static class DebugSettings {
         /** Selects JGDT outputs without initializing unselected native libraries. */
         public boolean profilerTracy = false;
-        public boolean profilerItt = false;
-        public boolean profilerJfr = false;
-        public boolean profilerNvtx = false;
-        public boolean profilerSignpost = false;
         /** Enables JGDT's periodic JVM memory, thread and GC metrics. */
         public boolean profilerJvmMetrics = false;
         /** Publishes OpenGL timestamps through the selected Tracy backend. */
@@ -299,8 +295,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean renderDocVulkanLayer = false;
         /** Optional RenderDoc runtime library or installation directory. */
         public String renderDocPath = "";
-        /** Optional ITT runtime library, applied before first native initialization. */
-        public String profilerIttPath = "";
 
         /** Starts a user-controlled JFR recording. */
         public boolean jfrRecording = false;
@@ -311,8 +305,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         /** Enables game instrumentation when a user selects a profiler or the CPU diagnostic log. */
         public boolean collectCpuProfiles() {
-            return DebugCapabilities.isAvailable() && (enableActiniumPerfDebug || profilerTracy || profilerItt
-                || profilerJfr || profilerNvtx || profilerSignpost || jfrRecording);
+            return DebugCapabilities.isAvailable() && (enableActiniumPerfDebug || profilerTracy || jfrRecording);
         }
 
         public boolean enableCrashRecording = false;
