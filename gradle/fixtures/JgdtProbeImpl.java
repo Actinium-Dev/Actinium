@@ -9,13 +9,23 @@ import com.gtnewhorizons.angelica.debugger.tools.ProfilerToolsImpl;
 import com.gtnewhorizons.angelica.debugger.tools.ToolStatus;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.JarURLConnection;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.time.Duration;
 import java.util.Set;
 import jdk.jfr.consumer.RecordingFile;
 import net.morphismmc.jgdt.profiler.Profiler;
 import net.morphismmc.jgdt.tracy.Tracy;
+import net.morphismmc.jgdt.aftermath.Aftermath;
+import net.morphismmc.jgdt.itt.Itt;
+import net.morphismmc.jgdt.jfr.Jfr;
+import net.morphismmc.jgdt.nvtx.Nvtx;
+import net.morphismmc.jgdt.pix.Pix;
+import net.morphismmc.jgdt.renderdoc.RenderDoc;
+import net.morphismmc.jgdt.signpost.Signpost;
 
 /** Exercises selected JGDT native output and actual JFR events from the installed artifact. */
 public final class JgdtProbeImpl implements Runnable {
@@ -23,6 +33,14 @@ public final class JgdtProbeImpl implements Runnable {
     public void run() {
         DebugEntrypoint.initializeEarly();
         JgdtBootstrap.initialize();
+        var artifact = artifactLocation(DebugEntrypoint.class);
+        for (Class<?> module : List.of(Profiler.class, Tracy.class, Itt.class, Jfr.class,
+            Nvtx.class, Pix.class, RenderDoc.class, Signpost.class, Aftermath.class)) {
+            if (!artifact.equals(artifactLocation(module))) {
+                throw new AssertionError("JGDT module loaded outside the DEBUG artifact: " + module.getName()
+                    + " expected=" + artifact + " actual=" + module.getProtectionDomain().getCodeSource().getLocation());
+            }
+        }
         try (ProfilerTools tools = new ProfilerToolsImpl(); JvmRecording recording = JvmRecording.create()) {
             if (tools.status().values().stream().anyMatch(status -> status.state() != ToolStatus.State.DISABLED)) {
                 throw new AssertionError("Diagnostic output enabled by default");
@@ -55,6 +73,16 @@ public final class JgdtProbeImpl implements Runnable {
             }
             System.out.println("JGDT artifact probe passed: java=" + Runtime.version().feature()
                 + " tracyFfm=" + Tracy.isFfmActive());
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static URL artifactLocation(Class<?> type) {
+        URL source = type.getProtectionDomain().getCodeSource().getLocation();
+        try {
+            return source.getProtocol().equals("jar")
+                ? ((JarURLConnection) source.openConnection()).getJarFileURL() : source;
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

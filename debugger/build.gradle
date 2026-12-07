@@ -24,7 +24,7 @@ dependencies {
     api project(':glsm')
     compileOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
     def jgdtVersion = '521d0c3'
-    ['profiler', 'tracy', 'itt', 'jfr', 'renderdoc', 'nvtx', 'signpost'].each { module ->
+    ['profiler', 'tracy', 'itt', 'jfr', 'renderdoc', 'nvtx', 'signpost', 'pix', 'aftermath'].each { module ->
         jgdtLibraries "com.github.DHJComical.jgdt:jgdt-${module}:${jgdtVersion}"
     }
     ['windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64'].each { target ->
