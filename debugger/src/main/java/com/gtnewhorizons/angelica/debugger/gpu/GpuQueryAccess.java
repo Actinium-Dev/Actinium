@@ -6,6 +6,8 @@ public interface GpuQueryAccess {
     Object context();
     /** Reports timestamp counter precision; zero means unsupported. */
     int counterBits();
+    /** Reads the current driver timestamp once to calibrate a new external timeline context. */
+    long currentTimestamp();
     /** Allocates an unshared query name in the current context. */
     int create();
     /** Issues a GPU timestamp without waiting for its execution. */

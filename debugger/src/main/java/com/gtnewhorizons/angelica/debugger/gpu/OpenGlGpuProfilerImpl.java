@@ -21,6 +21,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
     private final LongSupplier clock;
     private final GpuTimingSink sink;
     private final int capacity;
+    private final GpuTimeline timeline;
     private final Map<Object, Context> contexts = new IdentityHashMap<>();
     private final Map<Long, Interval> active = new HashMap<>();
     private final Map<SampleKey, GpuTiming> latest = new HashMap<>();
@@ -34,6 +35,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         clock = builder.clock;
         sink = builder.sink;
         capacity = builder.capacity;
+        timeline = builder.timeline;
     }
 
     /** Configures driver access and output without coupling the collector to game classes. */
@@ -43,6 +45,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         private final GpuTimingSink sink;
         private LongSupplier clock = System::nanoTime;
         private int capacity = 256;
+        private GpuTimeline timeline;
 
         public Builder(GpuQueryAccess queries, BooleanSupplier enabled, GpuTimingSink sink) {
             this.queries = Objects.requireNonNull(queries);
@@ -52,6 +55,8 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
 
         /** Supplies a monotonic clock, including a deterministic clock for lifecycle tests. */
         public Builder clock(LongSupplier clock) { this.clock = Objects.requireNonNull(clock); return this; }
+        /** Publishes the same query results to the selected external profiler. */
+        public Builder timeline(GpuTimeline timeline) { this.timeline = Objects.requireNonNull(timeline); return this; }
         /** Bounds outstanding pairs per context; exhaustion is reported as missing evidence. */
         public Builder capacity(int capacity) {
             if (capacity <= 0) throw new IllegalArgumentException("Query capacity must be positive");
@@ -100,8 +105,10 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         }
         interval.pair = pair;
         try {
+            if (timeline != null) interval.zone = timeline.begin(context.generation, stage, queries::currentTimestamp);
             queries.timestamp(pair.start);
         } catch (RuntimeException | Error failure) {
+            if (interval.zone != null) interval.zone.cancel();
             context.free.add(pair);
             throw failure;
         }
@@ -121,6 +128,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
             throw new IllegalStateException("GPU interval ended outside its issuing thread or context: " + token);
         }
         queries.timestamp(interval.pair.end);
+        if (interval.zone != null) interval.zone.end();
         interval.cpuEnd = clock.getAsLong();
         active.remove(token);
         interval.context.pending.add(interval);
@@ -139,6 +147,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
             if (!queries.available(interval.pair.start) || !queries.available(interval.pair.end)) continue;
             long start = queries.result(interval.pair.start);
             long end = queries.result(interval.pair.end);
+            if (interval.zone != null) interval.zone.complete(start, end);
             long elapsed = end - start;
             if (context.bits < 64) elapsed &= -1L >>> (64 - context.bits);
             Outcome outcome = elapsed >= 0 ? Outcome.COMPLETED : Outcome.INVALID;
@@ -193,6 +202,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
     }
 
     private void cancel(Interval interval) {
+        if (interval.zone != null) interval.zone.cancel();
         cancelled++;
         pending--;
         sink.accept(interval.result(Outcome.CANCELLED, 0, 0, 0));
@@ -209,6 +219,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
     }
 
     private void forget(Context context) {
+        if (timeline != null) timeline.retire(context.generation);
         contexts.remove(context.identity);
         latest.values().removeIf(timing -> timing.contextGeneration() == context.generation);
         capability = Capability.UNCHECKED;
@@ -272,6 +283,7 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         final String detail;
         long cpuEnd;
         Pair pair;
+        GpuTimeline.Zone zone;
 
         Interval(Context context, long frameId, View view, GpuStage stage, String detail, long cpuStart) {
             this.context = context;

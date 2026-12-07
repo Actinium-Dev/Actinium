@@ -2,6 +2,10 @@ package com.dhj.actinium.debug.gpu;
 
 import com.gtnewhorizons.angelica.debugger.gpu.GpuQueryAccess;
 import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingSink;
+import com.gtnewhorizons.angelica.debugger.gpu.GpuTimeline;
+import org.mockito.MockMakers;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuProfiler;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
@@ -28,6 +32,28 @@ class OpenGlGpuProfilerTest {
     private GpuProfiler profiler(int capacity) {
         return new OpenGlGpuProfilerImpl.Builder(queries, enabled::get, results)
             .clock(cpuClock::incrementAndGet).capacity(capacity).build();
+    }
+
+    @Test
+    void externalTimelineSharesOriginalQueriesAndFinishesAfterOutputIsDisabled() {
+        GpuTimeline timeline = mock(GpuTimeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        GpuTimeline.Zone zone = mock(GpuTimeline.Zone.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(timeline.begin(anyLong(), any(), any())).thenReturn(zone);
+        GpuProfiler profiler = new OpenGlGpuProfilerImpl.Builder(queries, enabled::get, results).timeline(timeline).build();
+        long token = profiler.begin(41, GpuStage.COMPOSITE);
+        assertEquals(2, queries.created);
+        queries.gpuClock = 900;
+        enabled.set(false);
+        profiler.end(token);
+        verify(zone).end();
+        profiler.poll();
+        verify(zone, never()).complete(anyLong(), anyLong());
+        queries.ready();
+        profiler.poll();
+        verify(zone).complete(100, 900);
+        assertEquals(2, queries.reads);
+        profiler.closeCurrentContext();
+        verify(timeline).retire(results.timings.getFirst().contextGeneration());
     }
 
     @Test
@@ -278,6 +304,7 @@ class OpenGlGpuProfilerTest {
     }
 
     private static final class Queries implements GpuQueryAccess {
+        public long currentTimestamp() { return gpuClock; }
         Object context = new Object();
         int bits = 64, contextReads, created, deleted, reads;
         long gpuClock = 100;

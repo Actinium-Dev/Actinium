@@ -1536,6 +1536,9 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     public Object timestampContext() { return GLStateManager.getBoundContextToken(); }
 
     @Override
+    public long currentTimestamp() { return GL32.glGetInteger64(GL33.GL_TIMESTAMP); }
+
+    @Override
     public int timestampCounterBits() {
         var current = GLContext.getCapabilities();
         return current.OpenGL33 || current.GL_ARB_timer_query

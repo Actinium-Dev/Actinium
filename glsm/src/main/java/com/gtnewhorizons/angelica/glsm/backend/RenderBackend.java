@@ -1035,6 +1035,8 @@ public abstract class RenderBackend {
     public Object timestampContext() { return null; }
     /** Reports the precision of the current context's timestamp counter. */
     public int timestampCounterBits() { return 0; }
+    /** Reads the current timestamp for external profiler clock calibration. */
+    public long currentTimestamp() { throw new UnsupportedOperationException("GPU timestamps unavailable"); }
     public void queryCounter(int id, int target) { throw new UnsupportedOperationException("timer queries unsupported"); }
     public long getQueryObjectui64(int id, int pname) { throw new UnsupportedOperationException("timer queries unsupported"); }
 
