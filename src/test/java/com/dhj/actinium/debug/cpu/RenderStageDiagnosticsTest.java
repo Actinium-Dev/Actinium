@@ -4,7 +4,7 @@ import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorder;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl.Workload;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
@@ -28,7 +28,7 @@ class RenderStageDiagnosticsTest {
     private final AtomicBoolean enabled = new AtomicBoolean(true);
     private final AtomicLong clock = new AtomicLong(100);
     private final Output output = new Output();
-    private final RenderProfiler profiler = new LocalRenderProfilerImpl(enabled::get, clock::get, output);
+    private final RenderProfiler profiler = new JgdtRenderProfilerImpl(enabled::get, clock::get, output);
     private final List<Workload> workloads = new ArrayList<>();
     private final RenderStageDiagnostics stages = new RenderStageDiagnosticsImpl(profiler, clock::get, workloads::add);
     private final CpuStageRecorder frame = new CpuStageRecorderImpl(profiler, clock::get);
@@ -124,7 +124,6 @@ class RenderStageDiagnosticsTest {
         frame.end("toast");
         frame.finish();
         assertEquals(2, output.timings.size());
-        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
     }
 
     @Test

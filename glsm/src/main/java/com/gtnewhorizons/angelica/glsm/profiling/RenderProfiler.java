@@ -30,7 +30,7 @@ public interface RenderProfiler {
     void set(ProfileGauge gauge, Object owner, long value);
     /** Releases all gauge contributions when their owner is destroyed, including while disabled. */
     void removeGaugeOwner(Object owner);
-    /** Captures all thread statistics without resetting another consumer's baseline. */
+    /** Captures workload metrics without resetting another consumer's baseline. */
     ProfileSnapshot snapshot();
     /** Publishes due diagnostics from the render thread; force emits a partial final window. */
     void poll(boolean force);

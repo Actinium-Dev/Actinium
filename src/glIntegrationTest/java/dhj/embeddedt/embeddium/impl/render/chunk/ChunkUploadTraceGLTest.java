@@ -1,7 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -60,7 +60,7 @@ class ChunkUploadTraceGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void install() {
-        RenderProfiling.install(new LocalRenderProfilerImpl(ENABLED::get, System::nanoTime, new CpuProfileOutput() {
+        RenderProfiling.install(new JgdtRenderProfilerImpl(ENABLED::get, System::nanoTime, new CpuProfileOutput() {
             @Override public void task(TaskEvent event) { EVENTS.add(event); }
             @Override public void timing(CpuTiming timing) { TIMINGS.add(timing); }
             @Override public void snapshot(ProfileSnapshot snapshot) { assertNotNull(snapshot); }

@@ -1,7 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
@@ -33,7 +33,7 @@ class ChunkTaskTraceTest {
 
     @BeforeAll
     static void install() {
-        RenderProfiling.install(new LocalRenderProfilerImpl(ENABLED::get, System::nanoTime, OUTPUT));
+        RenderProfiling.install(new JgdtRenderProfilerImpl(ENABLED::get, System::nanoTime, OUTPUT));
     }
 
     @BeforeEach

@@ -1,13 +1,12 @@
 package com.gtnewhorizons.angelica.glsm.profiling;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /** Supplies allocation-free disabled calls in ordinary artifacts. */
 public final class RenderProfiling {
     private static volatile RenderProfiler profiler;
-    private static final ProfileSnapshot EMPTY = new ProfileSnapshot(0, List.of(), Map.of(), Map.of(), 0);
+    private static final ProfileSnapshot EMPTY = new ProfileSnapshot(0, Map.of(), Map.of());
 
     private RenderProfiling() {}
 

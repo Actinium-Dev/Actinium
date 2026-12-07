@@ -1,7 +1,7 @@
 package com.dhj.actinium.debug.cpu;
 
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
@@ -11,21 +11,22 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import net.morphismmc.jgdt.profiler.Profiler;
+import net.morphismmc.jgdt.profiler.ProfilerBackend;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
-class LocalRenderProfilerTest {
+class JgdtRenderProfilerTest {
     private final AtomicBoolean enabled = new AtomicBoolean(true);
     private final AtomicLong clock = new AtomicLong(100);
     private final Output output = new Output();
-    private final RenderProfiler profiler = new LocalRenderProfilerImpl(enabled::get, clock::get, output);
+    private final RenderProfiler profiler = new JgdtRenderProfilerImpl(enabled::get, clock::get, output);
 
     @Test
     void nestingKeepsOriginalFrameAndEndsAfterCollectionIsDisabled() {
@@ -44,7 +45,6 @@ class LocalRenderProfilerTest {
         assertEquals(41, child.frameId());
         assertEquals(20, child.elapsedNanos());
         assertEquals(60, output.timings.getLast().elapsedNanos());
-        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
         profiler.poll(true);
         assertEquals(1, output.snapshots.size());
     }
@@ -57,11 +57,7 @@ class LocalRenderProfilerTest {
             clock.addAndGet(7);
             profiler.endCpu(token);
         }
-        var stats = profiler.snapshot().totals().get(fine);
-        assertEquals(8, stats.observed());
-        assertEquals(2, stats.sampled());
-        assertEquals(14, stats.totalNanos());
-        assertEquals(7, stats.maximumNanos());
+        assertEquals(List.of(7L, 7L), output.timings.stream().map(CpuTiming::elapsedNanos).toList());
         assertEquals(List.of(2L, 5L), output.timings.stream().map(CpuTiming::frameId).toList());
     }
 
@@ -70,7 +66,6 @@ class LocalRenderProfilerTest {
         long outer = profiler.beginCpu(ProfilePoint.FRAME, 1);
         long inner = profiler.beginCpu(ProfilePoint.TICK, 1);
         assertThrows(IllegalStateException.class, () -> profiler.endCpu(outer));
-        assertEquals(2, profiler.snapshot().threads().getFirst().depth());
         profiler.endCpu(inner);
         profiler.endCpu(outer);
         assertEquals(2, output.timings.size());
@@ -92,41 +87,7 @@ class LocalRenderProfilerTest {
     }
 
     @Test
-    void completedThreadsRetainTotalsWithoutRetainingThreadIdentities() throws InterruptedException {
-        CountDownLatch recorded = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread worker = new Thread(() -> {
-            try {
-                long token = profiler.beginCpu(ProfilePoint.CHUNK_BUILD, 72);
-                clock.addAndGet(17);
-                profiler.endCpu(token);
-                recorded.countDown();
-                release.await();
-            } catch (Throwable caught) {
-                failure.set(caught);
-                recorded.countDown();
-            }
-        });
-        worker.start();
-        recorded.await();
-        ProfileSnapshot before;
-        try {
-            before = profiler.snapshot();
-        } finally {
-            release.countDown();
-            worker.join();
-        }
-        assertNull(failure.get());
-        ProfileSnapshot after = profiler.snapshot();
-        assertEquals(before.totals(), after.totals());
-        assertEquals(after.totals(), profiler.snapshot().totals());
-        assertTrue(after.threads().stream().noneMatch(thread -> thread.threadId() == worker.threadId()));
-        assertEquals(72, output.timings.getFirst().frameId());
-    }
-
-    @Test
-    void pollingAndIndependentSnapshotsDoNotDrainCumulativeStats() {
+    void pollingAndIndependentSnapshotsPreserveBusinessCounters() {
         long token = profiler.beginCpu(ProfilePoint.FRAME, 1);
         profiler.add(ProfileCounter.CHUNK_UPLOAD_BYTES, 24);
         profiler.set(ProfileGauge.CHUNK_WORKERS_BUSY, 2);
@@ -137,7 +98,7 @@ class LocalRenderProfilerTest {
         assertTrue(output.snapshots.isEmpty());
         clock.addAndGet(1_000_000_000L);
         profiler.poll(false);
-        assertEquals(first.totals(), output.snapshots.getFirst().totals());
+        assertEquals(first.counters(), output.snapshots.getFirst().counters());
         assertEquals(first.counters(), profiler.snapshot().counters());
         assertEquals(first.gauges(), profiler.snapshot().gauges());
         assertThrows(UnsupportedOperationException.class, () -> first.counters().clear());
@@ -221,18 +182,13 @@ class LocalRenderProfilerTest {
         assertEquals(71, child.frameId());
         assertEquals(Thread.currentThread().threadId(), child.threadId());
         assertEquals("upload", child.detail());
-        assertEquals(1, profiler.snapshot().threads().getFirst().depth());
         profiler.endCpu(outer);
         assertEquals(80, output.timings.getLast().elapsedNanos());
-        var stats = profiler.snapshot().totals().get(measured);
-        assertEquals(1, stats.observed());
-        assertEquals(1, stats.sampled());
-        assertEquals(35, stats.totalNanos());
-        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
+
     }
 
     @Test
-    void measuredIntervalsRetainWorkerFrameAndTotalsAfterThreadExit() throws InterruptedException {
+    void measuredIntervalsRetainWorkerFrameAndDurationAfterThreadExit() throws InterruptedException {
         ProfilePoint measured = new ProfilePoint("worker.measured");
         Thread worker = new Thread(() -> {
             profiler.recordCpu(measured, 42, 10, 30, null);
@@ -243,26 +199,20 @@ class LocalRenderProfilerTest {
         assertEquals(List.of(42L, 43L), output.timings.stream().map(CpuTiming::frameId).toList());
         assertTrue(output.timings.stream().allMatch(timing ->
             timing.threadId() == worker.threadId() && timing.parentToken() == 0));
-        var stats = profiler.snapshot().totals().get(measured);
-        assertEquals(2, stats.sampled());
-        assertEquals(50, stats.totalNanos());
-        assertEquals(30, stats.maximumNanos());
-        assertEquals(stats, profiler.snapshot().totals().get(measured));
+        assertEquals(List.of(20L, 30L), output.timings.stream().map(CpuTiming::elapsedNanos).toList());
     }
 
     @Test
-    void invalidMeasuredIntervalLeavesParentAndStatsIntact() {
+    void invalidMeasuredIntervalLeavesParentOpen() {
         ProfilePoint measured = new ProfilePoint("invalid");
         long outer = profiler.beginCpu(ProfilePoint.FRAME, 1);
         assertThrows(IllegalArgumentException.class, () -> profiler.recordCpu(measured, 1, 20, 10, null));
-        assertFalse(profiler.snapshot().totals().containsKey(measured));
-        assertEquals(1, profiler.snapshot().threads().getFirst().depth());
         profiler.endCpu(outer);
         assertEquals(1, output.timings.size());
     }
 
     @Test
-    void disabledCallsDoNotCreateThreadStateOrUpdateCounters() {
+    void disabledCallsDoNotEmitTimingsOrUpdateCounters() {
         enabled.set(false);
         assertEquals(0, profiler.beginCpu(ProfilePoint.FRAME, 1));
         profiler.endCpu(0);
@@ -271,7 +221,7 @@ class LocalRenderProfilerTest {
         profiler.set(ProfileGauge.CHUNK_QUEUE_LENGTH, 2);
         profiler.poll(true);
         assertTrue(output.snapshots.isEmpty());
-        assertTrue(profiler.snapshot().threads().isEmpty());
+        assertTrue(output.timings.isEmpty());
         assertTrue(profiler.snapshot().counters().values().stream().allMatch(value -> value == 0));
         assertTrue(profiler.snapshot().gauges().values().stream().allMatch(value -> value == 0));
     }
@@ -333,6 +283,74 @@ class LocalRenderProfilerTest {
         profiler.endCpu(later);
         assertEquals(List.of(second.id(), 0L, first.id(), first.id(), 0L),
             output.timings.stream().map(CpuTiming::taskId).toList());
+    }
+
+    @Test
+    void jgdtClosesTheBackendThatOpenedEachScopeAcrossConfigurationChanges() {
+        Backend first = new Backend("first");
+        Backend second = new Backend("second");
+        Profiler.registerBackend(first);
+        try {
+            long outer = profiler.beginCpu(ProfilePoint.WORLD, 1);
+            Profiler.unregisterBackend(first);
+            Profiler.registerBackend(second);
+            long inner = profiler.beginCpu(ProfilePoint.TICK, 1);
+            enabled.set(false);
+            profiler.endCpu(inner);
+            profiler.endCpu(outer);
+            assertEquals(first.opened, first.closed);
+            assertEquals(second.opened, second.closed);
+            assertEquals(1, first.closed.size());
+            assertEquals(1, second.closed.size());
+            assertNotSame(first.closed.getFirst(), second.closed.getFirst());
+        } finally {
+            Profiler.unregisterBackend(first);
+            Profiler.unregisterBackend(second);
+        }
+    }
+
+    @Test
+    void backendFailureDuringCloseStillCompletesEvidenceAndAllowsNextInterval() {
+        Backend backend = new Backend("failing");
+        Profiler.registerBackend(backend);
+        try {
+            long token = profiler.beginCpu(ProfilePoint.WORLD, 1);
+            backend.failClose = true;
+            assertThrows(IllegalStateException.class, () -> profiler.endCpu(token));
+            backend.failClose = false;
+            long next = profiler.beginCpu(ProfilePoint.WORLD, 2);
+            profiler.endCpu(next);
+            assertEquals(List.of(1L, 2L), output.timings.stream().map(CpuTiming::frameId).toList());
+            assertTrue(output.timings.stream().allMatch(timing -> timing.parentToken() == 0));
+            assertEquals(backend.opened, backend.closed);
+        } finally {
+            Profiler.unregisterBackend(backend);
+        }
+    }
+
+    private static final class Backend implements ProfilerBackend {
+        private final String name;
+        private final List<Object> opened = new ArrayList<>();
+        private final List<Object> closed = new ArrayList<>();
+        private boolean failClose;
+
+        Backend(String name) { this.name = name; }
+        @Override public String getName() { return name; }
+        @Override public boolean isAvailable() { return true; }
+        @Override public Object pushZone(String name, int color) {
+            Object token = new Object();
+            opened.add(token);
+            return token;
+        }
+        @Override public void popZone(Object token) {
+            closed.add(token);
+            if (failClose) throw new IllegalStateException("Backend close failed");
+        }
+        @Override public void mark(String name, int color) {}
+        @Override public void frameMark() {}
+        @Override public void plot(String name, double value) {}
+        @Override public void plot(String name, long value) {}
+        @Override public void setThreadName(String name) {}
     }
 
     private static final class Output implements CpuProfileOutput {

@@ -11,7 +11,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
@@ -40,7 +40,7 @@ class GLSMPerfDebugTest {
     private final AtomicLong clock = new AtomicLong(100);
     private final List<CpuTiming> timings = new ArrayList<>();
     private final List<String> reports = new ArrayList<>();
-    private final RenderProfiler profiler = new LocalRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
+    private final RenderProfiler profiler = new JgdtRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
         @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
         @Override public void snapshot(ProfileSnapshot snapshot) {}
@@ -168,7 +168,6 @@ class GLSMPerfDebugTest {
         assertEquals(outer, timings.getFirst().parentToken());
         assertEquals(50, timings.getFirst().elapsedNanos());
         assertEquals(80, timings.getLast().elapsedNanos());
-        assertEquals(0, profiler.snapshot().threads().getFirst().depth());
     }
 
     @Test
@@ -248,16 +247,13 @@ class GLSMPerfDebugTest {
     }
 
     private long sampled(Stage stage) {
-        return profiler.snapshot().totals().entrySet().stream()
-            .filter(entry -> entry.getKey().name().equals(stage.label))
-            .mapToLong(entry -> entry.getValue().sampled()).sum();
+        return timings.stream().filter(timing -> timing.point().name().equals(stage.label)).count();
     }
 
     private void runUntilSampled(Stage stage, Runnable action) {
         while (sampled(stage) == 0) {
             assertFalse(Thread.currentThread().isInterrupted(), "Timed out waiting for a CPU sample");
             action.run();
-            assertTrue(profiler.snapshot().threads().stream().allMatch(thread -> thread.depth() == 0));
         }
         assertEquals(1, sampled(stage));
     }

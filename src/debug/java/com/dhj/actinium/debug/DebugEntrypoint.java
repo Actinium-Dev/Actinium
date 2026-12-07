@@ -13,7 +13,7 @@ import com.gtnewhorizons.angelica.debugger.gpu.BackendGpuQueryAccessImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingLogImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileLogImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.LocalRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
@@ -42,7 +42,7 @@ import net.coderbot.iris.debug.ShaderRegressionDebug;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
-    private static final RenderProfiler CPU = new LocalRenderProfilerImpl(
+    private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
     private static final MinecraftFrameDiagnostics FRAMES =
         new MinecraftFrameDiagnostics(new CpuStageRecorderImpl(CPU, System::nanoTime));
