@@ -2,6 +2,7 @@ package com.dhj.actinium.debug;
 
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import java.util.List;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import java.nio.file.Path;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.debug.flight.GlFlightRecordingImpl;
@@ -42,6 +43,13 @@ import net.coderbot.iris.debug.ShaderRegressionDebug;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
+    static {
+        if (DebugEntrypoint.class.getClassLoader() instanceof LaunchClassLoader loader) {
+            loader.addTransformerExclusion("net.morphismmc.jgdt.");
+            loader.addTransformerExclusion("com.gtnewhorizons.angelica.debugger.jfr.");
+            loader.addClassLoaderExclusion("jdk.jfr.");
+        }
+    }
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         () -> ActiniumRuntime.options().debug.enableActiniumPerfDebug(), System::nanoTime, new CpuProfileLogImpl());
     private static final MinecraftFrameDiagnostics FRAMES =

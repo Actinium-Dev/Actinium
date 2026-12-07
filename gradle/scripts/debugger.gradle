@@ -1,6 +1,7 @@
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.util.jar.JarFile
+import java.util.Arrays
 
 def shadowType = rootProject.ext.debugShadowTaskType
 def downgradeType = rootProject.ext.debugDowngradeTaskType
@@ -8,6 +9,17 @@ def downgradeType = rootProject.ext.debugDowngradeTaskType
 def variantEntry = 'com/dhj/actinium/debug/DebugEntrypoint.class'
 def debuggerOutput = project(':debugger').sourceSets.main.output
 def debugJar = tasks.named('debugJar')
+
+def jgdtBundle = tasks.register('jgdtBundleJar', shadowType) {
+    dependsOn ':debugger:verifyJgdtDependencies'
+    archiveFileName.set('jgdt-bundle.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/jgdt'))
+    configurations.set([project(':debugger').configurations.jgdtLibraries])
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    mergeServiceFiles()
+    manifest.attributes('Multi-Release': 'true')
+}
 
 def debugShadow = tasks.register('debugShadowRemapJar', shadowType) {
     dependsOn tasks.named('remapDebugJar')
@@ -41,17 +53,26 @@ def debugJava8 = tasks.register('debugDowngradeJar', downgradeType) {
 def debugDistribution = tasks.register('debugDistributionJar', Jar) {
     group = 'build'
     description = 'Builds the installable DEBUG mod, including ordinary gameplay.'
-    dependsOn debugJava8, tasks.named('vector25ShadowJar')
+    dependsOn debugJava8, tasks.named('vector25ShadowJar'), jgdtBundle, ':debugger:jfrClasses'
     archiveClassifier.set('debug')
     destinationDirectory.set(layout.buildDirectory.dir('libs'))
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(debugJava8.map { zipTree(it.archiveFile) }) {
         exclude 'META-INF/MANIFEST.MF'
     }
+    from(jgdtBundle.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+        filesMatching(['META-INF/LICENSE', 'META-INF/NOTICE']) {
+            path = 'META-INF/licenses/jgdt/' + name
+        }
+    }
     into('META-INF/versions/25') {
         from(tasks.named('vector25ShadowJar').map { zipTree(it.archiveFile) }) {
             exclude 'META-INF/**'
         }
+    }
+    into('META-INF/versions/21') {
+        from(project(':debugger').sourceSets.jfr.output)
     }
     manifest.from(provider {
         zipTree(debugJava8.get().archiveFile).matching { include 'META-INF/MANIFEST.MF' }.singleFile
@@ -60,13 +81,22 @@ def debugDistribution = tasks.register('debugDistributionJar', Jar) {
 }
 
 def debugDev = tasks.register('debugDevShadowJar', shadowType) {
-    dependsOn tasks.named('debugClasses'), ':debugger:classes'
+    dependsOn tasks.named('debugClasses'), ':debugger:classes', jgdtBundle, ':debugger:jfrClasses'
     archiveFileName.set('Actinium-debug-dev.jar')
     destinationDirectory.set(layout.buildDirectory.dir('dev-libs'))
     configurations.set([project.configurations.shadowBundle])
     from(sourceSets.main.output) { exclude variantEntry }
     from(sourceSets.debug.output)
     from(debuggerOutput)
+    into('META-INF/versions/21') {
+        from(project(':debugger').sourceSets.jfr.output)
+    }
+    from(jgdtBundle.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+        filesMatching(['META-INF/LICENSE', 'META-INF/NOTICE']) {
+            path = 'META-INF/licenses/jgdt/' + name
+        }
+    }
     relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
     relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
     relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
@@ -74,7 +104,7 @@ def debugDev = tasks.register('debugDevShadowJar', shadowType) {
     relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
     filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
-    manifest.attributes('Implementation-Version': project.version, 'Actinium-Debug': 'true')
+    manifest.attributes('Implementation-Version': project.version, 'Actinium-Debug': 'true', 'Multi-Release': 'true')
 }
 
 tasks.register('runDebugClient', JavaExec) {
@@ -108,6 +138,24 @@ tasks.register('reportDistributionSizes') {
         def debug = debugDistribution.get().archiveFile.get().asFile
         def data = [normal: [name: normal.name, bytes: normal.length()],
             debug: [name: debug.name, bytes: debug.length()], deltaBytes: debug.length() - normal.length()]
+        def categories = [:].withDefault { [entries: 0L, compressedBytes: 0L, uncompressedBytes: 0L] }
+        def ordinaryNames = new HashSet<String>()
+        new JarFile(normal).withCloseable { jar -> jar.entries().each { ordinaryNames.add(it.name) } }
+        new JarFile(debug).withCloseable { jar ->
+            jar.entries().each { entry ->
+                if (entry.directory) return
+                def name = entry.name
+                def category = name.startsWith('META-INF/natives/') ? 'nativeLibraries'
+                    : name.contains('net/morphismmc/jgdt/') ? 'jgdtJava'
+                    : name.contains('com/gtnewhorizons/angelica/debugger/') || name.startsWith('debugger/') ? 'debugger'
+                    : !ordinaryNames.contains(name) ? 'debugIntegration' : 'shared'
+                def values = categories[category]
+                values.entries++
+                values.compressedBytes += entry.compressedSize
+                values.uncompressedBytes += entry.size
+            }
+        }
+        data.debug.categories = categories
         report.get().asFile.parentFile.mkdirs()
         report.get().asFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(data)), 'UTF-8')
         logger.lifecycle('Distribution sizes: normal={} bytes, DEBUG={} bytes, delta={} bytes',
@@ -123,7 +171,8 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
     def normalArtifact = tasks.named('distributionJar').flatMap { it.archiveFile }
     def debugArtifact = debugDistribution.flatMap { it.archiveFile }
     def fixture = layout.projectDirectory.file('gradle/fixtures/DebugVariantProbe.java')
-    inputs.files(normalArtifact, debugArtifact, fixture, sourceSets.debug.output, debuggerOutput)
+    inputs.files(normalArtifact, debugArtifact, fixture, sourceSets.debug.output, debuggerOutput,
+        configurations.vanillaLaunchwrapper, configurations.forgeLoadingTestClasspath)
     doLast {
         def dedicatedEntries = new HashSet<String>()
         files(sourceSets.debug.output, debuggerOutput).asFileTree.visit { entry ->
@@ -152,7 +201,8 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
             def probeRoot = layout.buildDirectory.dir("debugger-variant-probe/${debug ? 'debug' : 'normal'}").get().asFile
             def classes = new File(probeRoot, 'classes')
             classes.mkdirs()
-            def classpath = ([classes, artifact] + configurations.forgeLoadingTestClasspath.files)
+            def classpath = ([classes, artifact] + configurations.vanillaLaunchwrapper.files
+                + configurations.forgeLoadingTestClasspath.files)
                 .collect { it.absolutePath }.join(File.pathSeparator)
             def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
             def run = { File executable, List arguments ->
@@ -173,3 +223,81 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
 }
 
 tasks.named('check') { dependsOn verifyVariants }
+
+def verifyJgdtArtifacts = tasks.register('verifyJgdtArtifacts') {
+    group = 'verification'
+    dependsOn tasks.named('distributionJar'), debugDistribution
+    def normalArtifact = tasks.named('distributionJar').flatMap { it.archiveFile }
+    def debugArtifact = debugDistribution.flatMap { it.archiveFile }
+    def fixtures = files('gradle/fixtures/JgdtArtifactProbe.java', 'gradle/fixtures/JgdtProbeImpl.java')
+    inputs.files(normalArtifact, debugArtifact, fixtures, project(':debugger').configurations.jgdtLibraries)
+    doLast {
+        new JarFile(normalArtifact.get().asFile).withCloseable { normal ->
+            new JarFile(debugArtifact.get().asFile).withCloseable { debug ->
+                def services = new TreeSet<String>()
+                project(':debugger').configurations.jgdtLibraries.files.each { dependency ->
+                    new JarFile(dependency).withCloseable { source ->
+                        source.entries().each { entry ->
+                            def name = entry.name
+                            if (entry.directory) return
+                            if (name.startsWith('META-INF/services/')) {
+                                services.addAll(source.getInputStream(entry).getText('UTF-8').readLines()
+                                    .collect { it.trim() }.findAll { it && !it.startsWith('#') })
+                            } else if (name.endsWith('.class') || name.startsWith('META-INF/natives/')) {
+                                if (normal.getJarEntry(name) != null) throw new GradleException("JGDT leaked into normal artifact: ${name}")
+                                def target = debug.getJarEntry(name)
+                                if (target == null) throw new GradleException("Missing JGDT entry: ${name}")
+                                byte[] original = source.getInputStream(entry).bytes
+                                byte[] packaged = debug.getInputStream(target).bytes
+                                if (name.endsWith('.class')) {
+                                    if (original[6] != packaged[6] || original[7] != packaged[7]) {
+                                        throw new GradleException("JGDT class version changed: ${name}")
+                                    }
+                                } else if (!Arrays.equals(original, packaged)) {
+                                    throw new GradleException("JGDT native resource changed: ${name}")
+                                }
+                            }
+                        }
+                    }
+                }
+                def serviceName = 'META-INF/services/net.morphismmc.jgdt.profiler.ProfilerBackend'
+                def service = debug.getJarEntry(serviceName)
+                if (service == null || normal.getJarEntry(serviceName) != null) throw new GradleException('Wrong JGDT service placement')
+                def installed = debug.getInputStream(service).getText('UTF-8').readLines().collect { it.trim() }
+                    .findAll { it && !it.startsWith('#') }.toSet()
+                if (services != installed) throw new GradleException("JGDT providers differ: ${installed}")
+                ['META-INF/versions/21/com/gtnewhorizons/angelica/debugger/jfr/JvmRecordingImpl.class',
+                 'META-INF/services/com.gtnewhorizons.angelica.debugger.jfr.JvmRecording',
+                 'META-INF/licenses/jgdt/LICENSE', 'META-INF/licenses/jgdt/NOTICE'].each { name ->
+                    if (debug.getJarEntry(name) == null || normal.getJarEntry(name) != null) {
+                        throw new GradleException("Wrong debugger resource placement: ${name}")
+                    }
+                }
+            }
+        }
+        def probeRoot = layout.buildDirectory.dir('jgdt-artifact-probe').get().asFile
+        def classes = new File(probeRoot, 'classes')
+        def services = new File(classes, 'META-INF/services')
+        services.mkdirs()
+        new File(services, 'java.lang.Runnable').setText('actinium.probe.JgdtProbeImpl' + System.lineSeparator(), 'UTF-8')
+        def classpath = ([classes, debugArtifact.get().asFile] + configurations.vanillaLaunchwrapper.files
+            + configurations.forgeLoadingTestClasspath.files)
+            .collect { it.absolutePath }.join(File.pathSeparator)
+        def run = { File executable, List arguments ->
+            def process = new ProcessBuilder(([executable.absolutePath] + arguments).collect { it.toString() })
+                .directory(probeRoot).redirectErrorStream(true).start()
+            def output = process.inputStream.getText('UTF-8')
+            if (process.waitFor() != 0) throw new GradleException("JGDT artifact probe failed:\n${output}")
+            logger.lifecycle(output.trim())
+        }
+        def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
+        run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
+            '-d', classes.absolutePath] + fixtures.files.collect { it.absolutePath })
+        [21, 25].each { version ->
+            def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
+            run(launcher, ['--enable-native-access=ALL-UNNAMED', '-cp', classpath, 'JgdtArtifactProbe'])
+        }
+    }
+}
+
+tasks.named('check') { dependsOn verifyJgdtArtifacts }
