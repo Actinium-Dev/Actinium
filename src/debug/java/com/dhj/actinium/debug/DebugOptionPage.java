@@ -40,7 +40,7 @@ public final class DebugOptionPage {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
-            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "low_frame_monitoring"))
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "low_frame_monitoring_group"))
             .add(toggleOption("low_frame_monitoring", (opts, value) -> opts.lowFrameMonitoring = value,
                 opts -> opts.lowFrameMonitoring))
             .add(toggleOption("jfr_recording", (opts, value) -> opts.jfrRecording = value, opts -> opts.jfrRecording))
@@ -103,7 +103,7 @@ public final class DebugOptionPage {
             .build());
 
         groups.add(OptionGroup.createBuilder()
-            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "render_doc"))
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "render_doc_group"))
             .add(startupOption("render_doc", (opts, value) -> opts.renderDoc = value, opts -> opts.renderDoc))
             .add(startupOption("render_doc_vulkan_layer", (opts, value) -> opts.renderDocVulkanLayer = value,
                 opts -> opts.renderDocVulkanLayer))

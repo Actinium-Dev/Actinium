@@ -171,8 +171,9 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
     def normalArtifact = tasks.named('distributionJar').flatMap { it.archiveFile }
     def debugArtifact = debugDistribution.flatMap { it.archiveFile }
     def fixture = layout.projectDirectory.file('gradle/fixtures/DebugVariantProbe.java')
+    def minecraftClasspath = rootProject.ext.sharedMinecraftCompileClasspath()
     inputs.files(normalArtifact, debugArtifact, fixture, sourceSets.debug.output, debuggerOutput,
-        configurations.vanillaLaunchwrapper, configurations.forgeLoadingTestClasspath)
+        configurations.vanillaLaunchwrapper, configurations.forgeLoadingTestClasspath, minecraftClasspath)
     doLast {
         def dedicatedEntries = new HashSet<String>()
         files(sourceSets.debug.output, debuggerOutput).asFileTree.visit { entry ->
@@ -201,9 +202,10 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
             def probeRoot = layout.buildDirectory.dir("debugger-variant-probe/${debug ? 'debug' : 'normal'}").get().asFile
             def classes = new File(probeRoot, 'classes')
             classes.mkdirs()
-            def classpath = ([classes, artifact] + configurations.vanillaLaunchwrapper.files
+            def artifactClasspath = ([classes, artifact] + configurations.vanillaLaunchwrapper.files
                 + configurations.forgeLoadingTestClasspath.files)
                 .collect { it.absolutePath }.join(File.pathSeparator)
+            def pageClasspath = artifactClasspath + File.pathSeparator + minecraftClasspath.asPath
             def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
             def run = { File executable, List arguments ->
                 def process = new ProcessBuilder(([executable.absolutePath] + arguments).collect { it.toString() })
@@ -212,11 +214,13 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
                 if (process.waitFor() != 0) throw new GradleException("Variant probe failed for ${artifact.name}:\n${output}")
                 logger.lifecycle(output.trim())
             }
-            run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', classpath, '-d', classes.absolutePath, fixture.asFile.absolutePath])
+            run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', pageClasspath, '-d', classes.absolutePath, fixture.asFile.absolutePath])
             [21, 25].each { version ->
                 def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
-                run(launcher, ['-cp', classpath, 'DebugVariantProbe', debug.toString(),
-                    normalArtifact.get().asFile.absolutePath, debugArtifact.get().asFile.absolutePath])
+                // The Minecraft development classes require the Java 25 build toolchain.
+                boolean verifyPages = version == 25
+                run(launcher, ['-cp', verifyPages ? pageClasspath : artifactClasspath, 'DebugVariantProbe', debug.toString(),
+                    normalArtifact.get().asFile.absolutePath, debugArtifact.get().asFile.absolutePath, verifyPages.toString()])
             }
         }
     }

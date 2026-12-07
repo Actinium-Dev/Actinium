@@ -1,6 +1,9 @@
 import com.dhj.actinium.debug.DebugEntrypoint;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
+import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
+import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import org.objectweb.asm.ClassReader;
@@ -10,6 +13,7 @@ import org.objectweb.asm.commons.Remapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -52,8 +56,40 @@ public final class DebugVariantProbe {
         }
         if (Files.exists(Path.of("diagnostics"))) throw new AssertionError("Inactive startup created recording files");
         verifyProfilerSelections(debug);
+        if (Boolean.parseBoolean(arguments[3])) verifyDebugPages(debug);
         if (!debug) verifyNormalReferences(arguments[1], arguments[2]);
         System.out.println("Variant probe passed: debug=" + debug);
+    }
+
+    private static void verifyDebugPages(boolean debug) {
+        List<OptionIdentifier<?>> previous = null;
+        for (int opening = 0; opening < 2; opening++) {
+            List<OptionPage> pages = new ArrayList<>();
+            DebugEntrypoint.addPages(pages);
+            var pageIds = pages.stream().map(OptionPage::getId).toList();
+            if (!pageIds.equals(debug ? List.of(StandardOptions.Pages.DEBUG) : List.of())) {
+                throw new AssertionError("Wrong diagnostic pages: " + pageIds);
+            }
+            List<OptionIdentifier<?>> identifiers = new ArrayList<>();
+            for (var page : pages) {
+                for (var group : page.getGroups()) {
+                    identifiers.add(group.getId());
+                    for (var option : group.getOptions()) {
+                        identifiers.add(option.getId());
+                    }
+                }
+            }
+            Set<OptionIdentifier<?>> unique = new HashSet<>();
+            for (var identifier : identifiers) {
+                if (!unique.add(identifier)) {
+                    throw new AssertionError("Duplicate diagnostic UI identifier: " + identifier);
+                }
+            }
+            if (previous != null && !previous.equals(identifiers)) {
+                throw new AssertionError("Reopening diagnostic pages changed identifiers");
+            }
+            previous = identifiers;
+        }
     }
 
     private static void verifyProfilerSelections(boolean debug) throws Exception {

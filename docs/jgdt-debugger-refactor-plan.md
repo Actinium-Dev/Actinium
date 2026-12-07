@@ -162,6 +162,14 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 验证工具选择、RenderDoc/Vulkan 选项和库路径保留。首次配置全部关闭，
 普通版保留用户选择且采集保持关闭。补充验证后的完整 `check` 通过。
 
+2026-12-07 实机日志记录了打开视频设置时的 `OptionIdentifier` 类型冲突。
+`DebugOptionPage.create()` 中 low 帧监测、RenderDoc 的组 ID 分别与各自布尔开关重复，
+组注册为 `void` 后，开关注册为 `boolean` 时抛出异常。两个组已使用独立的 `_group` ID。
+`DebugVariantProbe` 通过最终 Jar 构造完整页面并重复打开，检查组与选项 ID 唯一性；
+该检查在修复前复现了日志中的异常，修复后通过。页面检查使用 Java 25 的 Minecraft 开发类，
+产物与配置检查仍覆盖 Java 21/25。串行 `check build --no-daemon --no-parallel --max-workers=1`
+通过，日志为 `build/debug-page-fix.log`；视频设置与 DEBUG 页等待实机复测。
+
 实机验收仍需用户提供以下结果：
 
 - DEBUG 页启用 RenderDoc 后重启，在世界内使用热键生成 RDC，并由 RenderDoc 打开；检查阶段与资源名称。
