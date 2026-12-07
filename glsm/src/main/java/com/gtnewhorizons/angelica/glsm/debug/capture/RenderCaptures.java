@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.debug.capture;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 
 /** Keeps capture hooks inactive in ordinary artifacts and when no manual session is running. */
@@ -22,6 +23,10 @@ public final class RenderCaptures {
     /** Opens an operation whose close restores its enclosing context, including on exceptions. */
     public static CaptureScope open(RenderSubject subject, String stage, long contextId, boolean view) {
         return capture == null ? CaptureScope.INACTIVE : capture.open(subject, stage, contextId, view);
+    }
+    /** Preserves shared batch attribution when selection was triggered by a member section. */
+    public static CaptureScope openRelated(RenderSubject subject, String stage, long contextId, List<RenderSubject> members) {
+        return capture == null ? CaptureScope.INACTIVE : capture.openRelated(subject, stage, contextId, members);
     }
     /** Gates driver queries and copied resource data using the current object selection. */
     public static boolean wants(CaptureEvidence evidence) { return capture != null && capture.isActive() && capture.wants(evidence); }

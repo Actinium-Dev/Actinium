@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.debug.capture;
 
 import java.util.Map;
+import java.util.List;
 
 /** Receives rendering operations and evidence without exposing recording files or game classes. */
 public interface RenderCapture {
@@ -10,6 +11,8 @@ public interface RenderCapture {
     boolean accepts(CaptureEvidence evidence);
     /** Opens a nested operation; a view assigns a distinct camera/pass identity. */
     CaptureScope open(RenderSubject subject, String stage, long graphicsContextId, boolean view);
+    /** Selects shared work when any actual member matches, while retaining the batch as the operation subject. */
+    CaptureScope openRelated(RenderSubject subject, String stage, long graphicsContextId, List<RenderSubject> members);
     /** Tests the active selection and evidence flags before the caller performs expensive work. */
     boolean wants(CaptureEvidence evidence);
     /** Writes copied primitive data; stack provenance is supplied at the actual observation site. */

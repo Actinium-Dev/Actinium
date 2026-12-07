@@ -1,5 +1,8 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
@@ -103,7 +106,7 @@ public class RenderRegionManager {
             try {
                 for (var holder : results) {
                     var result = holder.output();
-                    if (result.hasProfileTask()) result.finishProfileTask(submitted
+                    if (result.hasProfileTask() || result.hasCaptureTask()) result.finishProfileTask(submitted
                         ? TaskEvent.Stage.UPLOAD_SUBMITTED : TaskEvent.Stage.UPLOAD_BATCH_FAILED,
                         cpuToken, submitted ? result.uploadBytes() : -1);
                 }
@@ -159,7 +162,7 @@ public class RenderRegionManager {
                 needIndexBuffer |= mesh.indexBuffer() != null;
 
                 uploads.add(new PendingMeshRebuildUpload(result.render, mesh, entry.getKey(),
-                        PendingUpload.of(mesh.vertexBuffer()), PendingUpload.of(mesh.indexBuffer())));
+                        PendingUpload.of(mesh.vertexBuffer()), PendingUpload.of(mesh.indexBuffer()), result.renderCapture()));
             }
         }
 
@@ -178,7 +181,7 @@ public class RenderRegionManager {
                     storage.removeIndexBuffer(result.render.getSectionIndex());
                 }
 
-                uploads.add(new PendingMeshSortUpload(result.render, pass, PendingUpload.of(mesh.indexData())));
+                uploads.add(new PendingMeshSortUpload(result.render, pass, PendingUpload.of(mesh.indexData()), result.renderCapture()));
             }
         }
 
@@ -241,11 +244,14 @@ public class RenderRegionManager {
                     var indexResult = upload.indexUpload() != null ? upload.indexUpload().getResult() : null;
                     storage.setMeshes(upload.section().getSectionIndex(),
                             upload.vertexUpload().getResult(), indexResult, meshUpload.meshData().ranges());
+                    storage.attachCapture(upload.section().getSectionIndex(), upload.renderCapture(), false);
                 } else if (upload instanceof PendingMeshSortUpload) {
                     storage.replaceIndexBuffer(upload.section().getSectionIndex(), upload.indexUpload().getResult());
+                    storage.attachCapture(upload.section().getSectionIndex(), upload.renderCapture(), true);
                 } else {
                     throw new IllegalStateException();
                 }
+                TerrainCapture.installed(upload.section(), storage, upload.pass().name(), upload instanceof PendingMeshSortUpload);
             }
 
             region.removeEmptyStorages();
@@ -308,12 +314,13 @@ public class RenderRegionManager {
         TerrainRenderPass pass();
         PendingUpload vertexUpload();
         PendingUpload indexUpload();
+        CaptureContext renderCapture();
     }
 
     private record PendingMeshRebuildUpload(RenderSection section, BuiltSectionMeshParts meshData, TerrainRenderPass pass,
-                                            PendingUpload vertexUpload, PendingUpload indexUpload) implements PendingSectionUpload {}
+                                            PendingUpload vertexUpload, PendingUpload indexUpload, CaptureContext renderCapture) implements PendingSectionUpload {}
 
-    private record PendingMeshSortUpload(RenderSection section, TerrainRenderPass pass, PendingUpload indexUpload) implements PendingSectionUpload {
+    private record PendingMeshSortUpload(RenderSection section, TerrainRenderPass pass, PendingUpload indexUpload, CaptureContext renderCapture) implements PendingSectionUpload {
         @Override
         public PendingUpload vertexUpload() {
             return null;

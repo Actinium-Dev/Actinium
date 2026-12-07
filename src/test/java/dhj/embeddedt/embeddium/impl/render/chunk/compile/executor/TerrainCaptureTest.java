@@ -1,0 +1,254 @@
+package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
+import com.dhj.actinium.render.terrain.deferred.DeferredMeshScheduler;
+import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh;
+import com.dhj.actinium.render.terrain.deferred.RecordingDeferredSlice;
+import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMaps;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(10)
+class TerrainCaptureTest {
+    @TempDir static Path directory;
+    private static CaptureSession session;
+    private boolean previousDebug;
+
+    @BeforeAll static void install() {
+        session = CaptureSession.create(directory);
+        RenderCaptures.install(session);
+    }
+
+    @BeforeEach void start() {
+        previousDebug = DebugCapabilities.isAvailable();
+        DebugCapabilities.install(true);
+        session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.SECTION, "x=3;y=4;z=5"),
+            EnumSet.of(CaptureEvidence.STATE)));
+        assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+        session.beginFrame(40, Map::of);
+    }
+
+    @AfterEach void stop() {
+        session.endFrame(true);
+        session.stop("test_finished");
+        DebugCapabilities.install(previousDebug);
+    }
+    @AfterAll static void close() { session.close(); }
+
+    @Test void workerAndUploadKeepOriginalSubmissionAcrossFrames() throws Exception {
+        Task task = new Task();
+        AtomicReference<ChunkJobResult<ChunkTaskOutput>> delivered = new AtomicReference<>();
+        var job = new ChunkJobTyped<>(task, delivered::set);
+        CaptureContext root = session.context();
+        session.endFrame(true);
+        session.beginFrame(41, Map::of);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            worker.submit(() -> {
+                job.execute(null);
+                assertNull(RenderCaptures.context());
+            }).get();
+        }
+        var result = (ChunkTaskOutput) assertInstanceOf(ChunkJobResult.Success.class, delivered.get()).output();
+        CaptureContext build = result.renderCapture();
+        assertEquals(40, build.frameId());
+        assertEquals(task.section.captureSubject(), build.subject());
+        assertNotEquals(root.operationId(), build.operationId());
+        assertTrue(result.hasCaptureTask());
+        result.beginProfileUpload(0);
+        result.finishProfileTask(TaskEvent.Stage.UPLOAD_SUBMITTED, 0, 0);
+        result.finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
+        assertFalse(result.hasCaptureTask());
+        assertEquals(41, session.context().frameId());
+        session.stop("test_finished");
+        List<JsonObject> events = events();
+        assertEquals(List.of("terrain_submitted", "terrain_execution_started", "terrain_executed",
+            "terrain_upload_started", "terrain_upload_submitted"), types(events));
+        for (JsonObject event : events) {
+            assertEquals(40, event.get("frameId").getAsLong());
+        }
+        long submitted = events.getFirst().get("operationId").getAsLong();
+        assertEquals(submitted, parent(build.operationId()));
+        assertEquals(build.operationId(), events.get(1).get("operationId").getAsLong());
+        assertEquals(build.operationId(), events.get(2).get("operationId").getAsLong());
+        assertEquals(build.operationId(), parent(events.get(3).get("operationId").getAsLong()));
+        assertEquals(build.operationId(), parent(events.get(4).get("operationId").getAsLong()));
+        assertEquals(task.section.captureId(), events.getLast().getAsJsonObject("data").get("sectionId").getAsLong());
+    }
+
+    @Test void queuedCancellationReleasesContextAndRecordsOneOutcome() throws IOException {
+        Task task = new Task();
+        var job = new ChunkJobTyped<>(task, result -> assertNull(result));
+        job.setCancelled();
+        job.execute(null);
+        assertEquals(1, task.releases);
+        assertFalse(job.isStarted());
+        session.stop("test_finished");
+        assertEquals(List.of("terrain_submitted", "terrain_cancelled_before_execution"), types(events()));
+    }
+
+    @Test void deferredHandoffAndExecutionFailureHaveDistinctOutcomes() throws IOException {
+        Task deferred = new Task();
+        deferred.deferred = true;
+        new ChunkJobTyped<>(deferred, result -> assertNull(result)).execute(null);
+        Task failed = new Task();
+        failed.failure = new IllegalStateException("mesh build failed");
+        new ChunkJobTyped<>(failed, result -> assertSame(failed.failure,
+            assertInstanceOf(ChunkJobResult.Failure.class, result).throwable())).execute(null);
+        session.stop("test_finished");
+        assertEquals(List.of("terrain_submitted", "terrain_execution_started", "terrain_deferred",
+            "terrain_submitted", "terrain_execution_started", "terrain_failed"), types(events()));
+        assertEquals(IllegalStateException.class.getName(), events().getLast().getAsJsonObject("data").get("exception").getAsString());
+    }
+
+    @Test void oldTaskDoesNotAttachItselfToANewRecording() throws IOException {
+        AtomicReference<ChunkJobResult<ChunkTaskOutput>> delivered = new AtomicReference<>();
+        var job = new ChunkJobTyped<>(new Task(), delivered::set);
+        session.endFrame(true);
+        session.stop("restart");
+        assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+        session.beginFrame(42, Map::of);
+        CaptureContext current = session.context();
+        job.execute(null);
+        var result = (ChunkTaskOutput) assertInstanceOf(ChunkJobResult.Success.class, delivered.get()).output();
+        assertNull(result.renderCapture());
+        result.beginProfileUpload(0);
+        result.finishProfileTask(TaskEvent.Stage.UPLOAD_SUBMITTED, 0, 0);
+        assertEquals(current, session.context());
+        session.stop("test_finished");
+        assertTrue(events().isEmpty());
+    }
+
+    @Test void deferredCaptureAndFinishKeepOriginalFrameThroughScheduler() throws IOException {
+        runDeferred(false);
+        session.stop("test_finished");
+        List<JsonObject> events = events();
+        assertEquals(List.of("terrain_deferred_capture_started", "terrain_deferred_capture_completed",
+            "terrain_submitted", "terrain_execution_started", "terrain_executed"), types(events));
+        assertTrue(events.stream().allMatch(event -> event.get("frameId").getAsLong() == 40));
+    }
+
+    @Test void obsoleteDeferredMeshRecordsDiscardWithoutExecutingHandler() throws IOException {
+        runDeferred(true);
+        session.stop("test_finished");
+        List<JsonObject> events = events();
+        assertEquals(List.of("terrain_deferred_discarded"), types(events));
+        assertEquals("obsolete", events.getFirst().getAsJsonObject("data").get("reason").getAsString());
+        assertEquals(40, events.getFirst().get("frameId").getAsLong());
+    }
+
+    private void runDeferred(boolean obsolete) {
+        ChunkBuilder builder = new ChunkBuilder(ChunkBuilder.ManagedBlocker.NONE, () -> new ChunkBuildContext(null), -1);
+        var queue = new ArrayList<Runnable>();
+        var results = new ConcurrentLinkedQueue<ChunkJobResult<? extends ChunkTaskOutput>>();
+        DeferredMeshScheduler scheduler = new DeferredMeshScheduler(null, builder, RecordingDeferredSlice::new,
+            queue::add, queue::remove, results);
+        RenderSection section = new RenderSection(null, 3, 4, 5, 0);
+        try {
+            DeferredSectionMesh mesh;
+            try (CaptureScope ignored = RenderCaptures.open(section.captureSubject(), "terrain_build", 0, false)) {
+                mesh = new DeferredSectionMesh(new DeferredSectionMesh.Handler() {
+                    @Override public boolean isObsolete() { return obsolete; }
+                    @Override public ChunkJobResult<ChunkBuildOutput> captureDeferred(DeferredSectionMesh value) {
+                        assertFalse(obsolete);
+                        assertEquals(40, RenderCaptures.context().frameId());
+                        return null;
+                    }
+                    @Override public ChunkBuildOutput finishDeferred(DeferredSectionMesh value, ChunkBuildContext context) {
+                        assertFalse(obsolete);
+                        return new ChunkBuildOutput(section, null, Reference2ReferenceMaps.emptyMap(), 40);
+                    }
+                    @Override public void retryLater(DeferredSectionMesh value) { fail("Unexpected retry"); }
+                }, new CancellationToken() {
+                    @Override public boolean isCancelled() { return false; }
+                    @Override public void setCancelled() { fail("Unexpected cancellation"); }
+                }, scheduler.acquireBuffers(),
+                    ((RecordingDeferredSlice) scheduler.acquireSlice()).attachSnapshot(), true, 1, 0);
+            }
+            scheduler.submit(mesh);
+            session.endFrame(true);
+            session.beginFrame(41, Map::of);
+            CaptureContext current = session.context();
+            scheduler.runImportant();
+            assertEquals(current, session.context());
+            assertEquals(0, scheduler.pendingCount());
+            if (obsolete) {
+                assertTrue(results.isEmpty());
+            } else {
+                var result = (ChunkTaskOutput) assertInstanceOf(ChunkJobResult.Success.class, results.poll()).output();
+                assertEquals(40, result.renderCapture().frameId());
+                assertNotEquals(mesh.renderCapture().operationId(), result.renderCapture().operationId());
+            }
+        } finally {
+            scheduler.markDestroyed();
+            builder.shutdown();
+            scheduler.releaseOrphans();
+        }
+    }
+
+    private static List<JsonObject> events() throws IOException {
+        return Files.readAllLines(session.status().file()).stream()
+            .map(line -> JsonParser.parseString(line).getAsJsonObject())
+            .filter(record -> record.get("type").getAsString().startsWith("terrain_")).toList();
+    }
+
+    private static List<String> types(List<JsonObject> events) {
+        return events.stream().map(event -> event.get("type").getAsString()).toList();
+    }
+
+    private static long parent(long operation) throws IOException {
+        return Files.readAllLines(session.status().file()).stream()
+            .map(line -> JsonParser.parseString(line).getAsJsonObject())
+            .filter(record -> record.get("type").getAsString().equals("operation_begin")
+                && record.get("operationId").getAsLong() == operation)
+            .findFirst().orElseThrow().get("parentOperationId").getAsLong();
+    }
+
+    private static final class Task extends ChunkBuilderTask<ChunkTaskOutput> {
+        final RenderSection section = new RenderSection(null, 3, 4, 5, 0);
+        boolean deferred;
+        RuntimeException failure;
+        int releases;
+
+        @Override public RenderSection captureSection() { return section; }
+        @Override public boolean captureDeferred() { return deferred; }
+        @Override public ChunkTaskOutput execute(ChunkBuildContext context, CancellationToken cancellation) {
+            if (failure != null) throw failure;
+            return deferred ? null : new ChunkBuildOutput(section, null, Reference2ReferenceMaps.emptyMap(), 40);
+        }
+        @Override public void releaseUnstartedContext() { releases++; }
+    }
+}

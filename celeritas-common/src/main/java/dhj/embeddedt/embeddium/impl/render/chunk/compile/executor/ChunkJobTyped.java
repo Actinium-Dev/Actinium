@@ -7,6 +7,11 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskTrace;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
@@ -26,6 +31,7 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     private final long submittedFrame = RenderFrames.current();
     private final ProfilePoint profilePoint;
     private final TaskTrace profileTask;
+    private final CaptureContext renderCapture;
 
     // Ordering keys assigned by ChunkJobQueue when the job is enqueued. Only accessed under the queue's lock.
     long priority;
@@ -36,6 +42,7 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
         this.consumer = consumer;
         this.profilePoint = task instanceof ChunkBuilderSortTask ? ProfilePoint.CHUNK_SORT : ProfilePoint.CHUNK_BUILD;
         this.profileTask = RenderProfiling.submitTask(this.profilePoint, this.submittedFrame);
+        this.renderCapture = TerrainCapture.submit(task, task instanceof ChunkBuilderSortTask ? "sort" : "build");
         RenderProfiling.add(ProfileCounter.CHUNK_JOBS_SUBMITTED, 1);
     }
 
@@ -51,6 +58,12 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
 
     @Override
     public void execute(ChunkBuildContext context) {
+        try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
+            executeCaptured(context);
+        }
+    }
+
+    private void executeCaptured(ChunkBuildContext context) {
         ChunkJobResult<OUTPUT> result = null;
 
         if (!this.cancelled) {
@@ -63,6 +76,7 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
             RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.EXECUTION_STARTED, cpuToken, -1);
 
             try {
+                TerrainCapture.event("execution_started", Map.of());
                 var output = this.task.execute(context, this);
 
                 if (output != null) {
@@ -70,13 +84,17 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
                     result = new ChunkJobResult.Success<>(output, System.nanoTime() - startTime);
                     RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.EXECUTED, cpuToken, -1);
                     RenderProfiling.add(ProfileCounter.CHUNK_JOBS_COMPLETED, 1);
+                    TerrainCapture.event("executed", Map.of());
                 } else {
+                    TerrainCapture.event(this.task.captureDeferred() ? "deferred" : "cancelled", Map.of());
                     RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.CANCELLED, cpuToken, -1);
                     RenderProfiling.add(ProfileCounter.CHUNK_JOBS_CANCELLED, 1);
                 }
             } catch (Throwable throwable) {
                 result = new ChunkJobResult.Failure<>(throwable);
                 ChunkBuilder.LOGGER.error("Chunk build failed", throwable);
+                TerrainCapture.event("failed", Map.of("exception", throwable.getClass().getName(),
+                    "message", String.valueOf(throwable.getMessage())));
                 RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.FAILED, cpuToken, -1);
                 RenderProfiling.add(ProfileCounter.CHUNK_JOBS_FAILED, 1);
             } finally {
@@ -86,6 +104,7 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
 
         try {
             if (!this.started) {
+                TerrainCapture.event("cancelled_before_execution", Map.of());
                 RenderProfiling.add(ProfileCounter.CHUNK_JOBS_CANCELLED, 1);
                 RenderProfiling.taskEvent(this.profileTask, TaskEvent.Stage.CANCELLED, 0, -1);
                 this.task.releaseUnstartedContext();

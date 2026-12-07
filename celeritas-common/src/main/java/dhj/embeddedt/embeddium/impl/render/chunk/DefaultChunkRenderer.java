@@ -36,6 +36,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.Iterator;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
 
 public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final Logger LOGGER = LogManager.getLogger("EmbeddiumChunkRenderer");
@@ -247,7 +249,9 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                     }
 
                     long drawStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                    this.executeBatch(commandList, batch, tessellation, primitiveType);
+                    try (CaptureScope ignored = TerrainCapture.batch(batch, region, storage, renderPass.name(), multiDrawMode.id(), 0, 0, 0)) {
+                        this.executeBatch(commandList, batch, tessellation, primitiveType);
+                    }
                     if (checkDrawErrors) {
                         RenderDebugHooksHolder.checkDrawError("chunk-region:after-draw", renderPass.name(), primitiveType.getId(),
                             0, 0, batch.size(), null, -1, -1);
@@ -376,7 +380,10 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                 this.getSharedIndexBuffer(this.renderPassConfiguration.getPrimitiveTypeForPass(pass), commandList)
                         .ensureCapacity(commandList, this.batch.getIndexBufferSize());
             }
-            this.individualEmitter.executeBatch(commandList, tessellation, primitiveType, this.batch);
+            try (CaptureScope ignored = TerrainCapture.batch(this.batch, region, draw.storage(), pass.name(), "animated_individual",
+                    draw.offsetX(), draw.offsetY(), draw.offsetZ())) {
+                this.individualEmitter.executeBatch(commandList, tessellation, primitiveType, this.batch);
+            }
             if (checkDrawErrors) {
                 RenderDebugHooksHolder.checkDrawError("chunk-animated:after-draw", pass.name(), primitiveType.getId(),
                     0, 0, this.batch.size(), null, -1, -1);

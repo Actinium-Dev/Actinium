@@ -162,6 +162,12 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     }
 
     @Override
+    public RenderSection captureSection() { return render; }
+
+    @Override
+    public boolean captureDeferred() { return handoffToken != null; }
+
+    @Override
     public ChunkBuildOutput execute(ChunkBuildContext context, CancellationToken cancellationToken) {
         long start = System.nanoTime();
         VintageChunkBuildContext buildContext = (VintageChunkBuildContext)context;

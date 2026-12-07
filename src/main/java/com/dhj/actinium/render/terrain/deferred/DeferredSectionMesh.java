@@ -15,6 +15,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 
 /**
  * A section build that crossed from a build thread to the render thread and back.
@@ -75,6 +80,18 @@ public final class DeferredSectionMesh {
     }
 
     private final Handler handler;
+    private final CaptureContext renderCapture = RenderCaptures.context();
+
+    /** Preserves the original worker operation through render-thread capture and re-encoding. */
+    public CaptureContext renderCapture() { return renderCapture; }
+
+    /** Attributes scheduler outcomes to the build that handed this mesh over. */
+    void captureEvent(String stage, Map<String, ?> data) {
+        if (renderCapture == null || !RenderCaptures.isActive()) return;
+        try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
+            TerrainCapture.event(stage, data);
+        }
+    }
 
     /** Cancellation token of the build that handed this mesh over. */
     public final CancellationToken token;
@@ -117,7 +134,10 @@ public final class DeferredSectionMesh {
      */
     @Nullable
     public ChunkJobResult<ChunkBuildOutput> capture() {
-        return this.handler.captureDeferred(this);
+        try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
+            TerrainCapture.event("deferred_capture_started", Map.of());
+            return this.handler.captureDeferred(this);
+        }
     }
 
     /** Encodes the capture into the final build output on a build thread. */

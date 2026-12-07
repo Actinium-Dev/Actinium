@@ -98,6 +98,12 @@ RenderDoc 请求在下一帧处理，JFR 快照异步写入。
 PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源，再按事件中的实际名称追加 `name` 条件。
 记录开始后执行资源重载才能捕获加载过程。GL marker 与 JSONL 共用会话、帧、视图和操作编号。
 
+地形筛选使用 section 坐标，例如 `x=3;y=4;z=5;dimension=0`。构建与上传过程需在连续记录期间触发重建；
+单帧抓取记录已安装网格的代次和绘制命令范围。构建未被采集会话记录时，`buildObserved` 为 `false`；
+已有来源通过 `sessionId` 引用对应记录文件。
+共享批次记录全部成员并标明 `stateScope=shared_batch`；GPU 裁剪保留输出槽位与实际命令，
+通过 `elementCount` 和 `instanceCount` 检查该槽位是否产生绘制。
+
 ## 世界渲染清单（`debug.enable_render_inventory`）
 
 在视频设置的 DEBUG 页开启「世界渲染清单」（World Render Inventory）。选项默认关闭，

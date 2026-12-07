@@ -77,6 +77,12 @@ moltenvk（独立分发，不参与主 jar 合并）
   阴影视图与 composite、shadow composite、final 操作按实际执行范围建立作用域，纯 compute pass 同样记录。
   程序选择关联资源身份与输出附件，选中操作在支持的 GL 后端发出包含 session、frame、view、operation 的 marker，
   JSONL 保存相同标签及发送结果，供外部抓帧对照。异常退出恢复父操作。
+- 地形现场证据经 `TerrainCapture` 关联任务提交、worker 执行、延迟捕获、网格安装和绘制批次。
+  异步操作保存提交时的帧与对象，通过父操作编号关联；旧会话任务进入新会话时停止采集。
+  DEBUG 产物为 section 生命周期及每个 pass 的网格分配身份；透明排序更新索引代次并保留构建来源。
+  批次缓存保存实际命令对应的 section，筛选匹配任一成员时记录整批状态，字段标明 `shared_batch`。
+  GPU 裁剪分别保存输出槽位归属和实际间接命令；按需读取后恢复原 buffer 绑定。
+  普通产物跳过诊断编号分配、网格来源数组与批次成员列表。
 - Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
   finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间
   作为独立工作量，按线程、阶段和 pass 向 JGDT 输出总量、最大值、样本数及帧范围。

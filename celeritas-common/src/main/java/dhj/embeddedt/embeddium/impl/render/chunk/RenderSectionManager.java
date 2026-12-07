@@ -519,6 +519,9 @@ public abstract class RenderSectionManager {
 
     protected abstract boolean isSectionVisuallyEmpty(int x, int y, int z);
 
+    /** Supplies the host's dimension identity for copied diagnostic section subjects. */
+    protected Integer captureDimension() { return null; }
+
     public void onSectionAdded(int x, int y, int z) {
         long key = PositionUtil.packSection(x, y, z);
 
@@ -528,7 +531,7 @@ public abstract class RenderSectionManager {
 
         RenderRegion region = this.regions.createForChunk(x, y, z);
 
-        RenderSection renderSection = new RenderSection(region, x, y, z);
+        RenderSection renderSection = new RenderSection(region, x, y, z, captureDimension());
         region.addSection(renderSection);
         renderSection.setMetadataSink(this.metadataSink);
 

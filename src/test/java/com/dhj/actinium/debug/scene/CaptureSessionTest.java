@@ -107,6 +107,32 @@ class CaptureSessionTest {
         }
     }
 
+    @Test void sectionSelectionRetainsSharedBatchSubjectAndRestoresParent() throws IOException {
+        try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.SECTION, "x=3;y=4;z=5"))) {
+            CaptureContext root = session.context();
+            RenderSubject pass = new RenderSubject(RenderSubject.Kind.PASS, Map.of("name", "solid"));
+            RenderSubject selected = new RenderSubject(RenderSubject.Kind.SECTION, Map.of("x", "3", "y", "4", "z", "5"));
+            RenderSubject excluded = new RenderSubject(RenderSubject.Kind.SECTION, Map.of("x", "6", "y", "4", "z", "5"));
+            try (CaptureScope scope = session.openRelated(pass, "terrain_batch", 0, List.of(excluded, selected))) {
+                assertTrue(scope.selected());
+                assertEquals(pass, session.context().subject());
+                assertEquals(root.frameId(), session.context().frameId());
+                session.event(CaptureEvidence.STATE, "batch_state", Map.of("stateScope", "shared_batch"), CaptureStackSite.NONE);
+            }
+            assertEquals(root, session.context());
+            try (CaptureScope scope = session.openRelated(pass, "terrain_batch", 0, List.of(excluded))) {
+                assertFalse(scope.selected());
+                assertFalse(session.wants(CaptureEvidence.STATE));
+            }
+            try (CaptureScope scope = session.openRelated(pass, "terrain_batch", 0, List.of())) {
+                assertFalse(scope.selected());
+            }
+            assertEquals(root, session.context());
+            session.endFrame(true);
+            assertEquals(1, events(session, "batch_state").size());
+        }
+    }
+
     @Test void nestedViewsRestoreContextAcrossExceptionsAndRejectWrongCloseOrder() {
         try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.ANY, ""))) {
             CaptureContext root = session.context();

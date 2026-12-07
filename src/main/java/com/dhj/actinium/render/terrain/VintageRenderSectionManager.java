@@ -120,6 +120,9 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     }
 
     @Override
+    protected Integer captureDimension() { return this.world.provider.getDimension(); }
+
+    @Override
     protected AsyncOcclusionMode getAsyncOcclusionMode() {
         return ActiniumRuntime.options().performance.asyncOcclusionMode;
     }

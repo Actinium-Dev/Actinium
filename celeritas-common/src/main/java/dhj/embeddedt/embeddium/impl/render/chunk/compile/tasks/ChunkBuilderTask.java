@@ -2,6 +2,9 @@ package dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 
 /**
  * Build tasks are immutable jobs (with optional prioritization) which contain all the necessary state to perform
@@ -14,6 +17,15 @@ import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
  * on the main thread.
  */
 public abstract class ChunkBuilderTask<OUTPUT> {
+    /** Identifies section work while allowing non-section executor jobs to use their enclosing subject. */
+    public RenderSection captureSection() { return null; }
+
+    /** Copies submission attribution; deferred work overrides this with its original build context. */
+    public CaptureContext captureParent() { return RenderCaptures.context(); }
+
+    /** Distinguishes a render-thread handoff from a cancelled task returning no output. */
+    public boolean captureDeferred() { return false; }
+
     /**
      * Executes the given build task asynchronously from the calling thread. The implementation should be careful not
      * to access or modify global mutable state.

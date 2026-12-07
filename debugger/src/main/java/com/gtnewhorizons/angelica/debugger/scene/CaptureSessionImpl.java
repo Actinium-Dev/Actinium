@@ -148,6 +148,16 @@ public final class CaptureSessionImpl implements CaptureSession {
 
     @Override
     public synchronized CaptureScope open(RenderSubject subject, String stage, long graphicsContextId, boolean view) {
+        return open(subject, stage, graphicsContextId, view, false);
+    }
+
+    @Override
+    public synchronized CaptureScope openRelated(RenderSubject subject, String stage, long graphicsContextId, List<RenderSubject> members) {
+        if (!isActive()) return CaptureScope.INACTIVE;
+        return open(subject, stage, graphicsContextId, false, members.stream().anyMatch(requested.filter()::matches));
+    }
+
+    private CaptureScope open(RenderSubject subject, String stage, long graphicsContextId, boolean view, boolean relatedSelection) {
         if (!isActive()) return CaptureScope.INACTIVE;
         Scope parent = current.get();
         if (parent != null && !valid(parent)) return CaptureScope.INACTIVE;
@@ -155,7 +165,7 @@ public final class CaptureSessionImpl implements CaptureSession {
         Objects.requireNonNull(stage);
         long frameId = parent == null ? -1 : parent.context.frameId();
         long viewId = view ? ++nextView : parent == null ? 0 : parent.context.viewId();
-        boolean selected = parent != null && parent.context.selected() || requested.filter().matches(subject);
+        boolean selected = relatedSelection || parent != null && parent.context.selected() || requested.filter().matches(subject);
         return openScope(subject, stage, graphicsContextId, view, frameId, viewId,
             parent == null ? 0 : parent.context.operationId(), selected);
     }
