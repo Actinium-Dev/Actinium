@@ -91,6 +91,10 @@ public final class DebugEntrypoint {
     private static final CpuProfileOutput CPU_LOG = new CpuProfileLogImpl();
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         () -> ActiniumRuntime.options().debug.collectCpuProfiles(), System::nanoTime, new CpuProfileOutput() {
+            @Override public boolean capturesTimings() {
+                var settings = ActiniumRuntime.options().debug;
+                return settings.lowFrameMonitoring || settings.enableActiniumPerfDebug();
+            }
             @Override public void timing(CpuTiming timing) {
                 LOW.cpu(timing);
                 if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.timing(timing);

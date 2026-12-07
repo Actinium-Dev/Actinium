@@ -223,6 +223,7 @@ class RenderStageDiagnosticsTest {
     }
 
     private static final class Output implements CpuProfileOutput {
+        @Override public boolean capturesTimings() { return true; }
         @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
         final List<CpuTiming> timings = new ArrayList<>();
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }

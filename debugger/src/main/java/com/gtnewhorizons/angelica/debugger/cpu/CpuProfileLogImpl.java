@@ -17,6 +17,8 @@ public final class CpuProfileLogImpl implements CpuProfileOutput {
     private final Map<Key, Window> windows = new LinkedHashMap<>();
     private final Map<ProfileCounter, Long> counters = new EnumMap<>(ProfileCounter.class);
 
+    @Override public boolean capturesTimings() { return true; }
+
     @Override
     public void task(TaskEvent event) {
         LOGGER.info(

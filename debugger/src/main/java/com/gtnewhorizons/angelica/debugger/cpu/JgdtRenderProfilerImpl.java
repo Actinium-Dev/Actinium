@@ -107,6 +107,7 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
                 if (count != point.samplePeriod()) return 0;
             }
             state.ensureCapacity();
+            boolean captureTiming = output.capturesTimings();
             ProfileScope scope = Profiler.zone(point.name());
             int index = state.depth++;
             state.scopes[index] = scope;
@@ -114,7 +115,8 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
             state.tokens[index] = token;
             state.frames[index] = frameId;
             state.taskIds[index] = taskId < 0 ? (index == 0 ? 0 : state.taskIds[index - 1]) : taskId;
-            state.starts[index] = clock.getAsLong();
+            state.captureTimings[index] = captureTiming;
+            state.starts[index] = captureTiming ? clock.getAsLong() : 0;
             state.queueWaits[index] = queueWaitNanos;
             state.stack[index] = point;
             return token;
@@ -126,17 +128,20 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
         if (token == 0) return;
         State state = local.get();
         if (state == null) throw new IllegalStateException("CPU interval ended on a different thread: " + token);
-        CpuTiming timing;
+        CpuTiming timing = null;
+        ProfilePoint point;
         ProfileScope scope;
         synchronized (state) {
             int index = state.depth - 1;
             if (index < 0 || state.tokens[index] != token) {
                 throw new IllegalStateException("CPU interval ended on a different thread or out of order: " + token);
             }
-            long end = clock.getAsLong();
-            ProfilePoint point = state.stack[index];
-            timing = new CpuTiming(token, index == 0 ? 0 : state.tokens[index - 1], state.frames[index],
-                state.threadId, point, state.starts[index], end, state.queueWaits[index], state.details[index], state.taskIds[index]);
+            point = state.stack[index];
+            if (state.captureTimings[index]) {
+                timing = new CpuTiming(token, index == 0 ? 0 : state.tokens[index - 1], state.frames[index],
+                    state.threadId, point, state.starts[index], clock.getAsLong(), state.queueWaits[index],
+                    state.details[index], state.taskIds[index]);
+            }
             scope = state.scopes[index];
             state.scopes[index] = null;
             state.stack[index] = null;
@@ -146,10 +151,10 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
         try {
             scope.close();
         } finally {
-            output.timing(timing);
+            if (timing != null) output.timing(timing);
             dirty.set(true);
         }
-        if (timing.point().equals(ProfilePoint.FRAME)) Profiler.frameMark();
+        if (point.equals(ProfilePoint.FRAME)) Profiler.frameMark();
     }
 
     @Override
@@ -163,14 +168,16 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
             local.set(state);
             Profiler.setThreadName(state.threadName);
         }
-        CpuTiming timing;
-        synchronized (state) {
-            long parent = state.depth == 0 ? 0 : state.tokens[state.depth - 1];
-            long frame = state.depth == 0 ? frameId : state.frames[state.depth - 1];
-            timing = new CpuTiming(sequence.incrementAndGet(), parent, frame, state.threadId,
-                point, startNanos, endNanos, -1, detail, state.depth == 0 ? 0 : state.taskIds[state.depth - 1]);
+        if (output.capturesTimings()) {
+            CpuTiming timing;
+            synchronized (state) {
+                long parent = state.depth == 0 ? 0 : state.tokens[state.depth - 1];
+                long frame = state.depth == 0 ? frameId : state.frames[state.depth - 1];
+                timing = new CpuTiming(sequence.incrementAndGet(), parent, frame, state.threadId,
+                    point, startNanos, endNanos, -1, detail, state.depth == 0 ? 0 : state.taskIds[state.depth - 1]);
+            }
+            output.timing(timing);
         }
-        output.timing(timing);
         Profiler.plot(point.name() + ".measured_ms", (endNanos - startNanos) / 1_000_000.0);
         dirty.set(true);
     }
@@ -186,7 +193,7 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
             if (index < 0 || state.tokens[index] != token) {
                 throw new IllegalStateException("CPU detail requires the current interval: " + token);
             }
-            state.details[index] = detail;
+            if (state.captureTimings[index]) state.details[index] = detail;
         }
     }
 
@@ -255,6 +262,7 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
         long[] frames = new long[16];
         long[] taskIds = new long[16];
         long[] starts = new long[16];
+        boolean[] captureTimings = new boolean[16];
         long[] queueWaits = new long[16];
         ProfilePoint[] stack = new ProfilePoint[16];
         ProfileScope[] scopes = new ProfileScope[16];
@@ -272,6 +280,7 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
             frames = Arrays.copyOf(frames, size);
             taskIds = Arrays.copyOf(taskIds, size);
             starts = Arrays.copyOf(starts, size);
+            captureTimings = Arrays.copyOf(captureTimings, size);
             queueWaits = Arrays.copyOf(queueWaits, size);
             stack = Arrays.copyOf(stack, size);
             scopes = Arrays.copyOf(scopes, size);

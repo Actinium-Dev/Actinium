@@ -61,6 +61,7 @@ class ChunkUploadTraceGLTest extends GLStateManagerIntegrationFixture {
     @BeforeAll
     static void install() {
         RenderProfiling.install(new JgdtRenderProfilerImpl(ENABLED::get, System::nanoTime, new CpuProfileOutput() {
+            @Override public boolean capturesTimings() { return true; }
             @Override public void task(TaskEvent event) { EVENTS.add(event); }
             @Override public void timing(CpuTiming timing) { TIMINGS.add(timing); }
             @Override public void snapshot(ProfileSnapshot snapshot) { assertNotNull(snapshot); }

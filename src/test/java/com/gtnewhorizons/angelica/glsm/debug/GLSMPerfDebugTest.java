@@ -41,6 +41,7 @@ class GLSMPerfDebugTest {
     private final List<CpuTiming> timings = new ArrayList<>();
     private final List<String> reports = new ArrayList<>();
     private final RenderProfiler profiler = new JgdtRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
+        @Override public boolean capturesTimings() { return true; }
         @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
         @Override public synchronized void timing(CpuTiming timing) { timings.add(timing); }
         @Override public void snapshot(ProfileSnapshot snapshot) {}

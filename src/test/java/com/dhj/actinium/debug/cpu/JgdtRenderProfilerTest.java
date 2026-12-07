@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import net.morphismmc.jgdt.profiler.Profiler;
 import net.morphismmc.jgdt.profiler.ProfilerBackend;
 
@@ -309,8 +311,10 @@ class JgdtRenderProfilerTest {
         }
     }
 
-    @Test
-    void backendFailureDuringCloseStillCompletesEvidenceAndAllowsNextInterval() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void backendFailureDuringCloseStillCompletesEvidenceAndAllowsNextInterval(boolean captureTiming) {
+        output.timingEnabled = captureTiming;
         Backend backend = new Backend("failing");
         Profiler.registerBackend(backend);
         try {
@@ -320,7 +324,8 @@ class JgdtRenderProfilerTest {
             backend.failClose = false;
             long next = profiler.beginCpu(ProfilePoint.WORLD, 2);
             profiler.endCpu(next);
-            assertEquals(List.of(1L, 2L), output.timings.stream().map(CpuTiming::frameId).toList());
+            assertEquals(captureTiming ? List.of(1L, 2L) : List.of(),
+                output.timings.stream().map(CpuTiming::frameId).toList());
             assertTrue(output.timings.stream().allMatch(timing -> timing.parentToken() == 0));
             assertEquals(backend.opened, backend.closed);
         } finally {
@@ -328,10 +333,70 @@ class JgdtRenderProfilerTest {
         }
     }
 
+    @Test
+    void jgdtOnlyIntervalsKeepZonesFramesAndPlotsWithoutLocalTimingReads() {
+        output.timingEnabled = false;
+        AtomicLong clockReads = new AtomicLong();
+        RenderProfiler collector = new JgdtRenderProfilerImpl(enabled::get, () -> {
+            clockReads.incrementAndGet();
+            return clock.get();
+        }, output);
+        long initialReads = clockReads.get();
+        Backend backend = new Backend("jgdt-only");
+        Profiler.registerBackend(backend);
+        try {
+            long frame = collector.beginCpu(ProfilePoint.FRAME, 7);
+            long world = collector.beginCpu(ProfilePoint.WORLD, 7);
+            assertThrows(IllegalStateException.class, () -> collector.endCpu(frame));
+            collector.detail(world, "world");
+            collector.recordCpu(new ProfilePoint("measured"), 7, 1_000_000, 3_000_000, null);
+            collector.endCpu(world);
+            collector.endCpu(frame);
+            assertEquals(initialReads, clockReads.get());
+            assertTrue(output.timings.isEmpty());
+            assertEquals(2, backend.opened.size());
+            assertEquals(List.of(backend.opened.getLast(), backend.opened.getFirst()), backend.closed);
+            assertEquals(1, backend.frames);
+            assertEquals(List.of(new Plot("measured.measured_ms", 2.0)), backend.plots);
+        } finally {
+            Profiler.unregisterBackend(backend);
+        }
+    }
+
+    @Test
+    void localTimingSelectionIsRetainedForEachIntervalAndResetWhenSlotsAreReused() {
+        long retained = profiler.beginCpu(ProfilePoint.WORLD, 1);
+        clock.addAndGet(10);
+        output.timingEnabled = false;
+        long skipped = profiler.beginCpu(ProfilePoint.TICK, 1);
+        clock.addAndGet(20);
+        output.timingEnabled = true;
+        profiler.endCpu(skipped);
+        output.timingEnabled = false;
+        clock.addAndGet(30);
+        profiler.endCpu(retained);
+        assertEquals(1, output.timings.size());
+        assertEquals(ProfilePoint.WORLD, output.timings.getFirst().point());
+        assertEquals(60, output.timings.getFirst().elapsedNanos());
+
+        long untimed = profiler.beginCpu(ProfilePoint.WORLD, 2);
+        output.timingEnabled = true;
+        profiler.endCpu(untimed);
+        long resumed = profiler.beginCpu(ProfilePoint.WORLD, 3);
+        clock.addAndGet(40);
+        profiler.endCpu(resumed);
+        assertEquals(List.of(1L, 3L), output.timings.stream().map(CpuTiming::frameId).toList());
+        assertEquals(40, output.timings.getLast().elapsedNanos());
+    }
+
+    private record Plot(String name, double value) {}
+
     private static final class Backend implements ProfilerBackend {
         private final String name;
         private final List<Object> opened = new ArrayList<>();
         private final List<Object> closed = new ArrayList<>();
+        private final List<Plot> plots = new ArrayList<>();
+        private int frames;
         private boolean failClose;
 
         Backend(String name) { this.name = name; }
@@ -347,13 +412,15 @@ class JgdtRenderProfilerTest {
             if (failClose) throw new IllegalStateException("Backend close failed");
         }
         @Override public void mark(String name, int color) {}
-        @Override public void frameMark() {}
-        @Override public void plot(String name, double value) {}
+        @Override public void frameMark() { frames++; }
+        @Override public void plot(String name, double value) { plots.add(new Plot(name, value)); }
         @Override public void plot(String name, long value) {}
         @Override public void setThreadName(String name) {}
     }
 
     private static final class Output implements CpuProfileOutput {
+        boolean timingEnabled = true;
+        @Override public boolean capturesTimings() { return timingEnabled; }
         final List<TaskEvent> tasks = new ArrayList<>();
         @Override public synchronized void task(TaskEvent event) { tasks.add(event); }
         final List<CpuTiming> timings = new ArrayList<>();

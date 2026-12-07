@@ -131,6 +131,11 @@ UTF-8 元数据、异步期间继续采集、地形单独变化、退出等待�
 `JgdtRenderProfilerImpl` 已替换 `LocalRenderProfilerImpl`，zone、frame mark、线程命名、plot 和工具分发委托 JGDT。
 Tracy、ITT、JFR、NVTX 与 Signpost 分别由 GUI 手动选择；JVM 指标采集独立开启。
 Actinium 保留帧、任务、排队、上传与工作量证据。
+本地 CPU 区间时间戳与 `CpuTiming` 仅在 CPU 日志或 low 帧监测开启时采集；
+仅使用 JGDT 输出时保留 scope、frame mark 和 plot。每个区间在开始时固定本地采集选择，
+开关切换后按该选择结束。回归测试覆盖嵌套、槽位复用、开关切换及后端关闭异常。
+2026-12-07 串行 `check build --no-daemon --no-parallel --max-workers=1` 通过，
+耗时 4 分 38 秒，日志为 `build/jgdt-local-timing-final.log`。
 
 low 帧监测已实现异常前后窗口、GAMEPLAY 状态筛选、1% low 与 0.1% low、冷却与合并，
 异步导出 ZIP、JSON、HTML、JFR 与完整日志快照。报告只包含英文数据、状态、必要标题与错误。

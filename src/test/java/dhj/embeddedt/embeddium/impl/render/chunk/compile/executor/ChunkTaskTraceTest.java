@@ -169,6 +169,7 @@ class ChunkTaskTraceTest {
     }
 
     private static final class Output implements CpuProfileOutput {
+        @Override public boolean capturesTimings() { return true; }
         final List<TaskEvent> events = new ArrayList<>();
         final List<CpuTiming> timings = new ArrayList<>();
         @Override public synchronized void task(TaskEvent event) { events.add(event); }
