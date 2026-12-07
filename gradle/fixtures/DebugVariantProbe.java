@@ -11,7 +11,9 @@ import org.objectweb.asm.commons.Remapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.jar.JarFile;
 
 /** Exercises artifact selection and inactive startup through the packaged public API. */
@@ -49,8 +51,62 @@ public final class DebugVariantProbe {
             throw new AssertionError("Capability initialization started recording");
         }
         if (Files.exists(Path.of("diagnostics"))) throw new AssertionError("Inactive startup created recording files");
+        verifyProfilerSelections(debug);
         if (!debug) verifyNormalReferences(arguments[1], arguments[2]);
         System.out.println("Variant probe passed: debug=" + debug);
+    }
+
+    private static void verifyProfilerSelections(boolean debug) throws Exception {
+        var defaults = new SodiumGameOptions.DebugSettings();
+        if (defaults.collectCpuProfiles() || defaults.profilerTracy || defaults.profilerItt
+            || defaults.profilerJfr || defaults.profilerNvtx || defaults.profilerSignpost
+            || defaults.profilerJvmMetrics || defaults.profilerTracyGpu || defaults.renderDoc
+            || defaults.renderDocVulkanLayer || defaults.lowFrameMonitoring || defaults.jfrRecording) {
+            throw new AssertionError("New settings selected a diagnostic tool");
+        }
+        List<Consumer<SodiumGameOptions.DebugSettings>> selections = List.of(
+            options -> options.profilerTracy = true,
+            options -> options.profilerItt = true,
+            options -> options.profilerJfr = true,
+            options -> options.profilerNvtx = true,
+            options -> options.profilerSignpost = true,
+            options -> options.lowFrameMonitoring = true,
+            options -> options.jfrRecording = true);
+        for (var selection : selections) {
+            var options = new SodiumGameOptions.DebugSettings();
+            selection.accept(options);
+            if (options.collectCpuProfiles() != debug) {
+                throw new AssertionError("Individual tool selection bypassed artifact capability");
+            }
+        }
+        String name = "diagnostic-selection-probe.json";
+        Path file = Path.of("config", name);
+        Files.deleteIfExists(file);
+        try {
+            var options = SodiumGameOptions.load(name);
+            selections.forEach(selection -> selection.accept(options.debug));
+            options.debug.profilerJvmMetrics = true;
+            options.debug.profilerTracyGpu = true;
+            options.debug.renderDoc = true;
+            options.debug.renderDocVulkanLayer = true;
+            options.debug.renderDocPath = "capture runtime";
+            options.debug.profilerIttPath = "profiler runtime";
+            options.save();
+            var restored = SodiumGameOptions.load(name).debug;
+            if (!restored.profilerTracy || !restored.profilerItt || !restored.profilerJfr
+                || !restored.profilerNvtx || !restored.profilerSignpost || !restored.lowFrameMonitoring
+                || !restored.jfrRecording || !restored.profilerJvmMetrics || !restored.profilerTracyGpu
+                || !restored.renderDoc || !restored.renderDocVulkanLayer
+                || !restored.renderDocPath.equals(options.debug.renderDocPath)
+                || !restored.profilerIttPath.equals(options.debug.profilerIttPath)) {
+                throw new AssertionError("Saved diagnostic choices were lost");
+            }
+            if (restored.collectCpuProfiles() != debug) {
+                throw new AssertionError("Restored choices bypassed artifact capability");
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     private static void verifyNormalReferences(String normalPath, String debugPath) throws Exception {

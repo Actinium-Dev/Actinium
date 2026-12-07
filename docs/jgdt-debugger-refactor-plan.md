@@ -157,6 +157,17 @@ DEBUG 内 JGDT Java 条目压缩后为 192,593 字节，native 条目为 1,459,6
 28 个原生库及各自 SHA-256 资源均保留；九个模块的代表类型在 Java 21/25 验证进程中
 从最终 DEBUG Jar 加载，验证 classpath 只提供最终产物和宿主依赖。
 
+配置验收补充通过：`DebugVariantProbe` 在普通/DEBUG 两种最终 Jar、Java 21/25 上逐项选择
+JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实际配置保存和重新加载，
+验证工具选择、RenderDoc/Vulkan 选项和库路径保留。首次配置全部关闭，
+普通版保留用户选择且采集保持关闭。补充验证后的完整 `check` 通过。
+
+实机验收仍需用户提供以下结果：
+
+- DEBUG 页启用 RenderDoc 后重启，在世界内使用热键生成 RDC，并由 RenderDoc 打开；检查阶段与资源名称。
+- JFR 快照导出、Tracy CPU/GPU 时间线，以及实际掉帧时的 ZIP、HTML、JSON 和关联日志。
+- 普通/DEBUG 切换、全部诊断关闭时的性能对比、光影及世界重载、SDL 呈现和退出清理。
+
 ## 目标与验收
 
 范围为 Actinium 的渲染诊断：CPU 性能区间、GPU 计时、图形抓帧、状态和像素探针、崩溃前渲染事件，以及异常帧和 low 帧下降时的自动取证。通过 JGDT 向现成分析工具输出数据，项目负责 Minecraft 阶段语义、采样策略、配置、资源生命周期与证据关联。
