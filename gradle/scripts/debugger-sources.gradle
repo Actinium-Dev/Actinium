@@ -1,3 +1,10 @@
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('https://jitpack.io') } }
+        filter { includeGroup('com.github.DHJComical.jgdt') }
+    }
+}
+
 sourceSets {
     debug {
         compileClasspath += sourceSets.main.output + files(provider { sourceSets.main.compileClasspath })
@@ -14,6 +21,10 @@ configurations {
 dependencies {
     debugImplementation project(':debugger')
     testImplementation project(':debugger')
+    testImplementation 'org.apache.logging.log4j:log4j-core:2.24.3'
+    testImplementation files(provider { rootProject.project(':debugger').configurations.jgdtLibraries })
+    testImplementation files(provider { rootProject.project(':debugger').sourceSets.jfr.output })
+        .builtBy(':debugger:jfrClasses')
     testImplementation sourceSets.debug.output
 }
 
