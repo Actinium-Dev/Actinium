@@ -26,6 +26,8 @@ public final class TracyGpuTimelineImpl implements GpuTimeline {
     @Override
     public synchronized Zone begin(long generation, GpuStage stage, LongSupplier timestamp) {
         if (!enabled.getAsBoolean()) return null;
+        long connectionId = Tracy.connectionId();
+        if (connectionId == 0) return null;
         Context context = contexts.computeIfAbsent(generation, key -> {
             TracyGpuContext nativeContext = Tracy.createGpuContext(GpuContextType.OPENGL, timestamp.getAsLong(), 1.0f);
             nativeContext.setName("Actinium OpenGL " + key);
@@ -33,6 +35,10 @@ public final class TracyGpuTimelineImpl implements GpuTimeline {
             return new Context(nativeContext);
         });
         if (!context.nativeContext.isAvailable()) return null;
+        if (context.connectionId != connectionId) {
+            context.ids.clear();
+            context.connectionId = connectionId;
+        }
         int start = context.ids.nextClearBit(0);
         int end = context.ids.nextClearBit(start + 1);
         if (end > 0xFFFF) {
@@ -43,7 +49,7 @@ public final class TracyGpuTimelineImpl implements GpuTimeline {
         context.ids.set(end);
         SourceLocation location = locations.computeIfAbsent(stage, key -> Tracy.sourceLocation(key.name()));
         context.nativeContext.zoneBegin(location, (short) start);
-        return new TimelineZone(context, start, end);
+        return new TimelineZone(context, start, end, connectionId);
     }
 
     @Override public synchronized void retire(long generation) { contexts.remove(generation); }
@@ -51,30 +57,38 @@ public final class TracyGpuTimelineImpl implements GpuTimeline {
     private static final class Context {
         final TracyGpuContext nativeContext;
         final BitSet ids = new BitSet(65536);
+        long connectionId;
         Context(TracyGpuContext nativeContext) { this.nativeContext = nativeContext; }
     }
 
     private final class TimelineZone implements Zone {
         private final Context context;
         private final int start, end;
-        private boolean ended, resolved;
-        TimelineZone(Context context, int start, int end) {
+        private final long connectionId;
+        private boolean ended, endSent, resolved;
+        TimelineZone(Context context, int start, int end, long connectionId) {
             this.context = context;
             this.start = start;
             this.end = end;
+            this.connectionId = connectionId;
         }
         @Override public void end() {
             if (ended || resolved) throw new IllegalStateException("Tracy GPU zone already ended");
-            context.nativeContext.zoneEnd((short) end);
+            endSent = Tracy.connectionId() == connectionId;
+            if (endSent) context.nativeContext.zoneEnd((short) end);
             ended = true;
         }
         @Override public void complete(long beginTime, long endTime) {
             if (!ended || resolved) throw new IllegalStateException("Invalid Tracy GPU completion");
-            context.nativeContext.emitGpuTime((short) start, beginTime);
-            context.nativeContext.emitGpuTime((short) end, endTime);
+            if (endSent && Tracy.connectionId() == connectionId) {
+                context.nativeContext.emitGpuTime((short) start, beginTime);
+                context.nativeContext.emitGpuTime((short) end, endTime);
+            }
             synchronized (TracyGpuTimelineImpl.this) {
-                context.ids.clear(start);
-                context.ids.clear(end);
+                if (context.connectionId == connectionId) {
+                    context.ids.clear(start);
+                    context.ids.clear(end);
+                }
             }
             resolved = true;
         }

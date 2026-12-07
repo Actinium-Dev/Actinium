@@ -79,7 +79,8 @@ moltenvk（独立分发，不参与主 jar 合并）
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
   上下文销毁前删除当前查询；原生销毁已完成时取消对应记录，禁止访问其他上下文的同号查询。
   `TracyGpuTimelineImpl` 通过 JGDT 发布同一组查询结果，独立分配 16 位查询编号，
-  结果发布后释放编号。每个真实上下文首次选择 Tracy GPU 时读取一次驱动时间进行校准。
+  结果发布后释放编号。每个真实上下文首次连接 Tracy GPU 时读取一次驱动时间进行校准。
+  GPU 区间必须属于当前 Tracy 连接，重连后丢弃旧连接的延迟结果并重置查询编号。
 - 掉帧监测由 `LowFrameMonitor` 保存游戏帧与 CPU、GPU、任务、呈现证据。加载、暂停、
   后台、GUI 与预热分别标记；环境变化重建比较基线。尖峰或持续低帧触发离线 ZIP，
   包含 HTML、JSON、完整会话日志和已启用的 JFR 快照。采样历史与导出队列按字节限制，
@@ -91,7 +92,9 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 ### 打包
 
-JGDT 使用 JitPack 固定提交 `521d0c3`，依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
+JGDT 的八个模块使用 JitPack 固定提交 `521d0c3`；Tracy 使用本地修复版
+`0.15.0-0.1.0-local-session.1`，构建方式见 [Tracy 连接修复](compat/tracy.md)。
+依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
 Tracy 的六个平台 native 分类器在业务字节码降级后并入 DEBUG Jar。保留 JGDT 原包名、
 service 注册、Java 11/25 版本化类和 native 校验文件，JFR 录制实现放在 Java 21 目录。
 早期入口将 JGDT 和 JFR 包排除出 LaunchClassLoader 转换，将 `jdk.jfr` 委托给平台类加载器，

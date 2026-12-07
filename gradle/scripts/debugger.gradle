@@ -307,3 +307,50 @@ def verifyJgdtArtifacts = tasks.register('verifyJgdtArtifacts') {
 }
 
 tasks.named('check') { dependsOn verifyJgdtArtifacts }
+
+def tracyCapture = providers.gradleProperty('tracyCaptureExecutable')
+def verifyTracyCapture = tasks.register('verifyTracyCapture') {
+    group = 'verification'
+    description = 'Connects Tracy to the DEBUG artifact and verifies GPU capture reconnects on Java 21 and 25.'
+    dependsOn debugDistribution
+    doLast {
+        if (!tracyCapture.isPresent()) {
+            throw new GradleException('Set -PtracyCaptureExecutable to the Tracy 0.15.0 capture executable')
+        }
+        def executable = file(tracyCapture.get())
+        if (!executable.isFile()) throw new GradleException("Tracy capture executable missing: " + executable)
+        def exporter = new File(executable.parentFile, 'tracy-csvexport' + (executable.name.endsWith('.exe') ? '.exe' : ''))
+        if (!exporter.isFile()) throw new GradleException("Tracy CSV export executable missing: " + exporter)
+        def probeRoot = layout.buildDirectory.dir('tracy-capture-probe').get().asFile
+        def classes = new File(probeRoot, 'classes')
+        def services = new File(classes, 'META-INF/services')
+        services.mkdirs()
+        new File(services, 'java.lang.Runnable').setText('actinium.probe.TracyCaptureProbe' + System.lineSeparator(), 'UTF-8')
+        def classpath = ([classes, debugDistribution.get().archiveFile.get().asFile]
+            + configurations.vanillaLaunchwrapper.files + configurations.forgeLoadingTestClasspath.files)
+            .collect { it.absolutePath }.join(File.pathSeparator)
+        def run = { File command, List arguments, File directory, String port ->
+            def builder = new ProcessBuilder(([command.absolutePath] + arguments).collect { it.toString() })
+                .directory(directory).redirectErrorStream(true)
+            builder.environment().put('TRACY_PORT', port)
+            def process = builder.start()
+            def output = process.inputStream.getText('UTF-8')
+            if (process.waitFor() != 0) throw new GradleException('Tracy capture probe failed:' + System.lineSeparator() + output)
+            logger.lifecycle(output.trim())
+        }
+        def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
+        run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
+            '-d', classes.absolutePath, file('gradle/fixtures/JgdtArtifactProbe.java').absolutePath,
+            file('gradle/fixtures/TracyCaptureProbe.java').absolutePath], probeRoot, '18086')
+        [21, 25].each { version ->
+            def directory = new File(probeRoot, "java-" + version)
+            directory.mkdirs()
+            def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
+            run(launcher, ['--enable-native-access=ALL-UNNAMED', '-Dactinium.probe.tracyCapture=' + executable.absolutePath,
+                '-Dactinium.probe.tracyCsvExport=' + exporter.absolutePath,
+                '-cp', classpath, 'JgdtArtifactProbe'], directory, '18086')
+        }
+    }
+}
+
+if (tracyCapture.isPresent()) tasks.named('check') { dependsOn verifyTracyCapture }
