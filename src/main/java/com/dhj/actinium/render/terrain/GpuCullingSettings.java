@@ -1,22 +1,27 @@
 package com.dhj.actinium.render.terrain;
 
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
-import com.gtnewhorizons.angelica.lwjgl3.Lwjgl3GLRenderBackend;
+import com.dhj.actinium.config.hardware.HardwarePresetBootstrap;
+import com.dhj.actinium.config.hardware.HardwareProfile;
+import com.dhj.actinium.config.hardware.HardwareProfileCatalogImpl;
+import com.dhj.actinium.config.hardware.HardwareProfileMatcherImpl;
+import com.dhj.actinium.config.hardware.ResolvedHardwarePreset;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareSnapshot;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
 import dhj.embeddedt.embeddium.impl.runtime.EmbeddiumRuntimeOptions;
-import net.minecraft.util.Util;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
 
-import java.io.IOException;
+import java.nio.file.Paths;
+import java.util.List;
 
 /**
- * Applies terrain settings after the client has a current graphics context.
+ * Applies hardware presets and terrain settings in memory after the client has a current graphics context.
  */
 public final class GpuCullingSettings {
     private static final Logger LOGGER = LogManager.getLogger(GpuCullingSettings.class);
@@ -24,42 +29,46 @@ public final class GpuCullingSettings {
     private GpuCullingSettings() {
     }
 
-    /** Replaces unsupported settings before the first terrain renderer or options screen uses them. */
+    /** Discovers hardware, applies unified presets, and clamps unsupported terrain settings in memory. */
     public static void initialize(SodiumGameOptions options) {
+        HardwarePresetBootstrap.initialize(options);
         initializeIndirectTerrainBufferReuse(options.advanced.reuseIndirectTerrainBuffers);
         boolean supportsIndirect = MultiDrawModeResolver.supportsMultiDrawIndirect();
         GpuCulling.Availability hardware = GpuCulling.hardwareAvailability();
         boolean changed = applyHardwareLimits(options, supportsIndirect, hardware == GpuCulling.Availability.AVAILABLE);
         apply(options);
         if (changed) {
-            LOGGER.info("Adjusted terrain settings: multidraw={}, culling={} (indirect supported={}, compute capability={})",
+            LOGGER.info("Adjusted terrain settings in memory: multidraw={}, culling={} (indirect supported={}, compute capability={})",
                     options.advanced.multiDrawMode, options.performance.gpuCullingMode, supportsIndirect, hardware);
-            if (!options.isReadOnly()) {
-                try {
-                    SodiumGameOptions.writeToDisk(options);
-                } catch (IOException e) {
-                    LOGGER.error("Could not save adjusted terrain settings", e);
-                }
-            }
         }
     }
 
     private static void initializeIndirectTerrainBufferReuse(boolean enabled) {
-        if (enabled && Util.getOSType() == Util.EnumOS.WINDOWS
-                && BackendManager.RENDER_BACKEND instanceof Lwjgl3GLRenderBackend backend) {
-            String renderer = backend.getString(GL11.GL_RENDERER);
-            String version = backend.getString(GL11.GL_VERSION);
-            if (hasIntelIndirectTerrainBufferIssue(renderer, version)) {
-                LOGGER.info("Disabled indirect terrain buffer reuse on {} ({})", renderer, version);
-                enabled = false;
-            }
+        if (enabled && HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.INTEL_INDIRECT_TERRAIN_BUFFER_NO_REUSE, false)) {
+            HardwareSnapshot snapshot = HardwareDiscoveryBridge.snapshot();
+            LOGGER.info("Disabled indirect terrain buffer reuse via hardware quirk on {} ({})",
+                    snapshot != null ? snapshot.glRenderer() : "unknown",
+                    snapshot != null ? snapshot.glVersion() : "unknown");
+            enabled = false;
         }
         EmbeddiumRuntimeOptions.setReuseIndirectTerrainBuffers(enabled);
     }
 
     static boolean hasIntelIndirectTerrainBufferIssue(String renderer, String version) {
-        return "Intel(R) Iris(R) Xe Graphics".equals(renderer)
-                && version != null && version.endsWith(" - Build 32.0.101.7092");
+        if (renderer == null || version == null) {
+            return false;
+        }
+        HardwareSnapshot snapshot = HardwareSnapshot.builder()
+                .osFamily("windows")
+                .backend("opengl")
+                .glVendor("Intel")
+                .glRenderer(renderer)
+                .glVersion(version)
+                .build();
+        List<HardwareProfile> builtin = new HardwareProfileCatalogImpl()
+                .load(Paths.get("__nonexistent_config__"), Paths.get("__nonexistent_system__"));
+        ResolvedHardwarePreset preset = new HardwareProfileMatcherImpl().match(snapshot, builtin);
+        return Boolean.TRUE.equals(preset.quirkOverride(HardwareQuirk.INTEL_INDIRECT_TERRAIN_BUFFER_NO_REUSE));
     }
 
     static boolean applyHardwareLimits(SodiumGameOptions options, boolean supportsIndirect, boolean supportsCompute) {

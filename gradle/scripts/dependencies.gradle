@@ -103,6 +103,7 @@ dependencies {
         // Gnetum 1.4.3 raw jar: GnetumHudCachingCompatTransformerTest feeds the real
         // GuiIngameForgeMixin class bytes through the transformer (sha1 matches CurseForge 1220460).
         testImplementation "maven.modrinth:gnetum:1.4.3"
+        testImplementation('com.cleanroommc:modularui:3.3.0') { transitive = false }
         testImplementation files(sharedMinecraftCompileClasspath())
     }
     glIntegrationTestImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
@@ -165,7 +166,7 @@ dependencies {
     // Draconic Evolution
     modCompileOnly 'maven.modrinth:draconic-evolution:2.3.28.354'
     modCompileOnly 'maven.modrinth:brandons-core:2.4.20.162'
-    modCompileOnly 'codechicken:CodeChickenLib:3.3.8'
+    modCompileOnly 'codechicken:CodeChickenLib:3.3.8:dev'
     modCompileOnly 'curse.maven:lumenized-1234162:6734060'
     modCompileOnly "curse.maven:redstoneflux-270789:2920436"
 
@@ -205,7 +206,7 @@ dependencies {
     // panorama; the GTNH skybox renderer must read the swapped field instead of hard-coded vanilla paths)
     modCompileOnly "curse.maven:biomes-o-plenty-220318:3558882"
     modCompileOnly 'curse.maven:revo-ui-1620532:8593682'
-    modCompileOnly('com.cleanroommc:modularui:3.1.6') { transitive = false }
+    modImplementation('com.cleanroommc:modularui:3.3.0') { transitive = false }
 
     modCompileOnly "curse.maven:somnia-refreshed-1062151:5544381"
 //    modImplementation "curse.maven:conquest-reforged-250077:2565963"

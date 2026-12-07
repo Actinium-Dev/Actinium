@@ -1,10 +1,15 @@
 package com.gtnewhorizons.angelica.glsm;
 
 public enum Vendor {
-    AMD("amd"),
+    AMD("amd", "ati"),
     INTEL("intel"),
     MESA("mesa"),
     NVIDIA("nvidia"),
+    QUALCOMM("qualcomm", "adreno"),
+    ARM("arm", "mali"),
+    APPLE("apple"),
+    IMAGINATION("imagination", "powervr"),
+    BROADCOM("broadcom"),
     UNKNOWN("");
 
     /**

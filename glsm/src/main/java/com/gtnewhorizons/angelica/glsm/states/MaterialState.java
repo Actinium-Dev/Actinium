@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.states;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
 import org.joml.Vector3f;
 import org.joml.Vector3i;
 import org.joml.Vector4f;
@@ -114,7 +116,7 @@ public class MaterialState implements ISettableState<MaterialState> {
         // glMaterial specifically for GL_COLOR_INDEXES. Other drivers do not do this.
         // This probably breaks things but who knows, GLSM is setup to track to what the
         // driver is doing for it right now.
-        if (GLStateManager.vendorIsNVIDIA()) {
+        if (HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.NVIDIA_COLOR_INDEXES_YZ_SWAP, GLStateManager.vendorIsNVIDIA())) {
             vector3f.set(newBuffer.get(0), newBuffer.get(2), newBuffer.get(1));
         } else {
             vector3f.set(newBuffer);

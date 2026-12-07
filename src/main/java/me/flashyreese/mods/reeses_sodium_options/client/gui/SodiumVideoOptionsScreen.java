@@ -22,7 +22,9 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoModOptions
 import me.flashyreese.mods.reeses_sodium_options.client.gui.option.RsoOption;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.search.SearchTextFieldWidget;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.state.OptionsScreenUiState;
+import com.dhj.actinium.config.ActiniumModernConfig;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.BaseWidget;
+import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.ConfigLayerSwitchWidget;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.widget.FlatButtonWidget;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.util.ResourceLocation;
@@ -42,6 +44,7 @@ public class SodiumVideoOptionsScreen extends GuiScreen implements PreviousScree
     private static final int TOOLBAR_BUTTON_Y_GAP = 5;
     private static final int TOP_ROW_HEIGHT = 20;
     private static final int TOP_ROW_Y_GAP = 26;
+    private static final int LAYER_SWITCH_WIDTH = 132;
 
     private final GuiScreen prevScreen;
     private final OptionsScreenUiState uiState;
@@ -49,6 +52,7 @@ public class SodiumVideoOptionsScreen extends GuiScreen implements PreviousScree
     private FlatButtonWidget applyButton, closeButton, undoButton;
     private boolean hasPendingChanges;
     private SearchTextFieldWidget searchTextField;
+    private ConfigLayerSwitchWidget layerSwitchWidget;
     private AbstractFrame rootFrame;
     private TabFrame tabFrame;
     private OptionIdentifier<?> requestedPage;
@@ -187,12 +191,19 @@ public class SodiumVideoOptionsScreen extends GuiScreen implements PreviousScree
 
         BasicFrame.Builder basicFrameBuilder = this.parentBasicFrameBuilder(basicFrameDim, tabFrameDim);
 
-        LayoutBounds searchTextFieldDim = new LayoutBounds(tabFrameDim.x(), topRowY, tabFrameDim.width(), TOP_ROW_HEIGHT);
+        int layerWidth = Math.min(LAYER_SWITCH_WIDTH, Math.max(90, tabFrameDim.width() / 4));
+        int searchWidth = Math.max(80, tabFrameDim.width() - layerWidth - TOOLBAR_BUTTON_GAP);
+        LayoutBounds searchTextFieldDim = new LayoutBounds(tabFrameDim.x(), topRowY, searchWidth, TOP_ROW_HEIGHT);
+        LayoutBounds layerSwitchDim = new LayoutBounds(tabFrameDim.getLimitX() - layerWidth, topRowY, layerWidth, TOP_ROW_HEIGHT);
 
         this.searchTextField = new SearchTextFieldWidget(searchTextFieldDim, this.modOptions, this.uiState,
                 tabFrameDim.height(), this::refreshSearchResults);
+        this.layerSwitchWidget = new ConfigLayerSwitchWidget(layerSwitchDim,
+                ActiniumModernConfig::activeLayer,
+                ActiniumModernConfig::setActiveLayer);
 
         basicFrameBuilder.addChild(() -> this.searchTextField);
+        basicFrameBuilder.addChild(() -> this.layerSwitchWidget);
 
         return basicFrameBuilder;
     }

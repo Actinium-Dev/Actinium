@@ -1,25 +1,28 @@
 package com.dhj.actinium.debug;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import cc.sirrus.modernconfig.api.ConfigFile;
+import cc.sirrus.modernconfig.api.ConfigFormat;
+import cc.sirrus.modernconfig.api.ModernConfigApi;
+import cc.sirrus.modernconfig.core.ConfigPathResolver;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.IOException;
-import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 
 /**
  * Reads debug options needed before the normal runtime configuration is available.
+ * Backed by {@code cc.sirrus.modernconfig} so both {@code .json5} and {@code .json}
+ * (including commented files) work seamlessly during early startup.
  */
 public final class ActiniumStartupDebugConfig {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumStartupDebugConfig");
-    private static final Path CONFIG_PATH = Paths.get("config", "actinium-options.json");
-    private static final Path LEGACY_CONFIG_PATH = Paths.get("config", "embeddium-options.json");
-    private static final Snapshot SNAPSHOT = loadSnapshot();
+    private static final String[] CANDIDATE_FILES = {
+        "actinium-options.json5",
+        "actinium-options.json",
+        "embeddium-options.json"
+    };
+    private static final Snapshot SNAPSHOT = loadSnapshot(ConfigPathResolver.resolveConfigDir());
     private static final boolean LWJGL_DEBUG = resolveLwjglDebug(System.getProperty("actinium.lwjglDebug"), SNAPSHOT.enableLwjglDebug);
 
     private ActiniumStartupDebugConfig() {
@@ -54,41 +57,32 @@ public final class ActiniumStartupDebugConfig {
         return override != null ? Boolean.parseBoolean(override) : configured;
     }
 
-    private static Snapshot loadSnapshot() {
-        Path path = Files.isRegularFile(CONFIG_PATH) ? CONFIG_PATH : LEGACY_CONFIG_PATH;
-        if (!Files.isRegularFile(path)) {
-            return Snapshot.DEFAULT;
-        }
-
-        try (Reader reader = Files.newBufferedReader(path)) {
-            JsonElement root = new JsonParser().parse(reader);
-            if (!root.isJsonObject()) {
+    static Snapshot loadSnapshot(Path configDir) {
+        for (String candidate : CANDIDATE_FILES) {
+            Path path = configDir.resolve(candidate);
+            if (!Files.isRegularFile(path)) {
+                continue;
+            }
+            try (ConfigFile file = ModernConfigApi.builder("actinium")
+                    .directory(configDir)
+                    .format(ConfigFormat.AUTO)
+                    .fileName(candidate)
+                    .open()) {
+                return new Snapshot(
+                    file.getBoolean("debug.enable_redirector_debug", false),
+                    file.getBoolean("debug.enable_redirector_log_spam", false),
+                    file.getBoolean("debug.enable_redirector_class_dump", false),
+                    file.getBoolean("debug.enable_lwjgl_debug", false)
+                );
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to read startup debug options from {}", path, e);
                 return Snapshot.DEFAULT;
             }
-
-            JsonObject debug = root.getAsJsonObject().getAsJsonObject("debug");
-            if (debug == null) {
-                return Snapshot.DEFAULT;
-            }
-
-            return new Snapshot(
-                getBoolean(debug, "enable_redirector_debug"),
-                getBoolean(debug, "enable_redirector_log_spam"),
-                getBoolean(debug, "enable_redirector_class_dump"),
-                getBoolean(debug, "enable_lwjgl_debug")
-            );
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Failed to read startup debug options from {}", path, e);
-            return Snapshot.DEFAULT;
         }
+        return Snapshot.DEFAULT;
     }
 
-    private static boolean getBoolean(JsonObject object, String key) {
-        JsonElement element = object.get(key);
-        return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean() && element.getAsBoolean();
-    }
-
-    private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug) {
-        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false);
+    record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug) {
+        static final Snapshot DEFAULT = new Snapshot(false, false, false, false);
     }
 }
