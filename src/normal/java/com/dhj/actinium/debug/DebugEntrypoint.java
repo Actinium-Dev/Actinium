@@ -5,6 +5,7 @@ import java.util.List;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
+    public static void registerKeyBindings() {}
     private DebugEntrypoint() {}
 
     public static boolean isAvailable() {

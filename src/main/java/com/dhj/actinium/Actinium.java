@@ -259,6 +259,7 @@ public class Actinium {
         NeverEnoughAnimationsAlphaOverride.install();
         ClientProxy.configureShaderDiskCache();
         FpsReducer.init();
+        DebugEntrypoint.registerKeyBindings();
         DynamicLights.initialize((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager());
 
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())

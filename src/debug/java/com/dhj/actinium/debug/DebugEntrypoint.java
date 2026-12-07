@@ -166,6 +166,10 @@ public final class DebugEntrypoint {
         AutoEnterRecentWorldDebug.registerIfEnabled();
     }
 
+    public static void registerKeyBindings() {
+        DiagnosticKeyBindings.register();
+    }
+
     public static void addPages(List<OptionPage> pages) {
         pages.add(DebugOptionPage.create());
     }

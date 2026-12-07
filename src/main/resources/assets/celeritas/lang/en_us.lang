@@ -186,3 +186,11 @@ sodium.options.actinium.render_doc_capture.button=Capture
 sodium.options.actinium.tool_status=%s %s
 sodium.options.actinium.profiler_tracy_gpu.name=Tracy GPU timeline
 sodium.options.actinium.profiler_tracy_gpu.tooltip=OpenGL timestamps. Requires Tracy output.
+
+key.categories.actinium.debug=Actinium DEBUG
+key.actinium.render_doc_capture=Capture RenderDoc frame
+key.actinium.jfr_export=Export JFR snapshot
+actinium.debug.capture_requested=RenderDoc: capture requested
+actinium.debug.capture_unavailable=RenderDoc: unavailable or busy
+actinium.debug.export_requested=JFR: export requested
+actinium.debug.export_unavailable=JFR: recording inactive
