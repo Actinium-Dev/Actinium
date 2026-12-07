@@ -175,6 +175,13 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 产物与配置检查仍覆盖 Java 21/25。串行 `check build --no-daemon --no-parallel --max-workers=1`
 通过，日志为 `build/debug-page-fix.log`；视频设置与 DEBUG 页等待实机复测。
 
+2026-12-07 的 DEBUG 页截图显示相对阈值名称为翻译键。三语资源中的字面 `%`
+触发 `TextComponentTranslation` 格式解析异常，现已统一转义为 `%%`。
+`DebugOptionTranslationTest` 使用实际语言资源和 Minecraft 文本组件解析器，
+覆盖中文、英文、俄文的名称渲染与百分号格式化；修复前均复现解析异常。
+修复后三项回归通过，串行 `check build` 通过，耗时 4 分 49 秒，
+日志为 `build/debug-translation-fix.log`，产物版本为 `beta-0.1.1-a2be94049`。
+
 交付代码提交为 `677fdc622`。本次完整构建在该提交前执行，产物版本标识仍为
 `beta-0.1.1-e633c7a56`，已包含本地 CPU 计时优化与视频设置页面修复。
 普通 Jar 为 19,840,403 字节，DEBUG Jar 为 21,879,938 字节，增量为 2,039,535 字节。
