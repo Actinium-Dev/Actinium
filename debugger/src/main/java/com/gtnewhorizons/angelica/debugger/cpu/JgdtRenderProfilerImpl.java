@@ -82,7 +82,6 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
         if (uploadBytes < -1) throw new IllegalArgumentException("Invalid upload byte count");
         output.task(new TaskEvent(Objects.requireNonNull(task), Objects.requireNonNull(stage),
             RenderFrames.current(), Thread.currentThread().threadId(), clock.getAsLong(), cpuToken, uploadBytes));
-        Profiler.mark(stage.name());
     }
 
     @Override
@@ -247,8 +246,6 @@ public final class JgdtRenderProfilerImpl implements RenderProfiler {
         lastPoll = now;
         dirty.set(false);
         ProfileSnapshot snapshot = snapshot();
-        snapshot.counters().forEach((key, value) -> Profiler.plot(key.name(), value));
-        snapshot.gauges().forEach((key, value) -> Profiler.plot(key.name(), value));
         output.snapshot(snapshot);
     }
 

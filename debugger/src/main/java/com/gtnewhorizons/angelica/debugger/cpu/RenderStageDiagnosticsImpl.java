@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderWorkload;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,14 +20,14 @@ import java.util.function.LongSupplier;
 public final class RenderStageDiagnosticsImpl implements RenderStageDiagnostics {
     private final RenderProfiler profiler;
     private final LongSupplier clock;
-    private final Consumer<Workload> output;
+    private final Consumer<RenderWorkload> output;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadLocal<ArrayDeque<WorldScope>> worlds = ThreadLocal.withInitial(ArrayDeque::new);
     private final Map<String, ProfilePoint> points = new ConcurrentHashMap<>();
     private final Map<Key, Accumulator> workloads = new LinkedHashMap<>();
     private long lastReport;
 
-    public RenderStageDiagnosticsImpl(RenderProfiler profiler, LongSupplier clock, Consumer<Workload> output) {
+    public RenderStageDiagnosticsImpl(RenderProfiler profiler, LongSupplier clock, Consumer<RenderWorkload> output) {
         this.profiler = Objects.requireNonNull(profiler);
         this.clock = Objects.requireNonNull(clock);
         this.output = Objects.requireNonNull(output);
@@ -115,26 +116,17 @@ public final class RenderStageDiagnosticsImpl implements RenderStageDiagnostics 
 
     @Override
     public void poll(boolean force) {
-        List<Workload> report;
+        List<RenderWorkload> report;
         synchronized (this) {
             long now = clock.getAsLong();
             if (!force && now - lastReport < 1_000_000_000L) return;
             lastReport = now;
             report = new ArrayList<>(workloads.size());
-            workloads.forEach((key, stats) -> report.add(new Workload(key.threadId, key.category, key.stage, key.pass,
+            workloads.forEach((key, stats) -> report.add(new RenderWorkload(key.threadId, key.category, key.stage, key.pass,
                 stats.firstFrame, stats.lastFrame, stats.samples, stats.totals, stats.maxima)));
             workloads.clear();
         }
         report.forEach(output);
-    }
-
-    /** Immutable window totals and maxima; each duration metric is expressed in nanoseconds. */
-    public record Workload(long threadId, String category, String stage, String pass, long firstFrame, long lastFrame,
-                           long samples, Map<String, Long> totals, Map<String, Long> maxima) {
-        public Workload {
-            totals = Map.copyOf(totals);
-            maxima = Map.copyOf(maxima);
-        }
     }
 
     private record Key(long threadId, String category, String stage, String pass) {}

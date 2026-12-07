@@ -2,6 +2,9 @@ package com.dhj.actinium.debug.cpu;
 
 import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
 import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtCpuProfileOutputImpl;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
@@ -11,6 +14,8 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiler;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -389,6 +394,52 @@ class JgdtRenderProfilerTest {
         assertEquals(40, output.timings.getLast().elapsedNanos());
     }
 
+    @Test
+    void jgdtEventsPreserveTaskParentQueueAndEscapedDetails() {
+        Backend backend = new Backend("correlation");
+        Profiler.registerBackend(backend);
+        try {
+            RenderProfiler collector = new JgdtRenderProfilerImpl(enabled::get, clock::get,
+                new JgdtCpuProfileOutputImpl());
+            var task = collector.submitTask(ProfilePoint.WORLD, 71);
+            long queueNanos = 2_000_000;
+            long parent = collector.beginCpu(ProfilePoint.WORLD, task.frameId(), queueNanos, task.id());
+            String detail = "section=\"5,6,7\"\nlayer=solid";
+            collector.detail(parent, detail);
+            long child = collector.beginCpu(ProfilePoint.TICK);
+            clock.addAndGet(50);
+            collector.endCpu(child);
+            clock.addAndGet(25);
+            collector.endCpu(parent);
+            collector.taskEvent(task, TaskEvent.Stage.UPLOAD_SUBMITTED, parent, 64);
+            collector.add(ProfileCounter.CHUNK_UPLOAD_BYTES, 64);
+            collector.poll(true);
+
+            List<JsonObject> events = backend.marks.stream()
+                .map(value -> JsonParser.parseString(value).getAsJsonObject()).toList();
+            assertEquals(List.of("cpu_task", "cpu_interval", "cpu_interval", "cpu_task"),
+                events.stream().map(event -> event.get("type").getAsString()).toList());
+            assertEquals(task.id(), events.getFirst().get("taskId").getAsLong());
+            JsonObject inner = events.get(1);
+            assertEquals(child, inner.get("token").getAsLong());
+            assertEquals(parent, inner.get("parentToken").getAsLong());
+            assertEquals(task.id(), inner.get("taskId").getAsLong());
+            assertEquals(task.frameId(), inner.get("frameId").getAsLong());
+            JsonObject outer = events.get(2);
+            assertEquals(detail, outer.get("detail").getAsString());
+            assertEquals(queueNanos, outer.get("queueWaitNanos").getAsLong());
+            assertEquals(75, outer.get("endNanos").getAsLong() - outer.get("startNanos").getAsLong());
+            assertEquals(parent, events.getLast().get("cpuToken").getAsLong());
+            assertEquals("UPLOAD_SUBMITTED", events.getLast().get("stage").getAsString());
+            assertEquals(64, events.getLast().get("uploadBytes").getAsLong());
+            assertEquals(List.of(new Plot(ProfilePoint.WORLD.name() + ".queue_wait_ms", 2.0)), backend.plots);
+            assertEquals(64L, backend.integerPlots.get(ProfileCounter.CHUNK_UPLOAD_BYTES.name()));
+            assertEquals(2, backend.closed.size());
+        } finally {
+            Profiler.unregisterBackend(backend);
+        }
+    }
+
     private record Plot(String name, double value) {}
 
     private static final class Backend implements ProfilerBackend {
@@ -396,6 +447,8 @@ class JgdtRenderProfilerTest {
         private final List<Object> opened = new ArrayList<>();
         private final List<Object> closed = new ArrayList<>();
         private final List<Plot> plots = new ArrayList<>();
+        private final List<String> marks = new ArrayList<>();
+        private final Map<String, Long> integerPlots = new HashMap<>();
         private int frames;
         private boolean failClose;
 
@@ -411,10 +464,10 @@ class JgdtRenderProfilerTest {
             closed.add(token);
             if (failClose) throw new IllegalStateException("Backend close failed");
         }
-        @Override public void mark(String name, int color) {}
+        @Override public void mark(String name, int color) { marks.add(name); }
         @Override public void frameMark() { frames++; }
         @Override public void plot(String name, double value) { plots.add(new Plot(name, value)); }
-        @Override public void plot(String name, long value) {}
+        @Override public void plot(String name, long value) { integerPlots.put(name, value); }
         @Override public void setThreadName(String name) {}
     }
 

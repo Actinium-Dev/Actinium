@@ -1,6 +1,6 @@
 # 调试工具精简与渲染现场抓取计划
 
-日期：2026-12-07。状态：实施中，第一批已通过自动化验证。
+日期：2026-12-07。状态：实施中，第一、二批已通过自动化验证。
 
 本计划接续 [JGDT 调试重构方案](jgdt-debugger-refactor-plan.md)，工具取舍与交互以本文为准。
 
@@ -139,7 +139,8 @@ GL 对象编号必须结合上下文与资源代次使用。删除、重新分�
 - 第一批已完成代码修改：删除自动掉帧检测、报告与专用日志，清理相关配置和三语选项；崩溃呈现记录直接接收呈现事件，JFR 保留手动录制与导出。
 - 第一批完整 `check build --no-daemon --no-parallel --max-workers=1` 通过。Java 21/25 的普通与 DEBUG 产物加载、JGDT 打包、Tracy 两次连接及 GPU 数据导出验证通过；JFR、旧配置加载、崩溃呈现关联及公共 HUD 测试通过。验证日志为 `build/debugger-remove-low-frame-check.log`，实机验证待用户执行。
 - 第一批已提交为 `d2bf1fc11`。
-- 第二批已合并性能分析设置：JFR 录制统一启用游戏事件，Tracy 与 JVM 指标使用同组入口；清理 ITT、NVTX、Signpost 的配置与装配，JGDT 完整打包保留。完整 `check build`、Java 21/25 双产物与 Tracy 实际抓取验证通过，日志为 `build/debugger-profiler-options-check.log`。CPU/GPU 文本报表及其计时启用条件待继续调整。
+- 第二批入口调整已提交为 `e36444c77`：JFR 录制统一启用游戏事件，Tracy 与 JVM 指标使用同组入口；清理 ITT、NVTX、Signpost 的配置与装配，JGDT 完整打包保留。完整 `check build`、Java 21/25 双产物与 Tracy 实际抓取验证通过，日志为 `build/debugger-profiler-options-check.log`。
+- 第二批计时调整已完成：CPU/GPU 文本报表和独立开关已删除；CPU 关联事件、辅助计数、缓存、调度器及实体/地形工作量发送到 JGDT，GPU 异常逐次记录。完整 `check build`、实际 OpenGL 查询测试、Java 21/25 双产物和 Tracy 连接与重连验证通过，日志为 `build/debugger-timing-consolidation-check.log`。实机游戏场景待用户验证。
 - 第三至第五批待实施。JitPack 统一版本切换待远端构建成功后独立验证。
 
 ## 验收

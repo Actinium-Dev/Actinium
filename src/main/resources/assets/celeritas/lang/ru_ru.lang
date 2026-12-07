@@ -162,7 +162,7 @@ sodium.options.actinium.render_doc_capture.name=Захват RenderDoc
 sodium.options.actinium.render_doc_capture.button=Захватить
 sodium.options.actinium.tool_status=%s %s
 sodium.options.actinium.profiler_tracy_gpu.name=Шкала времени GPU Tracy
-sodium.options.actinium.profiler_tracy_gpu.tooltip=Метки времени OpenGL. Требуется включить вывод Tracy.
+sodium.options.actinium.profiler_tracy_gpu.tooltip=Метки времени OpenGL. Требуется включить вывод Tracy. Состояние: %s.
 
 key.categories.actinium.debug=Отладка Actinium
 key.actinium.render_doc_capture=Захват кадра RenderDoc

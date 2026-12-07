@@ -12,16 +12,12 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.Presentations;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.debugger.gpu.BackendGpuQueryAccessImpl;
-import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingLogImpl;
+import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingErrorsImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileLogImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.CpuProfileOutput;
+import com.gtnewhorizons.angelica.debugger.cpu.JgdtCpuProfileOutputImpl;
 import com.gtnewhorizons.angelica.debugger.tools.ProfilerTool;
 import com.gtnewhorizons.angelica.debugger.tools.ProfilerTools;
 import com.gtnewhorizons.angelica.debugger.tools.ProfilerToolsImpl;
-import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
-import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
-import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.GlPerfDiagnosticsImpl;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
@@ -50,8 +46,6 @@ import com.gtnewhorizons.angelica.glsm.debug.RenderInventories;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExports;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExportsImpl;
-import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingSink;
-import com.gtnewhorizons.angelica.glsm.profiling.GpuTiming;
 import java.time.Duration;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import com.gtnewhorizons.angelica.debugger.capture.FrameCapture;
@@ -74,23 +68,8 @@ public final class DebugEntrypoint {
     private static final ProfilerTools TOOLS = ProfilerToolsImpl.create(() -> BackendManager.RENDER_BACKEND.getName());
     private static final FrameCapture CAPTURE = new FrameCaptureImpl(Path.of("diagnostics", "captures"));
     private static final RecordingExports RECORDINGS = new RecordingExportsImpl(Path.of("diagnostics", "jfr"));
-    private static final CpuProfileOutput CPU_LOG = new CpuProfileLogImpl();
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
-        () -> ActiniumRuntime.options().debug.collectCpuProfiles(), System::nanoTime, new CpuProfileOutput() {
-            @Override public boolean capturesTimings() {
-                var settings = ActiniumRuntime.options().debug;
-                return settings.enableActiniumPerfDebug();
-            }
-            @Override public void timing(CpuTiming timing) {
-                if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.timing(timing);
-            }
-            @Override public void task(TaskEvent event) {
-                if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.task(event);
-            }
-            @Override public void snapshot(ProfileSnapshot snapshot) {
-                if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.snapshot(snapshot);
-            }
-        });
+        DebugEntrypoint::cpuEnabled, System::nanoTime, new JgdtCpuProfileOutputImpl());
     private static final MinecraftFrameDiagnostics FRAMES =
         new MinecraftFrameDiagnostics(new CpuStageRecorderImpl(CPU, System::nanoTime));
 
@@ -122,17 +101,12 @@ public final class DebugEntrypoint {
         RenderProfiler cpu = CPU;
         RenderProfiling.install(cpu);
         IrisGlDebug.installTimings(new RenderStageDiagnosticsImpl(cpu, System::nanoTime,
-            workload -> LogManager.getLogger("Actinium CPU workload").info("{}", workload)));
+            JgdtCpuProfileOutputImpl::workload));
         GLSMPerfDebug.install(new GlPerfDiagnosticsImpl(cpu, DebugCapabilities::isAvailable, System::nanoTime,
-            GLSMPerfDebugHooks::getExtraStats, LogManager.getLogger("GLSMPerfDebug")::info));
-        GpuTimingSink gpuLog = new GpuTimingLogImpl();
+            GLSMPerfDebugHooks::getExtraStats, JgdtCpuProfileOutputImpl::metrics));
         GpuTimings.install(new OpenGlGpuProfilerImpl.Builder(new BackendGpuQueryAccessImpl(),
-            () -> ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug() || tracyGpuEnabled(), new GpuTimingSink() {
-                @Override public void accept(GpuTiming timing) {
-                    if (ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug()) gpuLog.accept(timing);
-                }
-                @Override public void flush(boolean force) { gpuLog.flush(force); }
-            }).timeline(new TracyGpuTimelineImpl(DebugEntrypoint::tracyGpuEnabled)).build());
+            DebugEntrypoint::tracyGpuEnabled, new GpuTimingErrorsImpl())
+            .timeline(new TracyGpuTimelineImpl(DebugEntrypoint::tracyGpuEnabled)).build());
         GlFlightRecordingImpl recording = new GlFlightRecordingImpl(
             () -> ActiniumRuntime.options().debug.enableCrashRecording(), Path.of("diagnostics"));
         GlFlightRecording.install(recording);
@@ -173,6 +147,7 @@ public final class DebugEntrypoint {
         if (settings.profilerTracy) selected.add(ProfilerTool.TRACY);
         if (settings.jfrRecording) selected.add(ProfilerTool.JFR);
         TOOLS.configure(selected, settings.profilerJvmMetrics);
+        GLSMPerfDebugHooks.setConfiguredEnabled(cpuEnabled());
         CAPTURE.beginFrame(RenderFrames.current());
         RECORDINGS.configure(settings.jfrRecording, settings.jfrHistoryMiB * 1024L * 1024,
             Duration.ofSeconds(settings.jfrHistorySeconds));
@@ -183,8 +158,13 @@ public final class DebugEntrypoint {
 
     public static ProfilerTools profilerTools() { return TOOLS; }
 
+    private static boolean cpuEnabled() {
+        return ActiniumRuntime.options().debug.collectCpuProfiles()
+            && (TOOLS.isActive(ProfilerTool.TRACY) || TOOLS.isActive(ProfilerTool.JFR));
+    }
+
     private static boolean tracyGpuEnabled() {
-        return ActiniumRuntime.options().debug.profilerTracyGpu
+        return ActiniumRuntime.options().debug.collectGpuProfiles()
             && TOOLS.isActive(ProfilerTool.TRACY);
     }
 

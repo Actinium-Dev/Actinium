@@ -52,10 +52,6 @@ public final class ActiniumRuntimeOptions {
         return value == null ? CONFIGURED : Boolean.parseBoolean(value) ? ENABLED : 0;
     }
 
-    public static boolean resolvePerfDebugEnabled(boolean configuredEnabled) {
-        return DebugCapabilities.isAvailable() && configuredEnabled;
-    }
-
     public static boolean pbrDebugEnabled() {
         try {
             return resolvePbrDebugEnabled(ActiniumRuntime.options().debug.enablePbrDebug());

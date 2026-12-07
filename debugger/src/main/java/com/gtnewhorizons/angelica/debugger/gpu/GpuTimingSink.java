@@ -6,6 +6,4 @@ import com.gtnewhorizons.angelica.glsm.profiling.GpuTiming;
 public interface GpuTimingSink {
     /** Consumes an immutable result with its original frame and view identifiers. */
     void accept(GpuTiming timing);
-    /** Publishes due aggregates; force also publishes a partial window on shutdown or disable. */
-    void flush(boolean force);
 }

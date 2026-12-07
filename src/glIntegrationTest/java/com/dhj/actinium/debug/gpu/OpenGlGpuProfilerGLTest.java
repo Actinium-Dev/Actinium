@@ -2,7 +2,6 @@ package com.dhj.actinium.debug.gpu;
 
 import com.gtnewhorizons.angelica.debugger.gpu.BackendGpuQueryAccessImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.GpuQueryAccess;
-import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingSink;
 import com.gtnewhorizons.angelica.debugger.gpu.OpenGlGpuProfilerImpl;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -25,10 +24,7 @@ class OpenGlGpuProfilerGLTest extends GLStateManagerIntegrationFixture {
         GpuQueryAccess queries = new BackendGpuQueryAccessImpl();
         AtomicBoolean enabled = new AtomicBoolean(true);
         List<GpuTiming> results = new ArrayList<>();
-        GpuProfiler profiler = new OpenGlGpuProfilerImpl.Builder(queries, enabled::get, new GpuTimingSink() {
-            @Override public void accept(GpuTiming timing) { results.add(timing); }
-            @Override public void flush(boolean force) {}
-        }).build();
+        GpuProfiler profiler = new OpenGlGpuProfilerImpl.Builder(queries, enabled::get, results::add).build();
         try {
             long calibrated = queries.currentTimestamp();
             long token = profiler.begin(42, GpuStage.FRAME_RENDER);

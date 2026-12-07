@@ -162,7 +162,7 @@ sodium.options.actinium.render_doc_capture.name=RenderDoc 抓帧
 sodium.options.actinium.render_doc_capture.button=抓帧
 sodium.options.actinium.tool_status=%s %s
 sodium.options.actinium.profiler_tracy_gpu.name=Tracy GPU 时间线
-sodium.options.actinium.profiler_tracy_gpu.tooltip=OpenGL 时间戳。需要启用 Tracy 输出。
+sodium.options.actinium.profiler_tracy_gpu.tooltip=OpenGL 时间戳。需要启用 Tracy 输出。状态：%s。
 
 key.categories.actinium.debug=Actinium 调试
 key.actinium.render_doc_capture=RenderDoc 单帧抓取

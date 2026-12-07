@@ -300,7 +300,6 @@ class OpenGlGpuProfilerTest {
     private static final class Results implements GpuTimingSink {
         final List<GpuTiming> timings = new ArrayList<>();
         public void accept(GpuTiming timing) { timings.add(timing); }
-        public void flush(boolean force) {}
     }
 
     private static final class Queries implements GpuQueryAccess {

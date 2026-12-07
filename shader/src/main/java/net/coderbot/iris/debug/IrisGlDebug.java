@@ -153,7 +153,7 @@ public final class IrisGlDebug {
     }
 
     private static boolean isGpuPerfDebugEnabled() {
-        return IrisDebugOptions.enableActiniumGpuPerfDebug();
+        return IrisDebugOptions.collectGpuProfiles();
     }
 
     public static void logSamplerInitialization(int program, String mode, String name, int location, int assignedUnit) {

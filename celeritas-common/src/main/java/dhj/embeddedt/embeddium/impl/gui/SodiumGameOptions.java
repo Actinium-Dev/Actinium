@@ -303,9 +303,9 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Maximum retained JFR chunk size, in MiB. */
         public int jfrHistoryMiB = 256;
 
-        /** Enables game instrumentation when a user selects a profiler or the CPU diagnostic log. */
+        /** Enables game instrumentation when a user selects Tracy or JFR. */
         public boolean collectCpuProfiles() {
-            return DebugCapabilities.isAvailable() && (enableActiniumPerfDebug || profilerTracy || jfrRecording);
+            return DebugCapabilities.isAvailable() && (profilerTracy || jfrRecording);
         }
 
         public boolean enableCrashRecording = false;
@@ -333,8 +333,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableTextureUnitDebug = false;
         /** Adds replacement end-portal renderer events to GL diagnostics. */
         public boolean enablePortalRenderDebug = false;
-        public boolean enableActiniumPerfDebug = false;
-        public boolean enableActiniumGpuPerfDebug = false;
         public boolean enableFrameGlErrorCheck = false;
         public boolean enablePostRenderGlErrorCheck = false;
         public boolean disableErrorChecks = false;
@@ -392,14 +390,9 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             return enableActiniumGlDebug() && enablePortalRenderDebug;
         }
 
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enableActiniumPerfDebug() {
-            return DebugCapabilities.isAvailable() && enableActiniumPerfDebug;
-        }
-
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enableActiniumGpuPerfDebug() {
-            return DebugCapabilities.isAvailable() && enableActiniumGpuPerfDebug;
+        /** Enables GPU queries only when Tracy and its GPU timeline are selected. */
+        public boolean collectGpuProfiles() {
+            return DebugCapabilities.isAvailable() && profilerTracy && profilerTracyGpu;
         }
 
         /** Applies artifact availability without changing the saved choice. */

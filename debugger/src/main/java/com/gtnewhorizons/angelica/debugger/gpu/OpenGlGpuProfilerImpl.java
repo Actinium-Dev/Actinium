@@ -166,7 +166,6 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
             sink.accept(timing);
         }
         if (!collecting && context.free.size() == context.all.size()) releaseQueries(context);
-        sink.flush(!collecting);
     }
 
     @Override
@@ -177,7 +176,6 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         cancelOutstanding(context);
         releaseQueries(context);
         forget(context);
-        sink.flush(true);
     }
 
     @Override
@@ -186,7 +184,6 @@ public final class OpenGlGpuProfilerImpl implements GpuProfiler {
         if (context == null) return;
         cancelOutstanding(context);
         forget(context);
-        sink.flush(true);
     }
 
     private void cancelOutstanding(Context context) {

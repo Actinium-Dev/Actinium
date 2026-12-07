@@ -19,12 +19,9 @@ class ActiniumRuntimeOptionsTest {
     @Test
     void appliesSavedChoicesOnlyInDebugArtifacts() {
         DebugCapabilities.install(false);
-        assertFalse(ActiniumRuntimeOptions.resolvePerfDebugEnabled(true));
         assertFalse(ActiniumRuntimeOptions.resolvePbrDebugEnabled(true));
         DebugCapabilities.install(true);
-        assertTrue(ActiniumRuntimeOptions.resolvePerfDebugEnabled(true));
         assertTrue(ActiniumRuntimeOptions.resolvePbrDebugEnabled(true));
-        assertFalse(ActiniumRuntimeOptions.resolvePerfDebugEnabled(false));
         assertFalse(ActiniumRuntimeOptions.resolvePbrDebugEnabled(false));
     }
 

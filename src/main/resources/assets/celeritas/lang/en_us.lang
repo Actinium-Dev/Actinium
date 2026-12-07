@@ -162,7 +162,7 @@ sodium.options.actinium.render_doc_capture.name=RenderDoc capture
 sodium.options.actinium.render_doc_capture.button=Capture
 sodium.options.actinium.tool_status=%s %s
 sodium.options.actinium.profiler_tracy_gpu.name=Tracy GPU timeline
-sodium.options.actinium.profiler_tracy_gpu.tooltip=OpenGL timestamps. Requires Tracy output.
+sodium.options.actinium.profiler_tracy_gpu.tooltip=OpenGL timestamps. Requires Tracy output. Status: %s.
 
 key.categories.actinium.debug=Actinium DEBUG
 key.actinium.render_doc_capture=Capture RenderDoc frame

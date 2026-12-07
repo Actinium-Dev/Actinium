@@ -1,9 +1,11 @@
 package com.dhj.actinium.render;
 
+import java.util.Map;
+import java.util.LinkedHashMap;
+
 import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibility;
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
 import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.rendering.items.ItemModelGeometry;
 import com.gtnewhorizons.angelica.rendering.items.ItemTintColors;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -37,7 +39,6 @@ public final class FastLitItemDisplayListCache {
     private static final String VANILLA_MODEL_WRAPPER_BAKED = "net.minecraftforge.client.model.ModelLoader$VanillaModelWrapper$1";
     private static final int CACHEABLE_QUADS = 0;
     private static final int NON_ITEM_FORMAT = 1;
-    private static final int MAX_SAMPLE_LINES = 8;
 
     private static final Object2ObjectLinkedOpenHashMap<CacheKey, CachedDisplayList> CACHE = new Object2ObjectLinkedOpenHashMap<>(64, 0.75F);
     private static final Object2IntMap<String> unstableModelSamples = new Object2IntOpenHashMap<>();
@@ -298,23 +299,23 @@ public final class FastLitItemDisplayListCache {
         return sprites;
     }
 
-    public static synchronized String dumpStatsAndReset() {
-        String stats = "fastLitItemDisplayLists[entries=" + CACHE.size()
-            + ",maxEntries=" + MAX_ENTRIES
-            + ",hits=" + hits
-            + ",misses=" + misses
-            + ",compiles=" + compiles
-            + ",fallbacks=" + fallbacks
-            + ",disabled=" + disabledFallbacks
-            + ",recording=" + recordingFallbacks
-            + ",unstableModel=" + unstableModelFallbacks
-            + ",nonItemFormat=" + nonItemFormatFallbacks
-            + ",tintedQuad=" + tintedQuadFallbacks
-            + ",compileFailed=" + compileFailedFallbacks
-            + ",dynamicVertices=" + dynamicVertexFallbacks
-            + "]";
-        stats += appendTopSamples(" unstableModels", unstableModelSamples);
-        stats += appendTopSamples(" nonItemFormats", nonItemFormatSamples);
+    public static synchronized Map<String, Number> collectStatsAndReset() {
+        Map<String, Number> stats = new LinkedHashMap<>();
+        stats.put("fastLitItem.entries", CACHE.size());
+        stats.put("fastLitItem.maxEntries", MAX_ENTRIES);
+        stats.put("fastLitItem.hits", hits);
+        stats.put("fastLitItem.misses", misses);
+        stats.put("fastLitItem.compiles", compiles);
+        stats.put("fastLitItem.fallbacks", fallbacks);
+        stats.put("fastLitItem.disabledFallbacks", disabledFallbacks);
+        stats.put("fastLitItem.recordingFallbacks", recordingFallbacks);
+        stats.put("fastLitItem.unstableModelFallbacks", unstableModelFallbacks);
+        stats.put("fastLitItem.nonItemFormatFallbacks", nonItemFormatFallbacks);
+        stats.put("fastLitItem.tintedQuadFallbacks", tintedQuadFallbacks);
+        stats.put("fastLitItem.compileFailedFallbacks", compileFailedFallbacks);
+        stats.put("fastLitItem.dynamicVertexFallbacks", dynamicVertexFallbacks);
+        unstableModelSamples.forEach((name, count) -> stats.put("fastLitItem.unstableModel." + name, count));
+        nonItemFormatSamples.forEach((name, count) -> stats.put("fastLitItem.nonItemFormat." + name, count));
         hits = 0;
         misses = 0;
         compiles = 0;
@@ -378,36 +379,6 @@ public final class FastLitItemDisplayListCache {
 
     private static void incrementSample(Object2IntMap<String> samples, String key) {
         samples.mergeInt(key, 1, Integer::sum);
-    }
-
-    private static String appendTopSamples(String label, Object2IntMap<String> samples) {
-        if (samples.isEmpty()) {
-            return "";
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(label).append('[');
-        for (int i = 0; i < MAX_SAMPLE_LINES; i++) {
-            String bestKey = null;
-            int bestCount = 0;
-            for (var iterator = FastutilIterators.fastIterator(samples); iterator.hasNext(); ) {
-                Object2IntMap.Entry<String> entry = iterator.next();
-                if (entry.getIntValue() > bestCount) {
-                    bestKey = entry.getKey();
-                    bestCount = entry.getIntValue();
-                }
-            }
-            if (bestKey == null) {
-                break;
-            }
-            if (i > 0) {
-                sb.append(';');
-            }
-            sb.append(bestKey).append('=').append(bestCount);
-            samples.removeInt(bestKey);
-        }
-        sb.append(']');
-        return sb.toString();
     }
 
     private enum FallbackReason {

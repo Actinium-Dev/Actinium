@@ -22,8 +22,7 @@ public final class IrisDebugOptions {
         boolean enablePortalRenderDebug();
         boolean enableFrameGlErrorCheck();
         boolean enablePostRenderGlErrorCheck();
-        boolean enableActiniumPerfDebug();
-        boolean enableActiniumGpuPerfDebug();
+        boolean collectGpuProfiles();
         boolean ignoreFramebufferErrors();
         boolean enableIris();
         boolean enableCeleritas();
@@ -78,14 +77,9 @@ public final class IrisDebugOptions {
         return DebugCapabilities.isAvailable() && b != null && b.enablePostRenderGlErrorCheck();
     }
 
-    public static boolean enableActiniumPerfDebug() {
+    public static boolean collectGpuProfiles() {
         Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumPerfDebug();
-    }
-
-    public static boolean enableActiniumGpuPerfDebug() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumGpuPerfDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.collectGpuProfiles();
     }
 
     public static boolean ignoreFramebufferErrors() {

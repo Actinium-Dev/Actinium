@@ -26,6 +26,7 @@ import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,7 +40,7 @@ class GLSMPerfDebugTest {
     private final AtomicBoolean available = new AtomicBoolean(true);
     private final AtomicLong clock = new AtomicLong(100);
     private final List<CpuTiming> timings = new ArrayList<>();
-    private final List<String> reports = new ArrayList<>();
+    private final List<Map<String, Number>> reports = new ArrayList<>();
     private final RenderProfiler profiler = new JgdtRenderProfilerImpl(available::get, clock::get, new CpuProfileOutput() {
         @Override public boolean capturesTimings() { return true; }
         @Override public void task(TaskEvent event) { throw new AssertionError("Unexpected task event"); }
@@ -119,41 +120,29 @@ class GLSMPerfDebugTest {
     }
 
     @Test
-    void concatenatesMultipleStatsProvidersInRegistrationOrder() {
-        GLSMPerfDebugHooks.addStatsProvider(() -> "alpha=1");
-        GLSMPerfDebugHooks.addStatsProvider(() -> "beta=2");
-
-        assertEquals("alpha=1 beta=2", GLSMPerfDebugHooks.getExtraStats());
+    void providersKeepDistinctIdentitiesAcrossRemovalAndRegistration() {
+        Supplier<Map<String, Number>> first = () -> Map.of("queued", 1);
+        Supplier<Map<String, Number>> second = () -> Map.of("queued", 2);
+        long firstId = GLSMPerfDebugHooks.addStatsProvider(first);
+        long secondId = GLSMPerfDebugHooks.addStatsProvider(second);
+        assertEquals(Map.of("provider." + firstId + ".queued", 1, "provider." + secondId + ".queued", 2),
+            GLSMPerfDebugHooks.getExtraStats());
+        assertTrue(GLSMPerfDebugHooks.removeStatsProvider(first));
+        long thirdId = GLSMPerfDebugHooks.addStatsProvider(() -> Map.of("queued", 3));
+        assertTrue(thirdId > secondId);
+        assertEquals(Map.of("provider." + secondId + ".queued", 2, "provider." + thirdId + ".queued", 3),
+            GLSMPerfDebugHooks.getExtraStats());
     }
 
     @Test
-    void skipsEmptyProviderOutputWhenConcatenating() {
-        GLSMPerfDebugHooks.addStatsProvider(() -> "");
-        GLSMPerfDebugHooks.addStatsProvider(() -> "beta=2");
-        GLSMPerfDebugHooks.addStatsProvider(() -> "");
-
-        assertEquals("beta=2", GLSMPerfDebugHooks.getExtraStats());
-    }
-
-    @Test
-    void removedStatsProviderNoLongerContributesToReport() {
-        Supplier<String> removed = () -> "gone=1";
-        GLSMPerfDebugHooks.addStatsProvider(removed);
-        GLSMPerfDebugHooks.addStatsProvider(() -> "kept=2");
-
-        assertTrue(GLSMPerfDebugHooks.removeStatsProvider(removed));
-
-        assertEquals("kept=2", GLSMPerfDebugHooks.getExtraStats());
-    }
-
-    @Test
-    void setExtraStatsSupplierReplacesRegisteredProviders() {
-        GLSMPerfDebugHooks.addStatsProvider(() -> "first=1");
-        GLSMPerfDebugHooks.addStatsProvider(() -> "second=2");
-
-        GLSMPerfDebugHooks.setExtraStatsSupplier(() -> "single=3");
-
-        assertEquals("single=3", GLSMPerfDebugHooks.getExtraStats());
+    void emptySourcesAndProviderReplacementKeepMetricValues() {
+        GLSMPerfDebugHooks.addStatsProvider(Map::of);
+        long retained = GLSMPerfDebugHooks.addStatsProvider(() -> Map.of("rate", 1.5));
+        assertEquals(Map.of("provider." + retained + ".rate", 1.5), GLSMPerfDebugHooks.getExtraStats());
+        Supplier<Map<String, Number>> replacement = () -> Map.of("rate", 2.5);
+        GLSMPerfDebugHooks.setExtraStatsSupplier(replacement);
+        long replacementId = GLSMPerfDebugHooks.addStatsProvider(replacement);
+        assertEquals(Map.of("provider." + replacementId + ".rate", 2.5), GLSMPerfDebugHooks.getExtraStats());
     }
 
     @Test
@@ -193,7 +182,7 @@ class GLSMPerfDebugTest {
     }
 
     @Test
-    void supplementalReportIncludesSourcesBytesAndQueuePeak() {
+    void supplementalMetricsIncludeSourcesBytesAndReturnToZeroWhenIdle() {
         GLSMPerfDebug.countBufferBuilder("particles", 7, 32);
         GLSMPerfDebug.countClientArrayUpload("direct", 96);
         GLSMPerfDebug.recordFenceReclaim(128);
@@ -203,29 +192,34 @@ class GLSMPerfDebugTest {
         GLSMPerfDebug.recordFenceQueueDepth(3);
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        String report = reports.getFirst();
-        assertTrue(report.contains("particles/mode=7"), report);
-        assertTrue(report.contains("clientArray.uploadBytes[direct]"), report);
-        assertTrue(report.contains("count=512"), report);
-        assertTrue(report.contains("queuePeak=5"), report);
+        Map<String, Number> metrics = reports.getFirst();
+        String prefix = "thread." + Thread.currentThread().threadId() + ".";
+        assertEquals(1L, metrics.get(prefix + "bufferbuilder.source[particles/mode=7]"));
+        assertEquals(96L, metrics.get(prefix + "clientArray.uploadBytes[direct]"));
+        assertEquals(512L, metrics.get(prefix + "stream.fence.reclaimedBytes"));
+        assertEquals(5, metrics.get(prefix + "stream.fence.queuePeak"));
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        assertEquals(1, reports.size());
+        assertEquals(2, reports.size());
+        assertEquals(0L, reports.getLast().get(prefix + "stream.fence.reclaimedBytes"));
+        assertEquals(0, reports.getLast().get(prefix + "stream.fence.queuePeak"));
     }
 
     @Test
-    void reportsCountersWithIndependentBaselineAndResetsOnToggle() {
+    void metricsUseIndependentBaselinesAndResetOnToggle() {
         DebugCounters.PBR_ANIM_UPDATES.add(6);
-        DebugCounters.advanceReportBaseline();
+        DebugCounters.Snapshot independent = DebugCounters.snapshot();
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        assertTrue(reports.getFirst().contains("pbrAnimUpdates=6"));
+        assertEquals(6L, reports.getFirst().get("pbrAnimUpdates"));
+        assertEquals(0L, DebugCounters.snapshot().since(independent).pbrAnimUpdates());
         DebugCounters.PBR_ANIM_UPDATES.add(3);
         GLSMPerfDebugHooks.setConfiguredEnabled(false);
         GLSMPerfDebugHooks.setConfiguredEnabled(true);
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        assertEquals(1, reports.size());
+        assertEquals(2, reports.size());
+        assertEquals(0L, reports.getLast().get("pbrAnimUpdates"));
     }
 
     @Test
@@ -241,10 +235,15 @@ class GLSMPerfDebugTest {
         assertEquals(200, sampled(Stage.SHADOW_RENDER));
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        assertTrue(reports.getFirst().contains("thread=" + worker.threadId() + ",count=200"));
+        assertEquals(200L, reports.getFirst().get("thread." + worker.threadId() + "." + GLSMPerfDebug.Source.DIRECT_EXTERNAL.label));
         clock.addAndGet(2_000_000_000L);
         GLSMPerfDebug.pollCounters();
-        assertEquals(1, reports.size());
+        assertEquals(2, reports.size());
+        String key = "thread." + worker.threadId() + "." + GLSMPerfDebug.Source.DIRECT_EXTERNAL.label;
+        assertEquals(0L, reports.getLast().get(key));
+        clock.addAndGet(2_000_000_000L);
+        GLSMPerfDebug.pollCounters();
+        assertFalse(reports.getLast().containsKey(key));
     }
 
     private long sampled(Stage stage) {

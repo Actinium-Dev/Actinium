@@ -31,18 +31,18 @@ public final class DebugVariantProbe {
         SodiumGameOptions.DebugSettings settings = new SodiumGameOptions.DebugSettings();
         if (settings.enableCrashRecording() || settings.enableActiniumGlDebug()
             || settings.enableTextureUnitDebug() || settings.enablePortalRenderDebug() || settings.enableProductionDiagnostics()
-            || settings.enableActiniumPerfDebug() || settings.enableActiniumGpuPerfDebug()) {
+            || settings.collectCpuProfiles() || settings.collectGpuProfiles()) {
             throw new AssertionError("New settings started diagnostics");
         }
         settings.enableCrashRecording = true;
         settings.enableActiniumGlDebug = true;
-        settings.enableActiniumPerfDebug = true;
-        settings.enableActiniumGpuPerfDebug = true;
+        settings.profilerTracy = true;
+        settings.profilerTracyGpu = true;
         settings.enableTextureUnitDebug = true;
         settings.enablePortalRenderDebug = true;
         settings.enableProductionDiagnostics = true;
         if (settings.enableCrashRecording() != debug || settings.enableActiniumGlDebug() != debug
-            || settings.enableActiniumPerfDebug() != debug || settings.enableActiniumGpuPerfDebug() != debug
+            || settings.collectCpuProfiles() != debug || settings.collectGpuProfiles() != debug
             || settings.enableTextureUnitDebug() != debug || settings.enablePortalRenderDebug() != debug
             || settings.enableProductionDiagnostics() != debug) {
             throw new AssertionError("Saved selections bypassed artifact capability");
@@ -94,6 +94,11 @@ public final class DebugVariantProbe {
 
     private static void verifyProfilerSelections(boolean debug) throws Exception {
         var defaults = new SodiumGameOptions.DebugSettings();
+        var gpuOnly = new SodiumGameOptions.DebugSettings();
+        gpuOnly.profilerTracyGpu = true;
+        if (gpuOnly.collectGpuProfiles()) throw new AssertionError("GPU profiling bypassed Tracy selection");
+        gpuOnly.profilerTracy = true;
+        if (gpuOnly.collectGpuProfiles() != debug) throw new AssertionError("GPU profiling bypassed artifact capability");
         if (defaults.collectCpuProfiles() || defaults.profilerTracy
             || defaults.profilerJvmMetrics || defaults.profilerTracyGpu || defaults.renderDoc
             || defaults.renderDocVulkanLayer || defaults.jfrRecording) {

@@ -6,7 +6,7 @@ import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorder;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.JgdtRenderProfilerImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
-import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl.Workload;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderWorkload;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStageDiagnostics;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -29,7 +29,7 @@ class RenderStageDiagnosticsTest {
     private final AtomicLong clock = new AtomicLong(100);
     private final Output output = new Output();
     private final RenderProfiler profiler = new JgdtRenderProfilerImpl(enabled::get, clock::get, output);
-    private final List<Workload> workloads = new ArrayList<>();
+    private final List<RenderWorkload> workloads = new ArrayList<>();
     private final RenderStageDiagnostics stages = new RenderStageDiagnosticsImpl(profiler, clock::get, workloads::add);
     private final CpuStageRecorder frame = new CpuStageRecorderImpl(profiler, clock::get);
 
@@ -151,7 +151,7 @@ class RenderStageDiagnosticsTest {
         stages.poll(true);
         assertTrue(output.timings.isEmpty());
         assertEquals(2, workloads.size());
-        Workload entities = workloads.getFirst();
+        RenderWorkload entities = workloads.getFirst();
         assertEquals(firstFrame, entities.firstFrame());
         assertEquals(lastFrame, entities.lastFrame());
         assertEquals(2, entities.samples());
@@ -162,7 +162,7 @@ class RenderStageDiagnosticsTest {
         assertEquals(13, entities.totals().get("rendered"));
         assertEquals(3, entities.totals().get("outlined"));
         assertEquals(3, entities.totals().get("multipass"));
-        Workload terrain = workloads.getLast();
+        RenderWorkload terrain = workloads.getLast();
         assertEquals(50, terrain.totals().get("totalNanos"));
         assertEquals(10, terrain.totals().get("fillNanos"));
         assertEquals(5, terrain.totals().get("tessellationNanos"));
@@ -192,7 +192,7 @@ class RenderStageDiagnosticsTest {
         assertEquals(worker.threadId(), output.timings.getFirst().threadId());
         assertEquals(frameId, output.timings.getFirst().frameId());
         assertEquals(2, workloads.size());
-        Workload workerWork = workloads.stream().filter(w -> w.threadId() == worker.threadId()).findFirst().orElseThrow();
+        RenderWorkload workerWork = workloads.stream().filter(w -> w.threadId() == worker.threadId()).findFirst().orElseThrow();
         assertEquals(80, workerWork.samples());
         assertEquals(160, workerWork.totals().get("renderNanos"));
     }

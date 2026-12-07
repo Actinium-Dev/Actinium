@@ -1,9 +1,7 @@
 package com.dhj.actinium.debug;
 
-import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableList;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
@@ -55,7 +53,16 @@ public final class DebugOptionPage {
                 .setBinding((opts, value) -> {}, opts -> null)
                 .build())
             .add(toolOption(ProfilerTool.TRACY, (opts, value) -> opts.profilerTracy = value, opts -> opts.profilerTracy))
-            .add(toggleOption("profiler_tracy_gpu", (opts, value) -> opts.profilerTracyGpu = value, opts -> opts.profilerTracyGpu))
+            .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_tracy_gpu", boolean.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.profiler_tracy_gpu.name"))
+                .setTooltip(TextComponent.translatable("sodium.options.actinium.profiler_tracy_gpu.tooltip",
+                    TextComponent.translatable("sodium.options.actinium.profiler_tracy_gpu.status."
+                        + GpuTimings.status().capability().name().toLowerCase(Locale.ROOT))))
+                .setControl(TickBoxControl::new)
+                .setBinding((opts, value) -> opts.debug.profilerTracyGpu = value, opts -> opts.debug.profilerTracyGpu)
+                .setDefaultValue(false)
+                .build())
             .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                 .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_jvm_metrics", boolean.class))
                 .setName(TextComponent.translatable("sodium.options.actinium.profiler_jvm_metrics.name"))
@@ -206,31 +213,6 @@ public final class DebugOptionPage {
                         .setControl(TickBoxControl::new)
                         .setImpact(OptionImpact.MEDIUM)
                         .setBinding((opts, value) -> opts.debug.enableCloudControlDebug = value, opts -> opts.debug.enableCloudControlDebug)
-                        .setDefaultValue(false)
-                        .build())
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(StandardOptions.Option.ACTINIUM_PERF_DEBUG.cast())
-                        .setName(TextComponent.translatable("sodium.options.actinium.perf_debug.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.actinium.perf_debug.tooltip"))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.MEDIUM)
-                        .setBinding((opts, value) -> {
-                            opts.debug.enableActiniumPerfDebug = value;
-                            GLSMPerfDebugHooks.setConfiguredEnabled(
-                                ActiniumRuntimeOptions.resolvePerfDebugEnabled(value)
-                            );
-                        }, opts -> opts.debug.enableActiniumPerfDebug)
-                        .setDefaultValue(false)
-                        .build())
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(StandardOptions.Option.ACTINIUM_GPU_PERF_DEBUG.cast())
-                        .setName(TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.tooltip",
-                            TextComponent.translatable("sodium.options.actinium.gpu_perf_debug.status."
-                                + GpuTimings.status().capability().name().toLowerCase(Locale.ROOT))))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.HIGH)
-                        .setBinding((opts, value) -> opts.debug.enableActiniumGpuPerfDebug = value, opts -> opts.debug.enableActiniumGpuPerfDebug)
                         .setDefaultValue(false)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)

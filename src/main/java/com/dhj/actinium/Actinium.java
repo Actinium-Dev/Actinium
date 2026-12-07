@@ -1,5 +1,8 @@
 package com.dhj.actinium;
 
+import java.util.Map;
+import java.util.LinkedHashMap;
+
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
@@ -185,13 +188,8 @@ public class Actinium {
             }
 
             @Override
-            public boolean enableActiniumPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumPerfDebug();
-            }
-
-            @Override
-            public boolean enableActiniumGpuPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug();
+            public boolean collectGpuProfiles() {
+                return ActiniumRuntime.options().debug.collectGpuProfiles();
             }
 
             @Override
@@ -234,10 +232,7 @@ public class Actinium {
                 ClientProxy.animationsMode.next();
             }
         });
-        GLSMPerfDebugHooks.addStatsProvider(Actinium::dumpExtraPerfStats);
-        GLSMPerfDebugHooks.setConfiguredEnabled(
-            ActiniumRuntimeOptions.resolvePerfDebugEnabled(ActiniumRuntime.options().debug.enableActiniumPerfDebug())
-        );
+        GLSMPerfDebugHooks.addStatsProvider(Actinium::collectExtraPerfStats);
         GLSMPerfDebugHooks.setEnabledChangeListener(Actinium::reloadShaderPipelineForPerfDebug);
 
         GLSMHooks.textureBindSyncCallback = VanillaTextureMirrorCompat.createCallback();
@@ -305,16 +300,10 @@ public class Actinium {
         }
     }
 
-    private static String dumpExtraPerfStats() {
-        String fastLitStats = FastLitItemDisplayListCache.dumpStatsAndReset();
-        String shadowStats = AdaptiveShadowBoundsStats.dumpStatsAndReset();
-        if (shadowStats.isEmpty()) {
-            return fastLitStats;
-        }
-        if (fastLitStats.isEmpty()) {
-            return shadowStats;
-        }
-        return fastLitStats + " " + shadowStats;
+    private static Map<String, Number> collectExtraPerfStats() {
+        Map<String, Number> values = new LinkedHashMap<>(FastLitItemDisplayListCache.collectStatsAndReset());
+        values.putAll(AdaptiveShadowBoundsStats.collectStatsAndReset());
+        return values;
     }
 
     private static void reloadShaderPipelineForPerfDebug() {
@@ -345,12 +334,6 @@ public class Actinium {
         DebugEntrypoint.registerStartupActions();
     }
 
-    /**
-     * Hands every render tick to the per-frame parts of the mod. The perf debug report clock runs so a
-     * window with no timed stage still reports the {@code DebugCounters} deltas, which the periodic
-     * stage timer alone would never reach when shaders are off and the PBR animation counters are the
-     * only thing moving; the performance indicator records and draws on the same tick.
-     */
     @SubscribeEvent
     public void onRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase == TickEvent.Phase.END && GLSMPerfDebug.isEnabled()) {

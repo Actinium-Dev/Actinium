@@ -11,7 +11,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.IntBuffer;
-import java.util.Locale;
+import java.util.Map;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 
 /**
@@ -19,7 +19,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
  *
  * <p>The counters are allocated only for a debug-enabled pipeline and use an SSBO binding that
  * is not occupied by the shader pack. The transformer reads the active binding before compiling
- * fragment shaders, while this class reads and resets the counters once per perf report.</p>
+ * fragment shaders, while this class reads and resets the counters once per profiling interval.</p>
  */
 public final class AdaptiveShadowBoundsStats {
     private static final int COUNTER_COUNT = 6;
@@ -169,12 +169,12 @@ public final class AdaptiveShadowBoundsStats {
     }
 
     /** Reads the counters and clears them for the next perf interval. */
-    public static String dumpStatsAndReset() {
+    public static Map<String, Number> collectStatsAndReset() {
         final AdaptiveShadowBoundsStats stats = active;
-        return stats.enabled ? stats.dumpAndReset() : "";
+        return stats.enabled ? stats.collectAndReset() : Map.of();
     }
 
-    private String dumpAndReset() {
+    private Map<String, Number> collectAndReset() {
         if (destroyed) {
             throw new IllegalStateException("Adaptive shadow bounds statistics buffer was destroyed");
         }
@@ -197,17 +197,19 @@ public final class AdaptiveShadowBoundsStats {
 
             zeroes.clear();
             GLSMBuffers.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, zeroes);
-            return "adaptiveShadowBounds[calls=" + calls
-                + ",rejected=" + rejected
-                + ",passRate=" + String.format(Locale.ROOT, "%.1f%%", passRate)
-                + ",textureCalls=" + textureCalls
-                + ",textureRejected=" + textureRejected
-                + ",filteredCalls=" + filteredCalls
-                + ",filteredRejected=" + filteredRejected
-                + ",estimatedPcfSamplesSaved=" + samplesSaved + "]";
+            return Map.of(
+                "adaptiveShadowBounds.calls", calls,
+                "adaptiveShadowBounds.rejected", rejected,
+                "adaptiveShadowBounds.passRatePercent", passRate,
+                "adaptiveShadowBounds.textureCalls", textureCalls,
+                "adaptiveShadowBounds.textureRejected", textureRejected,
+                "adaptiveShadowBounds.filteredCalls", filteredCalls,
+                "adaptiveShadowBounds.filteredRejected", filteredRejected,
+                "adaptiveShadowBounds.estimatedPcfSamplesSaved", samplesSaved,
+                "adaptiveShadowBounds.readbackError", 0);
         } catch (RuntimeException exception) {
             Iris.logger.error("[AdaptiveShadowBounds] failed to read runtime statistics", exception);
-            return "adaptiveShadowBounds[readbackError=true]";
+            return Map.of("adaptiveShadowBounds.readbackError", 1);
         } finally {
             RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, bufferId);
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);

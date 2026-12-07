@@ -23,8 +23,8 @@ public final class GlPerfDiagnosticsImpl implements GlPerfDiagnostics {
     private final RenderProfiler profiler;
     private final BooleanSupplier available;
     private final LongSupplier clock;
-    private final Supplier<String> extraStats;
-    private final Consumer<String> output;
+    private final Supplier<Map<String, Number>> extraStats;
+    private final Consumer<Map<String, Number>> output;
     private final Map<Stage, ProfilePoint> points = new EnumMap<>(Stage.class);
     private final Map<Stage, ProfilePoint> measuredPoints = new EnumMap<>(Stage.class);
     private final ThreadLocal<Window> local = new ThreadLocal<>();
@@ -35,7 +35,7 @@ public final class GlPerfDiagnosticsImpl implements GlPerfDiagnostics {
     private DebugCounters.Snapshot baseline = DebugCounters.snapshot();
 
     public GlPerfDiagnosticsImpl(RenderProfiler profiler, BooleanSupplier available, LongSupplier clock,
-                                 Supplier<String> extraStats, Consumer<String> output) {
+                                 Supplier<Map<String, Number>> extraStats, Consumer<Map<String, Number>> output) {
         this.profiler = Objects.requireNonNull(profiler);
         this.available = Objects.requireNonNull(available);
         this.clock = Objects.requireNonNull(clock);
@@ -86,7 +86,8 @@ public final class GlPerfDiagnosticsImpl implements GlPerfDiagnostics {
             String key = "bufferbuilder.source[" + source + "/mode=" + drawMode + "]";
             window.counts.merge(key, 1L, Long::sum);
             if (++window.builderDraws % 256 == 0) {
-                window.counts.merge(key + "/vertices=" + vertexCount, 1L, Long::sum);
+                window.counts.merge(key + "/sampledVertices", (long) vertexCount, Long::sum);
+                window.counts.merge(key + "/samples", 1L, Long::sum);
             }
         }
     }
@@ -97,9 +98,7 @@ public final class GlPerfDiagnosticsImpl implements GlPerfDiagnostics {
         Window window = window();
         synchronized (window) {
             window.counts.merge("clientArray.uploadBytes[" + source + "]", (long) totalBytes, Long::sum);
-            if (++window.clientUploads % 256 == 0) {
-                window.counts.merge("clientArray.sample[" + source + "/bytes=" + totalBytes + "]", 1L, Long::sum);
-            }
+            window.counts.merge("clientArray.uploads[" + source + "]", 1L, Long::sum);
         }
     }
 
@@ -148,39 +147,45 @@ public final class GlPerfDiagnosticsImpl implements GlPerfDiagnostics {
         long now = clock.getAsLong();
         if (now - lastReport < 1_000_000_000L) return;
         lastReport = now;
-        String report = drainReport();
-        if (!report.isEmpty()) output.accept(report);
+        Map<String, Number> metrics = drainMetrics();
+        if (!metrics.isEmpty()) output.accept(metrics);
     }
 
-    /** Drains supplemental report data while the shared CPU collector retains cumulative timing statistics. */
-    public synchronized String drainReport() {
-        StringBuilder report = new StringBuilder();
+    /** Drains measured counts while preserving each thread and provider identity. */
+    public synchronized Map<String, Number> drainMetrics() {
+        Map<String, Number> metrics = new LinkedHashMap<>();
         windows.forEach((thread, window) -> {
+            boolean retire;
             synchronized (window) {
+                retire = !thread.isAlive() && window.queuePeak == 0
+                    && window.counts.values().stream().allMatch(value -> value == 0);
                 if (window.generation == generation) {
-                    window.counts.forEach((key, value) -> report.append(' ').append(key)
-                        .append("[thread=").append(thread.threadId()).append(",count=").append(value).append(']'));
-                    if (window.queuePeak != 0) report.append(" stream.fence[thread=").append(thread.threadId())
-                        .append(",queuePeak=").append(window.queuePeak).append(']');
+                    String prefix = "thread." + thread.threadId() + ".";
+                    window.counts.forEach((key, value) -> metrics.put(prefix + key, value));
+                    metrics.put(prefix + "stream.fence.queuePeak", window.queuePeak);
                 }
-                window.counts.clear();
+                window.counts.replaceAll((key, value) -> 0L);
                 window.queuePeak = 0;
             }
-            if (!thread.isAlive() || window.generation != generation) windows.remove(thread, window);
+            if (retire || window.generation != generation) windows.remove(thread, window);
         });
         DebugCounters.Snapshot current = DebugCounters.snapshot();
-        String counters = current.since(baseline).describe();
+        DebugCounters.Delta counters = current.since(baseline);
         baseline = current;
-        if (!counters.isEmpty()) report.append(' ').append(counters);
-        String extra = extraStats.get();
-        if (extra != null && !extra.isEmpty()) report.append(' ').append(extra);
-        return report.isEmpty() ? "" : "GLSM perf:" + report;
+        metrics.put("transferWaitNanos", counters.transferWaitNanos());
+        metrics.put("fenceWaitNanos", counters.fenceWaitNanos());
+        metrics.put("presents", counters.presents());
+        metrics.put("emptyAcquires", counters.emptyAcquires());
+        metrics.put("pbrAnimUpdates", counters.pbrAnimUpdates());
+        metrics.put("pbrAnimDryRuns", counters.pbrAnimDryRuns());
+        metrics.putAll(extraStats.get());
+        return Map.copyOf(metrics);
     }
 
     private static final class Window {
         final long generation;
         final Map<String, Long> counts = new LinkedHashMap<>();
-        long builderDraws, clientUploads;
+        long builderDraws;
         int queuePeak;
         Window(long generation) { this.generation = generation; }
     }
