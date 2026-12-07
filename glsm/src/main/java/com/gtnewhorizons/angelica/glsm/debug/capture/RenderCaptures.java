@@ -18,6 +18,10 @@ public final class RenderCaptures {
 
     /** Gates game-object extraction before entering the optional DEBUG receiver. */
     public static boolean isActive() { return capture != null && capture.isActive(); }
+    /** Reports evidence collection failure through the recording's normal error status and log. */
+    public static void failed(RuntimeException failure) {
+        if (capture != null) capture.failed(failure);
+    }
     /** Gates resource observations that establish a subject independently of a render operation. */
     public static boolean accepts(CaptureEvidence evidence) { return isActive() && capture.accepts(evidence); }
     /** Opens an operation whose close restores its enclosing context, including on exceptions. */

@@ -103,6 +103,8 @@ PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源�
 已有来源通过 `sessionId` 引用对应记录文件。
 共享批次记录全部成员并标明 `stateScope=shared_batch`；GPU 裁剪保留输出槽位与实际命令，
 通过 `elementCount` 和 `instanceCount` 检查该槽位是否产生绘制。
+SDL 阴影体素化使用 `terrain_voxel_batch` 记录输入范围，`terrain_voxel_dispatch` 记录实际提交；
+两者使用同一操作编号，`regionIndex` 与 `firstInvocation` 标识 section 对应的 compute 调用范围。
 
 ## 世界渲染清单（`debug.enable_render_inventory`）
 

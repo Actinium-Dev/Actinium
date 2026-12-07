@@ -82,6 +82,9 @@ moltenvk（独立分发，不参与主 jar 合并）
   DEBUG 产物为 section 生命周期及每个 pass 的网格分配身份；透明排序更新索引代次并保留构建来源。
   批次缓存保存实际命令对应的 section，筛选匹配任一成员时记录整批状态，字段标明 `shared_batch`。
   GPU 裁剪分别保存输出槽位归属和实际间接命令；按需读取后恢复原 buffer 绑定。
+  SDL 阴影体素化记录 section 提供的顶点范围和 region 内调用偏移，随后在同一操作中记录程序与实际 compute 提交。
+  相邻范围合并后仍保留每个 section 的贡献，按成员筛选时状态归属为整个共享批次。
+  可选 GPU 命令读取抛出异常时，采集写入失败事件与终态并输出日志，渲染继续执行。
   普通产物跳过诊断编号分配、网格来源数组与批次成员列表。
 - Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
   finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间

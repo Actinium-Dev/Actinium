@@ -5,6 +5,8 @@ import java.util.List;
 
 /** Receives rendering operations and evidence without exposing recording files or game classes. */
 public interface RenderCapture {
+    /** Ends a recording whose optional evidence collector failed while allowing rendering to continue. */
+    void failed(RuntimeException failure);
     /** Gates subject extraction before the caller reads game objects. */
     boolean isActive();
     /** Tests session evidence flags before an event establishes its own subject scope. */

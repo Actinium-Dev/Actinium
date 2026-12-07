@@ -402,6 +402,17 @@ public final class CaptureSessionImpl implements CaptureSession {
         }
     }
 
+    @Override
+    public synchronized void failed(RuntimeException failure) {
+        if (!isActive()) return;
+        Objects.requireNonNull(failure);
+        Map<String, Object> record = record("capture_failure", context());
+        record.put("data", Map.of("exception", failure.getClass().getName(),
+            "message", String.valueOf(failure.getMessage())));
+        if (append(record)) finish("evidence_failure", false);
+        fail(failure);
+    }
+
     private void fail(Exception failure) {
         state = CaptureStatus.State.FAILED;
         detail = failure.getClass().getSimpleName() + ": " + failure.getMessage();

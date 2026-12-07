@@ -767,6 +767,14 @@ public final class GpuTerrainCuller {
     private void captureCommands(long offset, int count) {
         CaptureEvidence evidence = RenderCaptures.wants(CaptureEvidence.RESOURCES) ? CaptureEvidence.RESOURCES : CaptureEvidence.STATE;
         if (!RenderCaptures.wants(evidence)) return;
+        try {
+            readCaptureCommands(offset, count, evidence);
+        } catch (RuntimeException failure) {
+            RenderCaptures.failed(failure);
+        }
+    }
+
+    private void readCaptureCommands(long offset, int count, CaptureEvidence evidence) {
         var backend = BackendManager.RENDER_BACKEND;
         int previous = backend.getInteger(GL31.GL_COPY_READ_BUFFER);
         ByteBuffer bytes = MemoryUtilities.memAlloc(Math.multiplyExact(count, GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES))

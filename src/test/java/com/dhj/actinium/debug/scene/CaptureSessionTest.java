@@ -107,6 +107,25 @@ class CaptureSessionTest {
         }
     }
 
+    @Test void evidenceFailureEndsRecordingAndAllowsScopesAndFramesToUnwind() throws IOException {
+        try (CaptureSession session = start(CaptureSession.Mode.CONTINUOUS, options(RenderSubject.Kind.ANY, ""))) {
+            try (CaptureScope ignored = session.open(entity(7), "renderer", 0, false)) {
+                session.failed(new IllegalStateException("GPU readback failed"));
+                assertEquals(CaptureStatus.State.FAILED, session.status().state());
+                assertFalse(session.isActive());
+                assertFalse(session.wants(CaptureEvidence.RESOURCES));
+            }
+            session.endFrame(true);
+            assertEquals(CaptureStatus.State.FAILED, session.status().state());
+            assertEquals("GPU readback failed", events(session, "capture_failure").getFirst().getAsJsonObject("data").get("message").getAsString());
+            assertFalse(events(session, "session_end").getFirst().get("successful").getAsBoolean());
+            assertTrue(session.request(CaptureSession.Mode.NEXT_FRAME));
+            session.beginFrame(101, Map::of);
+            session.endFrame(true);
+            assertEquals(CaptureStatus.State.COMPLETE, session.status().state());
+        }
+    }
+
     @Test void sectionSelectionRetainsSharedBatchSubjectAndRestoresParent() throws IOException {
         try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.SECTION, "x=3;y=4;z=5"))) {
             CaptureContext root = session.context();
