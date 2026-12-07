@@ -7,17 +7,8 @@ plugins {
 repositories {
     mavenCentral()
     exclusiveContent {
-        forRepository {
-            maven {
-                url = uri(providers.gradleProperty('jgdtLocalRepository')
-                    .getOrElse(new File(gradle.gradleUserHomeDir, 'jgdt-local-repository').absolutePath))
-            }
-        }
-        filter { includeModule('net.morphismmc.jgdt', 'jgdt-tracy') }
-    }
-    exclusiveContent {
-        forRepository { maven { url = uri('https://jitpack.io') } }
-        filter { includeGroup('com.github.DHJComical.jgdt') }
+        forRepository { maven { url = uri('https://repo.morphismmc.net/releases') } }
+        filter { includeGroup('net.morphismmc.jgdt') }
     }
 }
 
@@ -32,11 +23,11 @@ configurations {
 dependencies {
     api project(':glsm')
     compileOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
-    def jgdtVersion = '521d0c3'
+    def jgdtVersion = '0.1.0'
     ['profiler', 'itt', 'jfr', 'renderdoc', 'nvtx', 'signpost', 'pix', 'aftermath'].each { module ->
-        jgdtLibraries "com.github.DHJComical.jgdt:jgdt-${module}:${jgdtVersion}"
+        jgdtLibraries "net.morphismmc.jgdt:jgdt-${module}:${jgdtVersion}"
     }
-    def tracyVersion = '0.15.0-0.1.0-local-session.1'
+    def tracyVersion = '0.15.0-0.1.0'
     jgdtLibraries "net.morphismmc.jgdt:jgdt-tracy:${tracyVersion}"
     ['windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64'].each { target ->
         jgdtLibraries "net.morphismmc.jgdt:jgdt-tracy:${tracyVersion}:natives-${target}"

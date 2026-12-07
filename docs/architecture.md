@@ -116,8 +116,9 @@ moltenvk（独立分发，不参与主 jar 合并）
 
 ### 打包
 
-JGDT 的八个模块使用 JitPack 固定提交 `521d0c3`；Tracy 使用本地修复版
-`0.15.0-0.1.0-local-session.1`，构建方式见 [Tracy 连接修复](compat/tracy.md)。
+JGDT 全部模块使用官方 Maven 仓库 `https://repo.morphismmc.net/releases`，group 为
+`net.morphismmc.jgdt`。八个模块固定为 `0.1.0`，Tracy 固定为 `0.15.0-0.1.0`，
+连接生命周期与验证方式见 [Tracy 连接修复](compat/tracy.md)。
 依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
 Tracy 的六个平台 native 分类器在业务字节码降级后并入 DEBUG Jar。保留 JGDT 原包名、
 service 注册、Java 11/25 版本化类和 native 校验文件，JFR 录制实现放在 Java 21 目录。

@@ -230,17 +230,16 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 
 首批接入 `jgdt-profiler`、`jgdt-tracy`、`jgdt-itt`、`jgdt-jfr` 与 `jgdt-renderdoc`。Tracy 负责交互时间线与高频详细区间；ITT 负责 VTune task/frame 和独立 typed counter；JFR 负责与 JVM GC、JIT、分配记录共同分析；RenderDoc 负责图形捕获。NVTX 和 macOS signpost 按目标工具启用。PIX 和 Aftermath 在原生设备、命令缓冲与外部 runtime 接入条件明确后单独设计。
 
-八个模块使用 `com.github.DHJComical.jgdt:jgdt-<module>:521d0c3`。
-Tracy 主 Jar 和六个平台 native 使用本地连接修复版 `0.15.0-0.1.0-local-session.1`，
+全部模块使用官方 Maven 仓库 `https://repo.morphismmc.net/releases`。
+八个模块使用 `net.morphismmc.jgdt:jgdt-<module>:0.1.0`。
+Tracy 主 Jar 和六个平台 native 使用 `0.15.0-0.1.0`，
 构建方式和连接生命周期要求见 [Tracy 连接修复](compat/tracy.md)。
 `debugger/build.gradle` 固定全部 9 个 Java 模块与 6 个 Tracy native classifiers；`debugger/jgdt-checksums.sha256` 保存 15 个产物的 SHA-256，构建通过 `verifyJgdtDependencies` 校验。
 DEBUG Jar 内置 profiler、tracy、itt、jfr、renderdoc、nvtx、signpost、pix、aftermath 及各模块发布的 native，
 使用者无需另装 JGDT。PIX 与 Aftermath 随包分发，功能接入仍按设备接口和外部 runtime 条件单独设计。
 
-固定 fork 提交 `521d0c3` 的 Java 与 native 产物已通过构建和归档验证。
-2026-12-05 对上游提交的首次构建核验失败，原因为 JDK 17 无法编译要求 JVM 21 的构建插件。
-fork 的 `jitpack.yml` 选择 JDK 25，并显式构建全部平台 native。
-当前本地修复分支构建前必须准备同版本 Tracy 的本地 Maven 产物。
+2026-12-07 官方仓库发布九个模块及 Tracy 六平台 native，Tracy 包含连接编号接口。
+构建直接解析上述固定版本，并核对完整产物集合与 SHA-256。
 
 ## 模块与接口
 
