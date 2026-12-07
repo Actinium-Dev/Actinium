@@ -1,6 +1,9 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LineStateStack;
@@ -88,10 +91,14 @@ public final class GLSMRasterizer {
             }
         }
         beforeUncapturedStateChange();
+        var viewport = ctx().viewportState;
+        int[] previous = RenderCaptures.wants(CaptureEvidence.STATE_CHANGES)
+            ? new int[] { viewport.x, viewport.y, viewport.width, viewport.height } : null;
         RENDER_BACKEND.viewport(x, y, width, height);
         if (isCachingEnabled()) {
             mod(ctx().viewportState).setViewPort(x, y, width, height);
         }
+        if (previous != null) CaptureChanges.values("viewport", previous, new int[] { x, y, width, height });
     }
 
     public static void glLineWidth(float width) {

@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.WorldRenderInventory;
+import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerBoundsAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
@@ -117,7 +119,12 @@ public final class EntityRenderCalls {
     private static void render(Draw draw, RenderManager manager, Render<Entity> renderer, Entity entity,
                                 double x, double y, double z, float yaw, float partialTicks, boolean outlines) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
-        try {
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, renderer, switch (draw) {
+            case MODEL -> "entity_model";
+            case EFFECTS -> "entity_effects";
+            case MULTIPASS -> "entity_multipass";
+            case BOUNDS -> "entity_bounds";
+        })) {
             if (outlines || !IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
                 invoke(draw, manager, renderer, entity, x, y, z, yaw, partialTicks, outlines);
                 return;
@@ -184,7 +191,9 @@ public final class EntityRenderCalls {
     @SuppressWarnings("unchecked")
     private static void invokeRenderer(Render<?> renderer, Entity entity, double x, double y, double z,
                                          float yaw, float partialTicks) {
-        ((Render<Entity>) renderer).doRender(entity, x, y, z, yaw, partialTicks);
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, renderer, "entity_renderer")) {
+            ((Render<Entity>) renderer).doRender(entity, x, y, z, yaw, partialTicks);
+        }
     }
 
     /** Runs a layer inline or records its exact renderer state for the deferred overlay. */

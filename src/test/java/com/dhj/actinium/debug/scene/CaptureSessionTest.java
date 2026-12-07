@@ -7,10 +7,12 @@ import com.gtnewhorizons.angelica.debugger.scene.CaptureOutput;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSessionImpl;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureStatus;
+import com.gtnewhorizons.angelica.debugger.scene.JsonLineCaptureOutputImpl;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResourceAction;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import java.io.IOException;
@@ -239,6 +241,55 @@ class CaptureSessionTest {
         }
     }
 
+    @Test void stateQueriesRunOnlyInsideSelectedOperationsAndRestoreOnFailure() throws IOException {
+        AtomicInteger queries = new AtomicInteger();
+        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, () -> {
+            queries.incrementAndGet();
+            return Map.of("program", 12);
+        })) {
+            session.configure(options(RenderSubject.Kind.ENTITY, "id=7"));
+            session.request(CaptureSession.Mode.NEXT_FRAME);
+            session.beginFrame(1, Map::of);
+            try (CaptureScope ignored = session.open(entity(8), "excluded", 0, false)) {
+                assertEquals(0, queries.get());
+            }
+            try (CaptureScope ignored = session.open(entity(7), "selected", 0, false)) {
+                assertEquals(1, queries.get());
+            }
+            assertEquals(2, queries.get());
+            session.endFrame(true);
+            assertEquals(2, events(session, "state_snapshot").size());
+        }
+        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, () -> {
+            throw new IllegalStateException("query failed");
+        })) {
+            session.configure(options(RenderSubject.Kind.ANY, ""));
+            session.request(CaptureSession.Mode.NEXT_FRAME);
+            session.beginFrame(2, Map::of);
+            session.endFrame(true);
+            assertEquals(CaptureStatus.State.FAILED, session.status().state());
+            assertNull(session.context());
+        }
+    }
+
+    @Test void asynchronousDriverErrorsRemainUnattributedAndAreNeverDeduplicated() throws Exception {
+        try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.ENTITY, "id=7"));
+             var executor = Executors.newSingleThreadExecutor()) {
+            executor.submit(() -> {
+                for (int i = 0; i < 3; i++) session.driverMessage(12, "API", "ERROR", "HIGH", "driver test");
+            }).get();
+            session.endFrame(true);
+            List<JsonObject> messages = events(session, "driver_message");
+            assertEquals(3, messages.size());
+            for (JsonObject message : messages) {
+                assertFalse(message.has("frameId"));
+                assertFalse(message.has("operationId"));
+                assertEquals("unavailable", message.getAsJsonObject("data").get("attribution").getAsString());
+                assertEquals("driver_callback", message.get("stackSite").getAsString());
+            }
+        }
+    }
+
     @Test void retiredGraphicsContextsNeverReuseIdentityWithinSession() {
         try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.ANY, ""))) {
             Object identity = new Object();
@@ -248,6 +299,31 @@ class CaptureSessionTest {
             assertNotEquals(first, session.graphicsContext(identity));
             assertEquals(0, session.graphicsContext(null));
             session.endFrame(true);
+        }
+    }
+
+    @Test void resourceNamesRemainDistinctAcrossAllocationStorageAndContextLifetimes() throws IOException {
+        try (CaptureSession session = start(CaptureSession.Mode.NEXT_FRAME, options(RenderSubject.Kind.ANY, ""))) {
+            Object firstContext = new Object();
+            long first = session.graphicsContext(firstContext);
+            long second = session.graphicsContext(new Object());
+            long texture = session.resource(first, "texture", 17, CaptureResourceAction.OBSERVE, Map.of());
+            assertEquals(texture, session.resource(first, "texture", 17, CaptureResourceAction.OBSERVE, Map.of()));
+            assertNotEquals(texture, session.resource(second, "texture", 17, CaptureResourceAction.OBSERVE, Map.of()));
+            assertEquals(texture, session.resource(first, "texture", 17, CaptureResourceAction.STORAGE, Map.of("width", 32)));
+            assertEquals(texture, session.resource(first, "texture", 17, CaptureResourceAction.DELETE_REQUEST, Map.of()));
+            assertEquals(texture, session.resource(first, "texture", 17, CaptureResourceAction.OBSERVE, Map.of()));
+            long replacement = session.resource(first, "texture", 17, CaptureResourceAction.CREATE, Map.of());
+            assertNotEquals(texture, replacement);
+            session.retireGraphicsContext(firstContext);
+            long recreatedContext = session.graphicsContext(firstContext);
+            assertNotEquals(replacement, session.resource(recreatedContext, "texture", 17, CaptureResourceAction.OBSERVE, Map.of()));
+            session.endFrame(true);
+            List<JsonObject> definitions = events(session, "resource");
+            JsonObject storage = definitions.stream().filter(record -> record.get("action").getAsString().equals("storage")).findFirst().orElseThrow();
+            assertEquals(texture, storage.get("resourceId").getAsLong());
+            assertEquals(32, storage.getAsJsonObject("data").get("width").getAsInt());
+            assertTrue(storage.get("storageGeneration").getAsLong() > 0);
         }
     }
 

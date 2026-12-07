@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm;
 
 import java.nio.Buffer;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -34,6 +36,7 @@ public final class GLSMBuffers {
         FfpExtendedAttribs.onDeleteBuffer(ctx(), buffer);
         invalidateDeletedBuffer(buffer);
         RENDER_BACKEND.deleteBuffers(buffer);
+        CaptureResources.deleted("buffer", buffer);
     }
 
     public static void glDeleteBuffers(IntBuffer buffers) {
@@ -45,6 +48,9 @@ public final class GLSMBuffers {
             invalidateDeletedBuffer(buffer);
         }
         RENDER_BACKEND.deleteBuffers(buffers);
+        if (RenderCaptures.isActive()) {
+            for (int i = buffers.position(); i < buffers.limit(); i++) CaptureResources.deleted("buffer", buffers.get(i));
+        }
     }
 
     public static void glDeleteBuffers(int[] buffers) {
@@ -74,15 +80,15 @@ public final class GLSMBuffers {
     }
 
     public static int glGenBuffers() {
-        return RENDER_BACKEND.genBuffers();
+        return CaptureResources.created("buffer", RENDER_BACKEND.genBuffers());
     }
 
     public static void glGenBuffers(IntBuffer buffers) {
-        for (int i = buffers.position(); i < buffers.limit(); i++) buffers.put(i, RENDER_BACKEND.genBuffers());
+        for (int i = buffers.position(); i < buffers.limit(); i++) buffers.put(i, glGenBuffers());
     }
 
     public static void glGenBuffers(int[] buffers) {
-        for (int i = 0; i < buffers.length; i++) buffers[i] = RENDER_BACKEND.genBuffers();
+        for (int i = 0; i < buffers.length; i++) buffers[i] = glGenBuffers();
     }
 
     public static void glBufferData(int target, long size, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, size, usage); }
@@ -226,15 +232,15 @@ public final class GLSMBuffers {
     public static int glGetSynci(long sync, int pname, IntBuffer length) { rejectExitCapture(); return RENDER_BACKEND.getSynci(sync, pname, length); }
 
     public static int glCreateBuffers() {
-            return RENDER_BACKEND.createBuffers();
+            return CaptureResources.created("buffer", RENDER_BACKEND.createBuffers());
         }
 
     public static void glCreateBuffers(IntBuffer buffers) {
-            for (int i = buffers.position(); i < buffers.limit(); i++) buffers.put(i, RENDER_BACKEND.createBuffers());
+            for (int i = buffers.position(); i < buffers.limit(); i++) buffers.put(i, CaptureResources.created("buffer", RENDER_BACKEND.createBuffers()));
         }
 
     public static void glCreateBuffers(int[] buffers) {
-            for (int i = 0; i < buffers.length; i++) buffers[i] = RENDER_BACKEND.createBuffers();
+            for (int i = 0; i < buffers.length; i++) buffers[i] = CaptureResources.created("buffer", RENDER_BACKEND.createBuffers());
         }
 
     public static void nglBufferData(int target, long size, long data, int usage) {

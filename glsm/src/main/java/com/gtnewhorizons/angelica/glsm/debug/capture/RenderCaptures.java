@@ -22,10 +22,14 @@ public final class RenderCaptures {
         return capture == null ? CaptureScope.INACTIVE : capture.open(subject, stage, contextId, view);
     }
     /** Gates driver queries and copied resource data using the current object selection. */
-    public static boolean wants(CaptureEvidence evidence) { return capture != null && capture.wants(evidence); }
+    public static boolean wants(CaptureEvidence evidence) { return capture != null && capture.isActive() && capture.wants(evidence); }
     /** Supplies primitive evidence and the provenance of any stack captured at this call. */
     public static void event(CaptureEvidence evidence, String type, Map<String, ?> values, CaptureStackSite site) {
         if (capture != null) capture.event(evidence, type, values, site);
+    }
+    /** Preserves callback provenance, including messages outside any attributable render operation. */
+    public static void driverMessage(int id, String source, String type, String severity, String message) {
+        if (isActive()) capture.driverMessage(id, source, type, severity, message);
     }
     /** Copies attribution when work is submitted to another thread. */
     public static CaptureContext context() { return capture == null ? null : capture.context(); }
@@ -38,5 +42,9 @@ public final class RenderCaptures {
     /** Removes a destroyed context from subsequent evidence association. */
     public static void retireGraphicsContext(Object identity) {
         if (capture != null) capture.retireGraphicsContext(identity);
+    }
+    /** Retains native identity changes even when the current object is outside the evidence filter. */
+    public static long resource(long contextId, String type, int name, CaptureResourceAction action, Map<String, ?> metadata) {
+        return isActive() ? capture.resource(contextId, type, name, action, metadata) : 0;
     }
 }

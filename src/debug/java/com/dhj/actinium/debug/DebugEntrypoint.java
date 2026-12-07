@@ -55,6 +55,7 @@ import com.gtnewhorizons.angelica.debugger.gpu.TracyGpuTimelineImpl;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.debugger.scene.BackendCaptureStateSourceImpl;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -75,7 +76,8 @@ public final class DebugEntrypoint {
     private static final ProfilerTools TOOLS = ProfilerToolsImpl.create(() -> BackendManager.RENDER_BACKEND.getName());
     private static final FrameCapture CAPTURE = new FrameCaptureImpl(Path.of("diagnostics", "captures"));
     private static final RecordingExports RECORDINGS = new RecordingExportsImpl(Path.of("diagnostics", "jfr"));
-    private static final CaptureSession SCENE = CaptureSession.create(Path.of("diagnostics", "render"));
+    private static final CaptureSession SCENE = CaptureSession.create(Path.of("diagnostics", "render"),
+        new BackendCaptureStateSourceImpl());
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         DebugEntrypoint::cpuEnabled, System::nanoTime, new JgdtCpuProfileOutputImpl());
     private static final MinecraftFrameDiagnostics FRAMES =

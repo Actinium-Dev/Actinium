@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResourceAction;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -25,13 +26,15 @@ public final class CaptureSessionImpl implements CaptureSession {
     private static final Logger LOGGER = LogManager.getLogger("Actinium render capture");
     private final CaptureOutputFactory outputFactory;
     private final LongSupplier clock;
+    private final CaptureStateSource stateSource;
     private final ThreadLocal<Scope> current = new ThreadLocal<>();
     private final Map<Long, Scope> operations = new LinkedHashMap<>();
     private final Map<Object, Long> contexts = new IdentityHashMap<>();
     private final Map<List<StackTraceElement>, Long> stacks = new LinkedHashMap<>();
+    private final Map<ResourceKey, ResourceIdentity> resources = new LinkedHashMap<>();
     private CaptureOptions options = CaptureOptions.disabled();
     private CaptureOptions requested;
-    private CaptureStatus.State state = CaptureStatus.State.DISABLED;
+    private volatile CaptureStatus.State state = CaptureStatus.State.DISABLED;
     private Mode mode;
     private String sessionId;
     private String detail = "";
@@ -42,12 +45,19 @@ public final class CaptureSessionImpl implements CaptureSession {
     private long nextOperation;
     private long nextView;
     private long nextContext;
+    private long nextResource;
     private boolean closed;
 
     /** Accepts an output factory so write and close failures can be verified without a game. */
     public CaptureSessionImpl(CaptureOutputFactory outputFactory, LongSupplier clock) {
+        this(outputFactory, clock, null);
+    }
+
+    /** Attaches graphics observation while retaining a graphics-free session for offline consumers. */
+    public CaptureSessionImpl(CaptureOutputFactory outputFactory, LongSupplier clock, CaptureStateSource stateSource) {
         this.outputFactory = Objects.requireNonNull(outputFactory);
         this.clock = Objects.requireNonNull(clock);
+        this.stateSource = stateSource;
     }
 
     @Override
@@ -75,13 +85,13 @@ public final class CaptureSessionImpl implements CaptureSession {
         requested = options;
         sessionId = UUID.randomUUID().toString();
         path = null;
-        records = nextOperation = nextView = nextContext = 0;
+        records = nextOperation = nextView = nextContext = nextResource = 0;
         state = CaptureStatus.State.ARMED;
         detail = "";
         return true;
     }
 
-    @Override public synchronized boolean isActive() { return state == CaptureStatus.State.RECORDING; }
+    @Override public boolean isActive() { return state == CaptureStatus.State.RECORDING; }
     @Override public synchronized boolean needsFrame() { return isActive() || state == CaptureStatus.State.ARMED; }
 
     @Override
@@ -159,8 +169,16 @@ public final class CaptureSessionImpl implements CaptureSession {
         record.put("view", view);
         record.put("subject", Map.of("kind", name(subject.kind()), "fields", subject.attributes()));
         if (selected && requested.evidence().contains(CaptureEvidence.STACKS)) addStack(record, CaptureStackSite.ENTRY);
-        if (isActive()) append(record);
+        if (isActive() && append(record)) checkpoint("entry");
         return scope;
+    }
+
+    private void checkpoint(String stage) {
+        if (stateSource == null || !wants(CaptureEvidence.STATE)) return;
+        try {
+            event(CaptureEvidence.STATE, "state_snapshot", Map.of("checkpoint", stage,
+                "state", stateSource.snapshot()), CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { fail(failure); }
     }
 
     @Override
@@ -183,6 +201,17 @@ public final class CaptureSessionImpl implements CaptureSession {
     public synchronized CaptureContext context() {
         Scope scope = current.get();
         return isActive() && valid(scope) ? scope.context : null;
+    }
+
+    @Override
+    public synchronized void driverMessage(int id, String source, String type, String severity, String message) {
+        if (!isActive()) return;
+        CaptureContext context = context();
+        Map<String, Object> record = record("driver_message", context);
+        record.put("data", Map.of("id", id, "source", source, "type", type, "severity", severity,
+            "message", message, "attribution", context == null ? "unavailable" : "callback_thread_operation"));
+        if (requested.evidence().contains(CaptureEvidence.STACKS)) addStack(record, CaptureStackSite.DRIVER_CALLBACK);
+        if (isActive()) append(record);
     }
 
     @Override
@@ -213,9 +242,38 @@ public final class CaptureSessionImpl implements CaptureSession {
     public synchronized void retireGraphicsContext(Object identity) {
         Long id = contexts.remove(identity);
         if (id == null || !isActive()) return;
+        resources.keySet().removeIf(key -> key.contextId == id);
         Map<String, Object> record = record("graphics_context_retire", null);
         record.put("graphicsContextId", id);
         append(record);
+    }
+
+    @Override
+    public synchronized long resource(long contextId, String type, int nativeName, CaptureResourceAction action, Map<String, ?> metadata) {
+        if (!isActive() || contextId == 0 || nativeName == 0) return 0;
+        ResourceKey key = new ResourceKey(contextId, Objects.requireNonNull(type), nativeName);
+        Objects.requireNonNull(action);
+        ResourceIdentity identity = resources.get(key);
+        if (identity != null && action == CaptureResourceAction.OBSERVE) return identity.id;
+        String origin = name(action);
+        if (identity == null || action == CaptureResourceAction.CREATE) {
+            identity = new ResourceIdentity(++nextResource);
+            resources.put(key, identity);
+        }
+        if (action == CaptureResourceAction.STORAGE) identity.storageGeneration++;
+        if (action == CaptureResourceAction.DELETE_REQUEST) identity.deleteRequested = true;
+        Map<String, Object> record = record("resource", context());
+        record.put("resourceId", identity.id);
+        record.put("identityScope", "graphics_context");
+        record.put("graphicsContextId", contextId);
+        record.put("resourceType", type);
+        record.put("nativeName", nativeName);
+        record.put("action", origin);
+        record.put("storageGeneration", identity.storageGeneration);
+        record.put("deleteRequested", identity.deleteRequested);
+        if (wants(CaptureEvidence.RESOURCES)) record.put("data", metadata);
+        append(record);
+        return identity.id;
     }
 
     @Override
@@ -336,6 +394,7 @@ public final class CaptureSessionImpl implements CaptureSession {
         operations.clear();
         stacks.clear();
         contexts.clear();
+        resources.clear();
     }
 
     private boolean valid(Scope scope) {
@@ -347,6 +406,15 @@ public final class CaptureSessionImpl implements CaptureSession {
     }
 
     private static String name(Enum<?> value) { return value.name().toLowerCase(Locale.ROOT); }
+
+    private record ResourceKey(long contextId, String type, int nativeName) {}
+
+    private static final class ResourceIdentity {
+        private final long id;
+        private long storageGeneration;
+        private boolean deleteRequested;
+        private ResourceIdentity(long id) { this.id = id; }
+    }
 
     private final class Scope implements CaptureScope {
         private final CaptureContext context;
@@ -370,6 +438,9 @@ public final class CaptureSessionImpl implements CaptureSession {
                 if (closed) return;
                 if (owner != Thread.currentThread() || current.get() != this) {
                     throw new IllegalStateException("Capture scopes must close on their owner thread in reverse order");
+                }
+                if (isActive() && valid(this)) {
+                    checkpoint("exit");
                 }
                 if (isActive() && valid(this)) {
                     operations.remove(context.operationId());

@@ -8,6 +8,7 @@ package com.gtnewhorizons.angelica.glsm;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.EXTBlendColor;
@@ -98,6 +99,7 @@ public final class GLDebug {
     }
 
     private static void logDebugMessage(int id, String source, String type, String severity, String message) {
+        RenderCaptures.driverMessage(id, source, type, severity, message);
         final String fullMessage = String.format("[GL] %s %s (0x%X) from %s: %s%s", severity, type, id, source, message, buildStackTrace());
 
         if ("HIGH".equals(severity)) {

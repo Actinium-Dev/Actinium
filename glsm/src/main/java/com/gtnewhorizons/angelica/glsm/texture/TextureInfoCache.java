@@ -1,5 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.texture;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
+
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -101,6 +105,7 @@ public class TextureInfoCache {
             info.width = width;
             info.height = height;
             info.bumpUploadGeneration();
+            captureStorage(info);
         }
     }
 
@@ -114,6 +119,7 @@ public class TextureInfoCache {
             info.width = width;
             info.height = height;
             info.bumpUploadGeneration();
+            captureStorage(info);
         }
     }
 
@@ -127,6 +133,15 @@ public class TextureInfoCache {
         info.width = width;
         info.height = height;
         info.bumpUploadGeneration();
+        captureStorage(info);
+    }
+
+    private static void captureStorage(TextureInfo info) {
+        if (!RenderCaptures.isActive()) return;
+        CaptureResources.storage("texture", info.id, Map.of(
+            "target", info.target, "width", info.width, "height", info.height,
+            "internalFormat", info.internalFormat, "uploadGeneration", info.uploadGeneration,
+            "phase", "requested"));
     }
 
     public void onTexSubImage2D(int target, int level) {

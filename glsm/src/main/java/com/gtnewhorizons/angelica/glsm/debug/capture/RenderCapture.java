@@ -12,6 +12,8 @@ public interface RenderCapture {
     boolean wants(CaptureEvidence evidence);
     /** Writes copied primitive data; stack provenance is supplied at the actual observation site. */
     void event(CaptureEvidence evidence, String type, Map<String, ?> values, CaptureStackSite stackSite);
+    /** Keeps driver messages even when an asynchronous callback has no attributable render operation. */
+    void driverMessage(int id, String source, String type, String severity, String message);
     /** Copies current attribution at asynchronous task submission, or returns null when inactive. */
     CaptureContext context();
     /** Binds copied attribution; null or expired attribution suppresses capture within this task. */
@@ -20,4 +22,6 @@ public interface RenderCapture {
     long graphicsContext(Object identity);
     /** Retires that identity so a subsequently reused native context receives a new number. */
     void retireGraphicsContext(Object identity);
+    /** Identifies a native name within a context lifetime and records allocation or storage changes. */
+    long resource(long contextId, String type, int name, CaptureResourceAction action, Map<String, ?> metadata);
 }

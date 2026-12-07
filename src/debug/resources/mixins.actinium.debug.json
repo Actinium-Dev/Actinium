@@ -8,6 +8,7 @@
   "mixins": [],
   "server": [],
   "client": [
-    "features.iris.MinecraftGlDebugMixin"
+    "features.iris.MinecraftGlDebugMixin",
+    "features.iris.WorldSceneCaptureMixin"
   ]
 }

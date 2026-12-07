@@ -162,8 +162,9 @@ GL 对象编号必须结合上下文与资源代次使用。删除、重新分�
 - 第三批已实现会话状态、嵌套视图与操作、对象筛选、异步任务上下文、图形上下文身份、调用栈表与 JSONL 输出。DEBUG 页提供手动启用和筛选设置，控制设置提供下一帧与连续记录热键；中英俄文本已补齐。
 - 第三批完整 `check build --no-daemon --no-parallel --max-workers=1` 通过。现场采集逻辑测试 19 项通过，配置保存恢复、Java 21/25 双产物、Forge 加载、JGDT 打包与 Tracy 连接验证通过。日志为 `build/debugger-scene-session-check.log`，实机验证待用户执行。
 - 第三批已提交为 `242fb9480`。
-- 第四批工作区已接入世界、实体和方块实体操作入口、入口与出口状态快照、部分 GLSM 状态变化、驱动消息、资源身份与存储代次；尚未提交。定向会话测试与实际 OpenGL 集成测试通过，日志为 `build/debugger-scene-resources-tests.log`。
-- 第四批待完成上述覆盖核实，以及光影 pass、材质/PBR、地形网格关联和像素证据。当前工作区的完整 `check build` 待执行。
+- 第四批对象与 GL 证据已接入：世界、实体和方块实体操作入口、入口与出口状态快照、部分 GLSM 状态变化、驱动消息、资源身份与存储代次。缓存字段标明来源，纹理目标独立记录，未知 capability 与混合因子跳过差异判定。
+- 上述改动完整 `check build` 通过，日志为 `build/debugger-scene-state-check.log`；实际 OpenGL 集成测试通过，日志为 `build/debugger-scene-state-gl-test.log`。集成测试验证绕过 GLSM 的状态差异、非 2D 纹理、未知缓存状态和读取后的绑定保持。
+- 第四批待完成光影 pass、材质/PBR、地形网格关联、其余资源生命周期覆盖和像素证据。
 - 第五批待第四批对应替代能力完成后实施。JitPack 统一版本切换待远端构建成功后独立验证。
 
 ## 验收

@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
@@ -232,6 +234,7 @@ public final class GLSMVertexInput {
             RENDER_BACKEND.bindVertexArray(glCtx.defaultVAO);
         }
         RENDER_BACKEND.deleteVertexArrays(array);
+        CaptureResources.deleted("vertex_array", array);
     }
 
     public static void glDeleteVertexArrays(IntBuffer arrays) {
@@ -244,6 +247,7 @@ public final class GLSMVertexInput {
 
     public static int glGenVertexArrays() {
         final int array = RENDER_BACKEND.genVertexArrays();
+        CaptureResources.created("vertex_array", array);
         ctx().vaos.onDeleteVertexArray(array);
         return array;
     }

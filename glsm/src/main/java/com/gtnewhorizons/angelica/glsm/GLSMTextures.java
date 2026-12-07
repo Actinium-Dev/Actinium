@@ -1,6 +1,9 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager.GLESTexImageRemap;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
@@ -86,9 +89,11 @@ public final class GLSMTextures {
         final int newTexture = texture - GL13.GL_TEXTURE0;
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || glCtx.activeTextureUnit.getValue() != newTexture) {
+            int previous = glCtx.activeTextureUnit.getValue();
             if (!caching || glCtx.activeTextureUnit.getValue() != newTexture) glCtx.invalidateModelDrawInputs();
             if (caching) mod(glCtx.activeTextureUnit).setValue(newTexture);
             RENDER_BACKEND.activeTexture(texture);
+            CaptureChanges.integer("active_texture_unit", previous, newTexture);
         }
     }
 
@@ -132,6 +137,7 @@ public final class GLSMTextures {
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
             DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
+            CaptureChanges.texture(activeUnit, target, -1, texture);
             notifyTextureBindSync(target, activeUnit, texture);
             GLSMTextureLifetime.finishRescue(target, texture, claim);
             return;
@@ -149,6 +155,7 @@ public final class GLSMTextures {
             DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
             mod(textureUnit).setBinding(texture, target);
+            CaptureChanges.texture(activeUnit, target, cachedBinding, texture);
             if (texture != 0 && activeUnit > glCtx.maxBoundTextureUnit) {
                 glCtx.maxBoundTextureUnit = activeUnit;
             }
@@ -304,6 +311,7 @@ public final class GLSMTextures {
         rejectExitCapture();
         deferDeleteTexture(id);
         onDeleteTexture(id);
+        CaptureResources.deleted("texture", id);
     }
 
     public static void glDeleteTextures(IntBuffer ids) {
@@ -313,6 +321,7 @@ public final class GLSMTextures {
             final int id = ids.get(ids.position() + i);
             deferDeleteTexture(id);
             onDeleteTexture(id);
+            CaptureResources.deleted("texture", id);
         }
     }
 
@@ -342,18 +351,21 @@ public final class GLSMTextures {
 
     public static int glGenTextures() {
         flushDeferredTextureDeletes();
-        return RENDER_BACKEND.genTextures();
+        return CaptureResources.created("texture", RENDER_BACKEND.genTextures());
     }
 
     public static void glGenTextures(IntBuffer textures) {
         flushDeferredTextureDeletes();
         RENDER_BACKEND.genTextures(textures);
+        if (RenderCaptures.isActive()) {
+            for (int i = textures.position(); i < textures.limit(); i++) CaptureResources.created("texture", textures.get(i));
+        }
     }
 
     public static void glGenTextures(int[] textures) {
         requireContext("glGenTextures");
         flushDeferredTextureDeletes();
-        for (int i = 0; i < textures.length; i++) textures[i] = RENDER_BACKEND.genTextures();
+        for (int i = 0; i < textures.length; i++) textures[i] = CaptureResources.created("texture", RENDER_BACKEND.genTextures());
     }
 
     public static void glTexParameter(int target, int pname, IntBuffer params) {
@@ -782,6 +794,7 @@ public final class GLSMTextures {
     public static int glCreateTextures(int target) {
             requireContext("glCreateTextures");
             final int texture = RENDER_BACKEND.createTextures(target);
+            CaptureResources.created("texture", texture);
             TextureInfoCache.INSTANCE.getInfo(texture).setTarget(target);
             GLSMTextureLifetime.recordTarget(texture, target);
             return texture;

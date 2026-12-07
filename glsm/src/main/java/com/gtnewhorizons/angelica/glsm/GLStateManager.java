@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
@@ -2063,6 +2064,7 @@ public class GLStateManager {
             retireDisplayContext(contextToken);
             return;
         }
+        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         final GLContextState retired;
         synchronized (GLStateManager.class) {
             retired = drawableContexts.remove(contextToken);
@@ -2072,6 +2074,7 @@ public class GLStateManager {
     }
 
     public static void retireDisplayContext(Object contextToken) {
+        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         synchronized (GLStateManager.class) {
             drawableContexts.remove(contextToken);
             if (displayContextToken == contextToken) {

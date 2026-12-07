@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -143,7 +144,10 @@ public final class GLSMTextureLifetime {
     }
 
     static void finishRescue(int target, int texture, long claim) {
-        if (claim != DEFERRED_ABSENT) resetRescuedTexture(target, texture, claim);
+        if (claim != DEFERRED_ABSENT) {
+            resetRescuedTexture(target, texture, claim);
+            CaptureResources.created("texture", texture);
+        }
     }
 
     static int targetOf(int texture) {
