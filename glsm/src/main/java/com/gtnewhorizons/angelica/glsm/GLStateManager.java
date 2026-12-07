@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.bytebuf.Pointer;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
@@ -857,9 +858,8 @@ public class GLStateManager {
      * proxy textures are special query textures that shouldn't use DSA.
      */
     static boolean shouldUseDSA(int target) {
-        if (!isCachingEnabled()) return false;
-        // Proxy textures are for capability queries, not real textures
-        return target != GL11.GL_PROXY_TEXTURE_1D && target != GL11.GL_PROXY_TEXTURE_2D && target != GL12.GL_PROXY_TEXTURE_3D;
+        // Callers resolve the explicit name through the 2D server-state binding.
+        return isCachingEnabled() && target == GL11.GL_TEXTURE_2D;
     }
 
     public static void glEnable(int cap) { GLSMEnable.glEnable(cap); }
@@ -2943,6 +2943,7 @@ public class GLStateManager {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.texStorage3D(target, levels, internalFormat, width, height, depth);
+        TextureAllocations.boundStorage("tex_storage_3d", target, levels, internalFormat, width, height, depth);
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
     }
@@ -2950,6 +2951,7 @@ public class GLStateManager {
     public static void glTextureStorage3D(int texture, int levels, int internalFormat, int width, int height, int depth) {
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.textureStorage3D(texture, levels, internalFormat, width, height, depth);
+        TextureAllocations.storage("texture_storage_3d", texture, 0, levels, internalFormat, width, height, depth);
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
     }
@@ -2968,6 +2970,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, pixels);
+        TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -2978,6 +2981,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
+        TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -2988,6 +2992,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage3D(target, level, internalFormat, width, height, depth, border, pixels);
+        TextureAllocations.boundImage("compressed_tex_image_3d", target, level, internalFormat, width, height, depth);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_3D);

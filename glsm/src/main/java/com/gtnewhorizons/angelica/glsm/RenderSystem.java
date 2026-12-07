@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.dsa.DSAARB;
@@ -208,6 +209,7 @@ public class RenderSystem {
         GLSMTextures.glBindTexture(target, texture);
         GLStateManager.suspendPixelUnpackBuffer();
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+        TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         GLStateManager.restorePixelUnpackBuffer();
         if (target == GL11.GL_TEXTURE_2D && level == 0) {
             TextureInfoCache.INSTANCE.onTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
@@ -301,11 +303,13 @@ public class RenderSystem {
     public static void textureImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
         GLStateManager.rejectExitCapture();
         dsaState.textureImage2D(texture, target, level, internalformat, width, height, border, format, type, pixels);
+        TextureAllocations.image("texture_image_2d", texture, target, level, internalformat, width, height, 1);
     }
 
     public static void textureImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) {
         GLStateManager.rejectExitCapture();
         dsaState.textureImage2D(texture, target, level, internalformat, width, height, border, format, type, pixels);
+        TextureAllocations.image("texture_image_2d", texture, target, level, internalformat, width, height, 1);
     }
 
     public static void textureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
@@ -325,6 +329,7 @@ public class RenderSystem {
         GLStateManager.suspendPixelUnpackBuffer();
         try {
             RENDER_BACKEND.texImage1D(target, level, internalformat, width, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_1d", target, level, internalformat, width, 1, 1);
         } finally {
             GLStateManager.restorePixelUnpackBuffer();
         }
@@ -338,6 +343,7 @@ public class RenderSystem {
         GLStateManager.suspendPixelUnpackBuffer();
         try {
             RENDER_BACKEND.texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_3d", target, level, internalformat, width, height, depth);
         } finally {
             GLStateManager.restorePixelUnpackBuffer();
         }
@@ -689,11 +695,13 @@ public class RenderSystem {
 
     public static void textureStorage1D(int texture, int target, int levels, int internalFormat, int width) {
         dsaState.textureStorage1D(texture, target, levels, internalFormat, width);
+        TextureAllocations.storage("texture_storage_1d", texture, target, levels, internalFormat, width, 1, 1);
     }
 
     public static void textureStorage2D(int texture, int target, int levels, int internalFormat, int width, int height) {
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         dsaState.textureStorage2D(texture, target, levels, internalFormat, width, height);
+        TextureAllocations.storage("texture_storage_2d", texture, target, levels, internalFormat, width, height, 1);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         GLStateManager.gpuCheckpoint(GpuCommandType.TEX_STORAGE_2D);
     }
@@ -701,6 +709,7 @@ public class RenderSystem {
     public static void textureStorage3D(int texture, int target, int levels, int internalFormat, int width, int height, int depth) {
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         dsaState.textureStorage3D(texture, target, levels, internalFormat, width, height, depth);
+        TextureAllocations.storage("texture_storage_3d", texture, target, levels, internalFormat, width, height, depth);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         GLStateManager.gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
     }

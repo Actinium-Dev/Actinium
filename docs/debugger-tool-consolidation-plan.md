@@ -192,6 +192,7 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 - 第五批待第四批对应替代能力完成后实施。
 - program 链接、二进制加载与 buffer 分配已接入资源事件，完整 `check build`、SDL 绑定查询和两组实际 OpenGL 测试通过。覆盖后端绑定与缓存不一致、DSA、存储大小、sub-data、链接失败与采集失败；Java 21/25 双产物与 Tracy 连接验证通过。日志为 `build/debugger-resource-allocation-check.log`。纹理分配和像素证据继续实施。
 - 双产物 CI 上传已拆成普通和 DEBUG 两个步骤，保留直接下载 Jar；提交为 `94988c48a`，YAML 与本次构建文件匹配验证通过。
+- 纹理分配已移到实际提交入口，覆盖 mip 层、立方体面、复制、压缩和不可变存储；proxy 查询不生成分配事件，sub-image 保留代次。完整 `check build`、纹理与资源 OpenGL 集成测试、Java 21/25 双产物及 Tracy 验证通过，日志为 `build/debugger-texture-allocation-check.log`。测试中修复了 DSA 回退使用立方体面绑定及非 2D 分配误用 2D 对象编号的问题。
 
 ## 验收
 

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
@@ -200,6 +201,7 @@ public final class GLSMTextures {
         } else {
             // Non-main thread or proxy texture - use direct GL call
             RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         }
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
@@ -226,6 +228,7 @@ public final class GLSMTextures {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+        TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -251,6 +254,7 @@ public final class GLSMTextures {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+        TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -279,6 +283,7 @@ public final class GLSMTextures {
             RenderSystem.textureImage2D(getBoundTextureForServerState(), target, level, internalformat, width, height, border, format, type, pixels);
         } else {
             RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         }
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
@@ -300,6 +305,7 @@ public final class GLSMTextures {
         TextureInfoCache.INSTANCE.onTexImage2D(target, level, internalformat, width, height, border, format, type, pixels_buffer_offset);
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels_buffer_offset);
+        TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
         maybeGenerateMipmap(target, level);
@@ -665,6 +671,7 @@ public final class GLSMTextures {
         }
         recordGpuCommand(GpuCommandType.COPY_TEX_IMAGE_2D, GpuCommandPhase.BEGIN, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         RENDER_BACKEND.copyTexImage2D(target, level, internalFormat, x, y, width, height, border);
+        TextureAllocations.boundImage("copy_tex_image_2d", target, level, internalFormat, width, height, 1);
         recordGpuCommand(GpuCommandType.COPY_TEX_IMAGE_2D, GpuCommandPhase.END, getBoundTextureForGpuDiagnostics(), packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.COPY_TEX_IMAGE_2D);
     }
@@ -964,6 +971,7 @@ public final class GLSMTextures {
             int texture = getBoundTextureForGpuDiagnostics();
             recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
             RENDER_BACKEND.texStorage2D(target, levels, internalFormat, width, height);
+            TextureAllocations.boundStorage("tex_storage_2d", target, levels, internalFormat, width, height, 1);
             recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
             gpuCheckpoint(GpuCommandType.TEX_STORAGE_2D);
         }
@@ -1092,6 +1100,7 @@ public final class GLSMTextures {
             }
             suspendPixelUnpackBuffer();
             RENDER_BACKEND.texImage1D(target, level, internalformat, width, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_1d", target, level, internalformat, width, 1, 1);
             restorePixelUnpackBuffer();
         }
 
@@ -1107,6 +1116,7 @@ public final class GLSMTextures {
             recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, target, packDimensions(width, height));
             suspendPixelUnpackBuffer();
             RENDER_BACKEND.texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_3d", target, level, internalformat, width, height, depth);
             restorePixelUnpackBuffer();
             recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.END, target, packDimensions(width, height));
             gpuCheckpoint(GpuCommandType.TEX_IMAGE_3D);
@@ -1124,6 +1134,7 @@ public final class GLSMTextures {
             recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, target, packDimensions(width, height));
             suspendPixelUnpackBuffer();
             RENDER_BACKEND.texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_3d", target, level, internalformat, width, height, depth);
             restorePixelUnpackBuffer();
             recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.END, target, packDimensions(width, height));
             gpuCheckpoint(GpuCommandType.TEX_IMAGE_3D);
@@ -1161,6 +1172,7 @@ public final class GLSMTextures {
                 throw new UnsupportedOperationException("glCopyTexImage1D in display lists not yet implemented - if you see this, please report!");
             }
             RENDER_BACKEND.copyTexImage1D(target, level, internalFormat, x, y, width, border);
+            TextureAllocations.boundImage("copy_tex_image_1d", target, level, internalFormat, width, 1, 1);
         }
 
     public static void glCopyTexSubImage1D(int target, int level, int xoffset, int x, int y, int width) {

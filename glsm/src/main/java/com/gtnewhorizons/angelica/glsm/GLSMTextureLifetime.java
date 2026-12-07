@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
+
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 
@@ -275,6 +277,7 @@ public final class GLSMTextureLifetime {
         suspendPixelUnpackBuffer();
         for (int level = 0; level < levels; level++) {
             RENDER_BACKEND.texImage2D(GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA8, 0, 0, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            TextureAllocations.boundImage("release_texture_storage", GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA8, 0, 0, 1);
         }
         restorePixelUnpackBuffer();
     }
