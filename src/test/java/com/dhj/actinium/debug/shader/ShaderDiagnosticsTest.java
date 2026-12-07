@@ -1,6 +1,9 @@
 package com.dhj.actinium.debug.shader;
 
-import com.gtnewhorizons.angelica.debugger.shader.DiagnosticOutput;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
 import com.gtnewhorizons.angelica.debugger.shader.PbrDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.shader.ShaderDiagnosticsImpl;
 import com.gtnewhorizons.angelica.glsm.debug.PbrDiagnostics;
@@ -11,141 +14,173 @@ import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.MetadataSample;
 import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.Position;
 import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.RenderState;
 import com.gtnewhorizons.angelica.glsm.debug.ShaderDiagnostics.ResolvedIds;
-import java.util.ArrayList;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Map;
+import java.util.concurrent.Executors;
 import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.message.ParameterizedMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
 class ShaderDiagnosticsTest {
-    private final AtomicBoolean enabled = new AtomicBoolean(true);
-    private final Output output = new Output();
-    private final ShaderDiagnostics shader = new ShaderDiagnosticsImpl(enabled::get, output);
-    private final PbrDiagnostics pbr = new PbrDiagnosticsImpl(enabled::get, output);
+    @TempDir Path directory;
     private final Color color = new Color(0, 0, 0, 0);
     private final RenderState state = new RenderState("ENTITIES", 12, -1);
 
-    @Test
-    void repeatedEventsAreAllEmittedAndDisabledEventsDoNotAdvanceCounters() {
-        for (int i = 0; i < 1200; i++) shader.entityColor("draw", "entity", color, 0, 0, state);
-        assertEquals(1200, output.events.size());
-        for (int i = 0; i < output.events.size(); i++) assertEquals((long) i + 1, output.events.get(i).arguments()[2]);
-        enabled.set(false);
-        shader.entityColor("draw", "entity", color, 0, 0, state);
-        assertEquals(1200, output.events.size());
-        enabled.set(true);
-        shader.entityColor("draw", "entity", color, 0, 0, state);
-        assertEquals(1201L, output.events.getLast().arguments()[2]);
+    private CaptureSession start(RenderSubject.Kind kind, String filter, EnumSet<CaptureEvidence> evidence) {
+        CaptureSession session = CaptureSession.create(directory);
+        session.configure(new CaptureOptions(true, CaptureFilter.parse(kind, filter), evidence));
+        assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+        session.beginFrame(30, Map::of);
+        return session;
     }
 
-    @Test
-    void countKeysPreserveFieldBoundaries() {
-        shader.entityColor("before:render", "entity", color, 0, 0, state);
-        shader.entityColor("before", "render:entity", color, 0, 0, state);
-        assertEquals(1L, output.events.getFirst().arguments()[2]);
-        assertEquals(1L, output.events.getLast().arguments()[2]);
+    private static CaptureScope entity(CaptureSession session, int id) {
+        return session.open(new RenderSubject(RenderSubject.Kind.ENTITY, Map.of("id", Integer.toString(id))), "model", 0, false);
     }
 
-    @Test
-    void workerEventsKeepDistinctCountsUnderConcurrentRendering() throws InterruptedException {
-        Thread first = new Thread(() -> {
-            for (int i = 0; i < 100; i++) shader.entityColor("draw", "entity", color, 0, 0, state);
-        });
-        Thread second = new Thread(() -> {
-            for (int i = 0; i < 100; i++) shader.entityColor("draw", "entity", color, 0, 0, state);
-        });
-        first.start();
-        second.start();
-        first.join();
-        second.join();
-        var counts = output.events.stream().map(event -> (Long) event.arguments()[2]).sorted().toList();
-        assertEquals(200, counts.size());
-        for (int i = 0; i < counts.size(); i++) assertEquals(i + 1L, counts.get(i));
+    private static List<JsonObject> records(CaptureSession session) throws IOException {
+        return Files.readAllLines(session.status().file()).stream().map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
     }
 
-    @Test
-    void itemCountersSeparateTintedAndUntintedStates() {
-        shader.itemState("held", "one", color, state);
-        shader.itemState("held", "two", new Color(1, 0, 0, 1), state);
-        shader.itemState("held", "three", color, state);
-        assertEquals(List.of(1L, 1L, 2L), output.events.stream().map(event -> event.arguments()[2]).toList());
-        assertTrue(output.events.getLast().formatted().contains("renderedEntity=12 renderedItem=-1"));
+    private static List<JsonObject> events(CaptureSession session, String type) throws IOException {
+        return records(session).stream().filter(record -> type.equals(record.get("type").getAsString())).toList();
     }
 
-    @Test
-    void phaseTerrainAndMetadataRetainAllDiagnosticFields() {
-        shader.entityPhase("after", "mob", "<none>", "NONE", false, state);
-        assertTrue(output.events.getLast().formatted().contains("previousPhase=NONE beganEntityPhase=false currentPhase=ENTITIES"));
-        Position position = new Position(4, 5, 6);
-        shader.terrainState("quad", "stone", position, "SOLID", new BlockIds(2, 3, 7, 8), (short) 9, (byte) 10);
-        assertTrue(output.events.getLast().formatted().contains("pos=[4,5,6] layer=SOLID metadata=2 shaderMetadata=3 vanillaBlockId=7 shaderBlockId=8 renderType=9 lightValue=10"));
-        shader.terrainIdResolution("stone", position, 2, 3, new ResolvedIds(11, 12, 13, 14));
-        assertTrue(output.events.getLast().formatted().contains("providerId=11 actualStateId=12 nbtId=13 resolvedId=14"));
-        shader.blockMetaMap("mapping", "stone", true, List.of(new MetadataSample(3, 8, 9), new MetadataSample(1, 4, 5)));
-        assertTrue(output.events.getLast().formatted().contains("samples=[3->8/9, 1->4/5]"));
+    @Test void selectedEntityRetainsEveryObservationAndItsOperation() throws Exception {
+        try (CaptureSession session = start(RenderSubject.Kind.ENTITY, "id=7", EnumSet.allOf(CaptureEvidence.class))) {
+            ShaderDiagnostics shader = new ShaderDiagnosticsImpl(session);
+            try (CaptureScope ignored = entity(session, 8)) {
+                assertFalse(shader.isEnabled());
+                shader.entityColor(null, null, null, 0, 0, null);
+            }
+            long operation;
+            try (CaptureScope ignored = entity(session, 7)) {
+                operation = session.context().operationId();
+                for (int i = 0; i < 1200; i++) shader.entityColor("draw", "entity", color, 0, 0, state);
+            }
+            session.endFrame(true);
+            List<JsonObject> events = events(session, "entity_color");
+            assertEquals(1200, events.size());
+            assertTrue(events.stream().allMatch(event -> event.get("operationId").getAsLong() == operation));
+            assertEquals(1200, events.stream().map(event -> event.get("sequence").getAsLong()).distinct().count());
+            assertEquals("detection", events.getFirst().get("stackSite").getAsString());
+        }
     }
 
-    @Test
-    void pbrLifecyclePreservesSeverityDetailsAndOriginalFailure() {
-        pbr.spriteLoaded("NORMAL", "test:normal", 16, 32, 2, -1);
-        assertTrue(output.events.getLast().formatted().contains("size=16x32 frames=2 metadata=none"));
-        pbr.spriteLoaded("NORMAL", "test:animated", 16, 16, 3, 7);
-        assertTrue(output.events.getLast().formatted().contains("metadata=7"));
-        pbr.textureLoaded("SPECULAR", "test:specular");
-        pbr.textureLoaded("SPECULAR", "test:specular");
-        assertEquals(output.events.get(2).formatted(), output.events.get(3).formatted());
-        pbr.spriteMissing("NORMAL", "test:missing", "FileNotFoundException");
-        assertEquals(Level.DEBUG, output.events.getLast().level());
-        RuntimeException failure = new IllegalStateException("decode failed");
-        pbr.spriteFailed("NORMAL", "test:broken", failure);
-        assertEquals(Level.WARN, output.events.getLast().level());
-        assertSame(failure, output.events.getLast().failure());
-        pbr.atlasUploaded("NORMAL", "test:atlas", 1024, 512, 4, 25, 3);
-        assertTrue(output.events.getLast().formatted().contains("size=1024x512 mipLevel=4 sprites=25 animatedSprites=3"));
-        pbr.atlasClosed("NORMAL", "test:atlas");
-        assertTrue(output.events.getLast().formatted().contains("pbr-atlas-closed"));
-        enabled.set(false);
-        pbr.textureLoaded("NORMAL", "test:off");
-        assertEquals(8, output.events.size());
+    @Test void phaseTerrainAndMetadataRetainTypedFields() throws Exception {
+        try (CaptureSession session = start(RenderSubject.Kind.ANY, "", EnumSet.of(CaptureEvidence.STATE))) {
+            ShaderDiagnostics shader = new ShaderDiagnosticsImpl(session);
+            shader.entityPhase("after", "mob", "<none>", "NONE", false, state);
+            shader.itemState("held", "one", new Color(1, 0, 0, 1), state);
+            Position position = new Position(4, 5, 6);
+            shader.terrainState("quad", "stone", position, "SOLID", new BlockIds(2, 3, 7, 8), (short) 9, (byte) 10);
+            shader.terrainIdResolution("stone", position, 2, 3, new ResolvedIds(11, 12, 13, 14));
+            shader.blockMetaMap("mapping", "stone", true, List.of(new MetadataSample(3, 8, 9), new MetadataSample(1, 4, 5)));
+            session.endFrame(true);
+            JsonObject phase = events(session, "entity_phase").getFirst().getAsJsonObject("data");
+            assertEquals("NONE", phase.get("previousPhase").getAsString());
+            assertFalse(phase.get("beganEntityPhase").getAsBoolean());
+            assertEquals(12, phase.getAsJsonObject("renderState").get("renderedEntity").getAsInt());
+            JsonObject item = events(session, "item_state").getFirst().getAsJsonObject("data");
+            assertEquals(JsonParser.parseString("[1,0,0,1]"), item.get("entityColor"));
+            JsonObject terrain = events(session, "terrain_material").getFirst().getAsJsonObject("data");
+            assertEquals(JsonParser.parseString("[4,5,6]"), terrain.get("position"));
+            assertEquals(7, terrain.get("vanillaBlockId").getAsInt());
+            assertEquals(8, terrain.get("shaderBlockId").getAsInt());
+            assertEquals(10, terrain.get("lightValue").getAsInt());
+            JsonObject ids = events(session, "terrain_id_resolution").getFirst().getAsJsonObject("data");
+            assertEquals(11, ids.get("providerId").getAsInt());
+            assertEquals(12, ids.get("actualStateId").getAsInt());
+            assertEquals(13, ids.get("nbtId").getAsInt());
+            assertEquals(14, ids.get("resolvedId").getAsInt());
+            var samples = events(session, "block_metadata_map").getFirst().getAsJsonObject("data").getAsJsonArray("samples");
+            assertEquals(3, samples.get(0).getAsJsonObject().get("metadata").getAsInt());
+            assertEquals(5, samples.get(1).getAsJsonObject().get("resolved").getAsInt());
+        }
     }
 
-    @Test
-    void disabledBridgesSkipAllGameStateExtraction() {
-        enabled.set(false);
-        PBRDebug.install(pbr);
-        ShaderRegressionDebug.install(shader);
-        PBRDebug.spriteLoaded(null, null, null);
-        PBRDebug.textureLoaded(null, null);
-        PBRDebug.spriteMissing(null, null, null);
-        PBRDebug.spriteFailed(null, null, null);
-        PBRDebug.atlasUploaded(null, 0, 0, 0, 0, 0);
-        PBRDebug.atlasClosed(null);
-        ShaderRegressionDebug.logEntityColor(null, null, 0, 0, 0, 0);
-        ShaderRegressionDebug.logEntityPhase(null, null, null, null, false);
-        ShaderRegressionDebug.logItemState(null, null);
-        ShaderRegressionDebug.logTerrainState(null, null, null, null, 0, 0, 0, 0, (short) 0, (byte) 0);
-        ShaderRegressionDebug.logTerrainIdResolution(null, null, 0, 0, 0, 0, 0, 0);
-        ShaderRegressionDebug.logBlockMetaMap(null, null);
-        assertTrue(output.events.isEmpty());
-        assertFalse(ShaderRegressionDebug.isEnabled());
+    @Test void pbrEvidenceUsesResourceSelectionAndKeepsRepeatedLoadsAndFailures() throws Exception {
+        try (CaptureSession session = start(RenderSubject.Kind.RESOURCE, "type=NORMAL;name=test:atlas", EnumSet.allOf(CaptureEvidence.class))) {
+            PbrDiagnostics pbr = new PbrDiagnosticsImpl(session);
+            pbr.spriteFailed("SPECULAR", "test:unselected", null);
+            pbr.spriteLoaded("NORMAL", "test:atlas", 16, 32, 2, -1);
+            pbr.textureLoaded("NORMAL", "test:atlas");
+            pbr.textureLoaded("NORMAL", "test:atlas");
+            pbr.spriteMissing("NORMAL", "test:atlas", "FileNotFoundException");
+            pbr.spriteFailed("NORMAL", "test:atlas", new IllegalStateException("decode failed", new IOException("bad image")));
+            pbr.atlasUploaded("NORMAL", "test:atlas", 1024, 512, 4, 25, 3);
+            pbr.atlasClosed("NORMAL", "test:atlas");
+            session.endFrame(true);
+            assertEquals(2, events(session, "pbr_texture_loaded").size());
+            JsonObject sprite = events(session, "pbr_sprite_loaded").getFirst().getAsJsonObject("data");
+            assertEquals(32, sprite.get("height").getAsInt());
+            assertEquals(-1, sprite.get("metadataFrames").getAsInt());
+            JsonObject failed = events(session, "pbr_sprite_failed").getFirst();
+            assertEquals(1, events(session, "pbr_sprite_failed").size());
+            String trace = failed.getAsJsonObject("data").get("exceptionStack").getAsString();
+            assertTrue(trace.contains("IllegalStateException: decode failed"));
+            assertTrue(trace.contains("Caused by: java.io.IOException: bad image"));
+            JsonObject operation = events(session, "operation_begin").stream()
+                .filter(event -> event.get("operationId").equals(failed.get("operationId"))).findFirst().orElseThrow();
+            assertEquals("test:atlas", operation.getAsJsonObject("subject").getAsJsonObject("fields").get("name").getAsString());
+            assertEquals(25, events(session, "pbr_atlas_uploaded").getFirst().getAsJsonObject("data").get("sprites").getAsInt());
+            assertEquals(1, events(session, "pbr_atlas_closed").size());
+        }
     }
 
-    private record Event(Level level, String message, Throwable failure, Object[] arguments) {
-        String formatted() { return new ParameterizedMessage(message, arguments).getFormattedMessage(); }
+    @Test void workerMaterialEventsKeepSubmissionFrameAcrossFrames() throws Exception {
+        try (CaptureSession session = start(RenderSubject.Kind.SECTION, "x=4", EnumSet.of(CaptureEvidence.STATE));
+             var workers = Executors.newSingleThreadExecutor()) {
+            ShaderDiagnostics shader = new ShaderDiagnosticsImpl(session);
+            var submitted = session.context();
+            session.endFrame(true);
+            session.beginFrame(31, Map::of);
+            workers.submit(() -> {
+                try (CaptureScope binding = session.bind(submitted);
+                     CaptureScope section = session.open(new RenderSubject(RenderSubject.Kind.SECTION, Map.of("x", "4")), "build", 0, false)) {
+                    shader.terrainIdResolution("stone", new Position(64, 5, 6), 2, 3, new ResolvedIds(11, 12, 13, 14));
+                }
+            }).get();
+            session.endFrame(true);
+            JsonObject event = events(session, "terrain_id_resolution").getFirst();
+            assertEquals(30, event.get("frameId").getAsInt());
+            assertEquals(0, event.get("graphicsContextId").getAsInt());
+        }
     }
 
-    private static final class Output implements DiagnosticOutput {
-        final List<Event> events = new ArrayList<>();
-        @Override
-        public synchronized void log(Level level, String message, Throwable failure, Object... arguments) {
-            events.add(new Event(level, message, failure, arguments.clone()));
+    @Test void disabledBridgesSkipAllGameStateExtraction() {
+        try (CaptureSession session = CaptureSession.create(directory)) {
+            PbrDiagnostics pbr = new PbrDiagnosticsImpl(session);
+            ShaderDiagnostics shader = new ShaderDiagnosticsImpl(session);
+            PBRDebug.install(pbr);
+            ShaderRegressionDebug.install(shader);
+            PBRDebug.spriteLoaded(null, null, null);
+            PBRDebug.textureLoaded(null, null);
+            PBRDebug.spriteMissing(null, null, null);
+            PBRDebug.spriteFailed(null, null, null);
+            PBRDebug.atlasUploaded(null, 0, 0, 0, 0, 0);
+            PBRDebug.atlasClosed(null);
+            ShaderRegressionDebug.logEntityColor(null, null, 0, 0, 0, 0);
+            ShaderRegressionDebug.logEntityPhase(null, null, null, null, false);
+            ShaderRegressionDebug.logItemState(null, null);
+            ShaderRegressionDebug.logTerrainState(null, null, null, null, 0, 0, 0, 0, (short) 0, (byte) 0);
+            ShaderRegressionDebug.logTerrainIdResolution(null, null, 0, 0, 0, 0, 0, 0);
+            ShaderRegressionDebug.logBlockMetaMap(null, null);
+            assertNull(session.status().file());
+            assertFalse(ShaderRegressionDebug.isEnabled());
         }
     }
 }

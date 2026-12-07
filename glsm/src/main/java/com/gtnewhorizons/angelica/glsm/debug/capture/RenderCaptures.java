@@ -17,6 +17,8 @@ public final class RenderCaptures {
 
     /** Gates game-object extraction before entering the optional DEBUG receiver. */
     public static boolean isActive() { return capture != null && capture.isActive(); }
+    /** Gates resource observations that establish a subject independently of a render operation. */
+    public static boolean accepts(CaptureEvidence evidence) { return isActive() && capture.accepts(evidence); }
     /** Opens an operation whose close restores its enclosing context, including on exceptions. */
     public static CaptureScope open(RenderSubject subject, String stage, long contextId, boolean view) {
         return capture == null ? CaptureScope.INACTIVE : capture.open(subject, stage, contextId, view);

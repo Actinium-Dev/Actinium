@@ -32,6 +32,8 @@ import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.compat.rfp2.Rfp2Compat;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.debug.ShaderRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.gl.MatrixStack;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -794,7 +796,7 @@ public class ShadowRenderer {
 		long cpuToken = RenderProfiling.beginCpu(ProfilePoint.SHADOW);
 		final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
 		final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_RENDER) : 0L;
-		try {
+		try (CaptureScope ignored = ShaderRenderCaptures.pass("shadow", "shadow", true)) {
 			renderShadowsInternal(levelRenderer, playerCamera, perfDebugEnabled);
 		} finally {
 			try {

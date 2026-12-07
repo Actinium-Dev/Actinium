@@ -6,6 +6,8 @@ import java.util.Map;
 public interface RenderCapture {
     /** Gates subject extraction before the caller reads game objects. */
     boolean isActive();
+    /** Tests session evidence flags before an event establishes its own subject scope. */
+    boolean accepts(CaptureEvidence evidence);
     /** Opens a nested operation; a view assigns a distinct camera/pass identity. */
     CaptureScope open(RenderSubject subject, String stage, long graphicsContextId, boolean view);
     /** Tests the active selection and evidence flags before the caller performs expensive work. */

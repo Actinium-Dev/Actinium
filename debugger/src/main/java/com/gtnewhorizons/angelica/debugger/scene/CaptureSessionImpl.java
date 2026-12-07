@@ -26,7 +26,7 @@ public final class CaptureSessionImpl implements CaptureSession {
     private static final Logger LOGGER = LogManager.getLogger("Actinium render capture");
     private final CaptureOutputFactory outputFactory;
     private final LongSupplier clock;
-    private final CaptureStateSource stateSource;
+    private final CaptureGraphics graphics;
     private final ThreadLocal<Scope> current = new ThreadLocal<>();
     private final Map<Long, Scope> operations = new LinkedHashMap<>();
     private final Map<Object, Long> contexts = new IdentityHashMap<>();
@@ -54,10 +54,10 @@ public final class CaptureSessionImpl implements CaptureSession {
     }
 
     /** Attaches graphics observation while retaining a graphics-free session for offline consumers. */
-    public CaptureSessionImpl(CaptureOutputFactory outputFactory, LongSupplier clock, CaptureStateSource stateSource) {
+    public CaptureSessionImpl(CaptureOutputFactory outputFactory, LongSupplier clock, CaptureGraphics graphics) {
         this.outputFactory = Objects.requireNonNull(outputFactory);
         this.clock = Objects.requireNonNull(clock);
-        this.stateSource = stateSource;
+        this.graphics = graphics;
     }
 
     @Override
@@ -92,6 +92,9 @@ public final class CaptureSessionImpl implements CaptureSession {
     }
 
     @Override public boolean isActive() { return state == CaptureStatus.State.RECORDING; }
+    @Override public synchronized boolean accepts(CaptureEvidence evidence) {
+        return isActive() && requested.evidence().contains(evidence);
+    }
     @Override public synchronized boolean needsFrame() { return isActive() || state == CaptureStatus.State.ARMED; }
 
     @Override
@@ -169,15 +172,15 @@ public final class CaptureSessionImpl implements CaptureSession {
         record.put("view", view);
         record.put("subject", Map.of("kind", name(subject.kind()), "fields", subject.attributes()));
         if (selected && requested.evidence().contains(CaptureEvidence.STACKS)) addStack(record, CaptureStackSite.ENTRY);
-        if (isActive() && append(record)) checkpoint("entry");
+        if (isActive() && markOperation(record, context, "begin") && append(record)) checkpoint("entry");
         return scope;
     }
 
     private void checkpoint(String stage) {
-        if (stateSource == null || !wants(CaptureEvidence.STATE)) return;
+        if (graphics == null || !wants(CaptureEvidence.STATE)) return;
         try {
             event(CaptureEvidence.STATE, "state_snapshot", Map.of("checkpoint", stage,
-                "state", stateSource.snapshot()), CaptureStackSite.DETECTION);
+                "state", graphics.snapshot()), CaptureStackSite.DETECTION);
         } catch (RuntimeException failure) { fail(failure); }
     }
 
@@ -318,6 +321,20 @@ public final class CaptureSessionImpl implements CaptureSession {
         return record;
     }
 
+    private boolean markOperation(Map<String, Object> record, CaptureContext context, String boundary) {
+        if (graphics == null || !context.selected() || context.graphicsContextId() == 0) return true;
+        String label = "session=" + context.sessionId() + " frame=" + context.frameId()
+            + " view=" + context.viewId() + " operation=" + context.operationId() + " event=" + boundary;
+        try {
+            record.put("graphicsMarker", label);
+            record.put("graphicsMarkerEmitted", graphics.mark(label));
+            return isActive();
+        } catch (RuntimeException failure) {
+            fail(failure);
+            return false;
+        }
+    }
+
     private Map<String, Object> record(String type, CaptureContext context) {
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("type", type);
@@ -444,7 +461,8 @@ public final class CaptureSessionImpl implements CaptureSession {
                 }
                 if (isActive() && valid(this)) {
                     operations.remove(context.operationId());
-                    append(operationEnd(context, "closed"));
+                    Map<String, Object> record = operationEnd(context, "closed");
+                    if (markOperation(record, context, "end")) append(record);
                 }
                 closed = true;
                 if (previous == null) current.remove();

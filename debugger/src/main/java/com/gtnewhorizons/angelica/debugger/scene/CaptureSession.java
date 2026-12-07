@@ -15,8 +15,8 @@ public interface CaptureSession extends RenderCapture, AutoCloseable {
     }
 
     /** Adds optional graphics queries performed only inside selected operations. */
-    static CaptureSession create(Path directory, CaptureStateSource state) {
-        return new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, state);
+    static CaptureSession create(Path directory, CaptureGraphics graphics) {
+        return new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, graphics);
     }
 
     /** Applies future selections; disabling ends an active recording. */

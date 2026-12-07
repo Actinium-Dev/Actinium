@@ -93,6 +93,11 @@ RenderDoc 请求在下一帧处理，JFR 快照异步写入。
 记录失败会停止采集并显示错误；完成后显示文件路径及记录数。像素读取和调用栈须按需要选择。
 对象、GL 与资源证据的调用点接入进度见 [调试工具精简计划](debugger-tool-consolidation-plan.md)。
 
+选择实体后，状态证据包含颜色、受伤状态和当前光影材质 ID。选择 pass 时，名称使用光影源程序名，
+例如 `name=composite5`；阴影视图名称为 `shadow`。程序选择与输出附件使用资源证据记录。
+PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源，再按事件中的实际名称追加 `name` 条件。
+记录开始后执行资源重载才能捕获加载过程。GL marker 与 JSONL 共用会话、帧、视图和操作编号。
+
 ## 世界渲染清单（`debug.enable_render_inventory`）
 
 在视频设置的 DEBUG 页开启「世界渲染清单」（World Render Inventory）。选项默认关闭，

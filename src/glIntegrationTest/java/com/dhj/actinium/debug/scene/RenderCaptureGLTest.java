@@ -2,12 +2,13 @@ package com.dhj.actinium.debug.scene;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.gtnewhorizons.angelica.debugger.scene.BackendCaptureStateSourceImpl;
+import com.gtnewhorizons.angelica.debugger.scene.BackendCaptureGraphicsImpl;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureStatus;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import net.coderbot.iris.debug.ShaderRenderCaptures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
@@ -37,7 +39,7 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
         GLStateManager.glViewport(0, 0, 64, 64);
         int texture = GLStateManager.glGenTextures();
-        try (CaptureSession session = CaptureSession.create(directory, new BackendCaptureStateSourceImpl())) {
+        try (CaptureSession session = CaptureSession.create(directory, new BackendCaptureGraphicsImpl())) {
             RenderCaptures.install(session);
             session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.ENTITY, "id=7"),
                 EnumSet.allOf(CaptureEvidence.class)));
@@ -78,7 +80,7 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
                 GLStateManager.glBindTexture(GL13.GL_TEXTURE_CUBE_MAP, cubeTexture);
                 GLStateManager.ctx().depthTest.setUnknownState();
                 GL11.glEnable(GL11.GL_DEPTH_TEST);
-                Map<String, ?> observed = new BackendCaptureStateSourceImpl().snapshot();
+                Map<String, ?> observed = new BackendCaptureGraphicsImpl().snapshot();
                 Map<?, ?> cached = (Map<?, ?>) observed.get("cached");
                 assertEquals(GL13.GL_TEXTURE_CUBE_MAP, cached.get("textureTarget"));
                 assertEquals(cubeTexture, cached.get("textureBinding"));
@@ -93,6 +95,39 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
                 GLStateManager.glDisable(GL11.GL_DEPTH_TEST);
                 GLStateManager.glBindTexture(GL13.GL_TEXTURE_CUBE_MAP, 0);
                 GLStateManager.glDeleteTextures(cubeTexture);
+            }
+            session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.PASS, "name=composite5"),
+                EnumSet.allOf(CaptureEvidence.class)));
+            assertTrue(session.request(CaptureSession.Mode.NEXT_FRAME));
+            session.beginFrame(43, Map::of);
+            int program = GLStateManager.glCreateProgram();
+            try {
+                try (CaptureScope shadow = ShaderRenderCaptures.pass("shadow", "shadow", true)) {
+                    long shadowOperation = session.context().operationId();
+                    assertThrows(IllegalStateException.class, () -> {
+                        try (CaptureScope pass = ShaderRenderCaptures.pass("composite5", "composite", false)) {
+                            ShaderRenderCaptures.program("raster", program, 0, 2);
+                            throw new IllegalStateException("draw failed");
+                        }
+                    });
+                    assertEquals(shadowOperation, session.context().operationId());
+                }
+                session.endFrame(true);
+                List<JsonObject> passRecords = Files.readAllLines(session.status().file()).stream()
+                    .map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+                JsonObject selectedProgram = passRecords.stream().filter(record -> record.get("type").getAsString().equals("shader_program"))
+                    .findFirst().orElseThrow();
+                assertEquals(program, selectedProgram.getAsJsonObject("data").get("program").getAsInt());
+                assertTrue(selectedProgram.getAsJsonObject("data").get("resourceId").getAsLong() > 0);
+                assertEquals(JsonParser.parseString("[0,2]"), selectedProgram.getAsJsonObject("data").get("drawBuffers"));
+                List<JsonObject> markers = passRecords.stream().filter(record -> record.has("graphicsMarker")).toList();
+                assertEquals(2, markers.size());
+                assertTrue(markers.stream().allMatch(record -> record.get("operationId").equals(selectedProgram.get("operationId"))));
+                assertTrue(markers.stream().allMatch(record -> record.get("graphicsMarkerEmitted").getAsBoolean()
+                    == BackendManager.RENDER_BACKEND.supportsDebugOutput()));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GLStateManager.glDeleteProgram(program);
             }
         } finally {
             GLStateManager.glDepthFunc(GL11.GL_LESS);

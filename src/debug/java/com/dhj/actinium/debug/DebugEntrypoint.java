@@ -36,7 +36,6 @@ import net.minecraft.client.Minecraft;
 import com.gtnewhorizons.angelica.debugger.shader.LogDiagnosticOutputImpl;
 import com.gtnewhorizons.angelica.debugger.shader.PbrDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.shader.ShaderDiagnosticsImpl;
-import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.debug.IrisGlDebug;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
@@ -55,7 +54,7 @@ import com.gtnewhorizons.angelica.debugger.gpu.TracyGpuTimelineImpl;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
-import com.gtnewhorizons.angelica.debugger.scene.BackendCaptureStateSourceImpl;
+import com.gtnewhorizons.angelica.debugger.scene.BackendCaptureGraphicsImpl;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -77,7 +76,7 @@ public final class DebugEntrypoint {
     private static final FrameCapture CAPTURE = new FrameCaptureImpl(Path.of("diagnostics", "captures"));
     private static final RecordingExports RECORDINGS = new RecordingExportsImpl(Path.of("diagnostics", "jfr"));
     private static final CaptureSession SCENE = CaptureSession.create(Path.of("diagnostics", "render"),
-        new BackendCaptureStateSourceImpl());
+        new BackendCaptureGraphicsImpl());
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         DebugEntrypoint::cpuEnabled, System::nanoTime, new JgdtCpuProfileOutputImpl());
     private static final MinecraftFrameDiagnostics FRAMES =
@@ -106,10 +105,8 @@ public final class DebugEntrypoint {
         IrisGlDebug.installPixelDiagnostics(new RenderPixelDiagnosticsImpl(new GlStateAccessImpl(),
             new PixelReaderImpl(new PixelAccessImpl(), pixelOutput), IrisGlDebug::shouldCaptureGlState,
             IrisGlDebug::isCloudControlDebugEnabled, IrisGlDebug::mainFramebufferSnapshot, pixelOutput, System::nanoTime));
-        PBRDebug.install(new PbrDiagnosticsImpl(IrisDebugOptions::pbrDebugEnabled,
-            new LogDiagnosticOutputImpl("ActiniumPBR")));
-        ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(IrisDebugOptions::enableActiniumGlDebug,
-            new LogDiagnosticOutputImpl("ActiniumShaderDebug")));
+        PBRDebug.install(new PbrDiagnosticsImpl(SCENE));
+        ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(SCENE));
         RenderProfiler cpu = CPU;
         RenderProfiling.install(cpu);
         IrisGlDebug.installTimings(new RenderStageDiagnosticsImpl(cpu, System::nanoTime,

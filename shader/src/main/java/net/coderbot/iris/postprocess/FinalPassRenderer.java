@@ -19,6 +19,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.debug.ShaderRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
@@ -264,6 +266,12 @@ public class FinalPassRenderer {
 	}
 
 	public void renderFinalPass() {
+        try (CaptureScope ignored = ShaderRenderCaptures.pass(finalPass == null ? "final_copy" : finalPass.sourceName, "final", false)) {
+            renderFinalPassInternal();
+        }
+    }
+
+    private void renderFinalPassInternal() {
         IrisGlDebug.check("final:start");
         GLStateManager.disableBlend();
         GLStateManager.disableAlphaTest();
@@ -309,6 +317,7 @@ public class FinalPassRenderer {
 				if (computeProgram != null) {
 					ranCompute = true;
                     computeProgram.use();
+                    ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
                     IrisGlDebug.check("final:compute-use");
                     this.customUniforms.push(computeProgram);
                     IrisGlDebug.check("final:compute-uniforms");
@@ -337,6 +346,7 @@ public class FinalPassRenderer {
             }
 			applyBlendOverrides(finalPass);
 			finalPass.program.use();
+            ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
             IrisGlDebug.check("final:use-program");
 
             this.customUniforms.push(finalPass.program);

@@ -17,9 +17,19 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL43;
 
 /** Copies GLSM state directly so diagnostic reads do not flush pending rendering state. */
-public final class BackendCaptureStateSourceImpl implements CaptureStateSource {
+public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
+    @Override
+    public boolean mark(String label) {
+        RenderBackend backend = BackendManager.RENDER_BACKEND;
+        if (!backend.hasContextOnThread() || backend.isSDLGPU() || !backend.supportsDebugOutput()) return false;
+        backend.debugMessageInsert(GL43.GL_DEBUG_SOURCE_APPLICATION, GL43.GL_DEBUG_TYPE_MARKER, 0,
+            GL43.GL_DEBUG_SEVERITY_NOTIFICATION, label);
+        return true;
+    }
+
     @Override
     public Map<String, ?> snapshot() {
         RenderBackend backend = BackendManager.RENDER_BACKEND;

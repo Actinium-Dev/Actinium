@@ -3,6 +3,7 @@ package com.dhj.actinium.debug.scene;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureGraphics;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureOutput;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
 import com.gtnewhorizons.angelica.debugger.scene.CaptureSessionImpl;
@@ -19,10 +20,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -53,6 +56,13 @@ class CaptureSessionTest {
 
     private static List<JsonObject> events(CaptureSession session, String type) throws IOException {
         return records(session).stream().filter(record -> type.equals(record.get("type").getAsString())).toList();
+    }
+
+    private static CaptureGraphics observations(Supplier<Map<String, ?>> snapshot) {
+        return new CaptureGraphics() {
+            @Override public Map<String, ?> snapshot() { return snapshot.get(); }
+            @Override public boolean mark(String label) { return false; }
+        };
     }
 
     @Test void disabledNeverExtractsEnvironmentOrCreatesFiles() {
@@ -243,10 +253,10 @@ class CaptureSessionTest {
 
     @Test void stateQueriesRunOnlyInsideSelectedOperationsAndRestoreOnFailure() throws IOException {
         AtomicInteger queries = new AtomicInteger();
-        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, () -> {
+        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, observations(() -> {
             queries.incrementAndGet();
             return Map.of("program", 12);
-        })) {
+        }))) {
             session.configure(options(RenderSubject.Kind.ENTITY, "id=7"));
             session.request(CaptureSession.Mode.NEXT_FRAME);
             session.beginFrame(1, Map::of);
@@ -260,14 +270,45 @@ class CaptureSessionTest {
             session.endFrame(true);
             assertEquals(2, events(session, "state_snapshot").size());
         }
-        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, () -> {
+        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, observations(() -> {
             throw new IllegalStateException("query failed");
-        })) {
+        }))) {
             session.configure(options(RenderSubject.Kind.ANY, ""));
             session.request(CaptureSession.Mode.NEXT_FRAME);
             session.beginFrame(2, Map::of);
             session.endFrame(true);
             assertEquals(CaptureStatus.State.FAILED, session.status().state());
+            assertNull(session.context());
+        }
+    }
+
+    @Test void graphicsMarkersUseRecordedIdentitiesAndCloseAfterRenderFailure() throws IOException {
+        List<String> markers = new ArrayList<>();
+        CaptureGraphics graphics = new CaptureGraphics() {
+            @Override public Map<String, ?> snapshot() { return Map.of(); }
+            @Override public boolean mark(String label) { markers.add(label); return true; }
+        };
+        try (CaptureSession session = new CaptureSessionImpl(JsonLineCaptureOutputImpl.factory(directory), System::nanoTime, graphics)) {
+            session.configure(options(RenderSubject.Kind.ENTITY, "id=7"));
+            session.request(CaptureSession.Mode.NEXT_FRAME);
+            session.beginFrame(15, Map::of);
+            long context = session.graphicsContext(new Object());
+            try (CaptureScope ignored = session.open(entity(8), "excluded", context, false)) {
+                assertTrue(markers.isEmpty());
+            }
+            assertThrows(IllegalStateException.class, () -> {
+                try (CaptureScope ignored = session.open(entity(7), "renderer", context, false)) {
+                    throw new IllegalStateException("renderer failed");
+                }
+            });
+            session.endFrame(false);
+            assertEquals(2, markers.size());
+            List<JsonObject> annotated = records(session).stream().filter(record -> record.has("graphicsMarker")).toList();
+            assertEquals(2, annotated.size());
+            assertEquals(markers, annotated.stream().map(record -> record.get("graphicsMarker").getAsString()).toList());
+            assertEquals(annotated.getFirst().get("operationId"), annotated.getLast().get("operationId"));
+            assertEquals(15, annotated.getFirst().get("frameId").getAsInt());
+            assertTrue(annotated.stream().allMatch(record -> record.get("graphicsMarkerEmitted").getAsBoolean()));
             assertNull(session.context());
         }
     }

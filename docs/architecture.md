@@ -70,10 +70,13 @@ moltenvk（独立分发，不参与主 jar 合并）
   保留执行线程和父区间帧号。辅助来源计数按线程汇总，使用独立的全局计数器基线；
   来源由调用方显式提供，辅助计数、缓存与调度器数据发送为 JGDT 数值指标。不同 provider 使用稳定编号，
   线程计数在空闲时归零，退出线程在最后一次归零后移除。遮挡搜索在执行线程结束区间，并记录提交帧和排队耗时。
-- PBR 资源和 shader 回归诊断经 `PbrDiagnostics`、`ShaderDiagnostics` 进入 debugger。
-  shader 读取游戏对象和材质映射，并复制颜色、坐标、阶段和材质 ID；debugger 保存计数并输出日志。
-  普通产物未安装接收器，关闭诊断时跳过对象读取。DEBUG 入口注入实时 GUI 开关，
-  重复事件逐次输出，异常事件保留原始异常对象。
+- PBR 资源和 shader 状态经 `PbrDiagnostics`、`ShaderDiagnostics` 写入手动现场采集。
+  shader 复制颜色、坐标、阶段和材质 ID，事件继承当前对象与异步任务的操作身份。
+  PBR 加载、缺失、失败、图集上传与关闭使用资源名称和类型筛选，异常保留完整异常栈。
+  每次事件独立保存，共用会话序号；普通产物未安装接收器，关闭采集时跳过对象读取。
+  阴影视图与 composite、shadow composite、final 操作按实际执行范围建立作用域，纯 compute pass 同样记录。
+  程序选择关联资源身份与输出附件，选中操作在支持的 GL 后端发出包含 session、frame、view、operation 的 marker，
+  JSONL 保存相同标签及发送结果，供外部抓帧对照。异常退出恢复父操作。
 - Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
   finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间
   作为独立工作量，按线程、阶段和 pass 向 JGDT 输出总量、最大值、样本数及帧范围。

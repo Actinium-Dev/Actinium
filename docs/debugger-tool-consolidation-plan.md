@@ -164,7 +164,10 @@ GL 对象编号必须结合上下文与资源代次使用。删除、重新分�
 - 第三批已提交为 `242fb9480`。
 - 第四批对象与 GL 证据已接入：世界、实体和方块实体操作入口、入口与出口状态快照、部分 GLSM 状态变化、驱动消息、资源身份与存储代次。缓存字段标明来源，纹理目标独立记录，未知 capability 与混合因子跳过差异判定。
 - 上述改动完整 `check build` 通过，日志为 `build/debugger-scene-state-check.log`；实际 OpenGL 集成测试通过，日志为 `build/debugger-scene-state-gl-test.log`。集成测试验证绕过 GLSM 的状态差异、非 2D 纹理、未知缓存状态和读取后的绑定保持。
-- 第四批待完成光影 pass、材质/PBR、地形网格关联、其余资源生命周期覆盖和像素证据。
+- 第四批对象与 GL 证据已提交为 `bb624bc54`。
+- 光影 pass、材质/PBR 已接入手动会话，旧材质与 PBR 文本日志和重复计数已删除。阴影、composite、shadow composite、final 与纯 compute pass 保留嵌套操作；程序事件记录资源身份与输出附件；支持的 GL 后端发送与 JSONL 一致的操作 marker。
+- 上述光影改动完整 `check build` 及实际 OpenGL 集成测试通过，日志为 `build/debugger-scene-shader-check.log`。会话逻辑测试 18 项、材质/PBR 测试 5 项通过；集成测试覆盖 pass 筛选、程序关联、marker 及异常恢复。
+- 第四批待完成地形网格关联、其余资源生命周期覆盖和像素证据。PBR 图集图片导出及相关旧设置随像素证据迁移。
 - 第五批待第四批对应替代能力完成后实施。JitPack 统一版本切换待远端构建成功后独立验证。
 
 ## 验收
