@@ -248,7 +248,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean glintWorld = true;
     }
 
-
     /** Atlas sample factors offered for GUI item rendering; the shader accepts powers of two up to sixteen. */
     public enum GuiSupersampling implements TextProvider {
         OFF(1, "options.actinium.guiSupersampling.off"),
@@ -344,8 +343,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean ignoreFramebufferErrors = false;
         public boolean enableActiniumGlDebug = false;
         public boolean enableLwjglDebug = false;
-        public boolean enablePbrDebug = false;
-        public boolean enableCloudControlDebug = false;
         /** Adds texture-unit events to GL diagnostics. */
         public boolean enableTextureUnitDebug = false;
         /** Adds replacement end-portal renderer events to GL diagnostics. */
@@ -385,16 +382,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Applies artifact availability without changing the saved choice. */
         public boolean enableLwjglDebug() {
             return DebugCapabilities.isAvailable() && enableLwjglDebug;
-        }
-
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enablePbrDebug() {
-            return DebugCapabilities.isAvailable() && enablePbrDebug;
-        }
-
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enableCloudControlDebug() {
-            return DebugCapabilities.isAvailable() && enableCloudControlDebug;
         }
 
         /** Requires both the DEBUG artifact and the GL diagnostic selection. */

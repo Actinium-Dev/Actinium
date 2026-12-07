@@ -1,5 +1,6 @@
 package net.coderbot.iris.uniforms;
 
+import java.util.Map;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -10,7 +11,9 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.compat.dh.DHCompat;
-import net.coderbot.iris.debug.IrisGlDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.uniform.DynamicUniformHolder;
@@ -46,7 +49,6 @@ public final class CommonUniforms {
 	private static final Minecraft client = Minecraft.getMinecraft();
 	private static final Vector2i ZERO_VECTOR_2i = new Vector2i();
 	private static final Vector3d ZERO_VECTOR_3d = new Vector3d();
-	private static float lastLoggedCloudTime = Float.NaN;
 
 	// Scratch vectors for push-notified suppliers -- GL thread only, never escapes
 	private static final Vector2i scratch2i = new Vector2i();
@@ -138,15 +140,12 @@ public final class CommonUniforms {
 				final float rawContinuous = WorldTimeUniforms.getContinuousWorldTime();
 				final float smoothContinuous = worldTimeSmooth.getAsFloat();
 				final float cloudTime = smoothContinuous - (WorldTimeUniforms.getWorldDay() % 100) * 24000.0F;
-				if (IrisGlDebug.isCloudControlDebugEnabled()
-					&& (Float.isNaN(lastLoggedCloudTime) || Math.abs(rawContinuous - lastLoggedCloudTime) > 100.0F)) {
-					Iris.logger.info(
-						"[CloudTime] worldTime={} worldDay={} rawContinuous={} smoothContinuous={} cloudTime={}",
-						WorldTimeUniforms.getWorldDayTime(), WorldTimeUniforms.getWorldDay(),
-						rawContinuous, smoothContinuous, cloudTime
-					);
-					lastLoggedCloudTime = rawContinuous;
-				}
+                if (RenderCaptures.wants(CaptureEvidence.STATE)) {
+                    RenderCaptures.event(CaptureEvidence.STATE, "cloud_time", Map.of(
+                        "worldTime", WorldTimeUniforms.getWorldDayTime(), "worldDay", WorldTimeUniforms.getWorldDay(),
+                        "rawContinuous", rawContinuous, "smoothContinuous", smoothContinuous, "cloudTime", cloudTime),
+                        CaptureStackSite.DETECTION);
+                }
 				return cloudTime;
 			})
             .uniform1b(PER_FRAME, "is_sneaking", CommonUniforms::isSneaking)

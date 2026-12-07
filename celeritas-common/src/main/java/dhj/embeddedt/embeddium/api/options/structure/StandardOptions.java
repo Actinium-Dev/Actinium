@@ -87,8 +87,6 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> ACTINIUM_IGNORE_FRAMEBUFFER_ERRORS = OptionIdentifier.create(ACTINIUM_MOD_NAME, "ignore_framebuffer_errors");
         public static final OptionIdentifier<Void> ACTINIUM_GL_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "gl_debug");
         public static final OptionIdentifier<Void> ACTINIUM_LWJGL_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "lwjgl_debug");
-        public static final OptionIdentifier<Void> ACTINIUM_PBR_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "pbr_debug");
-        public static final OptionIdentifier<Void> ACTINIUM_CLOUD_CONTROL_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "cloud_control_debug");
         public static final OptionIdentifier<Void> ACTINIUM_FRAME_GL_ERROR_CHECK = OptionIdentifier.create(ACTINIUM_MOD_NAME, "frame_gl_error_check");
         public static final OptionIdentifier<Void> ACTINIUM_POST_RENDER_GL_ERROR_CHECK = OptionIdentifier.create(ACTINIUM_MOD_NAME, "post_render_gl_error_check");
         public static final OptionIdentifier<Void> ACTINIUM_DISABLE_ERROR_CHECKS = OptionIdentifier.create(ACTINIUM_MOD_NAME, "disable_error_checks");

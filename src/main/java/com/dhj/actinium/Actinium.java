@@ -152,19 +152,10 @@ public class Actinium {
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
         DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
-            @Override
-            public boolean pbrDebugEnabled() {
-                return ActiniumRuntimeOptions.pbrDebugEnabled();
-            }
 
             @Override
             public boolean enableActiniumGlDebug() {
                 return ActiniumRuntime.options().debug.enableActiniumGlDebug();
-            }
-
-            @Override
-            public boolean enableCloudControlDebug() {
-                return ActiniumRuntime.options().debug.enableCloudControlDebug();
             }
 
             @Override

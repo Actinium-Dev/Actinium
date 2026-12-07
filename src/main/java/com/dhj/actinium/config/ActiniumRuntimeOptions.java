@@ -1,7 +1,6 @@
 package com.dhj.actinium.config;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 
 public final class ActiniumRuntimeOptions {
     private static final byte CONFIGURED = -1;
@@ -52,15 +51,4 @@ public final class ActiniumRuntimeOptions {
         return value == null ? CONFIGURED : Boolean.parseBoolean(value) ? ENABLED : 0;
     }
 
-    public static boolean pbrDebugEnabled() {
-        try {
-            return resolvePbrDebugEnabled(ActiniumRuntime.options().debug.enablePbrDebug());
-        } catch (RuntimeException | LinkageError ignored) {
-            return false;
-        }
-    }
-
-    public static boolean resolvePbrDebugEnabled(boolean configuredEnabled) {
-        return DebugCapabilities.isAvailable() && configuredEnabled;
-    }
 }

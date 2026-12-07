@@ -36,6 +36,11 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
   sub-data 写入保留存储代次。手动采集关闭时跳过额外绑定和链接状态查询，证据读取失败结束采集并记录错误。
   纹理分配在实际提交入口记录 mip 层、立方体面、尺寸和格式，DSA 使用显式对象编号；
   绑定式分配查询后端对应目标，proxy 查询跳过记录，缓存更新不重复增加存储代次。
+  像素证据只在手动会话选中对象且启用 `PIXELS` 时采集。pass 读取已分配的颜色、深度目标与活跃 2D sampler，
+  同次采集的纹理别名共用读取；不同采集事件分别保存。framebuffer 采样使用当前绘制目标，保留 viewport 偏移。
+  像素读取直接调用后端并恢复临时绑定，避免产生额外的游戏状态变化事件；整数颜色保留完整 32 位取值。
+  PBR 图集上传时按需导出各 mip 的 PNG，保存到会话旁的 `.images` 目录，JSONL 记录相对路径和资源身份。
+  读取、保存或恢复失败结束会话；SDL GPU 暂无同步像素读取，事件记录 `backend_readback_unavailable`。
   世界渲染清单通过 glsm 的 `RenderInventoryFactory` 创建会话，debugger 保存地形位置并集、
   实体与方块实体去重统计，生成 UTF-8 TSV 并异步写入；根项目负责 Minecraft 对象和视图检查。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。

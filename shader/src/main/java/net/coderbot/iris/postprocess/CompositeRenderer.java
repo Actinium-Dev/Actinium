@@ -399,21 +399,15 @@ public class CompositeRenderer {
                 IrisGlDebug.check("composite:uniforms");
                 IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
                 IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
-                IrisGlDebug.logFullscreenSamplerSamples(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId());
-                IrisGlDebug.logCloudControlPixels(this.textureStage.name(), renderPass.sourceName, this.renderTargets);
-                IrisGlDebug.logCompositeChainPixels(this.textureStage.name(), renderPass.sourceName, this.renderTargets);
-                if (this.pipeline != null) {
-                    IrisGlDebug.logCompositeDepthPixels(this.textureStage.name(), renderPass.sourceName, this.renderTargets, this.pipeline.getDHCompat().getDepthTex(), this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                    IrisGlDebug.logCloudTerrainChainPixels(this.textureStage.name(), renderPass.sourceName, this.renderTargets, this.pipeline.getDHCompat().getDepthTex(), this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                }
+                IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
+                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
                 FullScreenQuadRenderer.uploadCompositeMatrices();
                 IrisGlDebug.check("composite:matrices");
 
-                String previousSamplePhase = IrisGlDebug.replaceFramebufferSamplePhase("composite-pass");
                 FullScreenQuadRenderer.INSTANCE.renderQuad();
                 IrisGlDebug.check("composite:render-quad");
                 IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
-                IrisGlDebug.restoreFramebufferSamplePhase(previousSamplePhase);
                 restoreBlendOverrides(renderPass);
             }
 		}

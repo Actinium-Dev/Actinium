@@ -6,12 +6,11 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.PBRDebug;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.texture.SpriteAnimationGate;
 import net.coderbot.iris.texture.SpriteAnimationTicker;
 import net.coderbot.iris.texture.pbr.loader.AtlasPBRLoader;
-import net.coderbot.iris.texture.util.TextureExporter;
 import net.coderbot.iris.texture.util.TextureManipulationUtil;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -105,9 +104,7 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 		}
 
 		PBRDebug.atlasUploaded(this, atlasWidth, atlasHeight, mipLevel, sprites.size(), animatedSpriteCount());
-		if (IrisDebugOptions.pbrDebugEnabled()) {
-			TextureExporter.exportTextures("pbr_debug/atlas", id.getNamespace() + "_" + id.getPath().replaceAll("/", "_"), glId, mipLevel, atlasWidth, atlasHeight);
-		}
+		IrisGlDebug.captureAtlasImage(id.toString(), glId, mipLevel + 1);
 	}
 
 	public boolean tryUpload(int atlasWidth, int atlasHeight, int mipLevel, float anisotropicFiltering) {

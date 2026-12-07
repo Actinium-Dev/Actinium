@@ -26,9 +26,9 @@ class PixelReaderTest {
         try (PixelReadSession sample = reader.open()) {
             Texture color = sample.texture(21);
             Texture depth = sample.texture(22);
-            assertArrayEquals(new float[]{.25f, 1.25f, 2.25f, 3.25f}, sample.color(color, 50, -8));
+            assertArrayEquals(new double[]{.25f, 1.25f, 2.25f, 3.25f}, sample.color(color, 50, -8));
             assertEquals(.25f, sample.depth(depth, 100, 100));
-            assertArrayEquals(new float[]{.25f, .25f, .25f, 1}, sample.color(depth, 2, 3));
+            assertArrayEquals(new double[]{.25f, .25f, .25f, 1}, sample.color(depth, 2, 3));
             sample.color(color, 1, 2);
             assertEquals(1, gl.created);
             assertEquals(31, gl.reads.get(0).x());
@@ -47,7 +47,7 @@ class PixelReaderTest {
         try (PixelReadSession sample = reader.open()) {
             sample.color(sample.texture(21), 1, 2);
             sample.selectAttachment(1);
-            assertArrayEquals(new int[]{255, 255, 255, 255}, sample.currentBytes(40, 50));
+            assertArrayEquals(new double[]{.25, 1.25, 2.25, 3.25}, sample.currentColor(40, 50));
             assertEquals(4, gl.reads.getLast().framebuffer());
             assertEquals(GL30.GL_COLOR_ATTACHMENT0 + 1, gl.reads.getLast().buffer());
             assertEquals(.25f, sample.currentDepth(40, 50));
@@ -60,7 +60,7 @@ class PixelReaderTest {
         gl.readFramebuffer = 0;
         try (PixelReadSession sample = reader.open()) {
             sample.selectAttachment(0);
-            sample.currentBytes(4, 5);
+            sample.currentColor(4, 5);
             sample.currentDepth(4, 5);
         }
         assertEquals(0, gl.readFramebuffer);
@@ -167,5 +167,17 @@ class PixelReaderTest {
         assertEquals(originalPack, gl.pack);
         assertEquals(gl.created, gl.deleted);
         assertTrue(gl.liveFramebuffers.isEmpty());
+    }
+
+    @Test
+    void integerComponentsPreserveUnsignedRangeAndSignedValues() {
+        try (PixelReadSession sample = reader.open()) {
+            gl.componentType = GL11.GL_UNSIGNED_INT;
+            assertArrayEquals(new double[]{4294967295L, Integer.MAX_VALUE, 2147483648L, 1},
+                sample.color(sample.texture(21), 0, 0));
+            gl.componentType = GL11.GL_INT;
+            assertArrayEquals(new double[]{-1, Integer.MAX_VALUE, Integer.MIN_VALUE, 1}, sample.currentColor(0, 0));
+        }
+        assertRestored();
     }
 }

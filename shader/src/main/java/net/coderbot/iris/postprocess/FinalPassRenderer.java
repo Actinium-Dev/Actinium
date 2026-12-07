@@ -166,7 +166,7 @@ public class FinalPassRenderer {
 			swap.target = target;
 			swap.width = target1.getWidth();
 			swap.height = target1.getHeight();
-			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
+			// Non-flipped buffers write to ALT, copy ALT鈫扢AIN to preserve data
             swap.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{target});
 			swap.targetTexture = renderTargets.get(target).getMainTexture();
 
@@ -353,20 +353,15 @@ public class FinalPassRenderer {
             IrisGlDebug.check("final:uniforms");
             IrisGlDebug.logFullscreenPassState("FINAL", finalPass.sourceName, finalPass.program.getProgramId(), new int[] {0}, finalPass.stageReadsFromAlt, this.renderTargets);
             IrisGlDebug.logWorldPassState("FINAL", "fullscreen", finalPass.sourceName);
-            IrisGlDebug.logFullscreenSamplerSamples("FINAL", finalPass.sourceName, finalPass.program.getProgramId());
-            IrisGlDebug.logCloudControlPixels("FINAL", finalPass.sourceName, this.renderTargets);
-            IrisGlDebug.logCompositeChainPixels("FINAL", finalPass.sourceName, this.renderTargets);
-			FullScreenQuadRenderer.uploadCompositeMatrices();
+            IrisGlDebug.capturePassPixels("FINAL:" + finalPass.sourceName, this.renderTargets,
+                this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
+            FullScreenQuadRenderer.uploadCompositeMatrices();
             IrisGlDebug.check("final:matrices");
 
-            String previousSamplePhase = IrisGlDebug.replaceFramebufferSamplePhase("final-pass");
 			FullScreenQuadRenderer.INSTANCE.renderQuad();
             IrisGlDebug.check("final:render-quad");
             IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
-            if (this.pipeline != null) {
-                IrisGlDebug.logCloudTerrainChainPixels("FINAL", finalPass.sourceName, this.renderTargets, this.pipeline.getDHCompat().getDepthTex(), this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-            }
-            IrisGlDebug.restoreFramebufferSamplePhase(previousSamplePhase);
 			restoreBlendOverrides(finalPass);
 
 			FullScreenQuadRenderer.end();
@@ -456,7 +451,7 @@ public class FinalPassRenderer {
             final RenderTarget target = renderTargets.get(swapPass.target);
             renderTargets.destroyFramebuffer(swapPass.from);
             // Match constructor logic - swap passes are only for non-flipped buffers
-            // Copy ALT→MAIN to preserve data written to ALT
+            // Copy ALT鈫扢AIN to preserve data written to ALT
             swapPass.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{swapPass.target});
             swapPass.width = target.getWidth();
             swapPass.height = target.getHeight();

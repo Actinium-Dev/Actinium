@@ -76,7 +76,7 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void checkAfterGameRenderer() {
-        IrisGlDebug.logWhiteScreenProbe("after-game-renderer");
+        IrisGlDebug.logCurrentFramebufferSamples("after-game-renderer", 1);
         IrisGlDebug.check("minecraft:after-game-renderer");
     }
 
@@ -109,7 +109,7 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void probeAfterMainFramebufferBind() {
-        IrisGlDebug.logWhiteScreenProbe("after-main-fbo-bind");
+        IrisGlDebug.logCurrentFramebufferSamples("after-main-fbo-bind", 1);
     }
 
     public void startFrameOutputTimer() {
@@ -125,7 +125,7 @@ public final class MinecraftFrameDiagnostics {
     }
 
     public void checkAfterFramebufferRender() {
-        IrisGlDebug.logWhiteScreenProbe("after-framebuffer-render");
+        IrisGlDebug.logCurrentFramebufferSamples("after-framebuffer-render", 1);
         IrisGlDebug.markStage("minecraft:after-framebuffer-render");
     }
 
@@ -144,7 +144,7 @@ public final class MinecraftFrameDiagnostics {
 
     public void checkAfterUpdateDisplay() {
         IrisGlDebug.markStage("minecraft:after-update-display");
-        IrisGlDebug.logWhiteScreenProbe("after-update-display");
+        IrisGlDebug.logCurrentFramebufferSamples("after-update-display", 1);
     }
 
     public void startPostRenderGlErrorTiming() {

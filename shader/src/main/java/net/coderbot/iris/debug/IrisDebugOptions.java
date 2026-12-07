@@ -13,9 +13,7 @@ public final class IrisDebugOptions {
 
     /** Bridge implemented by the host mod; reads its own config live. */
     public interface Bridge {
-        boolean pbrDebugEnabled();
         boolean enableActiniumGlDebug();
-        boolean enableCloudControlDebug();
         /** Enables texture-unit events within the host's GL diagnostic selection. */
         boolean enableTextureUnitDebug();
         /** Enables end-portal rendering events within the host's GL diagnostic selection. */
@@ -42,19 +40,9 @@ public final class IrisDebugOptions {
         bridge = newBridge;
     }
 
-    public static boolean pbrDebugEnabled() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.pbrDebugEnabled();
-    }
-
     public static boolean enableActiniumGlDebug() {
         Bridge b = bridge;
         return DebugCapabilities.isAvailable() && b != null && b.enableActiniumGlDebug();
-    }
-
-    public static boolean enableCloudControlDebug() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enableCloudControlDebug();
     }
 
     public static boolean enableTextureUnitDebug() {

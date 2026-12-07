@@ -102,9 +102,8 @@ public final class DebugEntrypoint {
             IrisGlDebug::shouldCaptureGlState, IrisGlDebug::mainFramebufferSnapshot,
             new LogDiagnosticOutputImpl("ActiniumGLDebug")));
         var pixelOutput = new LogDiagnosticOutputImpl("ActiniumPixels");
-        IrisGlDebug.installPixelDiagnostics(new RenderPixelDiagnosticsImpl(new GlStateAccessImpl(),
-            new PixelReaderImpl(new PixelAccessImpl(), pixelOutput), IrisGlDebug::shouldCaptureGlState,
-            IrisGlDebug::isCloudControlDebugEnabled, IrisGlDebug::mainFramebufferSnapshot, pixelOutput, System::nanoTime));
+        IrisGlDebug.installPixelDiagnostics(new RenderPixelDiagnosticsImpl(SCENE, new PixelAccessImpl(),
+            new PixelReaderImpl(new PixelAccessImpl(), pixelOutput)));
         PBRDebug.install(new PbrDiagnosticsImpl(SCENE));
         ShaderRegressionDebug.install(new ShaderDiagnosticsImpl(SCENE));
         RenderProfiler cpu = CPU;

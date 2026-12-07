@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.debugger.gl;
 import com.gtnewhorizons.angelica.debugger.shader.DiagnosticOutput;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -13,6 +14,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.system.MemoryUtil;
 
 /** Owns each probe framebuffer only for the duration of a synchronous sampling call. */
 public final class PixelReaderImpl implements PixelReader {
@@ -29,6 +31,8 @@ public final class PixelReaderImpl implements PixelReader {
 
     @Override
     public PixelReadSession open() { return new SessionImpl(); }
+    @Override
+    public boolean isAvailable() { return gl.isAvailable(); }
 
     private final class SessionImpl implements PixelReadSession {
         private final int readFramebuffer = gl.integer(GL30.GL_READ_FRAMEBUFFER_BINDING);
@@ -37,16 +41,58 @@ public final class PixelReaderImpl implements PixelReader {
         private final int textureBinding = gl.integer(GL11.GL_TEXTURE_BINDING_2D);
         private final int packBuffer = gl.integer(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
         private final int[] packValues = new int[PACK_PARAMETERS.length];
-        private final ByteBuffer bytes = BufferUtils.createByteBuffer(4);
         private final FloatBuffer floats = BufferUtils.createFloatBuffer(4);
+        private final IntBuffer integers = BufferUtils.createIntBuffer(4);
         private final Map<Integer, Texture> textures = new HashMap<>();
         private int selectedReadBuffer = readBuffer;
+        private int selectedFramebuffer = readFramebuffer;
+        private Integer drawReadBuffer;
         private int framebuffer;
         private boolean packPrepared;
         private boolean closed;
 
         SessionImpl() {
             for (int i = 0; i < packValues.length; i++) packValues[i] = gl.integer(PACK_PARAMETERS[i]);
+        }
+
+        @Override
+        public Image image(int texture, int level) {
+            requireOpen();
+            if (texture <= 0 || level < 0) throw new IllegalArgumentException("Invalid texture image request");
+            try {
+                gl.bindTexture(texture);
+                int width = gl.textureParameter(level, GL11.GL_TEXTURE_WIDTH);
+                int height = gl.textureParameter(level, GL11.GL_TEXTURE_HEIGHT);
+                if (width <= 0 || height <= 0) throw new IllegalStateException("Texture image has no storage: " + texture + ":" + level);
+                byte[] rgba = new byte[Math.multiplyExact(Math.multiplyExact(width, height), 4)];
+                ByteBuffer pixels = MemoryUtil.memAlloc(rgba.length);
+                try {
+                    preparePack();
+                    gl.textureImage(level, pixels);
+                    pixels.get(rgba);
+                } finally { MemoryUtil.memFree(pixels); }
+                return new Image(width, height, rgba);
+            } finally {
+                gl.bindTexture(textureBinding);
+            }
+        }
+
+        @Override
+        public void selectDrawFramebuffer() {
+            requireOpen();
+            gl.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFramebuffer);
+            if (drawReadBuffer == null) drawReadBuffer = gl.integer(GL11.GL_READ_BUFFER);
+            selectedFramebuffer = drawFramebuffer;
+            selectedReadBuffer = drawReadBuffer;
+        }
+
+        @Override
+        public boolean hasColorAttachment(int attachment) {
+            requireOpen();
+            if (attachment < 0) throw new IllegalArgumentException("Negative color attachment");
+            bindOriginalRead();
+            if (selectedFramebuffer == 0) return selectedReadBuffer != GL11.GL_NONE;
+            return gl.attachmentType(GL30.GL_COLOR_ATTACHMENT0 + attachment) != GL11.GL_NONE;
         }
 
         @Override
@@ -69,14 +115,14 @@ public final class PixelReaderImpl implements PixelReader {
         }
 
         @Override
-        public float[] color(Texture texture, int x, int y) {
+        public double[] color(Texture texture, int x, int y) {
             requireOpen();
             if (texture == null || !attach(texture)) return null;
             if (texture.depth()) {
                 float depth = readFloats(clamp(x, texture.width()), clamp(y, texture.height()), GL11.GL_DEPTH_COMPONENT)[0];
-                return new float[]{depth, depth, depth, 1};
+                return new double[]{depth, depth, depth, 1};
             }
-            return readFloats(clamp(x, texture.width()), clamp(y, texture.height()), GL11.GL_RGBA);
+            return readColor(clamp(x, texture.width()), clamp(y, texture.height()), GL30.GL_COLOR_ATTACHMENT0);
         }
 
         @Override
@@ -114,38 +160,54 @@ public final class PixelReaderImpl implements PixelReader {
         public void selectAttachment(int attachment) {
             requireOpen();
             if (attachment < 0) throw new IllegalArgumentException("Negative color attachment");
-            selectedReadBuffer = readFramebuffer == 0 ? readBuffer : GL30.GL_COLOR_ATTACHMENT0 + attachment;
+            if (selectedFramebuffer != 0) selectedReadBuffer = GL30.GL_COLOR_ATTACHMENT0 + attachment;
             bindOriginalRead();
         }
 
         private void bindOriginalRead() {
-            gl.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+            gl.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, selectedFramebuffer);
             gl.readBuffer(selectedReadBuffer);
         }
 
         @Override
-        public int[] currentBytes(int x, int y) {
+        public double[] currentColor(int x, int y) {
             requireOpen();
             bindOriginalRead();
-            preparePack();
-            bytes.clear();
-            gl.readBytes(x, y, bytes);
-            return new int[]{Byte.toUnsignedInt(bytes.get(0)), Byte.toUnsignedInt(bytes.get(1)),
-                Byte.toUnsignedInt(bytes.get(2)), Byte.toUnsignedInt(bytes.get(3))};
+            if (selectedReadBuffer == GL11.GL_NONE) return null;
+            int attachment = selectedReadBuffer;
+            if (selectedFramebuffer == 0) {
+                attachment = switch (selectedReadBuffer) {
+                    case GL11.GL_FRONT, GL11.GL_LEFT -> GL11.GL_FRONT_LEFT;
+                    case GL11.GL_BACK -> GL11.GL_BACK_LEFT;
+                    case GL11.GL_RIGHT -> GL11.GL_FRONT_RIGHT;
+                    default -> selectedReadBuffer;
+                };
+            }
+            return readColor(x, y, attachment);
         }
 
-        @Override
-        public float[] currentColor(int x, int y) {
-            requireOpen();
-            bindOriginalRead();
-            return readFloats(x, y, GL11.GL_RGBA);
+        private double[] readColor(int x, int y, int attachment) {
+            int type = gl.attachmentComponentType(attachment);
+            double[] result = new double[4];
+            if (type == GL11.GL_INT || type == GL11.GL_UNSIGNED_INT) {
+                preparePack();
+                integers.clear();
+                gl.readIntegers(x, y, type, integers);
+                for (int i = 0; i < result.length; i++) {
+                    result[i] = type == GL11.GL_UNSIGNED_INT ? Integer.toUnsignedLong(integers.get(i)) : integers.get(i);
+                }
+            } else {
+                float[] values = readFloats(x, y, GL11.GL_RGBA);
+                for (int i = 0; i < result.length; i++) result[i] = values[i];
+            }
+            return result;
         }
 
         @Override
         public Float currentDepth(int x, int y) {
             requireOpen();
             bindOriginalRead();
-            int attachment = readFramebuffer == 0 ? GL11.GL_DEPTH : GL30.GL_DEPTH_ATTACHMENT;
+            int attachment = selectedFramebuffer == 0 ? GL11.GL_DEPTH : GL30.GL_DEPTH_ATTACHMENT;
             if (gl.attachmentType(attachment) == GL11.GL_NONE) return null;
             return readFloats(x, y, GL11.GL_DEPTH_COMPONENT)[0];
         }
@@ -175,6 +237,10 @@ public final class PixelReaderImpl implements PixelReader {
             closed = true;
             RuntimeException failure = null;
             if (framebuffer != 0) failure = restore(failure, () -> gl.deleteFramebuffer(framebuffer));
+            if (drawReadBuffer != null) {
+                failure = restore(failure, () -> gl.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFramebuffer));
+                failure = restore(failure, () -> gl.readBuffer(drawReadBuffer));
+            }
             failure = restore(failure, () -> gl.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer));
             failure = restore(failure, () -> gl.readBuffer(readBuffer));
             failure = restore(failure, () -> gl.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer));

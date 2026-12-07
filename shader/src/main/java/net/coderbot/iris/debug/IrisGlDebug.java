@@ -19,10 +19,11 @@ import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.MainFramebuffer;
 import com.gtnewhorizons.angelica.glsm.debug.RenderStateDiagnostics.TargetPair;
 import java.util.Map;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics;
-import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics.Target;
-import com.gtnewhorizons.angelica.glsm.debug.RenderPixelDiagnostics.Targets;
 
 public final class IrisGlDebug {
     private static volatile RenderStageDiagnostics timings;
@@ -34,10 +35,6 @@ public final class IrisGlDebug {
 
     public static boolean isEnabled() {
         return IrisDebugOptions.enableActiniumGlDebug();
-    }
-
-    public static boolean isCloudControlDebugEnabled() {
-        return IrisDebugOptions.enableCloudControlDebug();
     }
 
     public static void logDebugInfo(String message, Object... params) {
@@ -59,17 +56,6 @@ public final class IrisGlDebug {
     public static synchronized void installPixelDiagnostics(RenderPixelDiagnostics receiver) {
         if (pixels != null) throw new IllegalStateException("Render pixel diagnostics already installed");
         pixels = Objects.requireNonNull(receiver);
-    }
-
-    private static Targets pixelTargets(RenderTargets targets) {
-        if (targets == null) return null;
-        Map<Integer, Target> colors = new HashMap<>();
-        for (int index = 0; index < targets.getRenderTargetCount(); index++) {
-            RenderTarget target = targets.get(index);
-            if (target != null) colors.put(index, new Target(target.getMainTexture(), target.getAltTexture(), target.getWidth(), target.getHeight()));
-        }
-        return new Targets(targets.getRenderTargetCount(), colors, targets.getDepthTexture(),
-            targets.getDepthTextureNoTranslucents().getTextureId(), DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
     }
 
     public static synchronized void installStateDiagnostics(RenderStateDiagnostics receiver) {
@@ -181,22 +167,6 @@ public final class IrisGlDebug {
         }
     }
 
-    public static void beginFramebufferSamplePhase(String phase) {
-        if (pixels != null) pixels.beginFramebufferSamplePhase(phase);
-    }
-
-    public static void endFramebufferSamplePhase() {
-        if (pixels != null) pixels.endFramebufferSamplePhase();
-    }
-
-    public static String replaceFramebufferSamplePhase(String phase) {
-        return pixels == null ? null : pixels.replaceFramebufferSamplePhase(phase);
-    }
-
-    public static void restoreFramebufferSamplePhase(String phase) {
-        if (pixels != null) pixels.restoreFramebufferSamplePhase(phase);
-    }
-
     public static void logMinecraftGlError(String message, int error) {
         if (state != null) state.logMinecraftGlError(message, error);
     }
@@ -205,10 +175,6 @@ public final class IrisGlDebug {
         if (!shouldCaptureGlState()) return;
         markStage(stage);
         if (state != null) state.check(stage);
-    }
-
-    public static void logWhiteScreenProbe(String label) {
-        if (pixels != null && pixels.isEnabled()) pixels.logWhiteScreenProbe(label);
     }
 
     public static void logCeleritasProgram(String passName, int program, Collection<GlVertexAttribute> attributes) {
@@ -327,34 +293,8 @@ public final class IrisGlDebug {
             DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
     }
 
-    public static void logFullscreenSamplerSamples(String stageName, String sourceName, int program) {
-        if (pixels != null && pixels.isEnabled()) pixels.logFullscreenSamplerSamples(stageName, sourceName, program, DHCompat.isDistantHorizonsLoaded(), DHCompat.hasRenderingEnabled());
-    }
-
     public static void logCurrentFramebufferSamples(String label, int localColorAttachments) {
-        if (pixels != null && pixels.isEnabled()) pixels.logCurrentFramebufferSamples(label, localColorAttachments);
-    }
-
-    public static void logCompositeChainPixels(String stage, String subject, RenderTargets renderTargets) {
-        if (pixels != null && pixels.isCloudEnabled()) pixels.logCompositeChainPixels(stage, subject, pixelTargets(renderTargets));
-    }
-
-    public static void logCompositeDepthPixels(String stage, String subject, RenderTargets renderTargets, int dhDepthTex, int dhDepthTex1) {
-        if (pixels != null && pixels.isCloudEnabled()) pixels.logCompositeDepthPixels(stage, subject, pixelTargets(renderTargets), dhDepthTex, dhDepthTex1);
-    }
-
-    public static void logCloudTerrainChainPixels(
-        String stage,
-        String subject,
-        RenderTargets renderTargets,
-        int dhDepthTex,
-        int dhDepthTex1
-    ) {
-        if (pixels != null && pixels.isEnabled()) pixels.logCloudTerrainChainPixels(stage, subject, pixelTargets(renderTargets), dhDepthTex, dhDepthTex1);
-    }
-
-    public static void logCloudControlPixels(String stage, String subject, RenderTargets renderTargets) {
-        if (pixels != null && pixels.isCloudEnabled()) pixels.logCloudControlPixels(stage, subject, pixelTargets(renderTargets));
+        if (pixels != null && pixels.isEnabled()) pixels.captureFramebuffer(label, localColorAttachments);
     }
 
     public static void logFramebufferOutputState(
@@ -368,7 +308,36 @@ public final class IrisGlDebug {
         int outputHeight,
         boolean disableBlend
     ) {
-        if (pixels != null && pixels.isEnabled()) pixels.logFramebufferOutputState(label, framebufferTexture, framebufferWidth, framebufferHeight, framebufferTextureWidth, framebufferTextureHeight, outputWidth, outputHeight, disableBlend);
+        if (pixels == null || !pixels.isEnabled()) return;
+        RenderCaptures.event(CaptureEvidence.PIXELS, "framebuffer_output", Map.of(
+            "label", label, "texture", framebufferTexture,
+            "framebufferSize", new int[]{framebufferWidth, framebufferHeight},
+            "textureSize", new int[]{framebufferTextureWidth, framebufferTextureHeight},
+            "outputSize", new int[]{outputWidth, outputHeight}, "disableBlend", disableBlend), CaptureStackSite.DETECTION);
+        pixels.captureTextures(label, Map.of("output", framebufferTexture));
+        pixels.captureFramebuffer(label, 1);
     }
 
+    /** Copies all allocated pass textures only when pixel evidence is selected. */
+    public static void capturePassPixels(String label, RenderTargets targets, int dhDepth, int dhDepthNoTranslucents) {
+        if (pixels == null || !pixels.isEnabled() || targets == null) return;
+        Map<String, Integer> textures = new LinkedHashMap<>();
+        for (int index = 0; index < targets.getRenderTargetCount(); index++) {
+            RenderTarget target = targets.get(index);
+            if (target == null) continue;
+            textures.put("colortex" + index + ".main", target.getMainTexture());
+            textures.put("colortex" + index + ".alt", target.getAltTexture());
+        }
+        textures.put("depthtex0", targets.getDepthTexture());
+        textures.put("depthtex1", targets.getDepthTextureNoTranslucents().getTextureId());
+        if (dhDepth > 0) textures.put("dhDepthTex", dhDepth);
+        if (dhDepthNoTranslucents > 0) textures.put("dhDepthTex1", dhDepthNoTranslucents);
+        pixels.capturePass(label, textures);
+    }
+
+    /** Associates atlas mip images with the manually selected resource operation. */
+    public static void captureAtlasImage(String name, int texture, int levels) {
+        if (pixels == null || !RenderCaptures.accepts(CaptureEvidence.PIXELS)) return;
+        pixels.exportTexture(name, texture, levels, RenderCaptures.graphicsContext(GLStateManager.getBoundContextToken()));
+    }
 }

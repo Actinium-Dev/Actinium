@@ -90,7 +90,6 @@ public final class ActiniumDiagnostics {
                 + "} debug{gl=" + options.debug.enableActiniumGlDebug
                 + ",cpuProfile=" + options.debug.collectCpuProfiles()
                  + ",gpuProfile=" + options.debug.collectGpuProfiles()
-                 + ",pbr=" + ActiniumRuntimeOptions.pbrDebugEnabled()
                  + ",preGlError=" + options.debug.enableFrameGlErrorCheck
                 + ",postGlError=" + options.debug.enablePostRenderGlErrorCheck
                 + ",diagnostics=" + options.debug.enableProductionDiagnostics

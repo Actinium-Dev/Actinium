@@ -2048,9 +2048,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 		isRenderingFullScreenPass = true;
 
-        IrisGlDebug.beginFramebufferSamplePhase("deferred-after-terrain");
 		deferredRenderer.renderAll();
-        IrisGlDebug.endFramebufferSamplePhase();
 		IrisGlDebug.check("level:begin-translucents:deferred");
 
 		GLStateManager.enableBlend();
@@ -2210,33 +2208,28 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
             IrisGlDebug.check("level:finalize:center-depth");
             IrisGlDebug.check("level:finalize:before-composite");
-            IrisGlDebug.beginFramebufferSamplePhase("finalize-after-terrain");
+            long compositeToken = GpuTimings.begin(GpuStage.COMPOSITE);
+            long compositeCpuToken = RenderProfiling.beginCpu(ProfilePoint.COMPOSITE);
             try {
-                long compositeToken = GpuTimings.begin(GpuStage.COMPOSITE);
-                long compositeCpuToken = RenderProfiling.beginCpu(ProfilePoint.COMPOSITE);
-                try {
-                    compositeRenderer.renderAll();
-                } finally {
-                    try {
-                        GpuTimings.end(compositeToken);
-                    } finally {
-                        RenderProfiling.endCpu(compositeCpuToken);
-                    }
-                }
-                IrisGlDebug.check("level:finalize:before-final");
-                long finalToken = GpuTimings.begin(GpuStage.FINAL_PASS);
-                long finalCpuToken = RenderProfiling.beginCpu(ProfilePoint.FINAL_PASS);
-                try {
-                    finalPassRenderer.renderFinalPass();
-                } finally {
-                    try {
-                        GpuTimings.end(finalToken);
-                    } finally {
-                        RenderProfiling.endCpu(finalCpuToken);
-                    }
-                }
+                compositeRenderer.renderAll();
             } finally {
-                IrisGlDebug.endFramebufferSamplePhase();
+                try {
+                    GpuTimings.end(compositeToken);
+                } finally {
+                    RenderProfiling.endCpu(compositeCpuToken);
+                }
+            }
+            IrisGlDebug.check("level:finalize:before-final");
+            long finalToken = GpuTimings.begin(GpuStage.FINAL_PASS);
+            long finalCpuToken = RenderProfiling.beginCpu(ProfilePoint.FINAL_PASS);
+            try {
+                finalPassRenderer.renderFinalPass();
+            } finally {
+                try {
+                    GpuTimings.end(finalToken);
+                } finally {
+                    RenderProfiling.endCpu(finalCpuToken);
+                }
             }
         } finally {
             try {

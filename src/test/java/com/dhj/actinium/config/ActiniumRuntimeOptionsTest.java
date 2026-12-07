@@ -1,30 +1,12 @@
 package com.dhj.actinium.config;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ActiniumRuntimeOptionsTest {
-    @AfterEach
-    void resetCapability() {
-        DebugCapabilities.install(false);
-    }
-
-    @Test
-    void appliesSavedChoicesOnlyInDebugArtifacts() {
-        DebugCapabilities.install(false);
-        assertFalse(ActiniumRuntimeOptions.resolvePbrDebugEnabled(true));
-        DebugCapabilities.install(true);
-        assertTrue(ActiniumRuntimeOptions.resolvePbrDebugEnabled(true));
-        assertFalse(ActiniumRuntimeOptions.resolvePbrDebugEnabled(false));
-    }
-
     @Test
     void featureGettersReadGuiChangesAfterTheirFirstUse() {
         final SodiumGameOptions.AdvancedSettings options = ActiniumRuntime.options().advanced;

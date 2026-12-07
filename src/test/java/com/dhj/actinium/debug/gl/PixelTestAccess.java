@@ -49,6 +49,23 @@ final class PixelTestAccess implements PixelAccess, GlStateAccess {
     RuntimeException readFailure;
     RuntimeException textureFailure;
     RuntimeException packRestoreFailure;
+    boolean available = true;
+    int componentType = GL11.GL_FLOAT;
+    @Override public List<Sampler> samplers(int program) { return List.of(); }
+    @Override public boolean isAvailable() { return available; }
+    @Override public int attachmentComponentType(int attachment) { return componentType; }
+    @Override public int textureParameter(int level, int parameter) {
+        int value = textureParameter(parameter);
+        return parameter == GL11.GL_TEXTURE_WIDTH || parameter == GL11.GL_TEXTURE_HEIGHT ? Math.max(1, value >> level) : value;
+    }
+    @Override public void textureImage(int level, ByteBuffer pixels) {
+        beforeRead(0, 0, GL11.GL_RGBA);
+        for (int i = 0; i < pixels.capacity(); i++) pixels.put(i, (byte) (i % 4 == 3 ? 255 : i % 251));
+    }
+    @Override public void readIntegers(int x, int y, int type, IntBuffer target) {
+        beforeRead(x, y, GL30.GL_RGBA_INTEGER);
+        target.put(0, -1).put(1, Integer.MAX_VALUE).put(2, Integer.MIN_VALUE).put(3, 1);
+    }
 
     record Storage(int width, int height, boolean depth) {}
     record Read(int framebuffer, int buffer, int x, int y, int format) {}
@@ -125,6 +142,7 @@ final class PixelTestAccess implements PixelAccess, GlStateAccess {
     @Override
     public int attachmentType(int attachment) {
         calls++;
+        if (attachment >= GL30.GL_COLOR_ATTACHMENT0 && attachment < GL30.GL_COLOR_ATTACHMENT0 + 16) return GL11.GL_TEXTURE;
         assertEquals(readFramebuffer == 0 ? GL11.GL_DEPTH : GL30.GL_DEPTH_ATTACHMENT, attachment);
         return depthType;
     }
@@ -158,12 +176,6 @@ final class PixelTestAccess implements PixelAccess, GlStateAccess {
         pack.forEach((key, value) -> assertEquals(key == GL11.GL_PACK_ALIGNMENT ? 1 : 0, value));
         reads.add(new Read(readFramebuffer, readBuffers.get(readFramebuffer), x, y, format));
         if (readFailure != null) throw readFailure;
-    }
-    @Override
-    public void readBytes(int x, int y, ByteBuffer target) {
-        calls++;
-        beforeRead(x, y, GL11.GL_RGBA);
-        for (int i = 0; i < 4; i++) target.put(i, (byte) 255);
     }
     @Override
     public void readFloats(int x, int y, int format, FloatBuffer target) {
