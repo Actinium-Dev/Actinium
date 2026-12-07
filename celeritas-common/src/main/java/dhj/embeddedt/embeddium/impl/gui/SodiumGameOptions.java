@@ -302,33 +302,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Optional ITT runtime library, applied before first native initialization. */
         public String profilerIttPath = "";
 
-        /** Enables automatic low-frame evidence capture. */
-        public boolean lowFrameMonitoring = false;
-        /** Single gameplay frame trigger threshold in milliseconds. */
-        public int lowFrameSpikeMillis = 100;
-        /** Absolute slow-frame threshold in milliseconds. */
-        public int lowFrameMillis = 33;
-        /** Required recent-to-baseline duration ratio in percent. */
-        public int lowFrameRelativePercent = 150;
-        /** Length of each adjacent comparison window. */
-        public int lowFrameWindowSeconds = 10;
-        /** Duration of sustained degradation required to trigger. */
-        public int lowFrameSustainedSeconds = 2;
-        /** Evidence retained before a trigger. */
-        public int lowFrameBeforeSeconds = 10;
-        /** Evidence collected after a trigger; repeated triggers share this window. */
-        public int lowFrameAfterSeconds = 5;
-        /** Delay before another diagnostic package can be triggered. */
-        public int lowFrameCooldownSeconds = 30;
-        /** Gameplay warmup after environment or state changes. */
-        public int lowFrameWarmupSeconds = 10;
-        /** Memory budget for sampled history, in MiB. */
-        public int lowFrameHistoryMiB = 64;
-        /** Storage budget for completed diagnostic packages, in MiB. */
-        public int lowFrameDiskMiB = 1024;
-        /** Nonblocking grace period for delayed GPU results. */
-        public int lowFrameGpuWaitMillis = 500;
-        /** Starts a JFR recording independently of low-frame monitoring. */
+        /** Starts a user-controlled JFR recording. */
         public boolean jfrRecording = false;
         /** Maximum age of retained JFR chunks. */
         public int jfrHistorySeconds = 120;
@@ -338,7 +312,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Enables game instrumentation when a user selects a profiler or the CPU diagnostic log. */
         public boolean collectCpuProfiles() {
             return DebugCapabilities.isAvailable() && (enableActiniumPerfDebug || profilerTracy || profilerItt
-                || profilerJfr || profilerNvtx || profilerSignpost || lowFrameMonitoring || jfrRecording);
+                || profilerJfr || profilerNvtx || profilerSignpost || jfrRecording);
         }
 
         public boolean enableCrashRecording = false;

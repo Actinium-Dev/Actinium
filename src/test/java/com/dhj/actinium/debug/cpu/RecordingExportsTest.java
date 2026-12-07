@@ -3,6 +3,7 @@ package com.dhj.actinium.debug.cpu;
 import com.gtnewhorizons.angelica.debugger.jfr.JvmRecording;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExports;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExportsImpl;
+import com.gtnewhorizons.angelica.debugger.tools.ToolStatus;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,7 +26,7 @@ class RecordingExportsTest {
             return new Recording();
         })) {
             exports.configure(false, 16_000_000, Duration.ofSeconds(30));
-            assertNull(exports.snapshot());
+            assertEquals(ToolStatus.State.DISABLED, exports.status().state());
         }
         assertEquals(0, created.get());
     }
@@ -61,9 +62,7 @@ class RecordingExportsTest {
         @Override public void start(long bytes, Duration age) { running = true; starts++; }
         @Override public Snapshot snapshot() {
             return new Snapshot() {
-                @Override public long retainedBytes() { return 0; }
                 @Override public void write(Path path) throws IOException { Files.writeString(path, "snapshot"); }
-                @Override public List<Event> evidence(long start, long end) { return List.of(); }
                 @Override public void close() { releasedSnapshots++; }
             };
         }

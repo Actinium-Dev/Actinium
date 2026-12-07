@@ -40,34 +40,8 @@ public final class DebugOptionPage {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
         groups.add(OptionGroup.createBuilder()
-            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "low_frame_monitoring_group"))
-            .add(toggleOption("low_frame_monitoring", (opts, value) -> opts.lowFrameMonitoring = value,
-                opts -> opts.lowFrameMonitoring))
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "jfr_recording_group"))
             .add(toggleOption("jfr_recording", (opts, value) -> opts.jfrRecording = value, opts -> opts.jfrRecording))
-            .add(numberOption("low_frame_spike_ms", 10, 1000, 10, 100,
-                (opts, value) -> opts.lowFrameSpikeMillis = value, opts -> opts.lowFrameSpikeMillis))
-            .add(numberOption("low_frame_ms", 1, 200, 1, 33,
-                (opts, value) -> opts.lowFrameMillis = value, opts -> opts.lowFrameMillis))
-            .add(numberOption("low_frame_relative", 110, 500, 10, 150,
-                (opts, value) -> opts.lowFrameRelativePercent = value, opts -> opts.lowFrameRelativePercent))
-            .add(numberOption("low_frame_window", 1, 60, 1, 10,
-                (opts, value) -> opts.lowFrameWindowSeconds = value, opts -> opts.lowFrameWindowSeconds))
-            .add(numberOption("low_frame_sustained", 1, 30, 1, 2,
-                (opts, value) -> opts.lowFrameSustainedSeconds = value, opts -> opts.lowFrameSustainedSeconds))
-            .add(numberOption("low_frame_before", 0, 60, 1, 10,
-                (opts, value) -> opts.lowFrameBeforeSeconds = value, opts -> opts.lowFrameBeforeSeconds))
-            .add(numberOption("low_frame_after", 1, 60, 1, 5,
-                (opts, value) -> opts.lowFrameAfterSeconds = value, opts -> opts.lowFrameAfterSeconds))
-            .add(numberOption("low_frame_cooldown", 0, 300, 5, 30,
-                (opts, value) -> opts.lowFrameCooldownSeconds = value, opts -> opts.lowFrameCooldownSeconds))
-            .add(numberOption("low_frame_warmup", 0, 60, 1, 10,
-                (opts, value) -> opts.lowFrameWarmupSeconds = value, opts -> opts.lowFrameWarmupSeconds))
-            .add(numberOption("low_frame_history", 16, 1024, 16, 64,
-                (opts, value) -> opts.lowFrameHistoryMiB = value, opts -> opts.lowFrameHistoryMiB))
-            .add(numberOption("low_frame_disk", 128, 8192, 128, 1024,
-                (opts, value) -> opts.lowFrameDiskMiB = value, opts -> opts.lowFrameDiskMiB))
-            .add(numberOption("low_frame_gpu_wait", 0, 5000, 100, 500,
-                (opts, value) -> opts.lowFrameGpuWaitMillis = value, opts -> opts.lowFrameGpuWaitMillis))
             .add(numberOption("jfr_history_seconds", 10, 600, 10, 120,
                 (opts, value) -> opts.jfrHistorySeconds = value, opts -> opts.jfrHistorySeconds))
             .add(numberOption("jfr_history_mib", 16, 1024, 16, 256,

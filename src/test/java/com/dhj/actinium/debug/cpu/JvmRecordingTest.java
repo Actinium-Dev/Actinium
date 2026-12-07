@@ -36,7 +36,6 @@ class JvmRecordingTest {
                     && event.getString("name").equals("test.world")));
                 assertTrue(events.stream().anyMatch(event -> event.getEventType().getName().equals("jgdt.PlotLong")
                     && event.getLong("value") == 123));
-                assertNotNull(snapshot.evidence(Long.MIN_VALUE, Long.MAX_VALUE));
             }
             assertTrue(recording.isRecording());
             Path complete = directory.resolve("complete.jfr");

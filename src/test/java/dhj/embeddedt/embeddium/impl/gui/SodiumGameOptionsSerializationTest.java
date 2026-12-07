@@ -80,6 +80,25 @@ class SodiumGameOptionsSerializationTest {
     }
 
     @Test
+    void olderDiagnosticConfigurationPreservesManualRecordingChoices() throws IOException {
+        Files.writeString(testConfigPath, """
+                {"debug":{"low_frame_monitoring":true,"low_frame_before_seconds":8,
+                "jfr_recording":true,"jfr_history_seconds":75,"profiler_tracy":true}}
+                """);
+
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertTrue(options.debug.jfrRecording);
+        assertTrue(options.debug.profilerTracy);
+        assertEquals(75, options.debug.jfrHistorySeconds);
+        options.save();
+
+        SodiumGameOptions restored = SodiumGameOptions.load(testConfigName);
+        assertTrue(restored.debug.jfrRecording);
+        assertTrue(restored.debug.profilerTracy);
+        assertEquals(options.debug.jfrHistorySeconds, restored.debug.jfrHistorySeconds);
+    }
+
+    @Test
     void explicitNullExclusionListKeepsTheFieldDefaults() throws IOException {
         Files.writeString(testConfigPath, "{\"performance\":{\"entity_shadow_replay_excluded_classes\":null}}");
 

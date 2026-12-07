@@ -48,18 +48,11 @@ import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
 import com.gtnewhorizons.angelica.debugger.inventory.RenderInventoryFactoryImpl;
 import com.gtnewhorizons.angelica.glsm.debug.RenderInventories;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
-import com.gtnewhorizons.angelica.debugger.low.LowFrameMonitor;
-import com.gtnewhorizons.angelica.debugger.low.LowFrameMonitorImpl;
-import com.gtnewhorizons.angelica.debugger.low.LowFrameReportsImpl;
-import com.gtnewhorizons.angelica.debugger.low.LowFramePresentationsImpl;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExports;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExportsImpl;
-import com.gtnewhorizons.angelica.debugger.log.DiagnosticLog;
-import com.gtnewhorizons.angelica.debugger.log.DiagnosticLogImpl;
 import com.gtnewhorizons.angelica.debugger.gpu.GpuTimingSink;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTiming;
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.time.Duration;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import com.gtnewhorizons.angelica.debugger.capture.FrameCapture;
 import com.gtnewhorizons.angelica.debugger.capture.FrameCaptureImpl;
@@ -81,31 +74,21 @@ public final class DebugEntrypoint {
 
     private static final ProfilerTools TOOLS = ProfilerToolsImpl.create(() -> BackendManager.RENDER_BACKEND.getName());
     private static final FrameCapture CAPTURE = new FrameCaptureImpl(Path.of("diagnostics", "captures"));
-    private static final DiagnosticLog LOG = new DiagnosticLogImpl(Path.of("diagnostics", "logs"));
     private static final RecordingExports RECORDINGS = new RecordingExportsImpl(Path.of("diagnostics", "jfr"));
-    private static final LowFrameMonitor LOW = new LowFrameMonitorImpl(System::nanoTime,
-        new LowFrameReportsImpl(Path.of("diagnostics", "reports"), RECORDINGS::snapshot, () -> {
-            try { return LOG.snapshot(); }
-            catch (IOException failure) { throw new UncheckedIOException(failure); }
-        }));
-    private static final MinecraftLowFrameDiagnostics LOW_FRAMES = new MinecraftLowFrameDiagnostics(LOW, RECORDINGS, LOG);
     private static final CpuProfileOutput CPU_LOG = new CpuProfileLogImpl();
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         () -> ActiniumRuntime.options().debug.collectCpuProfiles(), System::nanoTime, new CpuProfileOutput() {
             @Override public boolean capturesTimings() {
                 var settings = ActiniumRuntime.options().debug;
-                return settings.lowFrameMonitoring || settings.enableActiniumPerfDebug();
+                return settings.enableActiniumPerfDebug();
             }
             @Override public void timing(CpuTiming timing) {
-                LOW.cpu(timing);
                 if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.timing(timing);
             }
             @Override public void task(TaskEvent event) {
-                LOW.task(event);
                 if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.task(event);
             }
             @Override public void snapshot(ProfileSnapshot snapshot) {
-                LOW.metrics(snapshot);
                 if (ActiniumRuntime.options().debug.enableActiniumPerfDebug()) CPU_LOG.snapshot(snapshot);
                 TOOLS.metrics(snapshot);
             }
@@ -149,7 +132,6 @@ public final class DebugEntrypoint {
         GpuTimings.install(new OpenGlGpuProfilerImpl.Builder(new BackendGpuQueryAccessImpl(),
             () -> ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug() || tracyGpuEnabled(), new GpuTimingSink() {
                 @Override public void accept(GpuTiming timing) {
-                    LOW.gpu(timing);
                     if (ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug()) gpuLog.accept(timing);
                 }
                 @Override public void flush(boolean force) { gpuLog.flush(force); }
@@ -157,7 +139,7 @@ public final class DebugEntrypoint {
         GlFlightRecordingImpl recording = new GlFlightRecordingImpl(
             () -> ActiniumRuntime.options().debug.enableCrashRecording(), Path.of("diagnostics"));
         GlFlightRecording.install(recording);
-        Presentations.install(new LowFramePresentationsImpl(LOW, recording, System::nanoTime));
+        Presentations.install(recording);
         GLSMDebug.install(new GlDiagnosticsImpl(
             () -> ActiniumRuntime.options().debug.enableActiniumGlDebug,
             () -> Minecraft.getMinecraft().isCallingFromMinecraftThread() && Minecraft.getMinecraft().world != null));
@@ -198,13 +180,8 @@ public final class DebugEntrypoint {
         if (settings.profilerSignpost) selected.add(ProfilerTool.SIGNPOST);
         TOOLS.configure(selected, settings.profilerJvmMetrics);
         CAPTURE.beginFrame(RenderFrames.current());
-        try { LOW_FRAMES.begin(); }
-        catch (RuntimeException failure) { LogManager.getLogger("Actinium diagnostics").error("Frame diagnostics start failed", failure); }
-    }
-
-    public static void completeFrame(boolean successful) {
-        try { LOW.endFrame(successful); }
-        catch (RuntimeException failure) { LogManager.getLogger("Actinium diagnostics").error("Frame diagnostics completion failed", failure); }
+        RECORDINGS.configure(settings.jfrRecording, settings.jfrHistoryMiB * 1024L * 1024,
+            Duration.ofSeconds(settings.jfrHistorySeconds));
     }
 
     public static RecordingExports recordings() { return RECORDINGS; }
@@ -223,10 +200,8 @@ public final class DebugEntrypoint {
         cleanup("cpu", () -> RenderProfiling.poll(true));
         cleanup("gpu", GpuTimings::closeCurrentContext);
         cleanup("flightRecording", GlFlightRecording::closeNormally);
-        cleanup("lowFrame", LOW::close);
         cleanup("jfr", RECORDINGS::close);
         cleanup("profilerTools", TOOLS::close);
-        cleanup("diagnosticLog", LOG::close);
     }
 
     private static void cleanup(String resource, Runnable close) {

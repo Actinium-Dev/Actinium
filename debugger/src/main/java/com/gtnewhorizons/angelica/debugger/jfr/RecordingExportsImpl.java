@@ -65,8 +65,7 @@ public final class RecordingExportsImpl implements RecordingExports {
         });
     }
 
-    @Override
-    public JvmRecording.Snapshot snapshot() {
+    private JvmRecording.Snapshot snapshot() {
         JvmRecording recording = active;
         if (recording == null) return null;
         synchronized (recording) {

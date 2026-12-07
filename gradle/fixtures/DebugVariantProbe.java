@@ -97,7 +97,7 @@ public final class DebugVariantProbe {
         if (defaults.collectCpuProfiles() || defaults.profilerTracy || defaults.profilerItt
             || defaults.profilerJfr || defaults.profilerNvtx || defaults.profilerSignpost
             || defaults.profilerJvmMetrics || defaults.profilerTracyGpu || defaults.renderDoc
-            || defaults.renderDocVulkanLayer || defaults.lowFrameMonitoring || defaults.jfrRecording) {
+            || defaults.renderDocVulkanLayer || defaults.jfrRecording) {
             throw new AssertionError("New settings selected a diagnostic tool");
         }
         List<Consumer<SodiumGameOptions.DebugSettings>> selections = List.of(
@@ -106,7 +106,6 @@ public final class DebugVariantProbe {
             options -> options.profilerJfr = true,
             options -> options.profilerNvtx = true,
             options -> options.profilerSignpost = true,
-            options -> options.lowFrameMonitoring = true,
             options -> options.jfrRecording = true);
         for (var selection : selections) {
             var options = new SodiumGameOptions.DebugSettings();
@@ -130,7 +129,7 @@ public final class DebugVariantProbe {
             options.save();
             var restored = SodiumGameOptions.load(name).debug;
             if (!restored.profilerTracy || !restored.profilerItt || !restored.profilerJfr
-                || !restored.profilerNvtx || !restored.profilerSignpost || !restored.lowFrameMonitoring
+                || !restored.profilerNvtx || !restored.profilerSignpost
                 || !restored.jfrRecording || !restored.profilerJvmMetrics || !restored.profilerTracyGpu
                 || !restored.renderDoc || !restored.renderDocVulkanLayer
                 || !restored.renderDocPath.equals(options.debug.renderDocPath)

@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.debugger.jfr;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.ServiceLoader;
 
 /** Controls a user-owned JFR recording separately from JGDT's event producer. */
@@ -31,17 +30,8 @@ public interface JvmRecording extends AutoCloseable {
 
     /** Owns retained JFR chunks until the asynchronous exporter finishes. */
     interface Snapshot extends AutoCloseable {
-        /** Reports retained chunk bytes for asynchronous export budgeting. */
-        long retainedBytes();
         /** Writes standard JFR data readable by JDK Mission Control. */
         void write(Path destination) throws IOException;
-        /** Extracts GC pauses, blocking intervals and sampled stacks overlapping the captured window. */
-        List<Event> evidence(long startNanos, long endNanos) throws IOException;
         @Override void close();
-    }
-
-    /** Keeps measured JVM event times and their stack attribution separate from inferred causes. */
-    record Event(String type, long startNanos, long durationNanos, String thread, List<String> stack) {
-        public Event { stack = List.copyOf(stack); }
     }
 }

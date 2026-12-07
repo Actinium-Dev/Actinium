@@ -189,12 +189,10 @@ public class MixinMinecraft {
     private void actinium$recordRenderFrame(Operation<Void> original) {
         RenderFrames.begin();
         long cpuToken = 0;
-        boolean successful = false;
         try {
             DebugEntrypoint.beginFrame();
             cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
             original.call();
-            successful = true;
         } finally {
             try {
                 try {
@@ -208,11 +206,7 @@ public class MixinMinecraft {
                 try {
                     GlFlightRecording.endFrame();
                 } finally {
-                    try {
-                        DebugEntrypoint.completeFrame(successful);
-                    } finally {
-                        RenderFrames.end();
-                    }
+                    RenderFrames.end();
                 }
             }
         }
