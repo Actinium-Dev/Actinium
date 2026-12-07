@@ -1,6 +1,6 @@
 # 基于 JGDT 的渲染调试重构方案
 
-创建日期：2026-12-05。更新日期：2026-12-07。Actinium 基线：`main / 7ac216200`。JGDT 上游基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。JitPack fork：`521d0c3971ab2913daca478ffd0ef9e4c51ed58b`。状态：自动化验证通过，实机验收待完成。
+创建日期：2026-12-05。更新日期：2026-12-07。Actinium 基线：`main / 7ac216200`。JGDT 上游基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。JitPack fork：`521d0c3971ab2913daca478ffd0ef9e4c51ed58b`。状态：方案内代码已完成，自动化验证通过，待集中实机验收。
 
 ## 实现进度
 
@@ -175,7 +175,12 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 产物与配置检查仍覆盖 Java 21/25。串行 `check build --no-daemon --no-parallel --max-workers=1`
 通过，日志为 `build/debug-page-fix.log`；视频设置与 DEBUG 页等待实机复测。
 
-实机验收仍需用户提供以下结果：
+交付代码提交为 `677fdc622`。本次完整构建在该提交前执行，产物版本标识仍为
+`beta-0.1.1-e633c7a56`，已包含本地 CPU 计时优化与视频设置页面修复。
+普通 Jar 为 19,840,403 字节，DEBUG Jar 为 21,879,938 字节，增量为 2,039,535 字节。
+普通/DEBUG 变体、Forge/LaunchClassLoader、Java 21 JNI、Java 25 FFM 和 JFR 读写验证通过。
+
+代码与自动化验证完成后，集中实机验收以下场景：
 
 - DEBUG 页启用 RenderDoc 后重启，在世界内使用热键生成 RDC，并由 RenderDoc 打开；检查阶段与资源名称。
 - JFR 快照导出、Tracy CPU/GPU 时间线，以及实际掉帧时的 ZIP、HTML、JSON 和关联日志。
@@ -196,11 +201,11 @@ JGDT 输出、low 帧监测及 JFR 录制，验证 CPU 采集门控；通过实�
 - IrisGlDebug 的性能统计、GL 状态诊断与 framebuffer 像素探针已移入 debugger。
 - MinecraftGlDebugMixin 只保留注入调用，时间戳和阶段状态已移至 debugger，根项目负责 Minecraft 装配。
 - GLSMPerfDebug 已委托 debugger 的统一 CPU collector，高频阶段每 256 次采样，辅助统计按线程保存后合并。
-- GLSMDebug 通过反射读取根项目配置与世界字段。必须由根项目按现有桥约定提供布尔配置和世界状态，移除这些反射访问。
+- GLSMDebug 通过 `GlDiagnostics` 委托 DEBUG 实现；根项目注入布尔配置与世界状态，反射读取已移除。
 - GL 标记由 DEBUG 页的 LWJGL 调试上下文开关控制；JGDT 接入后，在用户开启对应工具功能的前提下，根据实际初始化结果提供工具能力状态。
-- TimerQueryManager 在队列积累三个区间后直接获取 GL_QUERY_RESULT。必须改成检查可用性后读取，并将结果关联到产生该 query 的 frameId 与阶段。
+- 原 TimerQueryManager 已由 debugger 的统一 GPU query 池替代；起止 query 均就绪后读取结果，并保留原始 frameId 与阶段。
 - SDLGPURenderBackend 的 queryCounter 仅输出不支持日志，queryResult 对结果返回 0。必须将 GPU timestamp 能力显式报告为不可用。
-- debug/flight 已有映射文件记录、命令事件、checkpoint 和强制终止子进程测试。必须保留这一组实际诊断能力。
+- debug/flight 的映射文件记录、命令事件和 checkpoint 实现已迁至 debugger，保留强制终止子进程后的解码测试。
 
 ## JGDT 模块选择
 
