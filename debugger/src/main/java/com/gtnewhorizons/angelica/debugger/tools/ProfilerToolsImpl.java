@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import net.morphismmc.jgdt.itt.Itt;
 import net.morphismmc.jgdt.itt.IttCounter;
 import net.morphismmc.jgdt.itt.IttCounterType;
@@ -24,6 +25,7 @@ import org.apache.logging.log4j.Logger;
 public final class ProfilerToolsImpl implements ProfilerTools {
     private static final Logger LOGGER = LogManager.getLogger("Actinium profiler tools");
     private final Function<ProfilerTool, ProfilerBackend> factory;
+    private final Supplier<String> renderBackend;
     private final Map<ProfilerTool, ProfilerBackend> backends = new EnumMap<>(ProfilerTool.class);
     private final Map<ProfilerTool, ToolStatus> statuses = new EnumMap<>(ProfilerTool.class);
     private final Map<String, IttCounter> counters = new HashMap<>();
@@ -32,18 +34,32 @@ public final class ProfilerToolsImpl implements ProfilerTools {
     private boolean closed;
 
     public ProfilerToolsImpl() {
+        this(() -> "unspecified");
+    }
+
+    /** Creates outputs with renderer context for initialization failures. */
+    public static ProfilerTools create(Supplier<String> renderBackend) {
+        return new ProfilerToolsImpl(renderBackend);
+    }
+
+    private ProfilerToolsImpl(Supplier<String> renderBackend) {
         this(tool -> switch (tool) {
             case TRACY -> new TracyProfilerBackend();
             case ITT -> new IttProfilerBackend();
             case JFR -> new JfrProfilerBackend();
             case NVTX -> new NvtxProfilerBackend();
             case SIGNPOST -> new SignpostProfilerBackend();
-        });
+        }, renderBackend);
     }
 
     public ProfilerToolsImpl(Function<ProfilerTool, ProfilerBackend> factory) {
+        this(factory, () -> "unspecified");
+    }
+
+    private ProfilerToolsImpl(Function<ProfilerTool, ProfilerBackend> factory, Supplier<String> renderBackend) {
         JgdtBootstrap.initialize();
         this.factory = factory;
+        this.renderBackend = renderBackend;
         for (ProfilerTool tool : ProfilerTool.values()) {
             statuses.put(tool, new ToolStatus(ToolStatus.State.DISABLED, ""));
         }
@@ -84,12 +100,13 @@ public final class ProfilerToolsImpl implements ProfilerTools {
             } else {
                 String reason = "JGDT backend unavailable";
                 statuses.put(tool, new ToolStatus(ToolStatus.State.UNAVAILABLE, reason));
-                LOGGER.warn("{}: {} os={} java={}", tool, reason,
-                    System.getProperty("os.name"), System.getProperty("java.version"));
+                LOGGER.warn("{}: {} os={} java={} backend={}", tool, reason,
+                    System.getProperty("os.name"), System.getProperty("java.version"), renderBackend.get());
             }
         } catch (RuntimeException | LinkageError failure) {
             statuses.put(tool, new ToolStatus(ToolStatus.State.FAILED, failure.toString()));
-            LOGGER.error("Failed to initialize profiler output {}", tool, failure);
+            LOGGER.error("Profiler initialization failed: tool={} os={} java={} backend={}", tool,
+                System.getProperty("os.name"), System.getProperty("java.version"), renderBackend.get(), failure);
         }
     }
 

@@ -188,9 +188,13 @@ public class MixinMinecraft {
     @WrapMethod(method = "runGameLoop")
     private void actinium$recordRenderFrame(Operation<Void> original) {
         RenderFrames.begin();
-        long cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
+        long cpuToken = 0;
+        boolean successful = false;
         try {
+            DebugEntrypoint.beginFrame();
+            cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
             original.call();
+            successful = true;
         } finally {
             try {
                 try {
@@ -204,7 +208,11 @@ public class MixinMinecraft {
                 try {
                     GlFlightRecording.endFrame();
                 } finally {
-                    RenderFrames.end();
+                    try {
+                        DebugEntrypoint.completeFrame(successful);
+                    } finally {
+                        RenderFrames.end();
+                    }
                 }
             }
         }
@@ -213,10 +221,7 @@ public class MixinMinecraft {
     @Inject(method = "shutdownMinecraftApplet",
         at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;destroy()V", remap = false))
     private void actinium$closeFlightRecorder(CallbackInfo ci) {
-        IrisGlDebug.pollTimings(true);
-        RenderProfiling.poll(true);
-        GpuTimings.closeCurrentContext();
-        GlFlightRecording.closeNormally();
+        DebugEntrypoint.shutdown();
     }
 
     @WrapMethod(method = "runTick")

@@ -283,6 +283,64 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public static class DebugSettings {
+        /** Selects JGDT outputs without initializing unselected native libraries. */
+        public boolean profilerTracy = false;
+        public boolean profilerItt = false;
+        public boolean profilerJfr = false;
+        public boolean profilerNvtx = false;
+        public boolean profilerSignpost = false;
+        /** Enables JGDT's periodic JVM memory, thread and GC metrics. */
+        public boolean profilerJvmMetrics = false;
+        /** Publishes OpenGL timestamps through the selected Tracy backend. */
+        public boolean profilerTracyGpu = false;
+        /** Selects RenderDoc loading before graphics device creation. */
+        public boolean renderDoc = false;
+        /** Enables the Vulkan implicit capture layer before instance creation. */
+        public boolean renderDocVulkanLayer = false;
+        /** Optional RenderDoc runtime library or installation directory. */
+        public String renderDocPath = "";
+        /** Optional ITT runtime library, applied before first native initialization. */
+        public String profilerIttPath = "";
+
+        /** Enables automatic low-frame evidence capture. */
+        public boolean lowFrameMonitoring = false;
+        /** Single gameplay frame trigger threshold in milliseconds. */
+        public int lowFrameSpikeMillis = 100;
+        /** Absolute slow-frame threshold in milliseconds. */
+        public int lowFrameMillis = 33;
+        /** Required recent-to-baseline duration ratio in percent. */
+        public int lowFrameRelativePercent = 150;
+        /** Length of each adjacent comparison window. */
+        public int lowFrameWindowSeconds = 10;
+        /** Duration of sustained degradation required to trigger. */
+        public int lowFrameSustainedSeconds = 2;
+        /** Evidence retained before a trigger. */
+        public int lowFrameBeforeSeconds = 10;
+        /** Evidence collected after a trigger; repeated triggers share this window. */
+        public int lowFrameAfterSeconds = 5;
+        /** Delay before another diagnostic package can be triggered. */
+        public int lowFrameCooldownSeconds = 30;
+        /** Gameplay warmup after environment or state changes. */
+        public int lowFrameWarmupSeconds = 10;
+        /** Memory budget for sampled history, in MiB. */
+        public int lowFrameHistoryMiB = 64;
+        /** Storage budget for completed diagnostic packages, in MiB. */
+        public int lowFrameDiskMiB = 1024;
+        /** Nonblocking grace period for delayed GPU results. */
+        public int lowFrameGpuWaitMillis = 500;
+        /** Starts a JFR recording independently of low-frame monitoring. */
+        public boolean jfrRecording = false;
+        /** Maximum age of retained JFR chunks. */
+        public int jfrHistorySeconds = 120;
+        /** Maximum retained JFR chunk size, in MiB. */
+        public int jfrHistoryMiB = 256;
+
+        /** Enables game instrumentation when a user selects a profiler or the CPU diagnostic log. */
+        public boolean collectCpuProfiles() {
+            return DebugCapabilities.isAvailable() && (enableActiniumPerfDebug || profilerTracy || profilerItt
+                || profilerJfr || profilerNvtx || profilerSignpost || lowFrameMonitoring || jfrRecording);
+        }
+
         public boolean enableCrashRecording = false;
 
         /** Applies the diagnostic artifact gate to the saved crash-recording choice. */

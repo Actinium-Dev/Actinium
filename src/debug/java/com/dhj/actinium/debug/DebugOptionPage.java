@@ -19,7 +19,16 @@ import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
+import com.gtnewhorizons.angelica.debugger.tools.ProfilerTool;
+import com.gtnewhorizons.angelica.debugger.tools.ToolStatus;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import net.minecraft.client.Minecraft;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Builds the diagnostic controls shipped in DEBUG artifacts. */
 public final class DebugOptionPage {
@@ -29,6 +38,85 @@ public final class DebugOptionPage {
 
     public static OptionPage create() {
         List<OptionGroup> groups = new ObjectArrayList<>();
+
+        groups.add(OptionGroup.createBuilder()
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "low_frame_monitoring"))
+            .add(toggleOption("low_frame_monitoring", (opts, value) -> opts.lowFrameMonitoring = value,
+                opts -> opts.lowFrameMonitoring))
+            .add(toggleOption("jfr_recording", (opts, value) -> opts.jfrRecording = value, opts -> opts.jfrRecording))
+            .add(numberOption("low_frame_spike_ms", 10, 1000, 10, 100,
+                (opts, value) -> opts.lowFrameSpikeMillis = value, opts -> opts.lowFrameSpikeMillis))
+            .add(numberOption("low_frame_ms", 1, 200, 1, 33,
+                (opts, value) -> opts.lowFrameMillis = value, opts -> opts.lowFrameMillis))
+            .add(numberOption("low_frame_relative", 110, 500, 10, 150,
+                (opts, value) -> opts.lowFrameRelativePercent = value, opts -> opts.lowFrameRelativePercent))
+            .add(numberOption("low_frame_window", 1, 60, 1, 10,
+                (opts, value) -> opts.lowFrameWindowSeconds = value, opts -> opts.lowFrameWindowSeconds))
+            .add(numberOption("low_frame_sustained", 1, 30, 1, 2,
+                (opts, value) -> opts.lowFrameSustainedSeconds = value, opts -> opts.lowFrameSustainedSeconds))
+            .add(numberOption("low_frame_before", 0, 60, 1, 10,
+                (opts, value) -> opts.lowFrameBeforeSeconds = value, opts -> opts.lowFrameBeforeSeconds))
+            .add(numberOption("low_frame_after", 1, 60, 1, 5,
+                (opts, value) -> opts.lowFrameAfterSeconds = value, opts -> opts.lowFrameAfterSeconds))
+            .add(numberOption("low_frame_cooldown", 0, 300, 5, 30,
+                (opts, value) -> opts.lowFrameCooldownSeconds = value, opts -> opts.lowFrameCooldownSeconds))
+            .add(numberOption("low_frame_warmup", 0, 60, 1, 10,
+                (opts, value) -> opts.lowFrameWarmupSeconds = value, opts -> opts.lowFrameWarmupSeconds))
+            .add(numberOption("low_frame_history", 16, 1024, 16, 64,
+                (opts, value) -> opts.lowFrameHistoryMiB = value, opts -> opts.lowFrameHistoryMiB))
+            .add(numberOption("low_frame_disk", 128, 8192, 128, 1024,
+                (opts, value) -> opts.lowFrameDiskMiB = value, opts -> opts.lowFrameDiskMiB))
+            .add(numberOption("low_frame_gpu_wait", 0, 5000, 100, 500,
+                (opts, value) -> opts.lowFrameGpuWaitMillis = value, opts -> opts.lowFrameGpuWaitMillis))
+            .add(numberOption("jfr_history_seconds", 10, 600, 10, 120,
+                (opts, value) -> opts.jfrHistorySeconds = value, opts -> opts.jfrHistorySeconds))
+            .add(numberOption("jfr_history_mib", 16, 1024, 16, 256,
+                (opts, value) -> opts.jfrHistoryMiB = value, opts -> opts.jfrHistoryMiB))
+            .add(OptionImpl.createBuilder(Void.class, sodiumOpts)
+                .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "jfr_export", Void.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.jfr_export.name"))
+                .setTooltip(statusText(DebugEntrypoint.recordings().status()))
+                .setControl(option -> new ExternalButtonControl(option, screen -> DebugEntrypoint.recordings().export(),
+                    TextComponent.translatable("sodium.options.actinium.jfr_export.button")))
+                .setBinding((opts, value) -> {}, opts -> null)
+                .build())
+            .build());
+
+        groups.add(OptionGroup.createBuilder()
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_tools"))
+            .add(toolOption(ProfilerTool.TRACY, (opts, value) -> opts.profilerTracy = value, opts -> opts.profilerTracy))
+            .add(toggleOption("profiler_tracy_gpu", (opts, value) -> opts.profilerTracyGpu = value, opts -> opts.profilerTracyGpu))
+            .add(toolOption(ProfilerTool.ITT, (opts, value) -> opts.profilerItt = value, opts -> opts.profilerItt))
+            .add(libraryOption("profiler_itt_path", () -> sodiumOpts.debug.profilerIttPath,
+                value -> sodiumOpts.debug.profilerIttPath = value))
+            .add(toolOption(ProfilerTool.JFR, (opts, value) -> opts.profilerJfr = value, opts -> opts.profilerJfr))
+            .add(toolOption(ProfilerTool.NVTX, (opts, value) -> opts.profilerNvtx = value, opts -> opts.profilerNvtx))
+            .add(toolOption(ProfilerTool.SIGNPOST, (opts, value) -> opts.profilerSignpost = value, opts -> opts.profilerSignpost))
+            .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "profiler_jvm_metrics", boolean.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.profiler_jvm_metrics.name"))
+                .setTooltip(TextComponent.translatable("sodium.options.actinium.profiler_jvm_metrics.tooltip"))
+                .setControl(TickBoxControl::new)
+                .setBinding((opts, value) -> opts.debug.profilerJvmMetrics = value, opts -> opts.debug.profilerJvmMetrics)
+                .setDefaultValue(false)
+                .build())
+            .build());
+
+        groups.add(OptionGroup.createBuilder()
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "render_doc"))
+            .add(startupOption("render_doc", (opts, value) -> opts.renderDoc = value, opts -> opts.renderDoc))
+            .add(startupOption("render_doc_vulkan_layer", (opts, value) -> opts.renderDocVulkanLayer = value,
+                opts -> opts.renderDocVulkanLayer))
+            .add(libraryOption("render_doc_path", () -> sodiumOpts.debug.renderDocPath, value -> sodiumOpts.debug.renderDocPath = value))
+            .add(OptionImpl.createBuilder(Void.class, sodiumOpts)
+                .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "render_doc_capture", Void.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.render_doc_capture.name"))
+                .setTooltip(statusText(DebugEntrypoint.capture().status()))
+                .setControl(option -> new ExternalButtonControl(option, screen -> DebugEntrypoint.capture().request(),
+                    TextComponent.translatable("sodium.options.actinium.render_doc_capture.button")))
+                .setBinding((opts, value) -> {}, opts -> null)
+                .build())
+            .build());
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.ACTINIUM_DEBUG)
@@ -244,4 +332,75 @@ public final class DebugOptionPage {
         return new OptionPage(StandardOptions.Pages.DEBUG, TextComponent.translatable("sodium.options.pages.debug"), ImmutableList.copyOf(groups));
     }
 
+    private static OptionImpl<SodiumGameOptions, Integer> numberOption(String id, int min, int max, int step, int initial,
+            BiConsumer<SodiumGameOptions.DebugSettings, Integer> setter, ToIntFunction<SodiumGameOptions.DebugSettings> getter) {
+        return OptionImpl.createBuilder(int.class, sodiumOpts)
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, int.class))
+            .setName(TextComponent.translatable("sodium.options.actinium." + id + ".name"))
+            .setTooltip(TextComponent.translatable("sodium.options.actinium." + id + ".name"))
+            .setControl(option -> new SliderControl(option, min, max, step, ControlValueFormatter.number()))
+            .setBinding((opts, value) -> setter.accept(opts.debug, value), opts -> getter.applyAsInt(opts.debug))
+            .setDefaultValue(initial)
+            .build();
+    }
+
+    private static TextComponent statusText(ToolStatus status) {
+        return TextComponent.translatable("sodium.options.actinium.tool_status",
+            TextComponent.translatable("sodium.options.actinium.profiler_status."
+                + status.state().name().toLowerCase(Locale.ROOT)), status.detail());
+    }
+
+    private static OptionImpl<SodiumGameOptions, Void> libraryOption(String id, Supplier<String> value, Consumer<String> save) {
+        String key = "sodium.options.actinium." + id + ".name";
+        return OptionImpl.createBuilder(Void.class, sodiumOpts)
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, Void.class))
+            .setName(TextComponent.translatable(key))
+            .setTooltip(TextComponent.translatable("sodium.options.actinium.library_path.tooltip"))
+            .setControl(option -> new ExternalButtonControl(option, screen -> Minecraft.getMinecraft().displayGuiScreen(
+                new DiagnosticLibraryScreen(screen, key, value.get(), save)),
+                TextComponent.translatable("sodium.options.actinium.library_path.button")))
+            .setBinding((opts, ignored) -> {}, opts -> null)
+            .build();
+    }
+
+    private static OptionImpl<SodiumGameOptions, Boolean> startupOption(String id,
+            BiConsumer<SodiumGameOptions.DebugSettings, Boolean> setter, Predicate<SodiumGameOptions.DebugSettings> getter) {
+        return OptionImpl.createBuilder(boolean.class, sodiumOpts)
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, boolean.class))
+            .setName(TextComponent.translatable("sodium.options.actinium." + id + ".name"))
+            .setTooltip(TextComponent.translatable("sodium.options.actinium." + id + ".tooltip"))
+            .setControl(TickBoxControl::new)
+            .setBinding((opts, value) -> setter.accept(opts.debug, value), opts -> getter.test(opts.debug))
+            .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+            .setDefaultValue(false).build();
+    }
+
+    private static OptionImpl<SodiumGameOptions, Boolean> toggleOption(String id,
+            BiConsumer<SodiumGameOptions.DebugSettings, Boolean> setter, Predicate<SodiumGameOptions.DebugSettings> getter) {
+        return OptionImpl.createBuilder(boolean.class, sodiumOpts)
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, boolean.class))
+            .setName(TextComponent.translatable("sodium.options.actinium." + id + ".name"))
+            .setTooltip(TextComponent.translatable("sodium.options.actinium." + id + ".tooltip"))
+            .setControl(TickBoxControl::new)
+            .setBinding((opts, value) -> setter.accept(opts.debug, value), opts -> getter.test(opts.debug))
+            .setDefaultValue(false)
+            .build();
+    }
+
+    private static OptionImpl<SodiumGameOptions, Boolean> toolOption(ProfilerTool tool,
+            BiConsumer<SodiumGameOptions.DebugSettings, Boolean> setter,
+            Predicate<SodiumGameOptions.DebugSettings> getter) {
+        String id = "profiler_" + tool.name().toLowerCase(Locale.ROOT);
+        ToolStatus status = DebugEntrypoint.profilerTools().status().get(tool);
+        return OptionImpl.createBuilder(boolean.class, sodiumOpts)
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, boolean.class))
+            .setName(TextComponent.translatable("sodium.options.actinium." + id + ".name"))
+            .setTooltip(TextComponent.translatable("sodium.options.actinium." + id + ".tooltip",
+                TextComponent.translatable("sodium.options.actinium.profiler_status."
+                    + status.state().name().toLowerCase(Locale.ROOT)), status.detail()))
+            .setControl(TickBoxControl::new)
+            .setBinding((opts, value) -> setter.accept(opts.debug, value), opts -> getter.test(opts.debug))
+            .setDefaultValue(false)
+            .build();
+    }
 }

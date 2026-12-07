@@ -45,6 +45,11 @@ public final class ActiniumStartupDebugConfig {
         return SNAPSHOT.classDump;
     }
 
+    public static boolean enableRenderDoc() { return SNAPSHOT.renderDoc; }
+    public static boolean enableRenderDocVulkanLayer() { return SNAPSHOT.renderDocVulkanLayer; }
+    public static String renderDocPath() { return SNAPSHOT.renderDocPath; }
+    public static String ittPath() { return SNAPSHOT.ittPath; }
+
     private static Snapshot loadSnapshot() {
         Path path = Files.isRegularFile(CONFIG_PATH) ? CONFIG_PATH : LEGACY_CONFIG_PATH;
         if (!Files.isRegularFile(path)) {
@@ -66,7 +71,11 @@ public final class ActiniumStartupDebugConfig {
                 getBoolean(debug, "enable_redirector_debug"),
                 getBoolean(debug, "enable_redirector_log_spam"),
                 getBoolean(debug, "enable_redirector_class_dump"),
-                getBoolean(debug, "enable_lwjgl_debug")
+                getBoolean(debug, "enable_lwjgl_debug"),
+                getBoolean(debug, "render_doc"),
+                getBoolean(debug, "render_doc_vulkan_layer"),
+                getString(debug, "render_doc_path"),
+                getString(debug, "profiler_itt_path")
             );
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("Failed to read startup debug options from {}", path, e);
@@ -79,7 +88,13 @@ public final class ActiniumStartupDebugConfig {
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean() && element.getAsBoolean();
     }
 
-    private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug) {
-        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false);
+    private static String getString(JsonObject object, String key) {
+        JsonElement element = object.get(key);
+        return element == null ? "" : element.getAsString();
+    }
+
+    private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug,
+                            boolean renderDoc, boolean renderDocVulkanLayer, String renderDocPath, String ittPath) {
+        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false, false, false, "", "");
     }
 }

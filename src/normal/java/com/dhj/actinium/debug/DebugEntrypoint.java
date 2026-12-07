@@ -30,6 +30,12 @@ public final class DebugEntrypoint {
     public static void endFrame() {
     }
 
+    public static void beginFrame() {
+    }
+
+    public static void completeFrame(boolean successful) {
+    }
+
     public static void shutdown() {
     }
 }
