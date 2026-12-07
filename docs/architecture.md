@@ -31,6 +31,9 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
   驱动回调保留每次消息，关联回调线程上的当前操作，无法关联时省略操作身份并标明来源。
   资源身份按会话、图形上下文、类型和 native 名称管理，创建分配新身份，存储更新增加代次，删除请求独立记录。
   上下文销毁时移除其资源身份；同号重建与已删除但仍被 GL 引用的对象分别处理。
+  program 链接和二进制加载成功后更新可执行资源代次，失败事件保留原代次。
+  buffer 可变、不可变及 DSA 存储分配记录提交参数与后端绑定对象，`phase=submitted` 表示分配调用已提交；
+  sub-data 写入保留存储代次。手动采集关闭时跳过额外绑定和链接状态查询，证据读取失败结束采集并记录错误。
   世界渲染清单通过 glsm 的 `RenderInventoryFactory` 创建会话，debugger 保存地形位置并集、
   实体与方块实体去重统计，生成 UTF-8 TSV 并异步写入；根项目负责 Minecraft 对象和视图检查。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。

@@ -91,21 +91,53 @@ public final class GLSMBuffers {
         for (int i = 0; i < buffers.length; i++) buffers[i] = glGenBuffers();
     }
 
-    public static void glBufferData(int target, long size, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, size, usage); }
+    public static void glBufferData(int target, long size, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, size, usage);
+        CaptureResources.bufferData(target, size, usage);
+    }
 
-    public static void glBufferData(int target, int[] data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, int[] data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.length * Integer.BYTES, usage);
+    }
 
-    public static void glBufferData(int target, float[] data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, float[] data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.length * Float.BYTES, usage);
+    }
 
-    public static void glBufferData(int target, java.nio.ByteBuffer data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, ByteBuffer data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, data.remaining(), usage);
+    }
 
-    public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, ShortBuffer data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.remaining() * Short.BYTES, usage);
+    }
 
-    public static void glBufferData(int target, java.nio.IntBuffer data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, IntBuffer data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.remaining() * Integer.BYTES, usage);
+    }
 
-    public static void glBufferData(int target, java.nio.FloatBuffer data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, FloatBuffer data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.remaining() * Float.BYTES, usage);
+    }
 
-    public static void glBufferData(int target, java.nio.DoubleBuffer data, int usage) { onBufferRespec(target); RENDER_BACKEND.bufferData(target, data, usage); }
+    public static void glBufferData(int target, DoubleBuffer data, int usage) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.remaining() * Double.BYTES, usage);
+    }
 
     public static void glBufferData(int target, LongBuffer data, int usage) { onBufferRespec(target); glBufferData(target, MemoryUtilities.memByteBuffer(data), usage); }
 
@@ -373,9 +405,17 @@ public final class GLSMBuffers {
 
     public static void glGetBufferParameteriv(int target, int pname, int[] params) { params[0] = glGetBufferParameteri(target, pname); }
 
-    public static void glBufferStorage(int target, java.nio.ByteBuffer data, int flags) { onBufferStorage(target, flags); RENDER_BACKEND.bufferStorage(target, data, flags); }
+    public static void glBufferStorage(int target, ByteBuffer data, int flags) {
+        onBufferStorage(target, flags);
+        RENDER_BACKEND.bufferStorage(target, data, flags);
+        CaptureResources.bufferStorage(target, data.remaining(), flags);
+    }
 
-    public static void glBufferStorage(int target, long size, int flags) { onBufferStorage(target, flags); RENDER_BACKEND.bufferStorage(target, size, flags); }
+    public static void glBufferStorage(int target, long size, int flags) {
+        onBufferStorage(target, flags);
+        RENDER_BACKEND.bufferStorage(target, size, flags);
+        CaptureResources.bufferStorage(target, size, flags);
+    }
 
     public static void glBufferStorage(int target, ShortBuffer data, int flags) { glBufferStorage(target, MemoryUtilities.memByteBuffer(data), flags); }
 
@@ -409,11 +449,23 @@ public final class GLSMBuffers {
             MemoryUtilities.memFree(copy);
         }
 
-    public static void glNamedBufferData(int buffer, long size, int usage) { onNamedBufferRespec(buffer); RENDER_BACKEND.namedBufferData(buffer, size, usage); }
+    public static void glNamedBufferData(int buffer, long size, int usage) {
+        onNamedBufferRespec(buffer);
+        RENDER_BACKEND.namedBufferData(buffer, size, usage);
+        CaptureResources.namedBufferData(buffer, size, usage);
+    }
 
-    public static void glNamedBufferData(int buffer, ByteBuffer data, int usage) { onNamedBufferRespec(buffer); RENDER_BACKEND.namedBufferData(buffer, data, usage); }
+    public static void glNamedBufferData(int buffer, ByteBuffer data, int usage) {
+        onNamedBufferRespec(buffer);
+        RENDER_BACKEND.namedBufferData(buffer, data, usage);
+        CaptureResources.namedBufferData(buffer, data.remaining(), usage);
+    }
 
-    public static void glNamedBufferData(int buffer, FloatBuffer data, int usage) { onNamedBufferRespec(buffer); RENDER_BACKEND.namedBufferData(buffer, data, usage); }
+    public static void glNamedBufferData(int buffer, FloatBuffer data, int usage) {
+        onNamedBufferRespec(buffer);
+        RENDER_BACKEND.namedBufferData(buffer, data, usage);
+        CaptureResources.namedBufferData(buffer, (long) data.remaining() * Float.BYTES, usage);
+    }
 
     public static void glNamedBufferData(int buffer, ShortBuffer data, int usage) { glNamedBufferData(buffer, MemoryUtilities.memByteBuffer(data), usage); }
 

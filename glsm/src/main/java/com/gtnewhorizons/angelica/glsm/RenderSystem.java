@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.dsa.DSAARB;
 import com.gtnewhorizons.angelica.glsm.dsa.DSAAccess;
 import com.gtnewhorizons.angelica.glsm.dsa.DSACore;
@@ -376,11 +377,13 @@ public class RenderSystem {
 
     public static void bufferData(int target, FloatBuffer data, int usage) {
         RENDER_BACKEND.bufferData(target, data, usage);
+        CaptureResources.bufferData(target, (long) data.remaining() * Float.BYTES, usage);
     }
 
     public static int bufferStorage(int target, FloatBuffer data, int usage) {
         GLStateManager.rejectExitCapture();
-        return dsaState.bufferStorage(target, data, usage);
+        return CaptureResources.createdBuffer(dsaState.bufferStorage(target, data, usage),
+            (long) data.remaining() * Float.BYTES, usage);
     }
 
     public static void vertexAttrib4f(int index, float v0, float v1, float v2, float v3) {
@@ -658,6 +661,7 @@ public class RenderSystem {
     public static void bufferStorage(int target, long size, int flags) {
         GLStateManager.rejectExitCapture();
         RENDER_BACKEND.bufferStorage(target, size, flags);
+        CaptureResources.bufferStorage(target, size, flags);
     }
 
     public static void clearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, int[] data) {

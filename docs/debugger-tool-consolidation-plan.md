@@ -190,6 +190,8 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 - 体素化采集与 GPU 读取失败处理已提交为 `3af981987`。
 - JGDT 全部模块已切换到官方 Maven 发布依赖，八个模块固定为 `0.1.0`，Tracy 固定为 `0.15.0-0.1.0`，15 个产物均固定 SHA-256。完整 `check build`、Java 21/25 双产物隔离及 Tracy 连接、重连与 GPU 导出验证通过，日志为 `build/debugger-morphism-release-check.log`。
 - 第五批待第四批对应替代能力完成后实施。
+- program 链接、二进制加载与 buffer 分配已接入资源事件，完整 `check build`、SDL 绑定查询和两组实际 OpenGL 测试通过。覆盖后端绑定与缓存不一致、DSA、存储大小、sub-data、链接失败与采集失败；Java 21/25 双产物与 Tracy 连接验证通过。日志为 `build/debugger-resource-allocation-check.log`。纹理分配和像素证据继续实施。
+- 双产物 CI 上传已拆成普通和 DEBUG 两个步骤，保留直接下载 Jar；提交为 `94988c48a`，YAML 与本次构建文件匹配验证通过。
 
 ## 验收
 

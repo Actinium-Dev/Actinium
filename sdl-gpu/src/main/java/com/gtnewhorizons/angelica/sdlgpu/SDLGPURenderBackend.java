@@ -4067,7 +4067,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (data != null) bufferSubData(target, offset, MemoryUtil.memByteBuffer(data));
     }
 
-    private int getBoundBuffer(int target) {
+    @Override
+    public int getBoundBuffer(int target) {
         return s().getBoundBuffer(target);
     }
 

@@ -162,6 +162,7 @@ public final class GLSMPrograms {
         }
         long linkEpoch = CompatUniformManager.beforeLinkProgram(program);
         RENDER_BACKEND.linkProgram(program);
+        CaptureResources.programLinked(program, "link_program");
         CompatUniformManager.onLinkProgram(program, linkEpoch);
     }
 
@@ -635,6 +636,7 @@ public final class GLSMPrograms {
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
         rejectExitCapture();
         RENDER_BACKEND.programBinary(program, binaryFormat, binary);
+        CaptureResources.programLinked(program, "program_binary");
         if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
             CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
         }
