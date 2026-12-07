@@ -32,6 +32,10 @@
 | `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、父区间帧号继承、对象说明、区块和 SDL 工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、sdl-gpu |
 | `GpuProfiler` / `GpuTimings` | glsm `profiling` | 非阻塞 GPU 区间、视图与上下文生命周期 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、glsm |
 | `RenderInventoryFactory` / `RenderInventories` | glsm `debug` | 地形位置历史、世界实体统计与异步报告会话；只接收标识字符串和数值 | DEBUG `DebugEntrypoint.initialize` | 根项目世界与区块渲染回调 |
+| `LowFrameMonitor` / `LowFrameReports` | debugger `low` | 帧状态、环境快照、CPU/GPU/任务及呈现关联、离线报告 | DEBUG `MinecraftLowFrameDiagnostics` | DEBUG 帧入口与诊断输出 |
+| `RecordingExports` / `JvmRecording` | debugger `jfr` | JFR 启停、快照与异步导出，Java 21 实现通过 service 加载 | DEBUG `DebugEntrypoint` | DEBUG 页、热键、掉帧报告 |
+| `FrameCapture` | debugger `capture` | JGDT RenderDoc 加载、单帧请求、结果与错误状态 | DEBUG 早期入口 | DEBUG 页、热键与主帧边界 |
+| `GpuTimeline` | debugger `gpu` | 向 JGDT Tracy 输出既有 timestamp 查询结果 | DEBUG `DebugEntrypoint.initialize` | `OpenGlGpuProfilerImpl` |
 
 ### 服务提供（ServiceLoader 模式）
 

@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-12-06。
+最后更新：2026-12-07。
 
 ## 概述
 
@@ -42,9 +42,9 @@ moltenvk（独立分发，不参与主 jar 合并）
 - `celeritas-common`：`api project(':glsm')`，无 resources。
 - `shader`：`api project(':glsm') + project(':GTNHLib') + project(':celeritas-common')`，无 resources。
 - `lwjgl2-backend`、`sdl-gpu`：渲染后端，依赖 `glsm`。
-- CPU 计时经 `RenderProfiling` 进入 debugger 的 `LocalRenderProfilerImpl`。每线程保存独立的
-  采样计数与嵌套栈，区间保留开始时的帧号，关闭开关后仍允许结束原有 token。
-  累计快照供各消费者独立计算增量，退出线程合并到退役线程统计；`totals()` 保持按采样点的累计值。
+- CPU 计时经 `RenderProfiling` 进入 debugger 的 `JgdtRenderProfilerImpl`，由 JGDT 分发
+  区间、标记、帧和数值指标。每线程仅保存关联帧号、任务编号与 scope 所需的嵌套状态，
+  关闭开关后仍结束已有区间。业务计数器累计快照供各消费者独立计算增量。
   区块任务同时记录排队与执行耗时，上传记录顶点和索引字节及去重后的 section 数。
   `TaskTrace` 保存提交编号、帧号与时间，随构建结果进入上传队列；执行区间及其嵌套区间保留任务编号。
   debugger 逐条输出排队、执行、取消、失败、结果丢弃与上传事件。上传结果关联共享批次 CPU 区间，
@@ -78,9 +78,26 @@ moltenvk（独立分发，不参与主 jar 合并）
   查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
   地形通道名称、线程与上下文代次，日志和 HUD 独立读取。普通变体未安装实现时直接返回关闭状态。
   上下文销毁前删除当前查询；原生销毁已完成时取消对应记录，禁止访问其他上下文的同号查询。
+  `TracyGpuTimelineImpl` 通过 JGDT 发布同一组查询结果，独立分配 16 位查询编号，
+  结果发布后释放编号。每个真实上下文首次选择 Tracy GPU 时读取一次驱动时间进行校准。
+- 掉帧监测由 `LowFrameMonitor` 保存游戏帧与 CPU、GPU、任务、呈现证据。加载、暂停、
+  后台、GUI 与预热分别标记；环境变化重建比较基线。尖峰或持续低帧触发离线 ZIP，
+  包含 HTML、JSON、完整会话日志和已启用的 JFR 快照。采样历史与导出队列按字节限制，
+  日志逐条写入独立会话文件。HTML 使用字符串保存长整数，计算帧耗时时使用 BigInt。
+- `RecordingExports` 管理 JDK Recording 生命周期，JGDT 负责 JFR 事件。`FrameCapture`
+  通过 JGDT 加载 RenderDoc、触发抓帧并读取文件结果；根项目负责启动配置和帧边界。
+  DEBUG 变体在客户端初始化时注册抓帧与 JFR 导出热键，世界内按键复用上述接口。
 - `moltenvk`：只打包 core plugin 与 macOS 原生库，输出独立 jar。
 
 ### 打包
+
+JGDT 使用 JitPack 固定提交 `521d0c3`，依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
+Tracy 的六个平台 native 分类器在业务字节码降级后并入 DEBUG Jar。保留 JGDT 原包名、
+service 注册、Java 11/25 版本化类和 native 校验文件，JFR 录制实现放在 Java 21 目录。
+早期入口将 JGDT 和 JFR 包排除出 LaunchClassLoader 转换，将 `jdk.jfr` 委托给平台类加载器，
+确保版本化类通过 URLClassLoader 加载。`verifyJgdtArtifacts` 在 Java 21/25 验证实际
+Tracy native、JGDT JFR 事件和完整资源；普通包同时检查依赖隔离。
+九个模块的代表类型必须从同一个 DEBUG Jar 加载；验证进程的 classpath 只提供最终产物和宿主依赖。
 
 普通版与 DEBUG 版共用一次 remap。`debugJar` 合并公共输出、DEBUG 入口和 debugger，`remapDebugJar` 生成完整映射结果；`remapJar` 按 DEBUG 实际编译输出移除专属类、资源和 refmap 条目，再放入普通入口。两种变体独立执行 relocation 和降级，最终输出普通 Jar 与 `-debug.jar`。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
 

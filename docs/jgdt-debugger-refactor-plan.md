@@ -1,6 +1,6 @@
 # 基于 JGDT 的渲染调试重构方案
 
-创建日期：2026-12-05。更新日期：2026-12-06。Actinium 基线：`main / 7ac216200`。JGDT 基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。状态：按已确认方案实现中。
+创建日期：2026-12-05。更新日期：2026-12-07。Actinium 基线：`main / 7ac216200`。JGDT 上游基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。JitPack fork：`521d0c3971ab2913daca478ffd0ef9e4c51ed58b`。状态：自动化验证通过，实机验收待完成。
 
 ## 实现进度
 
@@ -41,8 +41,8 @@ framebuffer 像素探针已通过 `RenderPixelDiagnostics` 迁入 debugger，sha
 根项目测试、普通版专属类型引用检查、Java 21/25 变体入口验证及两种 Jar 的
 Forge/LaunchClassLoader 加载验证通过。GPU 查询池的 12 项逻辑测试通过，覆盖未就绪结果、原始帧与视图、
 上下文销毁和线程转移、采样开关、容量耗尽及计数器回绕。CPU 采样的 16 项逻辑测试通过，
-覆盖嵌套、关闭后结束、跨线程和乱序结束、采样统计、退役线程、独立快照、排队时间、多个指标所有者、
-子区间帧号继承与详情隔离，以及外部时间戳录入、退役线程统计与非法时间区间。
+当时覆盖嵌套、关闭后结束、跨线程和乱序结束、采样统计、退役线程、独立快照、排队时间、多个指标所有者、
+子区间帧号继承与详情隔离，以及外部时间戳录入和非法时间区间。JGDT 接入后已替换通用累计统计相关测试。
 新增任务测试覆盖跨线程编号关联、嵌套任务恢复和关闭后保留终态。
 GL 诊断的 16 项测试覆盖配置门控、绘制早退与异常结束、采样、fence 来源、辅助汇总和独立基线。
 PBR 与 shader 诊断的 7 项测试覆盖重复日志、多线程计数、字段分组、材质与阶段数据、
@@ -67,12 +67,12 @@ GPU timestamp 已改为 debugger 中的统一查询池，主帧、帧输出、�
 上下文转移后继续读取。GPU 开关独立于 CPU 计时和 F3，SDL GPU 显式显示 timestamp 不可用。
 主循环使用 finally 完成帧记录和查询轮询，相关 GPU 区间也在异常路径完成配对。
 
-统一 CPU 采样基础已实现：每线程复用嵌套栈，采样点分别累计调用数与实际样本，
+统一 CPU 采样使用 JGDT scope，每线程保留游戏关联所需的嵌套状态，
 区间保存原始帧号，关闭采样后仍结束已开启区间。主帧、tick、世界、阴影、合成、
 帧输出、呈现、限帧等待及区块构建、排序、上传已接入。区块执行区间携带排队耗时；
 入队时未采集的排队耗时显式标为缺失。上传累计顶点与索引字节、同区域批次内去重后的 section 数。
 队列长度与忙碌 worker 按 builder 分别保存并汇总，销毁时移除。日志持续输出有数据的窗口，
-累计快照供多个消费者独立读取。退出线程的统计合并保存，按采样点汇总不因线程退役而减少。
+工作量快照供多个消费者独立读取。通用区间统计与线程输出由 JGDT 后端负责。
 
 区块任务通过 `TaskTrace` 保存独立编号、提交帧号与时间，执行区间及嵌套子区间保留该编号。
 构建结果携带提交身份进入主线程队列，记录取消、执行失败、过期、被新结果替换、section 已销毁、
@@ -128,9 +128,34 @@ UTF-8 元数据、异步期间继续采集、地形单独变化、退出等待�
 全量构建中的 10 项清单测试通过，包括通过注册工厂创建的独立渲染器历史。
 实测需开启世界渲染清单，检查实体/方块替换、地形重载、阴影和传送门筛选及退出后的最终 TSV。
 
-仍需完成其余诊断实现隔离、
-设备创建前初始化、完整异常退出和上下文生命周期、自动 low 帧取证、JFR 与 ZIP/HTML 报告。
-JGDT 输出和 native 接入等待上游 Maven 准备完成。以下章节继续作为完整目标与验收要求。
+`JgdtRenderProfilerImpl` 已替换 `LocalRenderProfilerImpl`，zone、frame mark、线程命名、plot 和工具分发委托 JGDT。
+Tracy、ITT、JFR、NVTX 与 Signpost 分别由 GUI 手动选择；JVM 指标采集独立开启。
+Actinium 保留帧、任务、排队、上传与工作量证据。
+
+low 帧监测已实现异常前后窗口、GAMEPLAY 状态筛选、1% low 与 0.1% low、冷却与合并，
+异步导出 ZIP、JSON、HTML、JFR 与完整日志快照。报告只包含英文数据、状态、必要标题与错误。
+日志无条数或重复消息限制，历史和待写报告使用显式预算。JFR 通过单写入线程启停、导出和关闭。
+RenderDoc 使用 JGDT 在设备创建前初始化，帧边界触发单次抓帧；native 路径和 Vulkan layer 重启生效。
+诊断功能统一在视频设置的 DEBUG 页启用；控制设置只绑定 RenderDoc 单帧抓取与 JFR 快照导出按键。
+热键默认未绑定，三语名称及状态提示完整。
+热键只在玩家控制世界时响应，按键重复事件在同一 tick 合并，菜单中的事件消费后丢弃。
+Tracy GPU 复用 OpenGL 查询池的同一组起止 timestamp，按真实 context 代次维护上下文和独立 query ID。
+
+2026-12-07 的串行 `check build` 通过。最终 Jar 验证覆盖 Java 21 的 Tracy JNI、Java 25 的 Tracy FFM，
+以及 LaunchClassLoader 中的 JFR 事件写入和读取。JGDT 与 JFR 包通过 transformer exclusion 保留
+Multi-Release 加载，`jdk.jfr` 使用父加载器。实机需验证外部工具连接、掉帧报告、光影重载与退出清理。
+真实 OpenGL 测试通过，覆盖驱动 timestamp、查询就绪、关闭采集后读取结果、原始帧号和 GL 错误检查；
+区块上传关联的 OpenGL 集成测试同时通过。实机需补充热键重新绑定及重启恢复、菜单与世界切换、
+RenderDoc 输出 RDC 和 JFR 快照导出。
+
+包含热键和全部九个 JGDT 模块的 `check build --no-daemon --no-parallel --max-workers=1`
+于 2026-12-07 通过。构建时版本标识为 `beta-0.1.1-50bf0bc5f`，
+完整打包随后提交为 `94f51bab9`。普通 Jar 为 19,840,400 字节，DEBUG Jar 为 21,879,605 字节，
+增量 2,039,205 字节（约 1.94 MiB）。
+体积明细由 `build/reports/debugger/distribution-sizes.json` 生成；
+DEBUG 内 JGDT Java 条目压缩后为 192,593 字节，native 条目为 1,459,660 字节。
+28 个原生库及各自 SHA-256 资源均保留；九个模块的代表类型在 Java 21/25 验证进程中
+从最终 DEBUG Jar 加载，验证 classpath 只提供最终产物和宿主依赖。
 
 ## 目标与验收
 
@@ -157,15 +182,17 @@ JGDT 输出和 native 接入等待上游 Maven 准备完成。以下章节继续
 
 首批接入 `jgdt-profiler`、`jgdt-tracy`、`jgdt-itt`、`jgdt-jfr` 与 `jgdt-renderdoc`。Tracy 负责交互时间线与高频详细区间；ITT 负责 VTune task/frame 和独立 typed counter；JFR 负责与 JVM GC、JIT、分配记录共同分析；RenderDoc 负责图形捕获。NVTX 和 macOS signpost 按目标工具启用。PIX 和 Aftermath 在原生设备、命令缓冲与外部 runtime 接入条件明确后单独设计。
 
-截至核实日期，上游 CHANGELOG 为 Unreleased，公开 Maven repository URL 尚未确定，Central 所检查的 POM 返回 404。开发验证固定上述源码提交，按上游命令发布到 Maven Local；CI 与发布先建立可复现的依赖构建和固定产物来源，再写入正式依赖解析配置。Tracy 源码版本为 `0.15.0-0.1.0`，其他首批模块为 `0.1.0`；发布坐标需同时记录源码 SHA 与产物校验值，避免不同源码覆盖同一版本。
+依赖使用 `com.github.DHJComical.jgdt:jgdt-<module>:521d0c3`。`debugger/build.gradle` 固定全部 9 个 Java 模块与 6 个 Tracy native classifiers；`debugger/jgdt-checksums.sha256` 保存 15 个产物的 SHA-256，构建通过 `verifyJgdtDependencies` 校验。
+DEBUG Jar 内置 profiler、tracy、itt、jfr、renderdoc、nvtx、signpost、pix、aftermath 及各模块发布的 native，
+使用者无需另装 JGDT。PIX 与 Aftermath 随包分发，功能接入仍按设备接口和外部 runtime 条件单独设计。
 
-JitPack 可作为候选分发来源，接入前必须完成一次固定提交的成功构建及产物验证。2026-12-05 查询上述提交的 [JitPack 构建状态](https://jitpack.io/api/builds/com.github.MorphismMC/jgdt/7dc1ae6299bad003e394f0be0a9518ab5052fdeb)，结果为 `Error`、`jdk=17`、`No build artifacts found`。[构建日志](https://jitpack.io/com/github/MorphismMC/jgdt/7dc1ae6299bad003e394f0be0a9518ab5052fdeb/build.log) 在 `:build-logic:conventions:compileKotlin` 阶段报告 formatter 依赖要求 JVM 21，实际使用 JVM 17；上游 MR 编译另要求 JDK 25。
-
-JitPack 路线须在 JGDT 上游或 fork 增加 `jitpack.yml`，安装并选择 JDK 25，显式执行 `publishToMavenLocal -Pjgdt.allTargets=true`。发布完成后核实多模块坐标、POM 和 Tracy 各平台 `natives-*` classifier，固定成功构建的提交。默认 native 目标只取构建主机，因此必须显式构建全部目标平台；构建与坐标校验完成后，CI 和开发环境可统一使用 JitPack，替换 Maven Local 验证来源。
+JitPack 已作为当前依赖来源，固定 fork 提交 `521d0c3` 的全部 Java 与 native 产物已通过构建和归档验证。
+2026-12-05 对上游提交的首次构建核验失败，原因为 JDK 17 无法编译要求 JVM 21 的构建插件。
+fork 的 `jitpack.yml` 选择 JDK 25，并显式构建全部平台 native；CI 与开发环境使用同一组固定坐标和校验值。
 
 ## 模块与接口
 
-新增 `debugger/` 子项目，集中实现采样、区间配对、指标快照、GPU query 生命周期、JGDT 输出、RenderDoc 控制、探针执行、崩溃记录与解码、异常帧分析和诊断包导出。该子项目依赖 glsm 的公开接口，禁止引用根项目实现、Minecraft GUI 或根项目配置对象。JGDT Java/native 依赖仅由 debugger 的独立配置声明和导出。
+`debugger/` 子项目负责诊断配置应用、Minecraft 事件关联、GPU query 生命周期、探针执行、崩溃记录与解码、异常帧触发和诊断包导出。通用 CPU 区间、标记、帧标记、线程命名与多后端分发必须复用 JGDT；RenderDoc 控制必须调用 JGDT 现有接口。业务计数与 low 帧检测只保存明确消费方需要的数据，禁止建立另一套完整 profiler。该子项目依赖 glsm 的公开接口，禁止引用根项目实现、Minecraft GUI 或根项目配置对象。JGDT Java/native 依赖仅由 debugger 的独立配置声明和导出。
 
 在 glsm 定义 RenderProfiler、GpuProfiler、FrameCapture、CrashRecorder 等调用所需接口，以及有限的数据类型和关闭状态门面。JgdtRenderProfilerImpl 等实现放在 debugger。glsm、celeritas-common、shader 只通过底层接口提交事件，禁止引用 debugger 实现或 JGDT 句柄。保留 `celeritas-common -> glsm -> GTNHLib` 依赖方向；debugger 通过宿主提供的接口取得 shader 语义和资源访问能力，避免反向引用和模块循环。
 
@@ -185,9 +212,9 @@ flowchart TD
 
 图中实线表示编译依赖，虚线表示运行时注册。接口回调进入已注册实现，glsm 的编译依赖中始终没有 debugger。未注册时直接返回关闭状态，禁止创建事件、线程、文件或 GPU query。
 
-CPU 区间通过 beginCpu(ProfilePoint) 返回 long token，再由 endCpu(token) 成对结束。token 为实现分配的线程内记录编号；禁止把 System.nanoTime 或不同后端原生指针混为 token。关闭模式返回 0 并立即结束。区间必须在同一线程结束，finally 保证异常路径结束；GUI 设置变更只影响后续 begin，已打开的区间使用开始时记录的后端集合完成结束。
+CPU 调用点通过 beginCpu(ProfilePoint) 与 endCpu(token) 成对结束，关闭模式返回 0。JGDT 接入时必须以实际 `ProfileScope` 管理后端区间，复用其开始时的后端快照与结束语义；宿主 token 只负责查找 scope 并关联帧号、任务编号，禁止重复维护后端 token 集合或通用调用树。区间必须在同一线程结束，finally 保证异常路径结束。仅在 low 帧检测或具体工作量统计确实需要时保留本地时间戳。
 
-mark(ProfilePoint) 输出离散事件；add(Counter,long) 累计次数或字节；set(Gauge,long) 表达队列长度和资源占用。计数与瞬时值分别命名，周期快照统一提供给日志、HUD 与外部 profiler。禁止一个读取方清零其他读取方的计数。
+mark(ProfilePoint) 委托 JGDT 输出离散事件；add(Counter,long) 累计业务次数或字节；set(Gauge,long) 表达队列长度和资源占用。计数与瞬时值分别命名，通过 JGDT 的 plot 或对应后端指标接口输出。日志、HUD 与 low 帧检测按实际需求读取业务指标，禁止为未来消费方维护通用区间统计，禁止一个读取方清零其他读取方的计数。
 
 debugger 中的 OpenGlGpuProfilerImpl 拥有 context 对应的 query 池与未完成区间，复用现有 RenderBackend 的 queryCounter、可用性检查和 64 位结果读取接口。FrameCaptureImpl 管理抓帧请求和结果，根项目提供窗口及生命周期事件。shader 保留光影阶段语义和 framebuffer、sampler 等资源访问接口，debugger 的探针实现通过这些接口采集数据。像素读取由显式诊断请求触发并限制采样量；finally 恢复 framebuffer、program、viewport、纹理单元与绑定、读写 buffer、像素打包状态，并保持 GLSM 缓存与驱动一致。当前 debug/flight 的通用文件格式、记录和解码迁至 debugger，glsm 保留 GPU 命令事件入口，shader 提供语义标签。
 
@@ -237,6 +264,8 @@ DEBUG 页的可见性由构建变体能力决定，禁止使用可持久化的 d
 
 诊断日志必须持续输出，禁止设置总条数、单类消息条数、单标签次数或去重停写上限。性能汇总必须输出当前统计窗口内全部已记录条目，禁止按固定 Top N 截断。诊断开关控制日志启停；采样周期与帧历史窗口只控制采集数据，禁止用它们截断已经产生的日志或导出的诊断日志。
 
+诊断报告、JSON、日志与导出文件必须使用英文，只保留必要标题、字段、数值、状态与错误信息。候选原因使用简短分类并关联原始证据，禁止加入说明段落、操作提示与重复解释。用户提供的名称、路径和原始日志必须保留原文与 UTF-8 编码。
+
 GPU PCF SSBO 统计单独控制 shader 变换与 pipeline 重建。普通 CPU profiling 开关只改变采样和输出；保留既有 PCF 统计能力并单独验收。
 
 ## 异常帧捕获与诊断包
@@ -256,7 +285,7 @@ Actinium 主模组一次构建输出以下两个可独立安装的完整 Jar；�
 | 产物 | 内容与行为 |
 | --- | --- |
 | `actinium-<version>.jar` | 普通游玩功能、必要诊断接口和关闭门控；无 DEBUG 页、debugger 实现和 JGDT 资源。 |
-| `actinium-<version>-debug.jar` | 完整游玩功能加 debugger、DEBUG 页、选定的 JGDT Java 模块和支持平台的 native；诊断功能手动启用。 |
+| `actinium-<version>-debug.jar` | 完整游玩功能加 debugger、DEBUG 页、全部九个 JGDT 库模块和支持平台的 native；诊断功能手动启用。 |
 
 debugger 的子项目 Jar 是内部构建产物，用户安装 DEBUG 主 Jar 即包含诊断实现与桥接库。外部分析工具界面和其要求的 runtime 按各工具安装要求提供，GUI 显示实际可用能力；完整打包范围包括模组侧实现和可分发依赖。
 
@@ -296,7 +325,7 @@ build 同时生成两种完整产物。apiElements、runtimeElements 与 Maven �
 ## 执行依赖与验收
 
 1. 子项目与双产物：注册 debugger，定义底层接口和变体入口；固定上游版本与 native 矩阵，完成独立任务链、MR-JAR、ServiceLoader、普通版依赖隔离和生产类加载验证。后续接入依赖此项。
-2. profiling 实现：在 debugger 完成采样、区间与指标快照，打通 JGDT CPU 输出。依赖 1。
+2. profiling 接入：使用真实 JGDT 完成 CPU 区间、标记、帧与指标输出，替换本地通用区间实现；保留宿主帧号、任务关联及必要的业务指标。依赖 1 和可取得的固定版本 JGDT 产物。
 3. 启动和配置：实现 DEBUG 页自动开放、诊断默认关闭、用户保存选择恢复、普通版有效值门控与功能配置迁移，补充早期抓帧设置。依赖 1，可与 2 并行。
 4. CPU 采样迁移：迁移主循环、区块构建上传、FFP、流式绘制、Iris pass，并移除对应旧计时。依赖 2 和 3。
 5. GPU 与 RenderDoc：完成异步 query、资源标签、抓帧请求和生命周期。依赖 4，统一处理 CPU/GPU 共用的 Mixin 与帧入口。

@@ -63,6 +63,30 @@ DEBUG 页显示打开页面时的能力状态。OpenGL 结果按原始帧号、�
 SDL GPU 显示不支持。关闭开关后停止创建区间，已提交查询继续非阻塞读取，完成后释放查询对象。
 每个上下文最多保留 256 对查询，耗尽时记录缺失证据；该预算只限制待处理查询，日志持续输出。
 
+## JGDT 工具与掉帧采集
+
+DEBUG 页分别启用 Tracy、ITT、JFR 事件、NVTX、signpost 和 JVM 指标。Tracy GPU 时间线
+需要同时选择 Tracy 输出，使用现有 OpenGL 查询结果。SDL GPU 当前报告 timestamp 不可用。
+ITT 库路径在页面编辑，重启后生效。工具状态显示启用、关闭、不可用或失败。
+DEBUG Jar 内置全部 JGDT 库模块及其原生桥接库，使用者无需另装 JGDT。
+RenderDoc、VTune 等外部工具及其运行库由对应工具安装提供。
+
+低帧监测记录尖峰及持续下降，页面提供绝对阈值、相对阈值、比较窗口、预热、触发前后时间、
+冷却时间、采样内存、报告存储预算和 GPU 结果等待时间。报告写入 `diagnostics/reports/`，
+包含离线 HTML、JSON 和触发会话的完整日志；日志源文件保存在 `diagnostics/logs/`。
+会话日志无条数限制。JFR 录制单独开启，页面设置历史时长及容量，导出按钮保存当前快照，
+关闭录制时保存保留历史至 `diagnostics/jfr/`。录制启用期间的掉帧报告附带 JFR。
+
+RenderDoc 开关、Vulkan 层及库路径在重启后生效，库在图形设备创建前通过 JGDT 加载。
+抓帧按钮提交单帧请求，帧边界调用 RenderDoc，结果写入 `diagnostics/captures/`。
+抓帧过程中重复请求返回未接受，失败状态包含错误，界面状态和路径可在重新打开页面时查看。
+
+诊断功能统一在视频设置的 DEBUG 页启用；控制设置只绑定 RenderDoc 单帧抓取和 JFR 快照导出按键。
+两项热键仅在 DEBUG 版注册，默认未绑定。进入世界、关闭菜单后按键，
+RenderDoc 请求在下一帧处理，JFR 快照异步写入。
+按键复用已启用的诊断功能；RenderDoc 需先启用并重启，JFR 需先开启录制。
+屏幕显示简短请求状态，完成后的文件路径记入日志。
+
 ## 世界渲染清单（`debug.enable_render_inventory`）
 
 在视频设置的 DEBUG 页开启「世界渲染清单」（World Render Inventory）。选项默认关闭，
