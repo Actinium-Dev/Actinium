@@ -1,6 +1,6 @@
 # 调试工具精简与渲染现场抓取计划
 
-日期：2026-12-07。状态：实施中，第一、二批已通过自动化验证。
+日期：2026-12-07。状态：实施中，前三批已通过自动化验证。
 
 本计划接续 [JGDT 调试重构方案](jgdt-debugger-refactor-plan.md)，工具取舍与交互以本文为准。
 
@@ -141,7 +141,10 @@ GL 对象编号必须结合上下文与资源代次使用。删除、重新分�
 - 第一批已提交为 `d2bf1fc11`。
 - 第二批入口调整已提交为 `e36444c77`：JFR 录制统一启用游戏事件，Tracy 与 JVM 指标使用同组入口；清理 ITT、NVTX、Signpost 的配置与装配，JGDT 完整打包保留。完整 `check build`、Java 21/25 双产物与 Tracy 实际抓取验证通过，日志为 `build/debugger-profiler-options-check.log`。
 - 第二批计时调整已完成：CPU/GPU 文本报表和独立开关已删除；CPU 关联事件、辅助计数、缓存、调度器及实体/地形工作量发送到 JGDT，GPU 异常逐次记录。完整 `check build`、实际 OpenGL 查询测试、Java 21/25 双产物和 Tracy 连接与重连验证通过，日志为 `build/debugger-timing-consolidation-check.log`。实机游戏场景待用户验证。
-- 第三至第五批待实施。JitPack 统一版本切换待远端构建成功后独立验证。
+- 第二批计时调整已提交为 `73040a804`。
+- 第三批已实现会话状态、嵌套视图与操作、对象筛选、异步任务上下文、图形上下文身份、调用栈表与 JSONL 输出。DEBUG 页提供手动启用和筛选设置，控制设置提供下一帧与连续记录热键；中英俄文本已补齐。
+- 第三批完整 `check build --no-daemon --no-parallel --max-workers=1` 通过。现场采集逻辑测试 19 项通过，配置保存恢复、Java 21/25 双产物、Forge 加载、JGDT 打包与 Tracy 连接验证通过。日志为 `build/debugger-scene-session-check.log`，实机验证待用户执行。
+- 第四、五批待实施，实际对象与 GL 证据调用点按第四批接入。JitPack 统一版本切换待远端构建成功后独立验证。
 
 ## 验收
 

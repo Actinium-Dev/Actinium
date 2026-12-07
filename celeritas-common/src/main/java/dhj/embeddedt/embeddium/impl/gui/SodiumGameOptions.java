@@ -283,6 +283,23 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public static class DebugSettings {
+        /** Allows manual render recordings from video settings without automatically starting one. */
+        public boolean sceneCapture = false;
+        /** Exact subject kind and semicolon-separated field selection for the next recording. */
+        public String sceneCaptureKind = "ANY";
+        public String sceneCaptureFilter = "";
+        /** Evidence selections are frozen when a manual recording is requested. */
+        public boolean sceneCaptureState = true;
+        public boolean sceneCaptureChanges = true;
+        public boolean sceneCaptureStacks = true;
+        public boolean sceneCaptureResources = true;
+        public boolean sceneCapturePixels = false;
+
+        /** Applies the artifact gate before manual scene recording can be armed. */
+        public boolean enableSceneCapture() {
+            return DebugCapabilities.isAvailable() && sceneCapture;
+        }
+
         /** Selects JGDT outputs without initializing unselected native libraries. */
         public boolean profilerTracy = false;
         /** Enables JGDT's periodic JVM memory, thread and GC metrics. */

@@ -36,6 +36,17 @@ public final class DebugOptionPage {
 
     public static OptionPage create() {
         List<OptionGroup> groups = new ObjectArrayList<>();
+        groups.add(OptionGroup.createBuilder()
+            .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "scene_capture_group"))
+            .add(OptionImpl.createBuilder(Void.class, sodiumOpts)
+                .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "scene_capture", Void.class))
+                .setName(TextComponent.translatable("sodium.options.actinium.scene_capture.name"))
+                .setTooltip(TextComponent.translatable("sodium.options.actinium.scene_capture.tooltip"))
+                .setControl(option -> new ExternalButtonControl(option, screen -> Minecraft.getMinecraft().displayGuiScreen(
+                    new SceneCaptureScreen(screen)), TextComponent.translatable("sodium.options.actinium.scene_capture.button")))
+                .setBinding((opts, ignored) -> {}, opts -> null)
+                .build())
+            .build());
 
         groups.add(OptionGroup.createBuilder()
             .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "performance_analysis"))

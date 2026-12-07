@@ -171,3 +171,44 @@ actinium.debug.capture_requested=RenderDoc: capture requested
 actinium.debug.capture_unavailable=RenderDoc: unavailable or busy
 actinium.debug.export_requested=JFR: export requested
 actinium.debug.export_unavailable=JFR: recording inactive
+sodium.options.actinium.scene_capture.name=Render scene capture
+sodium.options.actinium.scene_capture.tooltip=Select objects and evidence, then manually capture a frame or start recording.
+sodium.options.actinium.scene_capture.button=Configure
+key.actinium.scene_frame=Capture next render frame
+key.actinium.scene_continuous=Start/stop render recording
+actinium.debug.scene_requested=Render capture armed
+actinium.debug.scene_unavailable=Enable capture in video settings and enter a world; finish the active recording first.
+actinium.debug.scene_failed=Render capture failed: %s
+actinium.debug.scene_complete=Render capture saved: %s (%s records)
+actinium.debug.scene.enabled=Capture enabled
+actinium.debug.scene.next_frame=Capture next frame
+actinium.debug.scene.continuous=Start recording
+actinium.debug.scene.stop=Stop recording
+actinium.debug.scene.invalid=Invalid filter: %s
+actinium.debug.scene.kind.any=All objects
+actinium.debug.scene.kind.frame=Frame
+actinium.debug.scene.kind.world=World
+actinium.debug.scene.kind.entity=Entity
+actinium.debug.scene.kind.block_entity=Block entity
+actinium.debug.scene.kind.section=Terrain section
+actinium.debug.scene.kind.pass=Shader pass
+actinium.debug.scene.kind.resource=Resource
+actinium.debug.scene.filter.any=Leave the filter empty.
+actinium.debug.scene.filter.frame=Leave the filter empty.
+actinium.debug.scene.filter.world=Fields: dimension, name. Example: dimension=0
+actinium.debug.scene.filter.entity=Fields: id, type, dimension, renderer. Example: id=42
+actinium.debug.scene.filter.block_entity=Fields: x, y, z, dimension, type, renderer. Example: x=0;y=64;z=0
+actinium.debug.scene.filter.section=Section coordinates: x, y, z, dimension. Example: x=0;y=4;z=0
+actinium.debug.scene.filter.pass=Field: name. Example: name=shadow
+actinium.debug.scene.filter.resource=Fields: name, type. Exact match; separate fields with semicolons.
+actinium.debug.scene.evidence.state=State snapshots
+actinium.debug.scene.evidence.state_changes=State changes
+actinium.debug.scene.evidence.stacks=Java stacks
+actinium.debug.scene.evidence.resources=Resources
+actinium.debug.scene.evidence.pixels=Pixel reads
+actinium.debug.scene.status.disabled=Disabled
+actinium.debug.scene.status.ready=Ready
+actinium.debug.scene.status.armed=Waiting for a world frame
+actinium.debug.scene.status.recording=Recording
+actinium.debug.scene.status.complete=Saved
+actinium.debug.scene.status.failed=Failed

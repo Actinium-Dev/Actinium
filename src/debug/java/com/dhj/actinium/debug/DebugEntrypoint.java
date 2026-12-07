@@ -53,6 +53,13 @@ import com.gtnewhorizons.angelica.debugger.capture.FrameCaptureImpl;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.gtnewhorizons.angelica.debugger.gpu.TracyGpuTimelineImpl;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import java.util.Map;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
@@ -68,6 +75,7 @@ public final class DebugEntrypoint {
     private static final ProfilerTools TOOLS = ProfilerToolsImpl.create(() -> BackendManager.RENDER_BACKEND.getName());
     private static final FrameCapture CAPTURE = new FrameCaptureImpl(Path.of("diagnostics", "captures"));
     private static final RecordingExports RECORDINGS = new RecordingExportsImpl(Path.of("diagnostics", "jfr"));
+    private static final CaptureSession SCENE = CaptureSession.create(Path.of("diagnostics", "render"));
     private static final RenderProfiler CPU = new JgdtRenderProfilerImpl(
         DebugEntrypoint::cpuEnabled, System::nanoTime, new JgdtCpuProfileOutputImpl());
     private static final MinecraftFrameDiagnostics FRAMES =
@@ -86,6 +94,8 @@ public final class DebugEntrypoint {
     }
 
     public static void initialize() {
+        RenderCaptures.install(SCENE);
+        configureScene();
         RenderInventories.install(new RenderInventoryFactoryImpl());
         IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(new GlStateAccessImpl(),
             IrisGlDebug::shouldCaptureGlState, IrisGlDebug::mainFramebufferSnapshot,
@@ -136,9 +146,11 @@ public final class DebugEntrypoint {
         return FRAMES;
     }
 
-    public static void endFrame() {
-        FRAMES.finishGameLoopTiming();
-        IrisGlDebug.pollTimings(false);
+    public static void endFrame(boolean successful) {
+        try {
+            FRAMES.finishGameLoopTiming();
+            IrisGlDebug.pollTimings(false);
+        } finally { SCENE.endFrame(successful); }
     }
 
     public static void beginFrame() {
@@ -151,7 +163,53 @@ public final class DebugEntrypoint {
         CAPTURE.beginFrame(RenderFrames.current());
         RECORDINGS.configure(settings.jfrRecording, settings.jfrHistoryMiB * 1024L * 1024,
             Duration.ofSeconds(settings.jfrHistorySeconds));
+        if (SCENE.needsFrame()) {
+            Minecraft minecraft = Minecraft.getMinecraft();
+            if (minecraft.world == null || minecraft.player == null) SCENE.stop("world_exit");
+            else if (SCENE.isActive() || minecraft.currentScreen == null) {
+                SCENE.beginFrame(RenderFrames.current(), () -> Map.of(
+                    "backend", BackendManager.RENDER_BACKEND.getName(),
+                    "minecraft", "1.12.2",
+                    "java", System.getProperty("java.version"),
+                    "os", System.getProperty("os.name"),
+                    "dimension", minecraft.world.provider.getDimension(),
+                    "displayWidth", minecraft.displayWidth,
+                    "displayHeight", minecraft.displayHeight));
+            }
+        }
     }
+
+    /** Applies saved choices without starting a recording. Invalid external edits remain visible in the log. */
+    public static boolean configureScene() {
+        var settings = ActiniumRuntime.options().debug;
+        if (!settings.enableSceneCapture()) {
+            SCENE.configure(CaptureOptions.disabled());
+            return true;
+        }
+        try {
+            CaptureFilter filter = CaptureFilter.parse(RenderSubject.Kind.valueOf(settings.sceneCaptureKind), settings.sceneCaptureFilter);
+            Set<CaptureEvidence> evidence = EnumSet.noneOf(CaptureEvidence.class);
+            if (settings.sceneCaptureState) evidence.add(CaptureEvidence.STATE);
+            if (settings.sceneCaptureChanges) evidence.add(CaptureEvidence.STATE_CHANGES);
+            if (settings.sceneCaptureStacks) evidence.add(CaptureEvidence.STACKS);
+            if (settings.sceneCaptureResources) evidence.add(CaptureEvidence.RESOURCES);
+            if (settings.sceneCapturePixels) evidence.add(CaptureEvidence.PIXELS);
+            SCENE.configure(new CaptureOptions(true, filter, evidence));
+            return true;
+        } catch (IllegalArgumentException | NullPointerException failure) {
+            LogManager.getLogger("Actinium diagnostics").error("Invalid render capture configuration", failure);
+            SCENE.configure(CaptureOptions.disabled());
+            return false;
+        }
+    }
+
+    /** Rejects manual capture outside a loaded world and applies the latest saved selection. */
+    public static boolean requestScene(CaptureSession.Mode mode) {
+        Minecraft minecraft = Minecraft.getMinecraft();
+        return minecraft.world != null && minecraft.player != null && configureScene() && SCENE.request(mode);
+    }
+
+    public static CaptureSession scene() { return SCENE; }
 
     public static RecordingExports recordings() { return RECORDINGS; }
     public static FrameCapture capture() { return CAPTURE; }
@@ -169,6 +227,7 @@ public final class DebugEntrypoint {
     }
 
     public static void shutdown() {
+        cleanup("renderCapture", SCENE::close);
         cleanup("frameCapture", CAPTURE::close);
         cleanup("shaderTimings", () -> IrisGlDebug.pollTimings(true));
         cleanup("cpu", () -> RenderProfiling.poll(true));

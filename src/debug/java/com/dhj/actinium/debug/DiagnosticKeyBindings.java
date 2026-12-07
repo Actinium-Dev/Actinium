@@ -10,6 +10,10 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.apache.logging.log4j.LogManager;
 import org.lwjgl.input.Keyboard;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureStatus;
+import net.minecraftforge.event.world.WorldEvent;
+import java.util.Objects;
 
 /** Exposes manual diagnostic actions while the player controls the world. */
 public final class DiagnosticKeyBindings {
@@ -17,6 +21,11 @@ public final class DiagnosticKeyBindings {
         "key.actinium.render_doc_capture", Keyboard.KEY_NONE, "key.categories.actinium.debug");
     private final KeyBinding export = new KeyBinding(
         "key.actinium.jfr_export", Keyboard.KEY_NONE, "key.categories.actinium.debug");
+    private final KeyBinding sceneFrame = new KeyBinding(
+        "key.actinium.scene_frame", Keyboard.KEY_NONE, "key.categories.actinium.debug");
+    private final KeyBinding sceneContinuous = new KeyBinding(
+        "key.actinium.scene_continuous", Keyboard.KEY_NONE, "key.categories.actinium.debug");
+    private CaptureStatus lastSceneStatus;
 
     private DiagnosticKeyBindings() {}
 
@@ -25,6 +34,8 @@ public final class DiagnosticKeyBindings {
         DiagnosticKeyBindings bindings = new DiagnosticKeyBindings();
         ClientRegistry.registerKeyBinding(bindings.capture);
         ClientRegistry.registerKeyBinding(bindings.export);
+        ClientRegistry.registerKeyBinding(bindings.sceneFrame);
+        ClientRegistry.registerKeyBinding(bindings.sceneContinuous);
         MinecraftForge.EVENT_BUS.register(bindings);
     }
 
@@ -33,9 +44,22 @@ public final class DiagnosticKeyBindings {
         if (event.phase != TickEvent.Phase.END) return;
         boolean captureRequested = consume(capture);
         boolean exportRequested = consume(export);
+        boolean sceneFrameRequested = consume(sceneFrame);
+        boolean sceneContinuousRequested = consume(sceneContinuous);
         Minecraft minecraft = Minecraft.getMinecraft();
+        reportSceneStatus(minecraft);
         if (minecraft.world == null || minecraft.player == null || minecraft.currentScreen != null
             || !minecraft.inGameHasFocus) return;
+        if (sceneContinuousRequested && DebugEntrypoint.scene().needsFrame()) {
+            DebugEntrypoint.scene().stop("manual");
+        } else if (sceneFrameRequested || sceneContinuousRequested) {
+            boolean accepted = DebugEntrypoint.requestScene(sceneContinuousRequested
+                ? CaptureSession.Mode.CONTINUOUS : CaptureSession.Mode.NEXT_FRAME);
+            if (!accepted) LogManager.getLogger("Actinium diagnostics").warn("Render capture request rejected: status={}",
+                DebugEntrypoint.scene().status());
+            minecraft.player.sendStatusMessage(new TextComponentTranslation(accepted
+                ? "actinium.debug.scene_requested" : "actinium.debug.scene_unavailable"), true);
+        }
         if (captureRequested) {
             boolean accepted = DebugEntrypoint.capture().request();
             if (!accepted) {
@@ -55,6 +79,25 @@ public final class DiagnosticKeyBindings {
             }
             minecraft.player.sendStatusMessage(new TextComponentTranslation(active
                 ? "actinium.debug.export_requested" : "actinium.debug.export_unavailable"), true);
+        }
+    }
+
+    /** Stops before objects from an unloaded client world can enter another frame. */
+    @SubscribeEvent
+    public void onWorldUnload(WorldEvent.Unload event) {
+        if (event.getWorld().isRemote) DebugEntrypoint.scene().stop("world_exit");
+    }
+
+    private void reportSceneStatus(Minecraft minecraft) {
+        CaptureStatus status = DebugEntrypoint.scene().status();
+        if (lastSceneStatus != null && lastSceneStatus.state() == status.state()
+            && Objects.equals(lastSceneStatus.file(), status.file())) return;
+        lastSceneStatus = status;
+        if (minecraft.player == null) return;
+        if (status.state() == CaptureStatus.State.FAILED) {
+            minecraft.player.sendMessage(new TextComponentTranslation("actinium.debug.scene_failed", status.detail()));
+        } else if (status.state() == CaptureStatus.State.COMPLETE) {
+            minecraft.player.sendMessage(new TextComponentTranslation("actinium.debug.scene_complete", status.file(), status.records()));
         }
     }
 

@@ -80,6 +80,24 @@ class SodiumGameOptionsSerializationTest {
     }
 
     @Test
+    void manualCaptureSelectionsSurviveSaveAndReload() {
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        options.debug.sceneCapture = true;
+        options.debug.sceneCaptureKind = "BLOCK_ENTITY";
+        options.debug.sceneCaptureFilter = "x=-23;y=64;z=71;dimension=-1";
+        options.debug.sceneCaptureStacks = false;
+        options.debug.sceneCapturePixels = true;
+        options.save();
+
+        SodiumGameOptions loaded = SodiumGameOptions.load(testConfigName);
+        assertTrue(loaded.debug.sceneCapture);
+        assertEquals(options.debug.sceneCaptureKind, loaded.debug.sceneCaptureKind);
+        assertEquals(options.debug.sceneCaptureFilter, loaded.debug.sceneCaptureFilter);
+        assertFalse(loaded.debug.sceneCaptureStacks);
+        assertTrue(loaded.debug.sceneCapturePixels);
+    }
+
+    @Test
     void olderDiagnosticConfigurationPreservesManualRecordingChoices() throws IOException {
         Files.writeString(testConfigPath, """
                 {"debug":{"low_frame_monitoring":true,"low_frame_before_seconds":8,

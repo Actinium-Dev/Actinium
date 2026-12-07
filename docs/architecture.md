@@ -20,6 +20,11 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
 - `debugger/`：DEBUG 产物专属的诊断实现，依赖 glsm 公共接口；根项目 `src/debug/` 负责页面、配置与 Minecraft 装配。普通入口位于 `src/normal/`。
   自动基准测试的预热、采样状态、帧间隔缓冲和 CSV 导出由 `BenchmarkSession` 负责；
   世界选择、截图、场景准备和客户端退出位于 `src/debug`。普通变体的启动动作入口为空。
+  手动渲染现场由 `CaptureSession` 管理请求、帧边界、线程上下文、筛选与 JSONL 输出。
+  公共入口位于 glsm 的 `debug.capture`；根项目读取 GUI 配置、处理热键与世界卸载事件。
+  会话冻结请求时的筛选条件，按 session、frame、view、operation 关联证据；异步任务显式复制并绑定提交上下文。
+  过期与空任务上下文抑制采集，线程退出作用域时恢复原上下文。写入失败结束会话，文件路径和失败状态保留供界面展示。
+  调用栈定义按内容共享，每次事件保留独立序号；输出持续写入文件，未设置记录条数上限。
   世界渲染清单通过 glsm 的 `RenderInventoryFactory` 创建会话，debugger 保存地形位置并集、
   实体与方块实体去重统计，生成 UTF-8 TSV 并异步写入；根项目负责 Minecraft 对象和视图检查。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。

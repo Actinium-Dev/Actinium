@@ -1,0 +1,42 @@
+package com.gtnewhorizons.angelica.glsm.debug.capture;
+
+import java.util.Map;
+import java.util.Objects;
+
+/** Keeps capture hooks inactive in ordinary artifacts and when no manual session is running. */
+public final class RenderCaptures {
+    private static volatile RenderCapture capture;
+
+    private RenderCaptures() {}
+
+    /** Installs the DEBUG receiver before rendering begins. */
+    public static synchronized void install(RenderCapture receiver) {
+        if (capture != null) throw new IllegalStateException("Render capture already installed");
+        capture = Objects.requireNonNull(receiver);
+    }
+
+    /** Gates game-object extraction before entering the optional DEBUG receiver. */
+    public static boolean isActive() { return capture != null && capture.isActive(); }
+    /** Opens an operation whose close restores its enclosing context, including on exceptions. */
+    public static CaptureScope open(RenderSubject subject, String stage, long contextId, boolean view) {
+        return capture == null ? CaptureScope.INACTIVE : capture.open(subject, stage, contextId, view);
+    }
+    /** Gates driver queries and copied resource data using the current object selection. */
+    public static boolean wants(CaptureEvidence evidence) { return capture != null && capture.wants(evidence); }
+    /** Supplies primitive evidence and the provenance of any stack captured at this call. */
+    public static void event(CaptureEvidence evidence, String type, Map<String, ?> values, CaptureStackSite site) {
+        if (capture != null) capture.event(evidence, type, values, site);
+    }
+    /** Copies attribution when work is submitted to another thread. */
+    public static CaptureContext context() { return capture == null ? null : capture.context(); }
+    /** Applies submission attribution during execution; expired contexts suppress collection. */
+    public static CaptureScope bind(CaptureContext context) {
+        return capture == null ? CaptureScope.INACTIVE : capture.bind(context);
+    }
+    /** Assigns a session-local context identity without depending on reused native handles. */
+    public static long graphicsContext(Object identity) { return capture == null ? 0 : capture.graphicsContext(identity); }
+    /** Removes a destroyed context from subsequent evidence association. */
+    public static void retireGraphicsContext(Object identity) {
+        if (capture != null) capture.retireGraphicsContext(identity);
+    }
+}

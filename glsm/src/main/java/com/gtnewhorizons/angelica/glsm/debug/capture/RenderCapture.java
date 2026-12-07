@@ -1,0 +1,23 @@
+package com.gtnewhorizons.angelica.glsm.debug.capture;
+
+import java.util.Map;
+
+/** Receives rendering operations and evidence without exposing recording files or game classes. */
+public interface RenderCapture {
+    /** Gates subject extraction before the caller reads game objects. */
+    boolean isActive();
+    /** Opens a nested operation; a view assigns a distinct camera/pass identity. */
+    CaptureScope open(RenderSubject subject, String stage, long graphicsContextId, boolean view);
+    /** Tests the active selection and evidence flags before the caller performs expensive work. */
+    boolean wants(CaptureEvidence evidence);
+    /** Writes copied primitive data; stack provenance is supplied at the actual observation site. */
+    void event(CaptureEvidence evidence, String type, Map<String, ?> values, CaptureStackSite stackSite);
+    /** Copies current attribution at asynchronous task submission, or returns null when inactive. */
+    CaptureContext context();
+    /** Binds copied attribution; null or expired attribution suppresses capture within this task. */
+    CaptureScope bind(CaptureContext context);
+    /** Assigns a session-local identity to a live graphics context object; null means unavailable. */
+    long graphicsContext(Object identity);
+    /** Retires that identity so a subsequently reused native context receives a new number. */
+    void retireGraphicsContext(Object identity);
+}

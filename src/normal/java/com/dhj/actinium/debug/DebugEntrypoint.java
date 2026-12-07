@@ -28,7 +28,7 @@ public final class DebugEntrypoint {
     public static void addPages(List<OptionPage> pages) {
     }
 
-    public static void endFrame() {
+    public static void endFrame(boolean successful) {
     }
 
     public static void beginFrame() {

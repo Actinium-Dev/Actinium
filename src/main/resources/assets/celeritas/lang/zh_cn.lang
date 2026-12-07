@@ -171,3 +171,44 @@ actinium.debug.capture_requested=RenderDoc：已请求抓帧
 actinium.debug.capture_unavailable=RenderDoc：不可用或忙碌
 actinium.debug.export_requested=JFR：已请求导出
 actinium.debug.export_unavailable=JFR：录制未启用
+sodium.options.actinium.scene_capture.name=渲染现场抓取
+sodium.options.actinium.scene_capture.tooltip=选择对象和证据后，手动抓取一帧或开始连续记录。
+sodium.options.actinium.scene_capture.button=设置
+key.actinium.scene_frame=抓取下一帧渲染现场
+key.actinium.scene_continuous=开始或停止渲染现场记录
+actinium.debug.scene_requested=已等待抓取渲染现场
+actinium.debug.scene_unavailable=请在视频设置中启用现场抓取并进入世界；已有记录时先停止。
+actinium.debug.scene_failed=渲染现场抓取失败：%s
+actinium.debug.scene_complete=渲染现场已保存：%s（%s 条记录）
+actinium.debug.scene.enabled=启用现场抓取
+actinium.debug.scene.next_frame=抓取下一帧
+actinium.debug.scene.continuous=开始连续记录
+actinium.debug.scene.stop=停止记录
+actinium.debug.scene.invalid=筛选条件无效：%s
+actinium.debug.scene.kind.any=全部对象
+actinium.debug.scene.kind.frame=帧
+actinium.debug.scene.kind.world=世界
+actinium.debug.scene.kind.entity=实体
+actinium.debug.scene.kind.block_entity=方块实体
+actinium.debug.scene.kind.section=地形 section
+actinium.debug.scene.kind.pass=光影 pass
+actinium.debug.scene.kind.resource=资源
+actinium.debug.scene.filter.any=筛选字段留空。
+actinium.debug.scene.filter.frame=筛选字段留空。
+actinium.debug.scene.filter.world=字段：dimension、name。示例：dimension=0
+actinium.debug.scene.filter.entity=字段：id、type、dimension、renderer。示例：id=42
+actinium.debug.scene.filter.block_entity=字段：x、y、z、dimension、type、renderer。示例：x=0;y=64;z=0
+actinium.debug.scene.filter.section=section 坐标：x、y、z、dimension。示例：x=0;y=4;z=0
+actinium.debug.scene.filter.pass=字段：name。示例：name=shadow
+actinium.debug.scene.filter.resource=字段：name、type。精确匹配，多个字段用分号隔开。
+actinium.debug.scene.evidence.state=状态快照
+actinium.debug.scene.evidence.state_changes=状态变化
+actinium.debug.scene.evidence.stacks=Java 调用栈
+actinium.debug.scene.evidence.resources=资源信息
+actinium.debug.scene.evidence.pixels=像素读取
+actinium.debug.scene.status.disabled=已关闭
+actinium.debug.scene.status.ready=就绪
+actinium.debug.scene.status.armed=等待世界帧
+actinium.debug.scene.status.recording=记录中
+actinium.debug.scene.status.complete=已保存
+actinium.debug.scene.status.failed=失败
