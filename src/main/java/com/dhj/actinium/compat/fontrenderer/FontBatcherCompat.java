@@ -63,7 +63,9 @@ public final class FontBatcherCompat {
 
     /** Reads NeoFontRender presence once and records it when font diagnostics are enabled. */
     private static boolean resolveNeoFontRenderLoaded() {
-        final boolean loaded = Mods.NEOFONTRENDER;
+        final ClassLoader loader = FontBatcherCompat.class.getClassLoader();
+        final boolean loaded = Mods.NEOFONTRENDER
+                || (loader != null && loader.getResource("neofontrender/NeoFontRender.class") != null);
         if (Boolean.getBoolean("actinium.fontDebug")) {
             LOGGER.info("font-batcher-check neofontrender={} renderer={}", loaded, FontRenderer.class.getName());
         }
