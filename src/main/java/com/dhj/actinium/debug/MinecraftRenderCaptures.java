@@ -31,6 +31,7 @@ public final class MinecraftRenderCaptures {
         return RenderCaptures.open(new RenderSubject(RenderSubject.Kind.ENTITY, Map.of(
             "id", Integer.toString(entity.getEntityId()),
             "type", key == null ? entity.getClass().getName() : key.toString(),
+            "class", entity.getClass().getName(),
             "dimension", Integer.toString(entity.dimension),
             "renderer", renderer.getClass().getName())), stage, context(), false);
     }
@@ -45,8 +46,13 @@ public final class MinecraftRenderCaptures {
         fields.put("y", Integer.toString(position.getY()));
         fields.put("z", Integer.toString(position.getZ()));
         fields.put("type", key == null ? tile.getClass().getName() : key.toString());
+        fields.put("class", tile.getClass().getName());
         fields.put("renderer", renderer.getClass().getName());
-        if (tile.hasWorld()) fields.put("dimension", Integer.toString(tile.getWorld().provider.getDimension()));
+        if (tile.hasWorld()) {
+            var block = tile.getBlockType().getRegistryName();
+            if (block != null) fields.put("block", block.toString());
+            fields.put("dimension", Integer.toString(tile.getWorld().provider.getDimension()));
+        }
         return RenderCaptures.open(new RenderSubject(RenderSubject.Kind.BLOCK_ENTITY, fields), stage, context(), false);
     }
 

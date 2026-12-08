@@ -40,8 +40,6 @@ import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.debug.IrisGlDebug;
 import com.gtnewhorizons.angelica.debugger.cpu.RenderStageDiagnosticsImpl;
 import com.gtnewhorizons.angelica.debugger.cpu.CpuStageRecorderImpl;
-import com.gtnewhorizons.angelica.debugger.inventory.RenderInventoryFactoryImpl;
-import com.gtnewhorizons.angelica.glsm.debug.RenderInventories;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExports;
 import com.gtnewhorizons.angelica.debugger.jfr.RecordingExportsImpl;
@@ -97,7 +95,6 @@ public final class DebugEntrypoint {
     public static void initialize() {
         RenderCaptures.install(SCENE);
         configureScene();
-        RenderInventories.install(new RenderInventoryFactoryImpl());
         IrisGlDebug.installStateDiagnostics(new RenderStateDiagnosticsImpl(SCENE, new GlStateAccessImpl(), new BackendCaptureGraphicsImpl(),
             IrisGlDebug::mainFramebufferSnapshot,
             new LogDiagnosticOutputImpl("ActiniumGLDebug")));

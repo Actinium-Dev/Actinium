@@ -41,8 +41,6 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
   像素读取直接调用后端并恢复临时绑定，避免产生额外的游戏状态变化事件；整数颜色保留完整 32 位取值。
   PBR 图集上传时按需导出各 mip 的 PNG，保存到会话旁的 `.images` 目录，JSONL 记录相对路径和资源身份。
   读取、保存或恢复失败结束会话；SDL GPU 暂无同步像素读取，事件记录 `backend_readback_unavailable`。
-  世界渲染清单通过 glsm 的 `RenderInventoryFactory` 创建会话，debugger 保存地形位置并集、
-  实体与方块实体去重统计，生成 UTF-8 TSV 并异步写入；根项目负责 Minecraft 对象和视图检查。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。
 
 ## 构建模型
@@ -462,9 +460,7 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 - **`command/`**：`TogglePassCommand` —— dev 环境调试命令，切换渲染 pass。
 - **`debug/`**：`ActiniumDiagnostics`（生产诊断日志）、`ActiniumStartupDebugConfig`、
   `CoreProfileContextAttributes`、`OpenGlVersion`（GL 版本检测）。
-  世界渲染清单启用后，区块任务将贡献网格的方块位置随构建结果交给渲染线程。
-  `TerrainRenderInventory` 按区块节累计已安装网格与主视图绘制候选，
-  `WorldRenderInventory` 记录实体渲染回调并将会话快照交给后台线程写入 TSV。
+  手动采集将构建任务、网格代次、实际绘制批次与实体渲染操作写入同一会话。
 - **`gui/`**：`ActiniumVideoOptionsScreen`（自绘视频选项屏）、`ActiniumGameOptionPages`、
   `ActiniumWindowModeController` / `FullscreenMode`、`MinecraftOptionsStorage` /
   `VanillaBooleanOptionBinding`、`VintageDrawContext` / `VintageInteractionContext`。

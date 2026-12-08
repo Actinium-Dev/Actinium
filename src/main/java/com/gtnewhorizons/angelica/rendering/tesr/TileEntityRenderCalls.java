@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.BeaconRendererAccess;
@@ -39,7 +38,6 @@ public final class TileEntityRenderCalls {
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
         Throwable failure = null;
         try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity")) {
-            WorldRenderInventory.recordBlockEntity(tile, renderer);
             TesrBrackets.renderTileEntity(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
         } catch (Throwable thrown) {
             failure = thrown;
@@ -60,7 +58,6 @@ public final class TileEntityRenderCalls {
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
         Throwable failure = null;
         try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity_fast")) {
-            WorldRenderInventory.recordBlockEntity(tile, renderer);
             if (shadow) {
                 ShadowFastTesr.render(dispatcher, renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
             } else {

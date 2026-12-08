@@ -1,5 +1,8 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+
 import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -238,7 +241,7 @@ public final class EntityShadowReplay {
         }
         replayed++;
         long replayToken = RenderProfiling.beginCpu(Z_REPLAY);
-        try {
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, record.renderer, "entity_replay")) {
             ModelPartBatcher.INSTANCE.beginReplay(mainFromShadow);
             commands.replay(record.start, record.end);
             GLStateManager.applyExitState(record.exitState);

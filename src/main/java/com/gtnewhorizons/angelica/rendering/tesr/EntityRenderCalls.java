@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
@@ -161,7 +160,6 @@ public final class EntityRenderCalls {
                 if (outlines) {
                     drawRenderer(renderer, entity, x, y, z, yaw, partialTicks);
                 } else {
-                    WorldRenderInventory.recordEntity(entity, renderer);
                     TesrBrackets.renderEntity(renderer, entity, x, y, z, yaw, partialTicks);
                 }
             }

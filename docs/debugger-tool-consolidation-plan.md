@@ -1,6 +1,6 @@
 # 调试工具精简与渲染现场抓取计划
 
-日期：2026-12-07。状态：实施中，前三批已提交并通过自动化验证，第四批正在实现。
+日期：2026-12-08。状态：实施中，手动采集已接入，正在删除重复诊断工具。
 
 本计划接续 [JGDT 调试重构方案](jgdt-debugger-refactor-plan.md)，工具取舍与交互以本文为准。
 
@@ -197,6 +197,9 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 - 像素证据已并入手动会话，记录 draw framebuffer、颜色与深度、sampler、纹理别名及 PBR 图集 PNG；删除旧 PBR 和云诊断开关。整数纹理保持 32 位精度，读取后恢复 framebuffer、纹理单元与 pixel-pack 状态，文件写入失败结束会话。完整 `check build`、实际 OpenGL、Java 21/25 双产物和 Tracy 验证通过，日志为 `build/debugger-pixel-consolidation-check.log`。
 
 - GL 状态诊断迁移提交为 `eeda98080`，shader 决策、sampler 分配、uniform 和材质 UV 进入手动会话，删除旧实体摘要与计数。随后将 vanilla translucent 扩展入口及 Celeritas 地形绘制纳入嵌套操作，删除独立 GL diff 探针。通用快照补充 cull、scissor 与 GLSM alpha 状态；真实 OpenGL 测试验证绕过缓存的差异、未知状态跳过比较及查询不产生 GL 错误。完整 `check build`、双产物与 Tracy 验证通过，日志为 `build/debugger-gl-state-consolidation-check.log`。
+
+- draw 与字体诊断已提交为 `8e8c391b2`、`1f7697638`。顶点样本按实际格式解码，保留 buffer 读取位置；字体事件进入手动会话，删除独立日志、条数限制及重复开关。完整 `check build`、OpenGL 测试、Java 21/25 双产物及 Tracy 验证通过，日志为 `build/debugger-draw-font-consolidation-check.log`。
+- 世界渲染清单已删除，实体与方块实体身份进入手动会话，实体重放补充操作关联；移除累计位置统计、TSV 后台输出、设置与三语文本。完整 `check build`、4 项 OpenGL 测试、Java 21/25 双产物与 Tracy 验证通过，日志为 `build/debugger-inventory-consolidation-check.log`。
 
 ## 验收
 

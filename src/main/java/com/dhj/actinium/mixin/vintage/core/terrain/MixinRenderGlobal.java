@@ -2,7 +2,6 @@ package com.dhj.actinium.mixin.vintage.core.terrain;
 
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
-import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.debug.TerrainPassCapture;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
@@ -503,9 +502,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     {
                         ++this.countEntitiesRendered;
                         long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                        if (EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
-                            WorldRenderInventory.recordReplayedEntity(entity, this.renderManager);
-                        } else {
+                        if (!EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
                             EntityRenderCalls.renderStatic(this.renderManager, entity, partialTicks, false);
                         }
                         if (renderCallStartNanos != 0L) {

@@ -5,7 +5,6 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -109,23 +108,14 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
                 TranslucencyLayers.INSTANCE.beginFrame();
             }
             if (outerPass) {
-                WorldRenderInventory.beginWorldPass(this.mc);
-            }
-            if (outerPass) {
                 original.call(pass, partialTicks, finishTimeNano);
             } else {
                 TranslucencyLayers.INSTANCE.renderNested(() -> original.call(pass, partialTicks, finishTimeNano));
             }
         } finally {
             try {
-                try {
-                    if (layerFrame) {
-                        TranslucencyLayers.INSTANCE.endFrame();
-                    }
-                } finally {
-                    if (outerPass) {
-                        WorldRenderInventory.endWorldPass();
-                    }
+                if (layerFrame) {
+                    TranslucencyLayers.INSTANCE.endFrame();
                 }
             } finally {
                 RenderWorldRecursionGuard.exit();
