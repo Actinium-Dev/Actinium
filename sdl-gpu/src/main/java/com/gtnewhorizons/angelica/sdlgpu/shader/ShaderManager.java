@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.config.SystemProperties;
+import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
@@ -57,15 +58,13 @@ import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -1388,44 +1387,19 @@ public final class ShaderManager {
         }
     }
 
-    private static void dumpLogicOpSource(int program, long key, String src) {
-        try {
-            final Path dir = Path.of("patched_shaders");
-            Files.createDirectories(dir);
-            Files.writeString(dir.resolve("logicop_" + program + "_" + Long.toHexString(key) + ".fsh"), src);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump glLogicOp variant for program {}: {}", program, e.toString());
-        }
+    private static void dumpLogicOpSource(int program, long key, String source) {
+        ShaderCapture.source("sdl:" + program, "logic_op_variant",
+            () -> Map.of("program", program, "key", key, "fragment", source));
     }
 
-    private static boolean linkDumpDirCleared;
-
-    private static void dumpLinkedSource(int program, String vertexSrc, String fragmentSrc) {
-        final Path dir = SystemProperties.shaderDumpDir("link");
-        if (dir == null) return;
-        try {
-            Files.createDirectories(dir);
-            if (!linkDumpDirCleared) {
-                linkDumpDirCleared = true;
-                try (var entries = Files.list(dir)) {
-                    for (Path p : entries.toList()) Files.deleteIfExists(p);
-                }
-            }
-            Files.writeString(dir.resolve("prog" + program + "_vs.glsl"), vertexSrc);
-            Files.writeString(dir.resolve("prog" + program + "_fs.glsl"), fragmentSrc);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump linked source for program {}: {}", program, e.toString());
-        }
+    private static void dumpLinkedSource(int program, String vertexSource, String fragmentSource) {
+        ShaderCapture.source("sdl:" + program, "link",
+            () -> Map.of("program", program, "vertex", vertexSource, "fragment", fragmentSource));
     }
 
-    private static void dumpVariantSource(int program, String src) {
-        try {
-            final Path dir = Path.of("patched_shaders");
-            Files.createDirectories(dir);
-            Files.writeString(dir.resolve("variant_" + program + ".vsh"), src);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump vertex attribute conversion variant for program {}: {}", program, e.toString());
-        }
+    private static void dumpVariantSource(int program, String source) {
+        ShaderCapture.source("sdl:" + program, "vertex_variant",
+            () -> Map.of("program", program, "vertex", source));
     }
 
     private static boolean sameVaryingLayout(List<VsOutput> base, List<VsOutput> variant) {

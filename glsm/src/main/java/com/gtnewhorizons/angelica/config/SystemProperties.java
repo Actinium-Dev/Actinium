@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.config;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import net.minecraft.launchwrapper.Launch;
 
-import java.nio.file.Path;
 
 /**
  * JVM properties that switch GLSM away from its default behaviour. These are read before the
@@ -50,13 +50,8 @@ public final class SystemProperties {
     /** Directory used to extract bundled MoltenVK libraries on macOS. */
     public static final String MOLTENVK_DIR = "actinium/natives/moltenvk";
 
-    /** Shader diagnostics follow the in-game GLSM debug setting. */
-    public static boolean dumpShaders() { return GLSMDebug.isEnabled(); }
-
-    /** A diagnostic phase writes its translated sources into this directory when debugging is enabled. */
-    public static Path shaderDumpDir(String phase) {
-        return dumpShaders() ? Path.of("actinium_dumps", phase) : null;
-    }
+    /** Enables shader representations for an active manual resource capture. */
+    public static boolean dumpShaders() { return RenderCaptures.accepts(CaptureEvidence.RESOURCES); }
 
     /** Reports the mapping environment supplied by the loader. */
     public static boolean isDeobf() {

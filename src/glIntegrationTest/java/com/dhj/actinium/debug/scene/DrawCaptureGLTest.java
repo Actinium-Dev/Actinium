@@ -17,6 +17,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.StateSyncVerifier;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
@@ -26,6 +27,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -54,7 +56,7 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
         try (CaptureSession session = CaptureSession.create(directory)) {
             RenderCaptures.install(session);
             session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.PASS, "name=selected"),
-                EnumSet.of(CaptureEvidence.STATE)));
+                EnumSet.of(CaptureEvidence.STATE, CaptureEvidence.RESOURCES)));
             GlDiagnostics diagnostics = new GlDiagnosticsImpl(session, new BackendCaptureGraphicsImpl());
             assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
             session.beginFrame(1, Map::of);
@@ -62,6 +64,7 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
                 diagnostics.logStreamingDraw(0, -1, -1, 2, 0, 0, false, 0, 0, packed);
                 FontRenderCapture.event("unselected", () -> { fail("Unselected metadata evaluated"); return Map.of(); });
                 sdlCapture.draw(null, "unselected", 0, 0, 0, 0, 0, 0);
+                ShaderCapture.binary("unselected", "spv", null);
             }
             int[] vertex = {Float.floatToRawIntBits(1.25f), Float.floatToRawIntBits(-2f), Float.floatToRawIntBits(3.5f),
                 Float.floatToRawIntBits(.25f), Float.floatToRawIntBits(.75f), 0xFFFFFFFF, 0x007F00FF, 0x00F000A0};
@@ -83,6 +86,12 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
                 sdl.uniformStaging(sdl.boundProgramObj).uniformDataBySlot[0][0] = 0.75f;
                 sdlCapture.indirect(sdl, GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, 0x100000040L, 4, 20);
                 StateSyncVerifier.verify(1, 2, 3, 4, 5, 6, 7, 8);
+                ByteBuffer binary = ByteBuffer.wrap(new byte[]{0, 1, 2, 3, 4});
+                binary.position(1).limit(4);
+                ShaderCapture.binary("cross:1:vertex", "spv", binary);
+                assertEquals(1, binary.position());
+                assertEquals(4, binary.limit());
+                ShaderCapture.source("compat:vertex", "compat_transform", () -> Map.of("original", "void main() {}"));
                 diagnostics.logStreamingDraw(GL11.GL_TRIANGLES, format.getVertexFlags(), format.getVertexSize(), 2,
                     format.getVertexSize() * 2, 0, false, 0, 0, packed);
                 for (int i = 0; i < 1200; i++) {
@@ -120,6 +129,10 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(64, sdlDraw.getAsJsonArray("attributes").get(0).getAsJsonObject().get("bufferOffset").getAsInt());
             assertEquals(0x100000040L, events(records, "sdl_draw_indirect").getFirst().getAsJsonObject("data").get("offset").getAsLong());
             assertEquals(4, events(records, "sdl_state_difference").size());
+            List<JsonObject> sources = events(records, "shader_source");
+            assertEquals(2, sources.size());
+            assertArrayEquals(new byte[]{1, 2, 3}, Base64.getDecoder().decode(sources.getFirst().getAsJsonObject("data").get("data").getAsString()));
+            assertEquals("void main() {}", sources.getLast().getAsJsonObject("data").get("original").getAsString());
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
             session.beginFrame(2, Map::of);

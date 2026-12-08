@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -14,16 +15,10 @@ import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -101,13 +96,6 @@ public class CompatShaderTransformer {
         "gl_ProjectionMatrixInverse", "actinium_ProjectionMatrixInverse",
         "gl_NormalMatrix", "actinium_NormalMatrix"
     );
-
-    private static final Path DUMP_DIR;
-    private static final AtomicInteger dumpCounter = new AtomicInteger(0);
-
-    static {
-        DUMP_DIR = Boolean.parseBoolean(System.getProperty("angelica.dumpShaders", "false")) ? Paths.get("compat_shaders") : null;
-    }
 
     private static final int CACHE_SIZE = 32;
     private record CacheKey(String source, boolean isFragment) {}
@@ -1146,33 +1134,11 @@ public class CompatShaderTransformer {
     }
 
     private static void dumpShader(String original, String transformed, boolean isFragment, boolean wasTransformed) {
-        if (DUMP_DIR == null) return;
-        final int id = dumpCounter.getAndIncrement();
-        final String suffix = isFragment ? ".frag.glsl" : ".vert.glsl";
-        try {
-            Files.createDirectories(DUMP_DIR);
-            final String caller = identifyCaller();
-            final String header = "// Compat shader dump #" + id + " (" + (isFragment ? "fragment" : "vertex") + ")"
-                + "\n// Transformed: " + wasTransformed
-                + "\n// Caller: " + caller + "\n\n";
-            Files.writeString(DUMP_DIR.resolve(id + "_original" + suffix), header + original, StandardCharsets.UTF_8);
-            Files.writeString(DUMP_DIR.resolve(id + "_transformed" + suffix), header + transformed, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            LOGGER.warn("Failed to dump compat shader: {}", e.getMessage());
-        }
+        ShaderCapture.source(isFragment ? "compat:fragment" : "compat:vertex", "compat_transform",
+            () -> Map.of("stage", isFragment ? "fragment" : "vertex", "transformed", wasTransformed,
+                "original", original, "result", transformed));
     }
 
-    private static String identifyCaller() {
-        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
-            final String cls = frame.getClassName();
-            if (!cls.startsWith("com.gtnewhorizons.angelica.glsm.")
-                && !cls.startsWith("java.")
-                && !cls.equals("org.lwjgl.opengl.GL20")) {
-                return cls + "." + frame.getMethodName() + ":" + frame.getLineNumber();
-            }
-        }
-        return "unknown";
-    }
 
     private static final Pattern ATTRIBUTE_PATTERN = Pattern.compile("\\battribute\\b");
     private static final Pattern VARYING_PATTERN = Pattern.compile("\\bvarying\\b");

@@ -203,9 +203,13 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 
 - 实体诊断已迁入手动会话：批处理资格、提前提交、材质与特效拒绝、重放拒绝、物品即时绘制、模型输入与延迟纹理绑定逐次记录，删除独立开关和定时汇总。完整 `check build`、21 项 OpenGL 测试、Java 21/25 双产物及 Tracy 验证通过，日志为 `build/debugger-entity-consolidation-check.log`。测试覆盖同一操作关联、1,200 次重复事件、共享调用栈、范围筛选和实际绘制状态恢复。
 
+- 环境诊断已提交为 `abaa59e7e`。启动文本汇总改为每次手动会话的环境快照，保存模组版本、设置与符合加载条件的 Mixin 配置；Gibbed 路径进入对象事件。完整 `check build`、Java 21/25 双产物、JGDT 打包及 Tracy 验证通过，日志为 `build/debugger-environment-check.log`。
+
+- SDL 逐次绘制、管线差异、uniform 和模型输入已并入手动会话，删除独立 FFP 文本输出及帧末计数。提交为 `3959dbf56`。定向 OpenGL 测试通过，覆盖实例数、64 位间接偏移、uniform 快照、顶点属性与筛选，日志为 `build/debugger-sdl-capture-test.log`。
+
 ## 验收
 
-- 环境诊断已提交为 `abaa59e7e`。启动文本汇总改为每次手动会话的环境快照，保存模组版本、设置与符合加载条件的 Mixin 配置；Gibbed 路径进入对象事件。完整 `check build`、Java 21/25 双产物、JGDT 打包及 Tracy 验证通过，日志为 `build/debugger-environment-check.log`。
+- shader 编译与变换结果已进入资源事件，删除独立目录输出和 JVM 开关。重定向器改由 DEBUG 启动入口提供 GUI 保存值，逐次记录未映射调用。SDL 验证配置在设备创建前传入。完整 `check build`、OpenGL 测试、Java 21/25 双产物与 Tracy 验证通过，日志为 `build/debugger-capture-cleanup-check.log`。
 
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。
 - Tracy CPU/GPU 区间、任务关联及断线重连继续有效；JFR 手动录制、停止和导出有效。

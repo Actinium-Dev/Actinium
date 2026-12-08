@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.debug.flight.GlFlightRecordingImpl;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.redirect.RedirectorDebugOptions;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.profiling.Presentations;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
@@ -87,6 +88,8 @@ public final class DebugEntrypoint {
 
     public static void initializeEarly() {
         DebugCapabilities.install(true);
+        RedirectorDebugOptions.configure(ActiniumStartupDebugConfig.enableRedirectorDebug(),
+            ActiniumStartupDebugConfig.enableRedirectorLogSpam(), ActiniumStartupDebugConfig.enableClassDump());
         CAPTURE.initialize(ActiniumStartupDebugConfig.enableRenderDoc(), ActiniumStartupDebugConfig.renderDocPath(),
             ActiniumStartupDebugConfig.enableRenderDocVulkanLayer());
     }

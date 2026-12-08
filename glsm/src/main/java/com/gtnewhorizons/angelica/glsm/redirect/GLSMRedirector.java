@@ -2,7 +2,6 @@ package com.gtnewhorizons.angelica.glsm.redirect;
 
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.asm.ClassConstantPoolParser;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -25,7 +24,6 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Core GL call redirector for GLSM. Rewrites bytecode so that GL calls go through {@code GLStateManager}
@@ -60,8 +58,6 @@ public class GLSMRedirector {
         "glPopDebugGroup"
     );
 
-    private static final Set<String> UNMAPPED_SEEN = ConcurrentHashMap.newKeySet();
-    private static final Set<String> DEBUG_SEEN = ConcurrentHashMap.newKeySet();
 
     private static final String GLSYNC_TYPE = "Lorg/lwjgl/opengl/GLSync;";
 
@@ -1309,7 +1305,7 @@ public class GLSMRedirector {
     }
 
     private static boolean detectionEnabled() {
-        return GLSMDebug.isEnabled();
+        return RedirectorDebugOptions.enableDebug();
     }
 
     private static boolean isDebugCall(String owner, String name) {
@@ -1325,17 +1321,11 @@ public class GLSMRedirector {
     }
 
     private static void reportUnmapped(String className, String owner, String name, String desc) {
-        if (!detectionEnabled()) return;
-        if (UNMAPPED_SEEN.add(owner + "." + name + desc)) {
-            LOGGER.warn("Unmapped GL call {}.{}{} in {} reached the redirector; it bypasses GLSM state tracking and hits the real GL directly.", owner, name, desc, className);
-        }
+        if (detectionEnabled()) LOGGER.warn("unmapped_gl_call class={} owner={} method={} descriptor={}", className, owner, name, desc);
     }
 
     private static void reportDebugPassthrough(String className, String owner, String name, String desc) {
-        if (!detectionEnabled()) return;
-        if (DEBUG_SEEN.add(owner + "." + name + desc)) {
-            LOGGER.info("Debug-output call {}.{}{} in {} bypasses GLSM and reaches the real GL.", owner, name, desc, className);
-        }
+        if (detectionEnabled()) LOGGER.info("direct_gl_debug_call class={} owner={} method={} descriptor={}", className, owner, name, desc);
     }
 
     private static final class RedirectMap<K> extends Object2ObjectOpenHashMap<K, K> {

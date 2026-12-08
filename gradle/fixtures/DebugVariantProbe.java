@@ -1,6 +1,7 @@
 import com.dhj.actinium.debug.DebugEntrypoint;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.redirect.RedirectorDebugOptions;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
@@ -24,8 +25,18 @@ import java.util.jar.JarFile;
 public final class DebugVariantProbe {
     public static void main(String[] arguments) throws Exception {
         boolean debug = Boolean.parseBoolean(arguments[0]);
+        Path startupConfig = Path.of("config", "actinium-options.json");
+        Files.createDirectories(startupConfig.getParent());
+        Files.writeString(startupConfig, """
+            {"debug":{"enable_redirector_debug":true,"enable_redirector_log_spam":true,"enable_redirector_class_dump":true}}
+            """);
         if (DebugEntrypoint.isAvailable() != debug) throw new AssertionError("Wrong variant entry");
         DebugEntrypoint.initializeEarly();
+        Files.delete(startupConfig);
+        if (RedirectorDebugOptions.enableDebug() != debug || RedirectorDebugOptions.enableLogSpam() != debug
+            || RedirectorDebugOptions.enableClassDump() != debug) {
+            throw new AssertionError("Startup redirector choices bypassed artifact selection");
+        }
         if (DebugCapabilities.isAvailable() != debug) throw new AssertionError("Wrong capability");
         if (DebugEntrypoint.mixinConfigs().isEmpty() == debug) throw new AssertionError("Wrong Mixin registration");
         SodiumGameOptions.DebugSettings settings = new SodiumGameOptions.DebugSettings();

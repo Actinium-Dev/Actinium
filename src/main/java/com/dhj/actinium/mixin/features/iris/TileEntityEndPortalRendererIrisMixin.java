@@ -37,7 +37,7 @@ public abstract class TileEntityEndPortalRendererIrisMixin {
         }
         ci.cancel();
 
-        if (IrisGlDebug.shouldLogPortalRenderEvents()) {
+        if (IrisGlDebug.isEnabled()) {
             IrisGlDebug.event("end_portal", Map.of("type", te.getClass().getName(), "relativePosition", new double[]{x, y, z}));
         }
 

@@ -41,18 +41,6 @@ public final class IrisGlDebug {
         RenderCaptures.event(CaptureEvidence.STATE, type, data, CaptureStackSite.DETECTION);
     }
 
-    public static boolean shouldLogGlsmEvent() {
-        return shouldCaptureGlState();
-    }
-
-    public static boolean shouldLogTextureUnitEvents() {
-        return isEnabled();
-    }
-
-    public static boolean shouldLogPortalRenderEvents() {
-        return isEnabled();
-    }
-
     public static synchronized void installPixelDiagnostics(RenderPixelDiagnostics receiver) {
         if (pixels != null) throw new IllegalStateException("Render pixel diagnostics already installed");
         pixels = Objects.requireNonNull(receiver);

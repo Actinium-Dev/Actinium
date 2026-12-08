@@ -5,7 +5,6 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.MoltenVK;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.sdlgpu.SDLHostHooks;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ImageAtomicsProbe;
@@ -327,7 +326,7 @@ public final class Device {
             LOG.info("SDL GPU driver requested: '{}'", requestedDriver);
         }
 
-        final boolean gpuDebug = SystemProperties.LWJGL_DEBUG || (GLStateManager.getInitConfig() != null && GLStateManager.getInitConfig().isLwjglDebug());
+        final boolean gpuDebug = GLSMConfig.sdlGpuDebug;
         device = createGPUDevice(gpuDebug, candidates, requestClipDistance);
         if (device == 0 && VideoDriverRecovery.shouldRetryOnX11(SDL_GetCurrentVideoDriver(), vulkanLoaderAvailable(), System.getenv("DISPLAY"))) {
             device = VideoDriverRecovery.retryUnderX11(() -> createGPUDevice(gpuDebug, candidates, requestClipDistance));

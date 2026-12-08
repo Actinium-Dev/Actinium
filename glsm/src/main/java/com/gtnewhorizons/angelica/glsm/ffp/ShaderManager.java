@@ -22,7 +22,6 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL20;
 
-import java.nio.file.Paths;
 import java.util.Arrays;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -55,16 +54,6 @@ public final class ShaderManager {
     @Getter
     private static boolean enabled;
     private static boolean vertexFormatOverrideRegistered;
-
-    public ShaderManager() {
-        configureCacheDump();
-    }
-
-    private void configureCacheDump() {
-        if (Boolean.parseBoolean(System.getProperty("angelica.dumpShaders", "false"))) {
-            cache.setDumpDir(Paths.get("ffp_shaders"));
-        }
-    }
 
     public static ShaderManager getInstance() {
         return GLStateManager.getFfp();
@@ -359,7 +348,6 @@ public final class ShaderManager {
 
     public void resetForContextMigration() {
         cache = new ShaderCache();
-        configureCacheDump();
         invalidateProgram();
     }
 

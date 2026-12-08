@@ -42,12 +42,15 @@ GL 绘制、纹理单元、末地传送门和字体诊断统一使用手动渲�
 采集启动时保存环境、模组版本、图形设备、光影包、配置和满足加载条件的 Mixin 配置列表；
 `eligibleMixinConfigs` 表示配置选择结果。Gibbed 绘制路径进入当前实体操作的事件流。
 原生产诊断开关与重复启动日志已删除。
+SDL 管线、顶点输入、FFP uniform、实例数和间接绘制参数进入同一会话。
+`sdl_state_difference` 记录 GLSM 缓存与 SDL ContextState 的差异，调用栈标记检测位置。
 这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
 和 `actinium.productionDiagnostics` JVM 参数已移除。
 
 LWJGL 调试上下文（`debug.enable_lwjgl_debug`）在启动时读取保存值，控制 OpenGL 驱动回调、
-对象名称、阶段分组和事件标记，修改后需要重启。SDL 标记初始化读取该开关。
+对象名称、阶段分组和事件标记，修改后需要重启。SDL 设备验证与标记初始化读取该开关。
 普通产物的启动诊断配置始终关闭；标记初始化不再扫描环境变量和 Linux 进程映射。
+重定向器的日志和 class 导出读取同一份启动配置，修改后需要重启；未映射调用按发生次数记录。
 
 自动进世界和有限时长基准测试仅包含在 DEBUG 产物中，由 `DebugEntrypoint.registerStartupActions()`
 按 GUI 选择注册。世界启动、截图和场景准备位于 `src/debug`；`debugger` 的 `BenchmarkSession`
@@ -102,6 +105,10 @@ RenderDoc 请求在下一帧处理，JFR 快照异步写入。
 例如 `name=composite5`；阴影视图名称为 `shadow`。程序选择与输出附件使用资源证据记录。
 PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源，再按事件中的实际名称追加 `name` 条件。
 记录开始后执行资源重载才能捕获加载过程。GL marker 与 JSONL 共用会话、帧、视图和操作编号。
+资源证据还包含 FFP 源码、兼容变换前后源码、SDL 链接与程序变体、SPIR-V、HLSL、MSL 和 DXBC 编译结果。
+这些数据使用 `shader_source` 事件，二进制结果标记 `encoding=base64`；相同输入重复编译分别记录。
+源码抓取依赖实际编译或转换调用，使用已缓存程序的单帧抓取保留现有程序身份。
+原 `angelica.dumpShaders` JVM 参数和独立 shader dump 目录已移除。
 
 地形筛选使用 section 坐标，例如 `x=3;y=4;z=5;dimension=0`。构建与上传过程需在连续记录期间触发重建；
 单帧抓取记录已安装网格的代次和绘制命令范围。构建未被采集会话记录时，`buildObserved` 为 `false`；
