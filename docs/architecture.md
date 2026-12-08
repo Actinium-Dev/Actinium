@@ -94,6 +94,10 @@ moltenvk（独立分发，不参与主 jar 合并）
   相邻范围合并后仍保留每个 section 的贡献，按成员筛选时状态归属为整个共享批次。
   可选 GPU 命令读取抛出异常时，采集写入失败事件与终态并输出日志，渲染继续执行。
   普通产物跳过诊断编号分配、网格来源数组与批次成员列表。
+  地形资源证据在模型 quad 和 vanilla 缓冲编码前复制材质、位置、UV、颜色、光照与法线，
+  AO 决策、光照缓存和面插值按发生次数写入同一构建操作。记录分别标明世界与 section 局部坐标。
+  shader 源码、兼容变换和 SDL 交叉编译结果通过 `ShaderCapture` 写入资源事件，二进制使用 Base64。
+  重定向器的启动配置由 DEBUG 入口传入；Celeritas 的 GL 对象名称和阶段分组统一调用 GLSM `GLDebug`。
 - Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
   finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间
   作为独立工作量，按线程、阶段和 pass 向 JGDT 输出总量、最大值、样本数及帧范围。

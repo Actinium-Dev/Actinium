@@ -117,6 +117,10 @@ PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源�
 通过 `elementCount` 和 `instanceCount` 检查该槽位是否产生绘制。
 SDL 阴影体素化使用 `terrain_voxel_batch` 记录输入范围，`terrain_voxel_dispatch` 记录实际提交；
 两者使用同一操作编号，`regionIndex` 与 `firstInvocation` 标识 section 对应的 compute 调用范围。
+地形资源证据包含 `terrain_quad` 和 `ao_*`。前者保存编码前的材质、pass、位置、UV、颜色、光照与法线，
+覆盖模型 quad 和 vanilla 缓冲转换；后者保存 AO 决策、邻居光照、面插值与顶点颜色。
+位置字段标明世界坐标或 section 局部坐标，事件关联所属构建任务，光影关闭时仍可采集。
+AO 原有的条数限制和 `actinium.aoDebug` 参数已删除。
 
 实体与方块实体的类型、Java 类、renderer 和位置从手动采集 JSONL 的操作记录读取。
 实体重放保留独立操作；地形按构建任务、网格代次和实际绘制批次关联。

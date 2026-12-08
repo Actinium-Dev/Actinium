@@ -1,6 +1,6 @@
 # 基于 JGDT 的渲染调试重构方案
 
-后续工具取舍与渲染现场抓取按 [调试工具精简计划](debugger-tool-consolidation-plan.md) 执行，本文保留原重构与验证记录。
+本文归档原重构与验证记录，正文中的 JitPack、自动掉帧、GL DEBUG 和独立诊断开关属于当时实现。当前依赖使用 MorphismMC Maven 发布版本；工具取舍与渲染现场抓取见 [调试工具精简计划](debugger-tool-consolidation-plan.md)，操作入口见 [渲染选项](options.md#性能分析与手动抓帧)。
 
 创建日期：2026-12-05。更新日期：2026-12-07。Actinium 基线：`main / 7ac216200`。JGDT 上游基线：`7dc1ae6299bad003e394f0be0a9518ab5052fdeb`。JitPack fork：`521d0c3971ab2913daca478ffd0ef9e4c51ed58b`。状态：方案内代码已完成，自动化验证通过，待集中实机验收。
 

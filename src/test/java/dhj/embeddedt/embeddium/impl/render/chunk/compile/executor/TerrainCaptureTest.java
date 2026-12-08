@@ -14,6 +14,13 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
@@ -79,15 +86,26 @@ class TerrainCaptureTest {
         session.beginFrame(41, Map::of);
         RenderSection selected = new RenderSection(null, 3, 4, 5, 0);
         RenderSection excluded = new RenderSection(null, 9, 4, 5, 0);
+        Material material = new Material(TerrainRenderPass.builder().name("test_solid")
+            .primitiveType(QuadPrimitiveType.TRIANGULATED).vertexType(ChunkMeshFormats.COMPACT).build(),
+            AlphaCutoffParameter.ZERO, true);
+        var vertices = ChunkVertexEncoder.Vertex.uninitializedQuad();
+        vertices[0].x = 3.5f;
+        vertices[0].u = 0.25f;
+        vertices[0].v = 0.75f;
+        vertices[0].light = 0xF000F0;
         long selectedOperation;
         try (CaptureScope ignored = RenderCaptures.open(selected.captureSubject(), "terrain_build", 0, false)) {
             selectedOperation = RenderCaptures.context().operationId();
+            TerrainCapture.quad("block_model", material, vertices, () -> Map.of("blockId", 1));
+            vertices[0].x = 14;
             for (int i = 0; i < 12; i++) {
                 AODebug.logFaceData("face", 11, 12, 13, "UP", true,
                     new float[]{0.1f, 0.2f, 0.3f, 0.4f}, new float[]{0.5f, 0.6f, 0.7f, 0.8f});
             }
         }
         try (CaptureScope ignored = RenderCaptures.open(excluded.captureSubject(), "terrain_build", 0, false)) {
+            TerrainCapture.quad("excluded", null, null, () -> { fail("Unselected quad extracted"); return Map.of(); });
             AODebug.logFaceData("face", 99, 99, 99, "DOWN", false, new float[]{1}, new float[]{2});
         }
         session.stop("test_finished");
@@ -104,6 +122,16 @@ class TerrainCaptureTest {
         assertEquals("world", data.get("positionSpace").getAsString());
         assertEquals(JsonParser.parseString("[0.1,0.2,0.3,0.4]"), data.get("corners"));
         assertEquals(JsonParser.parseString("[0.5,0.6,0.7,0.8]"), data.get("result"));
+        List<JsonObject> quads = events().stream().filter(record -> record.get("type").getAsString().equals("terrain_quad")).toList();
+        assertEquals(1, quads.size());
+        assertEquals(selectedOperation, quads.getFirst().get("operationId").getAsLong());
+        JsonObject quad = quads.getFirst().getAsJsonObject("data");
+        assertEquals("test_solid", quad.get("pass").getAsString());
+        assertEquals(material.bits(), quad.get("material").getAsInt());
+        JsonObject vertex = quad.getAsJsonArray("vertices").get(0).getAsJsonObject();
+        assertEquals(JsonParser.parseString("[3.5,0.0,0.0]"), vertex.get("position"));
+        assertEquals(JsonParser.parseString("[0.25,0.75]"), vertex.get("uv"));
+        assertEquals(0xF000F0, vertex.get("light").getAsInt());
     }
 
     @Test void workerAndUploadKeepOriginalSubmissionAcrossFrames() throws Exception {
