@@ -38,6 +38,9 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.glDepthFunc(GL11.GL_LESS);
         GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
         GLStateManager.glViewport(0, 0, 64, 64);
+        GLStateManager.glDisable(GL11.GL_CULL_FACE);
+        GLStateManager.glDisable(GL11.GL_SCISSOR_TEST);
+        GLStateManager.glScissor(0, 0, 64, 64);
         int texture = GLStateManager.glGenTextures();
         try (CaptureSession session = CaptureSession.create(directory, new BackendCaptureGraphicsImpl())) {
             RenderCaptures.install(session);
@@ -54,6 +57,9 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
                 GLStateManager.glViewport(2, 3, 40, 41);
                 GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, texture);
                 GL11.glDepthFunc(GL11.GL_ALWAYS);
+                GL11.glEnable(GL11.GL_CULL_FACE);
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                GL11.glScissor(4, 5, 20, 21);
             }
             assertEquals(GL11.GL_ALWAYS, GL11.glGetInteger(GL11.GL_DEPTH_FUNC));
             assertEquals(GL13.GL_TEXTURE0, GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
@@ -73,12 +79,24 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
             var state = exit.getAsJsonObject("data").getAsJsonObject("state");
             assertEquals(GL11.GL_LEQUAL, state.getAsJsonObject("cached").get("depthFunc").getAsInt());
             assertEquals(GL11.GL_ALWAYS, state.getAsJsonObject("driver").get("depthFunc").getAsInt());
+            assertFalse(state.getAsJsonObject("cached").get("cull").getAsBoolean());
+            assertTrue(state.getAsJsonObject("driver").get("cull").getAsBoolean());
+            assertFalse(state.getAsJsonObject("cached").get("scissor").getAsBoolean());
+            assertTrue(state.getAsJsonObject("driver").get("scissor").getAsBoolean());
+            assertEquals(JsonParser.parseString("[4,5,20,21]"), state.getAsJsonObject("driver").get("scissorBox"));
+            assertEquals("glsm_fixed_function_emulation", state.get("alphaStateSource").getAsString());
+            for (String field : List.of("cull", "scissor", "scissorBox")) {
+                assertTrue(state.getAsJsonArray("differences").asList().stream().anyMatch(value ->
+                    value.getAsJsonObject().get("field").getAsString().equals(field)), field);
+            }
             assertTrue(state.getAsJsonArray("differences").asList().stream().anyMatch(value ->
                 value.getAsJsonObject().get("field").getAsString().equals("depthFunc")));
             int cubeTexture = GLStateManager.glGenTextures();
             try {
                 GLStateManager.glBindTexture(GL13.GL_TEXTURE_CUBE_MAP, cubeTexture);
                 GLStateManager.ctx().depthTest.setUnknownState();
+                GLStateManager.ctx().cullState.setUnknownState();
+                GLStateManager.ctx().scissorTest.setUnknownState();
                 GL11.glEnable(GL11.GL_DEPTH_TEST);
                 Map<String, ?> observed = new BackendCaptureGraphicsImpl().snapshot();
                 Map<?, ?> cached = (Map<?, ?>) observed.get("cached");
@@ -88,6 +106,8 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(false, ((Map<?, ?>) observed.get("knownState")).get("depthTest"));
                 List<?> differences = (List<?>) observed.get("differences");
                 assertTrue(differences.stream().noneMatch(value -> ((Map<?, ?>) value).get("field").equals("depthTest")));
+                assertTrue(differences.stream().noneMatch(value -> ((Map<?, ?>) value).get("field").equals("cull")));
+                assertTrue(differences.stream().noneMatch(value -> ((Map<?, ?>) value).get("field").equals("scissor")));
                 assertEquals(cubeTexture, GL11.glGetInteger(GL13.GL_TEXTURE_BINDING_CUBE_MAP));
                 assertEquals(texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
@@ -131,6 +151,8 @@ class RenderCaptureGLTest extends GLStateManagerIntegrationFixture {
             }
         } finally {
             GLStateManager.glDepthFunc(GL11.GL_LESS);
+            GLStateManager.glDisable(GL11.GL_CULL_FACE);
+            GLStateManager.glDisable(GL11.GL_SCISSOR_TEST);
             GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, 0);
             GLStateManager.glDeleteTextures(texture);
             GLStateManager.retireDisplayContext(identity);

@@ -196,6 +196,8 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 
 - 像素证据已并入手动会话，记录 draw framebuffer、颜色与深度、sampler、纹理别名及 PBR 图集 PNG；删除旧 PBR 和云诊断开关。整数纹理保持 32 位精度，读取后恢复 framebuffer、纹理单元与 pixel-pack 状态，文件写入失败结束会话。完整 `check build`、实际 OpenGL、Java 21/25 双产物和 Tracy 验证通过，日志为 `build/debugger-pixel-consolidation-check.log`。
 
+- GL 状态诊断迁移提交为 `eeda98080`，shader 决策、sampler 分配、uniform 和材质 UV 进入手动会话，删除旧实体摘要与计数。随后将 vanilla translucent 扩展入口及 Celeritas 地形绘制纳入嵌套操作，删除独立 GL diff 探针。通用快照补充 cull、scissor 与 GLSM alpha 状态；真实 OpenGL 测试验证绕过缓存的差异、未知状态跳过比较及查询不产生 GL 错误。完整 `check build`、双产物与 Tracy 验证通过，日志为 `build/debugger-gl-state-consolidation-check.log`。
+
 ## 验收
 
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。

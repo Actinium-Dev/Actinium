@@ -11,6 +11,8 @@
 
 筛选使用 `字段=值`，多个条件用分号分隔，全部条件必须匹配。例如实体 `id=123`、pass `name=composite3`、资源 `name=minecraft:textures/atlas/blocks_n.png`。资源名称以实际加载路径为准。
 
+地形 pass 可选 `name=celeritas_translucent` 等层名。`name=vanilla_translucent` 包含 vanilla 单参数入口及第三方注入；该范围内的变化按实际调用记录。入口、出口快照分别保存缓存与驱动状态，alpha-test 标明来自 GLSM 固定管线模拟。
+
 | 证据 | 内容 |
 |---|---|
 | 状态快照 | 操作入口与出口的缓存、后端状态及差异 |

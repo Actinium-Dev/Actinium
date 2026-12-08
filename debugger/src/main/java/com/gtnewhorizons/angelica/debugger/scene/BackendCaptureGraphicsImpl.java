@@ -40,11 +40,14 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
         result.put("available", true);
         result.put("backend", backend.getName());
         result.put("cached", cached);
+        result.put("alphaStateSource", "glsm_fixed_function_emulation");
         result.put("resourceIdentityScope", "graphics_context");
         result.put("resourceIdentityAvailable", GLStateManager.getBoundContextToken() != null);
         result.put("cacheEnabled", GLStateManager.isCachingEnabled() && !GLStateManager.BYPASS_CACHE);
         result.put("knownState", Map.of("depthTest", context.depthTest.isStateKnown(),
-            "blend", context.blendMode.isStateKnown(), "blendFunc", !context.blendState.isFuncUnknown()));
+            "alphaTest", context.alphaTest.isStateKnown(), "cull", context.cullState.isStateKnown(),
+            "scissor", context.scissorTest.isStateKnown(), "blend", context.blendMode.isStateKnown(),
+            "blendFunc", !context.blendState.isFuncUnknown()));
         result.put("resourceIds", Map.of(
             "program", CaptureResources.reference("program", context.activeProgram),
             "framebufferDraw", CaptureResources.reference("framebuffer", context.drawFramebuffer),
@@ -63,6 +66,9 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
                 String name = field.getKey();
                 if (!cached.containsKey(name)) continue;
                 if (name.equals("depthTest") && !context.depthTest.isStateKnown()) continue;
+                if (name.equals("alphaTest") && !context.alphaTest.isStateKnown()) continue;
+                if (name.equals("cull") && !context.cullState.isStateKnown()) continue;
+                if (name.equals("scissor") && !context.scissorTest.isStateKnown()) continue;
                 if (name.equals("blend") && !context.blendMode.isStateKnown()) continue;
                 if ((name.startsWith("blendSrc") || name.startsWith("blendDst")) && context.blendState.isFuncUnknown()) continue;
                 if (name.equals("program") && context.activeProgram == 0 && context.ffp.isActive()) continue;
@@ -97,6 +103,14 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
         state.put("depthTest", context.depthTest.isEnabled());
         state.put("depthWrite", context.depthState.isMaskEnabled());
         state.put("depthFunc", context.depthState.getFunc());
+        state.put("alphaTest", context.alphaTest.isEnabled());
+        state.put("alphaFunc", context.alphaState.getFunction());
+        state.put("alphaReference", context.alphaState.getReference());
+        state.put("cull", context.cullState.isEnabled());
+        state.put("cullFace", context.polygonState.getCullFaceMode());
+        state.put("scissor", context.scissorTest.isEnabled());
+        var scissor = context.scissorState;
+        state.put("scissorBox", List.of(scissor.x, scissor.y, scissor.width, scissor.height));
         state.put("blend", context.blendMode.isEnabled());
         state.put("blendSrcRgb", context.blendState.getSrcRgb());
         state.put("blendDstRgb", context.blendState.getDstRgb());
@@ -124,6 +138,9 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
         state.put("depthTest", backend.getBoolean(GL11.GL_DEPTH_TEST));
         state.put("depthWrite", backend.getBoolean(GL11.GL_DEPTH_WRITEMASK));
         state.put("depthFunc", backend.getInteger(GL11.GL_DEPTH_FUNC));
+        state.put("cull", backend.getBoolean(GL11.GL_CULL_FACE));
+        state.put("cullFace", backend.getInteger(GL11.GL_CULL_FACE_MODE));
+        state.put("scissor", backend.getBoolean(GL11.GL_SCISSOR_TEST));
         state.put("blend", backend.getBoolean(GL11.GL_BLEND));
         state.put("blendSrcRgb", backend.getInteger(GL14.GL_BLEND_SRC_RGB));
         state.put("blendDstRgb", backend.getInteger(GL14.GL_BLEND_DST_RGB));
@@ -132,6 +149,8 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
         state.put("blendEquationRgb", backend.getInteger(GL14.GL_BLEND_EQUATION));
         state.put("blendEquationAlpha", backend.getInteger(GL20.GL_BLEND_EQUATION_ALPHA));
         IntBuffer values = BufferUtils.createIntBuffer(4);
+        backend.getInteger(GL11.GL_SCISSOR_BOX, values);
+        state.put("scissorBox", List.of(values.get(0), values.get(1), values.get(2), values.get(3)));
         backend.getInteger(GL11.GL_VIEWPORT, values);
         state.put("viewport", List.of(values.get(0), values.get(1), values.get(2), values.get(3)));
         backend.getInteger(GL11.GL_COLOR_WRITEMASK, values);
