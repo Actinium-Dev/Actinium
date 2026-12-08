@@ -6,7 +6,7 @@ import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.array.GlVertexArray;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttributeBinding;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
-import dhj.embeddedt.embeddium.impl.gl.debug.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.DirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.IndirectMultiDrawBatch;
@@ -152,7 +152,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             int commands = 0;
             boolean useBlockFaceCulling = this.useBlockFaceCulling();
 
-            GLDebug.pushGroup(770, renderPass.name() + " terrain pass");
+            GLDebug.pushGroup(renderPass.name() + " terrain pass");
 
             ChunkShaderInterface shader = this.activeProgram.getInterface();
             shader.setProjectionMatrix(matrices.projection());

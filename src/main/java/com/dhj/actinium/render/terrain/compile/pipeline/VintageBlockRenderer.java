@@ -46,6 +46,9 @@ import dhj.embeddedt.embeddium.impl.model.light.LightPipeline;
 import dhj.embeddedt.embeddium.impl.model.light.LightPipelineProvider;
 import dhj.embeddedt.embeddium.impl.model.light.data.QuadLightData;
 import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.impl.model.quad.BakedQuadView;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadOrientation;
@@ -191,7 +194,7 @@ public class VintageBlockRenderer {
 
         var lighter = this.lighters.getLighter(aoEnabled ? LightMode.SMOOTH : LightMode.FLAT);
 
-        AODebug.logRenderDecision(
+        if (AODebug.isEnabled()) AODebug.logRenderDecision(
             "block",
             Block.getIdFromBlock(state.getBlock()),
             pos.getX(),
@@ -576,6 +579,13 @@ public class VintageBlockRenderer {
         }
 
         var vertexBuffer = builder.getVertexBuffer(normalFace);
+        if (RenderCaptures.wants(CaptureEvidence.RESOURCES)) {
+            TerrainCapture.quad("block_model", material, vertices, () -> Map.of(
+                "block", String.valueOf(this.currentState.getBlock().getRegistryName()),
+                "blockId", Block.getIdFromBlock(this.currentState.getBlock()),
+                "shaderBlockId", this.currentShaderBlockId, "metadata", this.currentMetadata,
+                "layer", this.currentRenderLayer.name(), "blockPosition", new int[]{localX, localY, localZ}));
+        }
         vertexBuffer.push(vertices, material);
     }
 }

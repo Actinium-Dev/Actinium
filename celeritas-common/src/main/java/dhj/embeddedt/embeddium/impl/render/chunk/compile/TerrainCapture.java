@@ -18,10 +18,34 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
 
 /** Copies terrain submission identity through worker execution and upload ownership. */
 public final class TerrainCapture {
     private TerrainCapture() {}
+
+    /** Copies material and vertex inputs before the encoder consumes reusable quad storage. */
+    public static void quad(String source, Material material, ChunkVertexEncoder.Vertex[] vertices,
+                            Supplier<Map<String, ?>> identity) {
+        RenderCaptures.event(CaptureEvidence.RESOURCES, "terrain_quad", () -> {
+            Map<String, Object> data = new LinkedHashMap<>(identity.get());
+            data.put("source", source);
+            data.put("phase", "encoder_input");
+            data.put("pass", material.pass.name());
+            data.put("material", material.bits());
+            data.put("positionSpace", "section_local");
+            List<Map<String, ?>> copied = new ArrayList<>(vertices.length);
+            for (ChunkVertexEncoder.Vertex vertex : vertices) {
+                copied.add(Map.of("position", new float[]{vertex.x, vertex.y, vertex.z},
+                    "uv", new float[]{vertex.u, vertex.v}, "color", vertex.color, "light", vertex.light,
+                    "vanillaNormal", vertex.vanillaNormal, "trueNormal", vertex.trueNormal));
+            }
+            data.put("vertices", copied);
+            return data;
+        }, CaptureStackSite.DETECTION);
+    }
 
     /** Allocates a distinct submission operation before the task crosses threads. */
     public static CaptureContext submit(ChunkBuilderTask<?> task, String kind) {

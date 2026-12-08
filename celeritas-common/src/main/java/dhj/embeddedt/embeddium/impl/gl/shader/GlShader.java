@@ -7,7 +7,7 @@ import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import dhj.embeddedt.embeddium.impl.gl.debug.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 
 /**
  * A compiled OpenGL shader object.

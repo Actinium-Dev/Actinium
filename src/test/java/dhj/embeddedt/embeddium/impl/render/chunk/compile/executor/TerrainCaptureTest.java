@@ -13,6 +13,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
@@ -68,6 +69,42 @@ class TerrainCaptureTest {
         DebugCapabilities.install(previousDebug);
     }
     @AfterAll static void close() { session.close(); }
+
+    @Test void aoEvidenceUsesSelectedSectionAndResourceEvidenceWithoutLimits() throws IOException {
+        session.endFrame(true);
+        session.stop("select_resources");
+        session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.SECTION, "x=3;y=4;z=5"),
+            EnumSet.of(CaptureEvidence.RESOURCES)));
+        assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+        session.beginFrame(41, Map::of);
+        RenderSection selected = new RenderSection(null, 3, 4, 5, 0);
+        RenderSection excluded = new RenderSection(null, 9, 4, 5, 0);
+        long selectedOperation;
+        try (CaptureScope ignored = RenderCaptures.open(selected.captureSubject(), "terrain_build", 0, false)) {
+            selectedOperation = RenderCaptures.context().operationId();
+            for (int i = 0; i < 12; i++) {
+                AODebug.logFaceData("face", 11, 12, 13, "UP", true,
+                    new float[]{0.1f, 0.2f, 0.3f, 0.4f}, new float[]{0.5f, 0.6f, 0.7f, 0.8f});
+            }
+        }
+        try (CaptureScope ignored = RenderCaptures.open(excluded.captureSubject(), "terrain_build", 0, false)) {
+            AODebug.logFaceData("face", 99, 99, 99, "DOWN", false, new float[]{1}, new float[]{2});
+        }
+        session.stop("test_finished");
+        List<JsonObject> records = Files.readAllLines(session.status().file()).stream()
+            .map(line -> JsonParser.parseString(line).getAsJsonObject())
+            .filter(record -> record.get("type").getAsString().equals("ao_face")).toList();
+        assertEquals(12, records.size());
+        JsonObject first = records.getFirst();
+        assertTrue(records.stream().allMatch(record -> record.get("operationId").getAsLong() == selectedOperation));
+        JsonObject data = first.getAsJsonObject("data");
+        assertEquals("face", data.get("stage").getAsString());
+        assertEquals("UP", data.get("direction").getAsString());
+        assertEquals(JsonParser.parseString("[11,12,13]"), data.get("position"));
+        assertEquals("world", data.get("positionSpace").getAsString());
+        assertEquals(JsonParser.parseString("[0.1,0.2,0.3,0.4]"), data.get("corners"));
+        assertEquals(JsonParser.parseString("[0.5,0.6,0.7,0.8]"), data.get("result"));
+    }
 
     @Test void workerAndUploadKeepOriginalSubmissionAcrossFrames() throws Exception {
         Task task = new Task();

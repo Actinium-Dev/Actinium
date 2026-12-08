@@ -210,6 +210,7 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 ## 验收
 
 - shader 编译与变换结果已进入资源事件，删除独立目录输出和 JVM 开关。重定向器改由 DEBUG 启动入口提供 GUI 保存值，逐次记录未映射调用。SDL 验证配置在设备创建前传入。完整 `check build`、OpenGL 测试、Java 21/25 双产物与 Tracy 验证通过，日志为 `build/debugger-capture-cleanup-check.log`。
+- AO、地形材质、模型 quad 和 vanilla 缓冲输入已进入手动 terrain 资源事件，删除 AO 独立文本日志、计数上限和 JVM 覆盖；Celeritas GLDebug 复用 GLSM 公共实现。定向 `TerrainCaptureTest` 7 项通过，日志为 `build/debugger-ao-test.log`。
 
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。
 - Tracy CPU/GPU 区间、任务关联及断线重连继续有效；JFR 手动录制、停止和导出有效。
