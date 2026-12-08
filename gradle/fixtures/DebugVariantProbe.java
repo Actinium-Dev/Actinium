@@ -29,27 +29,19 @@ public final class DebugVariantProbe {
         if (DebugCapabilities.isAvailable() != debug) throw new AssertionError("Wrong capability");
         if (DebugEntrypoint.mixinConfigs().isEmpty() == debug) throw new AssertionError("Wrong Mixin registration");
         SodiumGameOptions.DebugSettings settings = new SodiumGameOptions.DebugSettings();
-        if (settings.enableCrashRecording() || settings.enableActiniumGlDebug()
-            || settings.enableTextureUnitDebug() || settings.enablePortalRenderDebug() || settings.enableProductionDiagnostics()
+        if (settings.enableCrashRecording()
+            || settings.enableProductionDiagnostics()
             || settings.collectCpuProfiles() || settings.collectGpuProfiles()) {
             throw new AssertionError("New settings started diagnostics");
         }
         settings.enableCrashRecording = true;
-        settings.enableActiniumGlDebug = true;
         settings.profilerTracy = true;
         settings.profilerTracyGpu = true;
-        settings.enableTextureUnitDebug = true;
-        settings.enablePortalRenderDebug = true;
         settings.enableProductionDiagnostics = true;
-        if (settings.enableCrashRecording() != debug || settings.enableActiniumGlDebug() != debug
+        if (settings.enableCrashRecording() != debug
             || settings.collectCpuProfiles() != debug || settings.collectGpuProfiles() != debug
-            || settings.enableTextureUnitDebug() != debug || settings.enablePortalRenderDebug() != debug
             || settings.enableProductionDiagnostics() != debug) {
             throw new AssertionError("Saved selections bypassed artifact capability");
-        }
-        settings.enableActiniumGlDebug = false;
-        if (settings.enableTextureUnitDebug() || settings.enablePortalRenderDebug()) {
-            throw new AssertionError("Detailed GL events bypassed the GL diagnostic selection");
         }
         if (GlFlightRecording.isEnabled() || GLSMDebug.isEnabled()) {
             throw new AssertionError("Capability initialization started recording");

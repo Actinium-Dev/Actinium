@@ -33,15 +33,15 @@ DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、�
 崩溃前记录通过 `debug.enable_crash_recording` 单独开启，记录器实现在 `debugger` 子项目。
 日志由对应诊断开关控制，已生成消息持续输出，禁止按条数或重复内容停止记录。
 
-纹理单元 DEBUG（`debug.enable_texture_unit_debug`）记录基础颜色、光照贴图纹理单元和
-管线输入更新。末地传送门渲染 DEBUG（`debug.enable_portal_render_debug`）逐次记录替代
-末地传送门渲染器的类型与坐标。两项均需要同时开启 GL DEBUG，默认关闭，应用后立即生效。
+GL 绘制、纹理单元、末地传送门和字体诊断统一使用手动渲染现场的状态证据。
+事件保存对象关联、绘制参数、顶点属性、shader 选择与字体纹理信息，按当前对象筛选采集。
+旧 GL、纹理单元和传送门独立开关已删除。字体事件逐次保存，已删除条数上限与 `actinium.fontDebug` JVM 开关。
 生产诊断由 `debug.enable_production_diagnostics` 控制，Mixin 应用和 Gibbed 渲染路径事件逐次记录。
 这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
 和 `actinium.productionDiagnostics` JVM 参数已移除。
 
 LWJGL 调试上下文（`debug.enable_lwjgl_debug`）在启动时读取保存值，控制 OpenGL 驱动回调、
-对象名称、阶段分组和事件标记，修改后需要重启。SDL 标记初始化读取该开关与 GL DEBUG 的有效值。
+对象名称、阶段分组和事件标记，修改后需要重启。SDL 标记初始化读取该开关。
 普通产物的启动诊断配置始终关闭；标记初始化不再扫描环境变量和 Linux 进程映射。
 
 自动进世界和有限时长基准测试仅包含在 DEBUG 产物中，由 `DebugEntrypoint.registerStartupActions()`

@@ -13,11 +13,6 @@ public final class IrisDebugOptions {
 
     /** Bridge implemented by the host mod; reads its own config live. */
     public interface Bridge {
-        boolean enableActiniumGlDebug();
-        /** Enables texture-unit events within the host's GL diagnostic selection. */
-        boolean enableTextureUnitDebug();
-        /** Enables end-portal rendering events within the host's GL diagnostic selection. */
-        boolean enablePortalRenderDebug();
         boolean enableFrameGlErrorCheck();
         boolean enablePostRenderGlErrorCheck();
         boolean collectGpuProfiles();
@@ -40,20 +35,8 @@ public final class IrisDebugOptions {
         bridge = newBridge;
     }
 
-    public static boolean enableActiniumGlDebug() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enableActiniumGlDebug();
-    }
 
-    public static boolean enableTextureUnitDebug() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enableTextureUnitDebug();
-    }
 
-    public static boolean enablePortalRenderDebug() {
-        Bridge b = bridge;
-        return DebugCapabilities.isAvailable() && b != null && b.enablePortalRenderDebug();
-    }
 
     public static boolean enableFrameGlErrorCheck() {
         Bridge b = bridge;

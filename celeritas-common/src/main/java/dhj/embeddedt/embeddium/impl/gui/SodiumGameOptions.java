@@ -341,12 +341,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Benchmark duration in seconds; zero keeps the entered world open. */
         public int benchmarkDurationSeconds = 0;
         public boolean ignoreFramebufferErrors = false;
-        public boolean enableActiniumGlDebug = false;
         public boolean enableLwjglDebug = false;
-        /** Adds texture-unit events to GL diagnostics. */
-        public boolean enableTextureUnitDebug = false;
-        /** Adds replacement end-portal renderer events to GL diagnostics. */
-        public boolean enablePortalRenderDebug = false;
         public boolean enableFrameGlErrorCheck = false;
         public boolean enablePostRenderGlErrorCheck = false;
         public boolean disableErrorChecks = false;
@@ -374,25 +369,13 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             return DebugCapabilities.isAvailable() && autoEnterRecentWorld;
         }
 
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enableActiniumGlDebug() {
-            return DebugCapabilities.isAvailable() && enableActiniumGlDebug;
-        }
 
         /** Applies artifact availability without changing the saved choice. */
         public boolean enableLwjglDebug() {
             return DebugCapabilities.isAvailable() && enableLwjglDebug;
         }
 
-        /** Requires both the DEBUG artifact and the GL diagnostic selection. */
-        public boolean enableTextureUnitDebug() {
-            return enableActiniumGlDebug() && enableTextureUnitDebug;
-        }
 
-        /** Requires both the DEBUG artifact and the GL diagnostic selection. */
-        public boolean enablePortalRenderDebug() {
-            return enableActiniumGlDebug() && enablePortalRenderDebug;
-        }
 
         /** Enables GPU queries only when Tracy and its GPU timeline are selected. */
         public boolean collectGpuProfiles() {

@@ -153,20 +153,8 @@ public class Actinium {
         DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
 
-            @Override
-            public boolean enableActiniumGlDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGlDebug();
-            }
 
-            @Override
-            public boolean enableTextureUnitDebug() {
-                return ActiniumRuntime.options().debug.enableTextureUnitDebug();
-            }
 
-            @Override
-            public boolean enablePortalRenderDebug() {
-                return ActiniumRuntime.options().debug.enablePortalRenderDebug();
-            }
 
             @Override
             public boolean enableFrameGlErrorCheck() {

@@ -87,8 +87,7 @@ public final class ActiniumDiagnostics {
                 + ",modelRendererDisplayLists=" + ActiniumRuntimeOptions.useModelRendererDisplayLists()
                 + ",fastLitItemRendering=" + ActiniumRuntimeOptions.useFastLitItemRendering()
                 + ",fastLitItemDisplayLists=" + ActiniumRuntimeOptions.useFastLitItemDisplayLists()
-                + "} debug{gl=" + options.debug.enableActiniumGlDebug
-                + ",cpuProfile=" + options.debug.collectCpuProfiles()
+                + "} debug{cpuProfile=" + options.debug.collectCpuProfiles()
                  + ",gpuProfile=" + options.debug.collectGpuProfiles()
                  + ",preGlError=" + options.debug.enableFrameGlErrorCheck
                 + ",postGlError=" + options.debug.enablePostRenderGlErrorCheck

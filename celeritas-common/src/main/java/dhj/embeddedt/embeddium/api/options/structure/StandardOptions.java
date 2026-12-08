@@ -85,7 +85,6 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> USE_FASTER_CLOUDS = OptionIdentifier.create(EMBEDDIUM_MOD_ID, "use_faster_clouds");
         public static final OptionIdentifier<Void> ACTINIUM_PRODUCTION_DIAGNOSTICS = OptionIdentifier.create(ACTINIUM_MOD_NAME, "production_diagnostics");
         public static final OptionIdentifier<Void> ACTINIUM_IGNORE_FRAMEBUFFER_ERRORS = OptionIdentifier.create(ACTINIUM_MOD_NAME, "ignore_framebuffer_errors");
-        public static final OptionIdentifier<Void> ACTINIUM_GL_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "gl_debug");
         public static final OptionIdentifier<Void> ACTINIUM_LWJGL_DEBUG = OptionIdentifier.create(ACTINIUM_MOD_NAME, "lwjgl_debug");
         public static final OptionIdentifier<Void> ACTINIUM_FRAME_GL_ERROR_CHECK = OptionIdentifier.create(ACTINIUM_MOD_NAME, "frame_gl_error_check");
         public static final OptionIdentifier<Void> ACTINIUM_POST_RENDER_GL_ERROR_CHECK = OptionIdentifier.create(ACTINIUM_MOD_NAME, "post_render_gl_error_check");
