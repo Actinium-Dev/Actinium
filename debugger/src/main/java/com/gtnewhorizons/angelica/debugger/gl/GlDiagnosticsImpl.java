@@ -1,383 +1,267 @@
 package com.gtnewhorizons.angelica.debugger.gl;
 
-import com.gtnewhorizons.angelica.glsm.debug.GlDiagnostics;
-import java.util.Objects;
-import java.util.function.BooleanSupplier;
-
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureGraphics;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.debug.GlDiagnostics;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL30;
-
 import java.nio.ByteBuffer;
-import java.util.concurrent.atomic.AtomicLong;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetFloat;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
-
+/** Records submitted draw metadata and vertex evidence in the selected manual operation. */
 public final class GlDiagnosticsImpl implements GlDiagnostics {
-    private static final Logger LOGGER = LogManager.getLogger("GLSMDebug");
+    private final CaptureSession capture;
+    private final CaptureGraphics graphics;
 
-    private static final AtomicLong streamCount = new AtomicLong();
-    private static final AtomicLong quadCount = new AtomicLong();
-    private static final AtomicLong ffpCount = new AtomicLong();
-    private static final AtomicLong drawCount = new AtomicLong();
-    private static final AtomicLong clientArrayCount = new AtomicLong();
-    private static final AtomicLong bufferBuilderCount = new AtomicLong();
-    private static final AtomicLong vertexBufferCount = new AtomicLong();
-    private static final AtomicLong programDrawCount = new AtomicLong();
+    public GlDiagnosticsImpl(CaptureSession capture, CaptureGraphics graphics) {
+        this.capture = Objects.requireNonNull(capture);
+        this.graphics = Objects.requireNonNull(graphics);
+    }
 
-    private final BooleanSupplier enabled;
-    private final BooleanSupplier worldRendering;
+    @Override public boolean isEnabled() { return capture.wants(CaptureEvidence.STATE); }
+    @Override public boolean shouldLogDrawDiagnostics() { return isEnabled(); }
 
-    public GlDiagnosticsImpl(BooleanSupplier enabled, BooleanSupplier worldRendering) {
-        this.enabled = Objects.requireNonNull(enabled, "enabled");
-        this.worldRendering = Objects.requireNonNull(worldRendering, "worldRendering");
+    @Override
+    public void logStreamingDraw(int drawMode, int flags, int vertexSize, int vertexCount, int byteCount, int firstVertex, boolean persistent, int vao, int bufferId, ByteBuffer packed) {
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("drawMode", drawMode);
+            data.put("flags", flags);
+            data.put("vertexSize", vertexSize);
+            data.put("vertexCount", vertexCount);
+            data.put("byteCount", byteCount);
+            data.put("firstVertex", firstVertex);
+            data.put("persistent", persistent);
+            data.put("vao", vao);
+            data.put("bufferId", bufferId);
+            List<Map<String, ?>> samples = vertices(packed, flags, vertexSize, vertexCount);
+            data.put("vertexSampleCount", samples.size());
+            data.put("vertices", samples);
+            data.put("attributes", attributes(null));
+            data.put("attributeSource", "glsm");
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "streaming_draw", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
     @Override
-    public boolean isEnabled() {
-        return enabled.getAsBoolean();
-    }
-
-    public void logStreamingDraw(
-        int drawMode,
-        int flags,
-        int vertexSize,
-        int vertexCount,
-        int byteCount,
-        int firstVertex,
-        boolean persistent,
-        int vao,
-        int bufferId,
-        ByteBuffer packed
-    ) {
-        if (!shouldLogWorldRender()) return;
-        final long count = streamCount.incrementAndGet();
-
-        LOGGER.info(
-            "stream-draw #{} thread={} mode={} flags=0x{} vertexSize={} vertices={} bytes={} firstVertex={} path={} vao={} vbo={} cachedVao={} cachedVbo={} cachedEbo={} attribs=[{}] sample=[{}]",
-            count,
-            Thread.currentThread().getName(),
-            drawModeName(drawMode),
-            Integer.toHexString(flags),
-            vertexSize,
-            vertexCount,
-            byteCount,
-            firstVertex,
-            persistent ? "persistent" : "orphan",
-            vao,
-            bufferId,
-            GLStateManager.getBoundVAO(),
-            GLStateManager.getBoundVBO(),
-            GLStateManager.getBoundEBO(),
-            attributeSummary(),
-            vertexSample(packed, flags, vertexSize, vertexCount));
-    }
-
     public void logQuadConversion(int firstVertex, int vertexCount, int eboId, int prevEbo, long indexOffset) {
-        if (!shouldLogWorldRender()) return;
-        final long count = quadCount.incrementAndGet();
-
-        int actualVao = -1;
-        int actualEbo = -1;
+        if (!isEnabled()) return;
         try {
-            actualVao = BackendManager.RENDER_BACKEND.getInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-            actualEbo = BackendManager.RENDER_BACKEND.getInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
-        } catch (RuntimeException exception) {
-            LOGGER.warn("Failed to query draw bindings", exception);
-        }
-
-        LOGGER.info(
-            "quad-convert #{} firstVertex={} vertices={} quads={} maxVertex={} indexOffset={} ebo={} prevEbo={} cachedEbo={} actualVao={} actualEbo={}",
-            count,
-            firstVertex,
-            vertexCount,
-            vertexCount / 4,
-            firstVertex + Math.max(0, vertexCount - 1),
-            indexOffset,
-            eboId,
-            prevEbo,
-            GLStateManager.getBoundEBO(),
-            actualVao,
-            actualEbo);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("firstVertex", firstVertex);
+            data.put("vertexCount", vertexCount);
+            data.put("eboId", eboId);
+            data.put("prevEbo", prevEbo);
+            data.put("indexOffset", indexOffset);
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "quad_conversion", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logFfpPreDraw(int flags) {
-        if (!shouldLogWorldRender()) return;
-        final long count = ffpCount.incrementAndGet();
-
-        LOGGER.info("ffp-predraw #{} flags=0x{}", count, Integer.toHexString(flags));
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("flags", flags);
+            capture.event(CaptureEvidence.STATE, "ffp_pre_draw", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logDrawArrays(String path, int mode, int first, int count) {
-        if (!shouldLogWorldRender()) return;
-        final long draw = drawCount.incrementAndGet();
-
-        LOGGER.info(
-            "draw-arrays #{} path={} mode={} first={} count={} vao={} vbo={} ebo={} attribs=[{}]",
-            draw,
-            path,
-            drawModeName(mode),
-            first,
-            count,
-            GLStateManager.getBoundVAO(),
-            GLStateManager.getBoundVBO(),
-            GLStateManager.getBoundEBO(),
-            attributeSummary());
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("path", path);
+            data.put("mode", mode);
+            data.put("first", first);
+            data.put("count", count);
+            data.put("attributes", attributes(null));
+            data.put("attributeSource", "glsm");
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "draw_arrays", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logDrawElements(String path, int mode, int count, int type, long offset) {
-        if (!shouldLogWorldRender()) return;
-        final long draw = drawCount.incrementAndGet();
-
-        LOGGER.info(
-            "draw-elements #{} path={} mode={} count={} type=0x{} offset={} vao={} vbo={} ebo={} attribs=[{}]",
-            draw,
-            path,
-            drawModeName(mode),
-            count,
-            Integer.toHexString(type),
-            offset,
-            GLStateManager.getBoundVAO(),
-            GLStateManager.getBoundVBO(),
-            GLStateManager.getBoundEBO(),
-            attributeSummary());
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("path", path);
+            data.put("mode", mode);
+            data.put("count", count);
+            data.put("type", type);
+            data.put("offset", offset);
+            data.put("attributes", attributes(null));
+            data.put("attributeSource", "glsm");
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "draw_elements", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logClientArrayUpload(int totalBytes, int capacity, int targetVbo, int savedVbo, int[] offsets) {
-        if (!shouldLogWorldRender()) return;
-        final long count = clientArrayCount.incrementAndGet();
-
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < VAOManager.MAX_ATTRIBS; i++) {
-            if (offsets[i] < 0) continue;
-            final VAOManager.Attrib attrib = GLStateManager.getVertexAttrib(i);
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(i)
-                .append(":dst=").append(offsets[i])
-                .append(",remaining=").append(attrib.clientPointer == null ? -1 : attrib.clientPointer.remaining())
-                .append(",pos=").append(attrib.clientPointer == null ? -1 : attrib.clientPointer.position())
-                .append(",lim=").append(attrib.clientPointer == null ? -1 : attrib.clientPointer.limit())
-                .append(",size=").append(attrib.size)
-                .append(",type=0x").append(Integer.toHexString(attrib.type))
-                .append(",stride=").append(attrib.stride)
-                .append(",norm=").append(attrib.normalized);
-        }
-
-        LOGGER.info(
-            "client-array-upload #{} totalBytes={} capacity={} targetVbo={} savedVbo={} vao={} attribs=[{}]",
-            count,
-            totalBytes,
-            capacity,
-            targetVbo,
-            savedVbo,
-            GLStateManager.getBoundVAO(),
-            sb);
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("totalBytes", totalBytes);
+            data.put("capacity", capacity);
+            data.put("targetVbo", targetVbo);
+            data.put("savedVbo", savedVbo);
+            data.put("attributes", attributes(offsets));
+            data.put("attributeSource", "glsm");
+            capture.event(CaptureEvidence.STATE, "client_array_upload", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
-    public void logBufferBuilderUpload(
-            String format,
-            int drawMode,
-            int vertexFlags,
-            int stride,
-            int vertexCount,
-            int byteCount,
-            int vao,
-            int vbo) {
-        if (!shouldLogWorldRender()) return;
-        final long count = bufferBuilderCount.incrementAndGet();
-
-        LOGGER.info(
-            "bufferbuilder-upload #{} mode={} flags=0x{} stride={} vertices={} bytes={} vao={} vbo={} format={}",
-            count,
-            drawModeName(drawMode),
-            Integer.toHexString(vertexFlags),
-            stride,
-            vertexCount,
-            byteCount,
-            vao,
-            vbo,
-            format);
+    @Override
+    public void logBufferBuilderUpload(String format, int drawMode, int vertexFlags, int stride, int vertexCount, int byteCount, int vao, int vbo) {
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("format", format);
+            data.put("drawMode", drawMode);
+            data.put("vertexFlags", vertexFlags);
+            data.put("stride", stride);
+            data.put("vertexCount", vertexCount);
+            data.put("byteCount", byteCount);
+            data.put("vao", vao);
+            data.put("vbo", vbo);
+            capture.event(CaptureEvidence.STATE, "buffer_builder_upload", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logVertexBufferUpload(String format, int vertexFlags, int stride, int byteCount, int vbo, int vao) {
-        if (!shouldLogWorldRender()) return;
-        final long count = vertexBufferCount.incrementAndGet();
-
-        LOGGER.info(
-            "vertexbuffer-upload #{} flags=0x{} stride={} bytes={} vao={} vbo={} format={}",
-            count,
-            Integer.toHexString(vertexFlags),
-            stride,
-            byteCount,
-            vao,
-            vbo,
-            format);
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("format", format);
+            data.put("vertexFlags", vertexFlags);
+            data.put("stride", stride);
+            data.put("byteCount", byteCount);
+            data.put("vbo", vbo);
+            data.put("vao", vao);
+            capture.event(CaptureEvidence.STATE, "vertex_buffer_upload", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
+    @Override
     public void logVertexBufferDraw(String format, int drawMode, int vertexFlags, int stride, int vertexCount, int vbo, int vao) {
-        if (!shouldLogWorldRender()) return;
-        final long count = vertexBufferCount.incrementAndGet();
-
-        LOGGER.info(
-            "vertexbuffer-draw #{} mode={} flags=0x{} stride={} vertices={} vao={} vbo={} format={}",
-            count,
-            drawModeName(drawMode),
-            Integer.toHexString(vertexFlags),
-            stride,
-            vertexCount,
-            vao,
-            vbo,
-            format);
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("format", format);
+            data.put("drawMode", drawMode);
+            data.put("vertexFlags", vertexFlags);
+            data.put("stride", stride);
+            data.put("vertexCount", vertexCount);
+            data.put("vbo", vbo);
+            data.put("vao", vao);
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "vertex_buffer_draw", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
-    /**
-     * Logs an immediate-mode/streaming draw that lands on a non-zero (shader pipeline) program.
-     * Used to diagnose mod content (e.g. Dynamic Surroundings popoffs) rendering through Iris passes.
-     */
+    @Override
     public void logDrawOnActiveProgram(String path, int drawMode, int flags, int vertexCount, int program) {
-        if (!shouldLogWorldRender()) return;
-        final long count = programDrawCount.incrementAndGet();
-
-        LOGGER.info(
-            "program-draw #{} path={} program={} mode={} flags=0x{} vertices={} attribs=[{}]",
-            count,
-            path,
-            program,
-            drawModeName(drawMode),
-            Integer.toHexString(flags),
-            vertexCount,
-            attributeSummary());
+        if (!isEnabled()) return;
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("path", path);
+            data.put("drawMode", drawMode);
+            data.put("flags", flags);
+            data.put("vertexCount", vertexCount);
+            data.put("program", program);
+            data.put("attributes", attributes(null));
+            data.put("attributeSource", "glsm");
+            data.put("state", graphics.snapshot());
+            capture.event(CaptureEvidence.STATE, "draw_on_active_program", data, CaptureStackSite.DETECTION);
+        } catch (RuntimeException failure) { capture.failed(failure); }
     }
 
-    public boolean shouldLogDrawDiagnostics() {
-        return shouldLogWorldRender();
-    }
-
-    private boolean shouldLogWorldRender() {
-        return isEnabled() && worldRendering.getAsBoolean();
-    }
-
-    private static String attributeSummary() {
-        final StringBuilder sb = new StringBuilder();
-        for (int i : new int[] {0, 1, 2, 3, 4}) {
-            final VAOManager.Attrib attrib = GLStateManager.getVertexAttrib(i);
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(i)
-                .append(":en=").append(attrib.enabled)
-                .append(",size=").append(attrib.size)
-                .append(",type=0x").append(Integer.toHexString(attrib.type))
-                .append(",norm=").append(attrib.normalized)
-                .append(",stride=").append(attrib.stride)
-                .append(",off=").append(attrib.offset)
-                .append(",vbo=").append(attrib.vboId);
-        }
-        return sb.toString();
-    }
-
-    private static String vertexSample(ByteBuffer buffer, int flags, int vertexSize, int vertexCount) {
-        if (buffer == null || vertexSize <= 0 || vertexCount <= 0) return "none";
-
-        final int position = buffer.position();
-        final int limit = buffer.limit();
-        final long address = memAddress0(buffer);
-        final Layout layout = layoutForFlags(flags);
-        final int samples = Math.min(vertexCount, 2);
-        final StringBuilder sb = new StringBuilder();
-        for (int vertex = 0; vertex < samples; vertex++) {
-            final int base = position + vertex * vertexSize;
-            if (base + vertexSize > limit) {
-                if (sb.length() > 0) sb.append(' ');
-                sb.append("v").append(vertex).append("=out-of-range(base=").append(base).append(",limit=").append(limit).append(')');
-                continue;
+    private static List<Map<String, ?>> attributes(int[] offsets) {
+        List<Map<String, ?>> values = new ArrayList<>();
+        for (int index = 0; index < VAOManager.MAX_ATTRIBS; index++) {
+            if (offsets != null && offsets[index] < 0) continue;
+            VAOManager.Attrib attribute = GLStateManager.getVertexAttrib(index);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("index", index);
+            data.put("enabled", attribute.enabled);
+            data.put("size", attribute.size);
+            data.put("type", attribute.type);
+            data.put("normalized", attribute.normalized);
+            data.put("integer", attribute.integer);
+            data.put("divisor", attribute.divisor);
+            data.put("genericPointer", attribute.genericPointer);
+            data.put("stride", attribute.stride);
+            data.put("offset", attribute.offset);
+            data.put("buffer", attribute.vboId);
+            if (offsets != null) {
+                data.put("destination", offsets[index]);
+                ByteBuffer pointer = attribute.clientPointer;
+                data.put("clientBuffer", pointer == null ? null : Map.of("position", pointer.position(),
+                    "limit", pointer.limit(), "remaining", pointer.remaining()));
             }
-
-            if (sb.length() > 0) sb.append(' ');
-            sb.append("v").append(vertex).append("={");
-            final long baseAddress = address + base;
-            appendPosition(sb, baseAddress);
-            if (layout.tex >= 0) appendUv(sb, baseAddress + layout.tex);
-            if (layout.color >= 0) appendInt(sb, "color", baseAddress + layout.color);
-            if (layout.light >= 0) appendInt(sb, "light", baseAddress + layout.light);
-            if (layout.normal >= 0) appendNormal(sb, baseAddress + layout.normal);
-            sb.append('}');
+            values.add(data);
         }
-        return sb.toString();
+        return values;
     }
 
-    private static void appendPosition(StringBuilder sb, long offset) {
-        sb.append("pos=(")
-            .append(trimFloat(memGetFloat(offset))).append(',')
-            .append(trimFloat(memGetFloat(offset + 4))).append(',')
-            .append(trimFloat(memGetFloat(offset + 8))).append(')');
+    static List<Map<String, ?>> vertices(ByteBuffer buffer, int flags, int stride, int count) {
+        if (buffer == null || count <= 0) return List.of();
+        VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
+        if (format == null || stride < format.getVertexSize()) {
+            throw new IllegalArgumentException("Vertex stride does not match packed attributes");
+        }
+        ByteBuffer data = buffer.duplicate().order(ByteOrder.nativeOrder());
+        List<Map<String, ?>> samples = new ArrayList<>();
+        for (int index = 0; index < Math.min(count, 2); index++) {
+            int offset = Math.addExact(data.position(), Math.multiplyExact(index, stride));
+            if (offset > data.limit() - stride) throw new IllegalArgumentException("Packed vertex exceeds buffer limit");
+            List<Map<String, ?>> elements = new ArrayList<>();
+            int elementOffset = 0;
+            for (VertexFormatElement element : format.getElements()) {
+                if (element.getUsage() != VertexFormatElement.Usage.PADDING) {
+                    List<Object> components = new ArrayList<>();
+                    for (int component = 0; component < element.getCount(); component++) {
+                        components.add(component(data, offset + elementOffset + component * element.getType().getSize(), element.getType()));
+                    }
+                    elements.add(Map.of("usage", element.getUsage().name(), "index", element.getIndex(),
+                        "type", element.getType().name(), "offset", elementOffset, "components", components));
+                }
+                elementOffset += element.getByteSize();
+            }
+            samples.add(Map.of("index", index, "elements", elements));
+        }
+        return samples;
     }
 
-    private static void appendUv(StringBuilder sb, long offset) {
-        sb.append(" uv=(")
-            .append(trimFloat(memGetFloat(offset))).append(',')
-            .append(trimFloat(memGetFloat(offset + 4))).append(')');
-    }
-
-    private static void appendInt(StringBuilder sb, String name, long offset) {
-        sb.append(' ').append(name).append("=0x").append(String.format("%08X", memGetInt(offset)));
-    }
-
-    private static void appendNormal(StringBuilder sb, long offset) {
-        final int packed = memGetInt(offset);
-        sb.append(" normal=0x").append(String.format("%08X", packed))
-            .append('(')
-            .append((byte) packed).append(',')
-            .append((byte) (packed >> 8)).append(',')
-            .append((byte) (packed >> 16)).append(')');
-    }
-
-    private static String trimFloat(float value) {
-        if (!Float.isFinite(value)) return Float.toString(value);
-        return String.format("%.5f", value);
-    }
-
-    private static Layout layoutForFlags(int flags) {
-        return switch (flags) {
-            case 0x1 -> new Layout(12, -1, -1, -1);
-            case 0x2 -> new Layout(-1, 12, -1, -1);
-            case 0x4 -> new Layout(-1, -1, -1, 12);
-            case 0x8 -> new Layout(-1, -1, 12, -1);
-            case 0x5 -> new Layout(12, -1, -1, 20);
-            case 0x3 -> new Layout(12, 20, -1, -1);
-            case 0x9 -> new Layout(12, -1, 20, -1);
-            case 0xa -> new Layout(-1, 12, 16, -1);
-            case 0x6 -> new Layout(-1, 16, -1, 12);
-            case 0xc -> new Layout(-1, -1, 16, 12);
-            case 0xd -> new Layout(12, -1, 20, 24);
-            case 0xb -> new Layout(12, 20, 24, -1);
-            case 0x7 -> new Layout(12, 20, -1, 24);
-            case 0xe -> new Layout(-1, 12, 16, 20);
-            case 0xf -> new Layout(16, 12, 24, 28);
-            default -> new Layout(-1, -1, -1, -1);
+    private static Object component(ByteBuffer data, int offset, VertexFormatElement.Type type) {
+        return switch (type) {
+            case FLOAT -> number(data.getFloat(offset));
+            case BYTE -> (int) data.get(offset);
+            case UBYTE -> Byte.toUnsignedInt(data.get(offset));
+            case SHORT -> (int) data.getShort(offset);
+            case USHORT -> Short.toUnsignedInt(data.getShort(offset));
+            case INT -> data.getInt(offset);
+            case UINT -> Integer.toUnsignedLong(data.getInt(offset));
         };
     }
 
-    private record Layout(int tex, int color, int light, int normal) {}
-
-    private static String drawModeName(int mode) {
-        return switch (mode) {
-            case GL11.GL_POINTS -> "POINTS";
-            case GL11.GL_LINES -> "LINES";
-            case GL11.GL_LINE_LOOP -> "LINE_LOOP";
-            case GL11.GL_LINE_STRIP -> "LINE_STRIP";
-            case GL11.GL_TRIANGLES -> "TRIANGLES";
-            case GL11.GL_TRIANGLE_STRIP -> "TRIANGLE_STRIP";
-            case GL11.GL_TRIANGLE_FAN -> "TRIANGLE_FAN";
-            case GL11.GL_QUADS -> "QUADS";
-            case GL11.GL_QUAD_STRIP -> "QUAD_STRIP";
-            case GL11.GL_POLYGON -> "POLYGON";
-            default -> "0x" + Integer.toHexString(mode);
-        };
-    }
+    private static Object number(float value) { return Float.isFinite(value) ? value : Float.toString(value); }
 }

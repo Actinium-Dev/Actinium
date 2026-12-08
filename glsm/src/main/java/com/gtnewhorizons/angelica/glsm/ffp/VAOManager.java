@@ -44,7 +44,6 @@ public final class VAOManager {
 
     public static final int MAX_ATTRIBS = 16;
 
-    private static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
     private static final boolean FULL_CLIENT_ARRAY_UPLOAD = Boolean.getBoolean("actinium.glsmFullClientArrayUpload");
 
     /** Conventional (fixed-function) client array slots. Locations are resolved through {@link #CONV_LOCATION}. */
@@ -915,7 +914,7 @@ public final class VAOManager {
                 clientArraysVBOCapacity = newCapacity;
             }
             RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, clientArraysVBOCapacity, GL15.GL_STREAM_DRAW);
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
             }
 

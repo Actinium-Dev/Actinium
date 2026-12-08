@@ -28,7 +28,6 @@ import java.util.Arrays;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class ShaderManager {
-    private static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     private ShaderCache cache = new ShaderCache();
     private final Uniforms uniforms = new Uniforms();
@@ -193,7 +192,7 @@ public final class ShaderManager {
 
     public synchronized void preDraw(int vertexFlags) {
         setCurrentVertexFlags(vertexFlags);
-        if (DEBUG_DRAW_LOGS) GLSMDebug.logFfpPreDraw(vertexFlags);
+        if (GLSMDebug.isEnabled()) GLSMDebug.logFfpPreDraw(vertexFlags);
         preDraw(
             (vertexFlags & VertexFlags.COLOR_BIT) != 0,
             (vertexFlags & VertexFlags.NORMAL_BIT) != 0,

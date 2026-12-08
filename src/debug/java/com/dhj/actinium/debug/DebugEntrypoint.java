@@ -119,9 +119,7 @@ public final class DebugEntrypoint {
             () -> ActiniumRuntime.options().debug.enableCrashRecording(), Path.of("diagnostics"));
         GlFlightRecording.install(recording);
         Presentations.install(recording);
-        GLSMDebug.install(new GlDiagnosticsImpl(
-            () -> ActiniumRuntime.options().debug.enableActiniumGlDebug,
-            () -> Minecraft.getMinecraft().isCallingFromMinecraftThread() && Minecraft.getMinecraft().world != null));
+        GLSMDebug.install(new GlDiagnosticsImpl(SCENE, new BackendCaptureGraphicsImpl()));
     }
 
     public static List<String> mixinConfigs() {

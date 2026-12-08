@@ -92,7 +92,6 @@ public class TessellatorStreamingDrawer {
         {0, 1, 2, 5, 7, 6},
         {0, 1, 2, 5, 3, 4, 7, 6}
     };
-    private static final boolean DEBUG_STREAMING_DRAWS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     private static PersistentStreamingBuffer persistentBuffer;
     private static final OrphanStreamingBuffer[] orphanBuffers = new OrphanStreamingBuffer[FORMAT_COUNT];
@@ -449,7 +448,7 @@ public class TessellatorStreamingDrawer {
                 firstVertex = 0;
             }
 
-            if (DEBUG_STREAMING_DRAWS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logStreamingDraw(
                     drawMode,
                     flags,
@@ -463,7 +462,7 @@ public class TessellatorStreamingDrawer {
                 packed);
             }
             GLStateManager.prepareWideLineEmulation(drawMode);
-            if (DEBUG_STREAMING_DRAWS) {
+            if (GLSMDebug.isEnabled()) {
                 final int activeProgram = GLStateManager.getActiveProgram();
                 if (activeProgram != 0) {
                     GLSMDebug.logDrawOnActiveProgram("stream", drawMode, flags, vertexCount, activeProgram);

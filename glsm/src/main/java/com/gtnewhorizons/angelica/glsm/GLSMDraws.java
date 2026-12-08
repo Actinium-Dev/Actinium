@@ -25,7 +25,6 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.DEBUG_DRAW_LOGS;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.PIXELTRANSFER_MSG;
@@ -129,7 +128,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("byte-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -169,7 +168,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("int-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_INT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -213,7 +212,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("short-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -257,7 +256,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("typed-byte-buffer", mode, count, type, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
@@ -315,7 +314,7 @@ public final class GLSMDraws {
             try {
                 preDrawFFP();
                 prepareClientArrays();
-                if (DEBUG_DRAW_LOGS) {
+                if (GLSMDebug.isEnabled()) {
                     GLSMDebug.logDrawElements("ebo-offset", mode, indices_count, type, indices_buffer_offset);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices_count);
@@ -364,7 +363,7 @@ public final class GLSMDraws {
             try {
                 preDrawFFP();
                 prepareClientArrays(first, count);
-                if (DEBUG_DRAW_LOGS) {
+                if (GLSMDebug.isEnabled()) {
                     GLSMDebug.logDrawArrays("draw-arrays", mode, first, count);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
