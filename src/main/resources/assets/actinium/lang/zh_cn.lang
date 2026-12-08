@@ -1,5 +1,3 @@
-sodium.options.actinium.production_diagnostics.name=生产环境诊断
-sodium.options.actinium.production_diagnostics.tooltip=输出 Actinium 环境、配置和关键 mixin 应用情况，方便对比开发环境和生产环境行为。
 sodium.options.actinium.auto_enter_recent_world.name=自动进入最近游玩的本地存档
 sodium.options.actinium.auto_enter_recent_world.tooltip=启动后自动进入 LastPlayed 时间最新的本地存档，每次启动只执行一次。采样时长大于 0 时，预热结束后保存截图，并在采样结束后退出。默认关闭。
 sodium.options.actinium.benchmark_warmup_seconds.name=采样预热时间（秒）

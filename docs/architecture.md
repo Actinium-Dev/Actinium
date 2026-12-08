@@ -458,7 +458,7 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
   CTM/emissive 类处理）与 `BlockQuadTransformerHolder`（注册与分发）。
 - **`celeritas/`**：`Shaders` —— 注册/清除 Embeddium 的 `ShaderProvider` 挂载点。
 - **`command/`**：`TogglePassCommand` —— dev 环境调试命令，切换渲染 pass。
-- **`debug/`**：`ActiniumDiagnostics`（生产诊断日志）、`ActiniumStartupDebugConfig`、
+- **`debug/`**：`MinecraftRenderCaptures`（游戏对象身份）、`ActiniumStartupDebugConfig`、
   `CoreProfileContextAttributes`、`OpenGlVersion`（GL 版本检测）。
   手动采集将构建任务、网格代次、实际绘制批次与实体渲染操作写入同一会话。
 - **`gui/`**：`ActiniumVideoOptionsScreen`（自绘视频选项屏）、`ActiniumGameOptionPages`、

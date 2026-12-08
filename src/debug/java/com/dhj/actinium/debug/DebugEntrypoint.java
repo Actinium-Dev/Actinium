@@ -57,7 +57,6 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
-import java.util.Map;
 
 /** Supplies the diagnostic behavior belonging to this build variant. */
 public final class DebugEntrypoint {
@@ -160,14 +159,7 @@ public final class DebugEntrypoint {
             Minecraft minecraft = Minecraft.getMinecraft();
             if (minecraft.world == null || minecraft.player == null) SCENE.stop("world_exit");
             else if (SCENE.isActive() || minecraft.currentScreen == null) {
-                SCENE.beginFrame(RenderFrames.current(), () -> Map.of(
-                    "backend", BackendManager.RENDER_BACKEND.getName(),
-                    "minecraft", "1.12.2",
-                    "java", System.getProperty("java.version"),
-                    "os", System.getProperty("os.name"),
-                    "dimension", minecraft.world.provider.getDimension(),
-                    "displayWidth", minecraft.displayWidth,
-                    "displayHeight", minecraft.displayHeight));
+                SCENE.beginFrame(RenderFrames.current(), () -> CaptureEnvironment.snapshot(minecraft));
             }
         }
     }

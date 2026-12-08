@@ -30,17 +30,14 @@ public final class DebugVariantProbe {
         if (DebugEntrypoint.mixinConfigs().isEmpty() == debug) throw new AssertionError("Wrong Mixin registration");
         SodiumGameOptions.DebugSettings settings = new SodiumGameOptions.DebugSettings();
         if (settings.enableCrashRecording()
-            || settings.enableProductionDiagnostics()
             || settings.collectCpuProfiles() || settings.collectGpuProfiles()) {
             throw new AssertionError("New settings started diagnostics");
         }
         settings.enableCrashRecording = true;
         settings.profilerTracy = true;
         settings.profilerTracyGpu = true;
-        settings.enableProductionDiagnostics = true;
         if (settings.enableCrashRecording() != debug
-            || settings.collectCpuProfiles() != debug || settings.collectGpuProfiles() != debug
-            || settings.enableProductionDiagnostics() != debug) {
+            || settings.collectCpuProfiles() != debug || settings.collectGpuProfiles() != debug) {
             throw new AssertionError("Saved selections bypassed artifact capability");
         }
         if (GlFlightRecording.isEnabled() || GLSMDebug.isEnabled()) {

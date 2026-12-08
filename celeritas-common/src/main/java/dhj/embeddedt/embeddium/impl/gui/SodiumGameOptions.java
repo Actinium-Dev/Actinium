@@ -331,7 +331,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             return DebugCapabilities.isAvailable() && enableCrashRecording;
         }
 
-        public boolean enableProductionDiagnostics = false;
         /** Enters the most recently played local world once after the title screen opens. */
         public boolean autoEnterRecentWorld = false;
         /** Seconds to render after the world and player are ready before a benchmark begins. */
@@ -346,11 +345,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean enableRedirectorDebug = false;
         public boolean enableRedirectorLogSpam = false;
         public boolean enableRedirectorClassDump = false;
-
-        /** Applies artifact availability without changing the saved choice. */
-        public boolean enableProductionDiagnostics() {
-            return DebugCapabilities.isAvailable() && enableProductionDiagnostics;
-        }
 
         /** Applies artifact availability without changing the saved choice. */
         public boolean autoEnterRecentWorld() {

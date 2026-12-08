@@ -12,7 +12,6 @@ import com.dhj.actinium.compat.neofontrender.NeoFontRenderCompat;
 import com.dhj.actinium.compat.neverenoughanimations.NeverEnoughAnimationsAlphaOverride;
 import com.dhj.actinium.config.ActiniumConfig;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
-import com.dhj.actinium.debug.ActiniumDiagnostics;
 import com.dhj.actinium.debug.DebugEntrypoint;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
@@ -217,7 +216,6 @@ public class Actinium {
         GLSMHooks.textureBindSyncCallback = VanillaTextureMirrorCompat.createCallback();
         LivingRenderEvents.setBeforeDispatch(DeferredTextureBinding::consumeNow);
 
-        ActiniumDiagnostics.logConstruction();
         initializeDistantHorizonsCompat();
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -256,7 +254,6 @@ public class Actinium {
             MinecraftForge.EVENT_BUS.register(Iris.INSTANCE);
         }
 
-        ActiniumDiagnostics.logInitialization(ActiniumRuntime.version());
     }
 
     /**

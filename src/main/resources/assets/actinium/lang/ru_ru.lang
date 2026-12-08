@@ -1,11 +1,9 @@
-sodium.options.actinium.production_diagnostics.name=Диагностика рабочей среды
 sodium.options.actinium.auto_enter_recent_world.name=Автовход в последний локальный мир
 sodium.options.actinium.auto_enter_recent_world.tooltip=После запуска один раз открывает локальный мир с самым поздним временем LastPlayed. Если длительность теста больше нуля, сохраняет снимок экрана после прогрева и завершает игру по окончании измерений. По умолчанию отключено.
 sodium.options.actinium.benchmark_warmup_seconds.name=Прогрев перед тестом (секунды)
 sodium.options.actinium.benchmark_warmup_seconds.tooltip=После загрузки мира и игрока выполняет отрисовку в течение указанного времени, затем сохраняет снимок экрана и начинает измерение производительности.
 sodium.options.actinium.benchmark_duration_seconds.name=Длительность теста (секунды)
 sodium.options.actinium.benchmark_duration_seconds.tooltip=Измеряет производительность отрисовки в течение указанного реального времени, затем завершает Minecraft. При значении 0 открывает мир и оставляет клиент работающим.
-sodium.options.actinium.production_diagnostics.tooltip=Записывает в лог информацию об окружении Actinium, конфигурации и ключевых применённых миксах. Полезно для сравнения поведения в среде разработки и в сборке.
 sodium.options.actinium.lwjgl_debug.name=Отладочный контекст LWJGL
 sodium.options.actinium.lwjgl_debug.tooltip=Запрашивает отладочный контекст OpenGL и устанавливает обратный вызов KHR_debug, записывая в лог исходные сообщения драйвера об ошибках вместе со стеком вызовов. Также включает имена объектов GL, группы этапов и маркеры событий. Требует перезапуска игры для вступления в силу.
 sodium.options.actinium.profiler_tracy_gpu.status.disabled=выключено

@@ -39,7 +39,9 @@ GL 绘制、纹理单元、末地传送门和字体诊断统一使用手动渲�
 实体批处理诊断使用同一手动会话，记录资格变化、提前提交、模型输入格式与序列化字节数、
 材质拒绝、阴影重放拒绝、物品即时绘制和延迟纹理绑定。状态变化位置与检测位置分别标记调用栈，
 相同事件逐次保存。原实体诊断开关与定时汇总已删除。
-生产诊断由 `debug.enable_production_diagnostics` 控制，Mixin 应用和 Gibbed 渲染路径事件逐次记录。
+采集启动时保存环境、模组版本、图形设备、光影包、配置和满足加载条件的 Mixin 配置列表；
+`eligibleMixinConfigs` 表示配置选择结果。Gibbed 绘制路径进入当前实体操作的事件流。
+原生产诊断开关与重复启动日志已删除。
 这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
 和 `actinium.productionDiagnostics` JVM 参数已移除。
 
