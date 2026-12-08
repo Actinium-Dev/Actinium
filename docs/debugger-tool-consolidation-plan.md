@@ -201,6 +201,8 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 - draw 与字体诊断已提交为 `8e8c391b2`、`1f7697638`。顶点样本按实际格式解码，保留 buffer 读取位置；字体事件进入手动会话，删除独立日志、条数限制及重复开关。完整 `check build`、OpenGL 测试、Java 21/25 双产物及 Tracy 验证通过，日志为 `build/debugger-draw-font-consolidation-check.log`。
 - 世界渲染清单已删除，实体与方块实体身份进入手动会话，实体重放补充操作关联；移除累计位置统计、TSV 后台输出、设置与三语文本。完整 `check build`、4 项 OpenGL 测试、Java 21/25 双产物与 Tracy 验证通过，日志为 `build/debugger-inventory-consolidation-check.log`。
 
+- 实体诊断已迁入手动会话：批处理资格、提前提交、材质与特效拒绝、重放拒绝、物品即时绘制、模型输入与延迟纹理绑定逐次记录，删除独立开关和定时汇总。完整 `check build`、21 项 OpenGL 测试、Java 21/25 双产物及 Tracy 验证通过，日志为 `build/debugger-entity-consolidation-check.log`。测试覆盖同一操作关联、1,200 次重复事件、共享调用栈、范围筛选和实际绘制状态恢复。
+
 ## 验收
 
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。

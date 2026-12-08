@@ -75,7 +75,7 @@ public final class TesrBrackets {
         }
         if (next != state) {
             ((IBatchEligibility) renderer).angelica$setBatchState(next);
-            BatchEligibility.onStateChange(renderer, entity, next);
+            BatchEligibility.onStateChange(renderer, next);
         }
     }
 

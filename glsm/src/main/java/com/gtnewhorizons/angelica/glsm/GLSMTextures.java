@@ -136,7 +136,6 @@ public final class GLSMTextures {
             final int activeUnit = getActiveTextureUnitForServerState();
             glCtx.invalidateModelDrawInputs();
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
-            DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
             CaptureChanges.texture(activeUnit, target, -1, texture);
             notifyTextureBindSync(target, activeUnit, texture);
@@ -153,7 +152,6 @@ public final class GLSMTextures {
             if (activeUnit != 0 || target != GL11.GL_TEXTURE_2D) beforeUncapturedStateChange();
             glCtx.invalidateModelDrawInputs();
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
-            DeferredTextureBinding.physicalBind();
             RENDER_BACKEND.bindTexture(target, texture);
             mod(textureUnit).setBinding(texture, target);
             CaptureChanges.texture(activeUnit, target, cachedBinding, texture);

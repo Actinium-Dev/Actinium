@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm.debug.capture;
 import java.util.Map;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /** Keeps capture hooks inactive in ordinary artifacts and when no manual session is running. */
 public final class RenderCaptures {
@@ -37,6 +38,15 @@ public final class RenderCaptures {
     /** Supplies primitive evidence and the provenance of any stack captured at this call. */
     public static void event(CaptureEvidence evidence, String type, Map<String, ?> values, CaptureStackSite site) {
         if (capture != null) capture.event(evidence, type, values, site);
+    }
+    /** Extracts selected evidence and ends failed recordings without interrupting rendering. */
+    public static void event(CaptureEvidence evidence, String type, Supplier<Map<String, ?>> values, CaptureStackSite site) {
+        if (!wants(evidence)) return;
+        try {
+            event(evidence, type, values.get(), site);
+        } catch (RuntimeException failure) {
+            failed(failure);
+        }
     }
     /** Preserves callback provenance, including messages outside any attributable render operation. */
     public static void driverMessage(int id, String source, String type, String severity, String message) {

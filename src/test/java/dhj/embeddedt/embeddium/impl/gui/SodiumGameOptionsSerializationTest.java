@@ -71,12 +71,10 @@ class SodiumGameOptionsSerializationTest {
     void debugFlagsSurviveASaveAndReload() {
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         options.debug.disableErrorChecks = true;
-        options.debug.enableEntityRenderDiagnostics = true;
         options.save();
 
         SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
         assertTrue(reloaded.debug.disableErrorChecks);
-        assertTrue(reloaded.debug.enableEntityRenderDiagnostics);
     }
 
     @Test

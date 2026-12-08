@@ -1,37 +1,24 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
 /** Keeps a collected model's material separate from the texture currently bound for actual draws. */
 public final class DeferredTextureBinding {
-    private static long deferred;
-    private static long replaced;
-    private static long consumed;
-    private static long physical;
-    private static boolean entityDiagnosticsEnabled;
 
     private DeferredTextureBinding() {}
-
-    /** Enables the existing counters from the host's entity diagnostics option. */
-    public static void setEntityDiagnosticsEnabled(boolean enabled) {
-        entityDiagnosticsEnabled = enabled;
-    }
-
-    private static boolean diagnosticsEnabled() {
-        return entityDiagnosticsEnabled || GLSMPerfDebug.isEnabled();
-    }
 
     /** Records an already loaded unit-zero material without changing the backend or vanilla mirrors. */
     public static void defer(int texture) {
         final GLContextState state = GLStateManager.ctx();
         state.invalidateModelDrawInputs();
-        if (diagnosticsEnabled()) {
-            deferred++;
-            if (state.deferredTexture2D >= 0) replaced++;
-        }
+        RenderCaptures.event(CaptureEvidence.STATE, "texture_deferred", () -> Map.of(
+            "texture", texture, "previous", state.deferredTexture2D), CaptureStackSite.CHANGE);
         state.deferredTexture2D = texture;
     }
 
@@ -60,18 +47,7 @@ public final class DeferredTextureBinding {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-        if (diagnosticsEnabled()) consumed++;
+        RenderCaptures.event(CaptureEvidence.STATE, "texture_consumed", () -> Map.of(
+            "texture", texture, "restoredUnit", unit), CaptureStackSite.CHANGE);
     }
-
-    /** Counts backend binds executed by GLSMTextures while either diagnostics option is enabled. */
-    static void physicalBind() { if (diagnosticsEnabled()) physical++; }
-
-    /** Returns the cumulative diagnostic count of collected bindings. */
-    public static long deferredCount() { return deferred; }
-    /** Returns the cumulative count of bindings superseded before any physical consumer. */
-    public static long replacedCount() { return replaced; }
-    /** Returns the cumulative count of logical bindings consumed by actual state users. */
-    public static long consumedCount() { return consumed; }
-    /** Returns the cumulative count of backend texture bindings executed by GLSMTextures. */
-    public static long physicalCount() { return physical; }
 }

@@ -17,12 +17,7 @@ public final class FontRenderCapture {
 
     /** Reports evidence failures through the session without interrupting font drawing. */
     public static void event(String type, Supplier<Map<String, ?>> values) {
-        if (!enabled()) return;
-        try {
-            RenderCaptures.event(CaptureEvidence.STATE, type, values.get(), CaptureStackSite.DETECTION);
-        } catch (RuntimeException failure) {
-            RenderCaptures.failed(failure);
-        }
+        RenderCaptures.event(CaptureEvidence.STATE, type, values, CaptureStackSite.DETECTION);
     }
 
     /** Records the fixed-function color used for a splash renderer's zero-color input. */

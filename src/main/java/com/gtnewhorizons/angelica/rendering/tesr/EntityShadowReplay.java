@@ -2,11 +2,13 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
 
-import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.ExitState;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
@@ -60,7 +62,7 @@ public final class EntityShadowReplay {
     private static Class<?> lastType;
     private static boolean lastExcluded;
     private static long drawsAtStart, replayed, outsideMainView;
-    private static boolean shadowViewValid, shadowAvailable, mainReady, logRejections;
+    private static boolean shadowViewValid, shadowAvailable, mainReady;
     private static double shadowX, shadowY, shadowZ;
     private static float shadowYaw, shadowPitch;
 
@@ -82,7 +84,6 @@ public final class EntityShadowReplay {
         Arrays.fill(rejected, 0);
         resetRecords();
         mainView = null;
-        logRejections = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
     }
 
     private static void resetRecords() {
@@ -218,7 +219,7 @@ public final class EntityShadowReplay {
         }
         if (!shadowAvailable || ShadowRenderer.ACTIVE) return false;
         final Record record = records.get(entity);
-        if (record == null && !RenderProfiling.isEnabled() && !logRejections) return false;
+        if (record == null && !RenderProfiling.isEnabled() && !RenderCaptures.accepts(CaptureEvidence.STATE)) return false;
         Rejection reason = renderPass != 0 ? Rejection.RENDER_PASS
             : record != null ? record.rejection
             : isExcluded(entity.getClass()) ? Rejection.EXCLUDED
@@ -236,7 +237,7 @@ public final class EntityShadowReplay {
         }
         if (reason != null) {
             rejected[reason.ordinal()]++;
-            logRejection(entity.getClass(), record == null || record.renderer == null ? null : record.renderer.getClass(), reason);
+            captureRejection(entity, record, reason);
             return false;
         }
         replayed++;
@@ -252,10 +253,12 @@ public final class EntityShadowReplay {
         return true;
     }
 
-    private static void logRejection(Class<?> entity, Class<?> renderer, Rejection reason) {
-        if (!logRejections) return;
-        AngelicaMod.LOGGER.info("Entity shadow replay fallback: entity={} capturedRenderer={} reason={}: {}",
-            entity.getName(), renderer == null ? "<not captured>" : renderer.getName(), reason.label, reason.description);
+    private static void captureRejection(Entity entity, Record record, Rejection reason) {
+        if (!RenderCaptures.accepts(CaptureEvidence.STATE)) return;
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, record == null ? null : record.renderer, "entity_replay_rejected")) {
+            RenderCaptures.event(CaptureEvidence.STATE, "entity_replay_rejected", () -> Map.of(
+                "reason", reason.label, "recordAvailable", record != null), CaptureStackSite.DETECTION);
+        }
     }
 
     static EntityRenderCommands.Model recordModel(InstanceColumns source, RenderLayer layer, DrawInputs inputs, int entityId,
@@ -382,24 +385,24 @@ public final class EntityShadowReplay {
     }
 
     enum Rejection {
-        EXCLUDED(ProfileGauge.ENTITY_REPLAY_REJECT_EXCLUDED, "excluded", "Player or configured excluded class."),
-        FOREIGN_DRAW(ProfileGauge.ENTITY_REPLAY_REJECT_FOREIGN_DRAW, "foreignDraw", "Uncaptured draw or nested entity rendering."),
-        SHADOW_ONLY_SKIP(ProfileGauge.ENTITY_REPLAY_REJECT_SHADOW_ONLY_SKIP, "shadowOnlySkip", "Shadow rendering skipped work needed in the main view."),
-        RENDER_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_PASS, "renderPass", "Entity requires a render pass outside the supported pass 0."),
-        NOT_IN_SHADOW_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_IN_SHADOW_PASS, "notInShadowPass", "No shadow record this frame; shadow range or culling can cause this!"),
-        UNSAFE_RENDERER(ProfileGauge.ENTITY_REPLAY_REJECT_UNSAFE_RENDERER, "unsafeRenderer", "Renderer is not marked safe for batching, or no renderer ran."),
-        EMPTY_RECORD(ProfileGauge.ENTITY_REPLAY_REJECT_EMPTY_RECORD, "emptyRecord", "No replayable rendering commands were captured."),
-        UNCAPTURED_STATE(ProfileGauge.ENTITY_REPLAY_REJECT_UNCAPTURED_STATE, "uncapturedState", "Unsupported render state."),
-        PART_FALLBACK(ProfileGauge.ENTITY_REPLAY_REJECT_PART_FALLBACK, "partFallback", "A model part used the live rendering path."),
-        BATCHER_BAIL(ProfileGauge.ENTITY_REPLAY_REJECT_BATCHER_BAIL, "batcherBail", "A draw could not use the model batcher."),
-        RENDER_FAILED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_FAILED, "renderFailed", "The captured renderer call did not complete successfully."),
-        NOT_READY(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_READY, "notReady", "Main-pass batching is inactive or a required instanced shader variant is missing."),
-        RENDERER_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDERER_CHANGED, "rendererChanged", "The main renderer differs from the captured renderer."),
-        PARTIAL_TICKS_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_PARTIAL_TICKS_CHANGED, "partialTicksChanged", "Animation time differs from the one the shadow pass recorded."),
-        VIEW_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_VIEW_CHANGED, "viewChanged", "Camera angles changed between shadow and main views."),
-        EXIT_STATE_UNSUPPORTED(ProfileGauge.ENTITY_REPLAY_REJECT_EXIT_STATE_UNSUPPORTED, "exitStateUnsupported", "Renderer state includes an unsupported operation, state query, or unbalanced stack."),
-        ENTRY_STATE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_ENTRY_STATE_CHANGED, "entryStateChanged", "Main renderer entry state differs from a captured dependency, or a texture was deleted."),
-        SHARED_RANGE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_SHARED_RANGE_CHANGED, "sharedRangeChanged", "Captured instance storage was rebuilt or shortened.");
+        EXCLUDED(ProfileGauge.ENTITY_REPLAY_REJECT_EXCLUDED, "excluded"),
+        FOREIGN_DRAW(ProfileGauge.ENTITY_REPLAY_REJECT_FOREIGN_DRAW, "foreignDraw"),
+        SHADOW_ONLY_SKIP(ProfileGauge.ENTITY_REPLAY_REJECT_SHADOW_ONLY_SKIP, "shadowOnlySkip"),
+        RENDER_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_PASS, "renderPass"),
+        NOT_IN_SHADOW_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_IN_SHADOW_PASS, "notInShadowPass"),
+        UNSAFE_RENDERER(ProfileGauge.ENTITY_REPLAY_REJECT_UNSAFE_RENDERER, "unsafeRenderer"),
+        EMPTY_RECORD(ProfileGauge.ENTITY_REPLAY_REJECT_EMPTY_RECORD, "emptyRecord"),
+        UNCAPTURED_STATE(ProfileGauge.ENTITY_REPLAY_REJECT_UNCAPTURED_STATE, "uncapturedState"),
+        PART_FALLBACK(ProfileGauge.ENTITY_REPLAY_REJECT_PART_FALLBACK, "partFallback"),
+        BATCHER_BAIL(ProfileGauge.ENTITY_REPLAY_REJECT_BATCHER_BAIL, "batcherBail"),
+        RENDER_FAILED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_FAILED, "renderFailed"),
+        NOT_READY(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_READY, "notReady"),
+        RENDERER_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDERER_CHANGED, "rendererChanged"),
+        PARTIAL_TICKS_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_PARTIAL_TICKS_CHANGED, "partialTicksChanged"),
+        VIEW_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_VIEW_CHANGED, "viewChanged"),
+        EXIT_STATE_UNSUPPORTED(ProfileGauge.ENTITY_REPLAY_REJECT_EXIT_STATE_UNSUPPORTED, "exitStateUnsupported"),
+        ENTRY_STATE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_ENTRY_STATE_CHANGED, "entryStateChanged"),
+        SHARED_RANGE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_SHARED_RANGE_CHANGED, "sharedRangeChanged");
 
         /**
          * Shared declaration-order values; callers must not modify this array.
@@ -407,12 +410,11 @@ public final class EntityShadowReplay {
         public static final Rejection[] VALUES = values();
 
         final ProfileGauge plot;
-        final String label, description;
+        final String label;
 
-        Rejection(ProfileGauge plot, String name, String description) {
+        Rejection(ProfileGauge plot, String name) {
             this.plot = plot;
             label = name;
-            this.description = description;
         }
     }
 

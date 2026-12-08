@@ -3,12 +3,14 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPoseBatch;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.api.tesr.ModelPartMeshBuilder;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
@@ -50,7 +52,6 @@ import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.rendering.items.ItemGlint;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -76,8 +77,6 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.MinecraftForgeClient;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
@@ -85,19 +84,18 @@ import org.lwjgl.opengl.GL13;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.StringJoiner;
 import java.util.function.ToLongFunction;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class ModelPartBatcher {
 
-    private static final Logger LOGGER = LogManager.getLogger("ModelPartBatcher");
 
     public static final ModelPartBatcher INSTANCE = new ModelPartBatcher();
 
-    private final Object2LongOpenHashMap<String> fireRejectCounts = new Object2LongOpenHashMap<>();
 
     public enum BailReason {
         INACTIVE("tesr.bail.inactive"),
@@ -164,15 +162,6 @@ public final class ModelPartBatcher {
     private long shadowQuads;
     private long shadowReceivers;
     private long shadowBatches;
-    private long fireQuads;
-    private long fireDraws;
-    private long fireAttempts;
-    private long fireAccepted;
-    private long fireRejected;
-    private String fireLastReject = "none";
-    private String fireLastEntity = "unknown";
-    private int fireLastVertexCount;
-    private final long[] nextProbeLogMs = new long[Mode.VALUES.length * 2];
     private Mode mode = Mode.BLOCK_ENTITIES;
     private boolean instancedThisCycle;
     private DeferredWorldRenderingPipeline shaderPipeline;
@@ -188,9 +177,6 @@ public final class ModelPartBatcher {
     private long armorBaseReuses, glintPassReuses, armorLoopSkips, armorSectionSkips;
     private final long[] bails = new long[BailReason.VALUES.length];
     private long lastParts, lastLiveFallbacks;
-    private long passStartGpuPoseParts, passStartCpuPoseMatrices;
-    private long passStartCubePrepares, passStartCubeInputBytes, passStartCubeDraws, passStartCubeCopiedBytes;
-    private long passStartTextureDeferred, passStartTextureReplaced, passStartTextureConsumed, passStartTexturePhysical;
 
     private static final Runnable ENTITY_DRAW_FLUSH = () -> {
         if (INSTANCE.mode == Mode.ENTITIES && BatchEligibility.insideRenderer() && INSTANCE.hasQueuedGeometry()) {
@@ -224,6 +210,8 @@ public final class ModelPartBatcher {
     private void bail(BailReason reason) {
         bails[reason.ordinal()]++;
         BatchEligibility.onBail(reason);
+        RenderCaptures.event(CaptureEvidence.STATE, "model_batch_rejected", () -> Map.of(
+            "reason", reason.name()), CaptureStackSite.DETECTION);
     }
 
     private static final class PartTemplate {
@@ -537,13 +525,9 @@ public final class ModelPartBatcher {
     }
 
     private void rejectEntityEffect(String reason, Entity entity, int vertexCount) {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) return;
-        fireRejected++;
-        fireRejectCounts.addTo(reason, 1L);
-        fireLastReject = reason;
-        fireLastEntity = entity == null ? "unknown" : entity.getClass().getName() + "#" + entity.getEntityId()
-            + "@" + entity.posX + "," + entity.posY + "," + entity.posZ;
-        fireLastVertexCount = vertexCount;
+        RenderCaptures.event(CaptureEvidence.STATE, "entity_effect_rejected", () -> Map.of(
+            "effect", "fire", "reason", reason, "vertices", vertexCount,
+            "entityId", entity == null ? -1 : entity.getEntityId()), CaptureStackSite.DETECTION);
     }
 
     private void drawBatches(boolean hold) {
@@ -762,64 +746,7 @@ public final class ModelPartBatcher {
         return true;
     }
 
-    private void logProbeStats() {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
-            return;
-        }
-        if (!activeGroups.submissionDiagnostics) return;
-        final long now = System.currentTimeMillis();
-        final int probeIndex = mode.ordinal() * 2 + (shadow ? 1 : 0);
-        if (now < nextProbeLogMs[probeIndex]) return;
-        nextProbeLogMs[probeIndex] = now + 10_000L;
-        final StringJoiner batchBails = new StringJoiner(",");
-        for (BailReason reason : BailReason.VALUES) {
-            batchBails.add(reason.name().toLowerCase() + ":" + statBail(reason));
-        }
-        final StringJoiner itemBails = new StringJoiner(",");
-        for (DroppedItemInstancer.BailReason reason : DroppedItemInstancer.BailReason.VALUES) {
-            itemBails.add(reason.name().toLowerCase() + ":" + DroppedItemInstancer.statBail(reason));
-        }
-        final StringJoiner fireRejects = new StringJoiner(",");
-        for (var iterator = FastutilIterators.fastIterator(this.fireRejectCounts); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            fireRejects.add(entry.getKey() + ":" + entry.getLongValue());
-        }
-        final Object[] values = {
-            mode, shadow, instancedThisCycle, shaderPipeline != null, GLSMDraws.drawCalls, statParts(),
-            statInstancedDraws(), statInstancedInstances(), statCubeInstances(), statRedrawnInstances(),
-            statLiveFallbacks(), statBail(BailReason.MATERIAL), statArmorBaseReuses(), statGlintPassReuses(),
-            statArmorLoopSkips(), statArmorSectionSkips(), statShadowQuads(), statShadowDraws(), fireAttempts,
-            fireAccepted, fireRejected, fireRejects, fireLastReject, fireLastEntity, fireLastVertexCount,
-            fireQuads, fireDraws, DroppedItemInstancer.statInstanced(), DroppedItemInstancer.statGlintInstanced(),
-            DroppedItemInstancer.statCaptured(), DroppedItemInstancer.statCached(),
-            EntityTextureAtlas.INSTANCE.debugResidentCount(), EntityTextureAtlas.INSTANCE.debugPageCount(),
-            batchBails, itemBails, statGpuPoseParts(), statShadowReceivers(), TesrBatchRenderer.INSTANCE.statGpuSoftwareVertices(),
-            TesrBatchRenderer.INSTANCE.statGpuSoftwareBatches(), statCulledFaces(), statFaceCacheBytes(), ModelPartPose.cpuCompositions(),
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubePrepares(), TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubePreparedBytes(),
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubeDraws(), TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubeCopiedBytes(),
-            DeferredTextureBinding.deferredCount(), DeferredTextureBinding.replacedCount(),
-            DeferredTextureBinding.consumedCount(), DeferredTextureBinding.physicalCount(),
-            activeGroups.templateParts, activeGroups.templateInputBytes,
-            activeGroups.packedCubeParts, activeGroups.packedCubeInputBytes,
-            activeGroups.compactCubeParts, activeGroups.compactCubeInputBytes,
-            activeGroups.columnCubeParts, activeGroups.columnCubeInputBytes,
-            statGpuPoseParts() - passStartGpuPoseParts, ModelPartPose.cpuCompositions() - passStartCpuPoseMatrices,
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubePrepares() - passStartCubePrepares,
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubePreparedBytes() - passStartCubeInputBytes,
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubeDraws() - passStartCubeDraws,
-            TesrBatchRenderer.INSTANCE.instancedRenderer.gpuCubeCopiedBytes() - passStartCubeCopiedBytes,
-            DeferredTextureBinding.deferredCount() - passStartTextureDeferred,
-            DeferredTextureBinding.replacedCount() - passStartTextureReplaced,
-            DeferredTextureBinding.consumedCount() - passStartTextureConsumed,
-            DeferredTextureBinding.physicalCount() - passStartTexturePhysical,
-            mode == Mode.ENTITIES && !shadow && entityTranslucentsHeld, BatchEligibility.immediateParts()
-        };
-        LOGGER.info("[ACTINIUM-ENTITY-DIAGNOSTICS] mode={} shadow={} instancedCapable={} shaderPipeline={} glDrawCalls={} parts={} draws={} instances={} cubes={} redrawn={} fallback={} materialFallback={} armorBaseReuse={} glintReuse={} armorLoopSkip={} armorSectionSkip={} shadowQuads={} shadowBatches={} fireAttempts={} fireAccepted={} fireRejected={} fireRejects=[{}] fireLastReject={} fireLastEntity={} fireLastVertices={} fireQuads={} fireDraws={} droppedItems={} itemGlint={} itemCaptured={} itemCached={} atlasResidents={} atlasPages={} bails=[{}] itemBails=[{}] gpuPoseParts={} gpuShadowReceivers={} gpuSoftwareVertices={} gpuSoftwareBatches={} culledFaces={} faceCacheBytes={} cpuPoseMatrices={} gpuCubePrepares={} gpuCubeInputBytes={} gpuCubeDraws={} gpuCubeCopiedBytes={} textureDeferred={} textureReplaced={} textureConsumed={} texturePhysicalBinds={} passTemplateParts={} passTemplateInputBytes={} passPackedCubeParts={} passPackedCubeInputBytes={} passCompactCubeParts={} passCompactCubeInputBytes={} passColumnCubeParts={} passColumnCubeInputBytes={} passGpuPoseParts={} passCpuPoseMatrices={} passGpuCubePrepares={} passGpuCubeInputBytes={} passGpuCubeDraws={} passGpuCubeCopiedBytes={} passTextureDeferred={} passTextureReplaced={} passTextureConsumed={} passTexturePhysicalBinds={} passDeferredPending={} immediateParts={} textureCounterScope=glsm",
-            values);
-    }
-
     public void begin(Mode mode, boolean shadow) {
-        DeferredTextureBinding.setEntityDiagnosticsEnabled(ActiniumRuntime.options().debug.enableEntityRenderDiagnostics());
         invalidateModelSubmission();
         BatchStateFallback.install();
         this.mode = mode;
@@ -849,19 +776,6 @@ public final class ModelPartBatcher {
         activeSource.capturePassLighting();
         BatchDrawDefaults.capturePassFramebuffer();
         activeGroups.beginPass(identity, 0, 0, 0, instancedThisCycle ? TesrBatchRenderer.INSTANCE.instancedRenderer : null, shaderPipeline);
-        if (activeGroups.submissionDiagnostics) {
-            final InstancedTemplateRenderer renderer = TesrBatchRenderer.INSTANCE.instancedRenderer;
-            passStartGpuPoseParts = statGpuPoseParts();
-            passStartCpuPoseMatrices = ModelPartPose.cpuCompositions();
-            passStartCubePrepares = renderer.gpuCubePrepares();
-            passStartCubeInputBytes = renderer.gpuCubePreparedBytes();
-            passStartCubeDraws = renderer.gpuCubeDraws();
-            passStartCubeCopiedBytes = renderer.gpuCubeCopiedBytes();
-            passStartTextureDeferred = DeferredTextureBinding.deferredCount();
-            passStartTextureReplaced = DeferredTextureBinding.replacedCount();
-            passStartTextureConsumed = DeferredTextureBinding.consumedCount();
-            passStartTexturePhysical = DeferredTextureBinding.physicalCount();
-        }
         if (replayEntities && shaderPipeline != null) EntityShadowReplay.beginPass(shadow, MinecraftForgeClient.getRenderPass());
         if (nowMs - lastSweepMs >= SWEEP_INTERVAL_MS) {
             lastSweepMs = nowMs;
@@ -977,7 +891,6 @@ public final class ModelPartBatcher {
     }
 
     public void flush() {
-        final boolean report = active;
         BatchStateGuard.suspend();
         try {
             flushNow(true);
@@ -986,7 +899,6 @@ public final class ModelPartBatcher {
             DeferredTextureBinding.consume();
         }
         if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
-        if (report) logProbeStats();
     }
 
     private EntityRenderCommands.DrawInputs glintInputs(ResourceLocation texture, TesrMaterial material, int glintSlot, boolean lit) {
@@ -1055,7 +967,7 @@ public final class ModelPartBatcher {
         final boolean identity = unitTexIdentity(ctx);
         final TesrMaterial material = EntityMaterials.fromCurrentState(ctx, identity);
         if (material == null) {
-            if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) logMaterialBail();
+            captureMaterialBail();
             rejectModelSubmission(submission, ctx, BailReason.MATERIAL, false);
             return;
         }
@@ -1349,8 +1261,8 @@ public final class ModelPartBatcher {
         final TesrMaterial material = explicitMaterial != null ? explicitMaterial : EntityMaterials.fromCurrentState(ctx, unitTexIdentity(ctx));
         if (material == null) {
             bail(BailReason.MATERIAL);
-            if (ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
-                logMaterialBail();
+            if (RenderCaptures.wants(CaptureEvidence.STATE)) {
+                captureMaterialBail();
             }
             return false;
         }
@@ -1532,7 +1444,8 @@ public final class ModelPartBatcher {
 
     private boolean glintBaseMissing(RetainedTesrGroups.InstanceRange base) {
         if (base.columns != null) return false;
-        LOGGER.warn("Entity shadow replay dropped a glint render because its base was not drawn instanced");
+        RenderCaptures.event(CaptureEvidence.STATE, "entity_glint_rejected",
+            Map.of("reason", "base_not_instanced"), CaptureStackSite.DETECTION);
         return true;
     }
 
@@ -1632,8 +1545,6 @@ public final class ModelPartBatcher {
     }
 
     public boolean queueEntityEffect(ITessellatorData tess, ResourceLocation texture, boolean fire, Entity entity) {
-        final boolean entityDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
-        if (fire && entityDiagnostics) fireAttempts++;
         final int vertexCount = tess.getVertexCount();
         if (!entitiesActive()) return rejectEntityEffect(fire, "entity_batch_inactive", entity, vertexCount);
         if (!GLStateManager.isMainThread()) return rejectEntityEffect(fire, "not_render_thread", entity, vertexCount);
@@ -1654,12 +1565,6 @@ public final class ModelPartBatcher {
         if (!fire) {
             shadowQuads += vertexCount / 4;
             if (pendingEntityEffect == null) shadowBatches++;
-        } else {
-            if (entityDiagnostics) {
-                fireQuads += vertexCount / 4;
-                fireDraws++;
-                fireAccepted++;
-            }
         }
         if (!shadow) pendingEntityEffect = layer;
         // The Iris flame ID is still active at the vanilla draw call, including in the shadow pass.
@@ -1802,16 +1707,27 @@ public final class ModelPartBatcher {
     private final BlendState bailBlend = new BlendState();
     private final AlphaState bailAlpha = new AlphaState();
 
-    private void logMaterialBail() {
-        final Class<?> cls = TesrAttribution.currentRenderable;
-        if (cls == null) return;
-        final boolean textured = GLStateManager.getTextures().getTextureUnitStates(0).isEnabled();
-        final BlendState blendState = GLSMBlend.getEffectiveBlendState(bailBlend);
-        final AlphaState alphaState = GLSMDepthStencilAlpha.getEffectiveAlphaState(bailAlpha);
-        LOGGER.info("TESR MATERIAL bail: cls={} shadow={} textured={} texAnimated={} blend={} src={} dst={} alphaTest={} alphaFunc={} alphaRef={} depthFunc={} depthMask={}",
-            cls.getName(), shadow, textured, textured && !unitTexIdentity(), GLSMBlend.isEffectiveBlendEnabled(), blendState.getSrcRgb(),
-            blendState.getDstRgb(), GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled(), alphaState.getFunction(), alphaState.getReference(),
-            GLSMDepthStencilAlpha.getDepthState().getFunc(), GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+    private void captureMaterialBail() {
+        RenderCaptures.event(CaptureEvidence.STATE, "batch_material_rejected", () -> {
+            final Class<?> cls = TesrAttribution.currentRenderable;
+            final boolean textured = GLStateManager.getTextures().getTextureUnitStates(0).isEnabled();
+            final BlendState blendState = GLSMBlend.getEffectiveBlendState(bailBlend);
+            final AlphaState alphaState = GLSMDepthStencilAlpha.getEffectiveAlphaState(bailAlpha);
+            Map<String, Object> data = new LinkedHashMap<>();
+            if (cls != null) data.put("class", cls.getName());
+            data.put("shadow", shadow);
+            data.put("textured", textured);
+            data.put("textureAnimated", textured && !unitTexIdentity());
+            data.put("blend", GLSMBlend.isEffectiveBlendEnabled());
+            data.put("srcRgb", blendState.getSrcRgb());
+            data.put("dstRgb", blendState.getDstRgb());
+            data.put("alphaTest", GLSMDepthStencilAlpha.isEffectiveAlphaTestEnabled());
+            data.put("alphaFunc", alphaState.getFunction());
+            data.put("alphaRef", alphaState.getReference());
+            data.put("depthFunc", GLSMDepthStencilAlpha.getDepthState().getFunc());
+            data.put("depthMask", GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+            return data;
+        }, CaptureStackSite.DETECTION);
     }
 
     static int groupId(boolean piped, boolean entityPhase, int entityId, int blockEntityId) {

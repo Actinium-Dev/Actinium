@@ -91,7 +91,7 @@ public final class TileEntityRenderCalls {
             final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
             if (next != state) {
                 holder.angelica$setBatchState(next);
-                BatchEligibility.onStateChange(renderer, tile, next);
+                BatchEligibility.onStateChange(renderer, next);
             }
         }
     }

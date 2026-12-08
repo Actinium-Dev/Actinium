@@ -10,6 +10,7 @@ import java.util.Map;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraft.tileentity.TileEntity;
 
 /** Copies game identities at renderer entry after the optional DEBUG receiver accepts a session. */
@@ -24,16 +25,29 @@ public final class MinecraftRenderCaptures {
             "name", world.getWorldInfo().getWorldName())), "world_" + pass, context(), true);
     }
 
-    /** Associates renderer execution, effects and replay with the concrete entity and renderer. */
+    /** Copies entity identity; a missing renderer denotes a replay attempt without a captured renderer. */
     public static CaptureScope entity(Entity entity, Object renderer, String stage) {
         if (!RenderCaptures.isActive()) return CaptureScope.INACTIVE;
         var key = EntityList.getKey(entity);
-        return RenderCaptures.open(new RenderSubject(RenderSubject.Kind.ENTITY, Map.of(
+        Map<String, String> fields = new LinkedHashMap<>(Map.of(
             "id", Integer.toString(entity.getEntityId()),
             "type", key == null ? entity.getClass().getName() : key.toString(),
             "class", entity.getClass().getName(),
             "dimension", Integer.toString(entity.dimension),
-            "renderer", renderer.getClass().getName())), stage, context(), false);
+            "x", Double.toString(entity.posX),
+            "y", Double.toString(entity.posY),
+            "z", Double.toString(entity.posZ)));
+        if (renderer != null) fields.put("renderer", renderer.getClass().getName());
+        if (entity instanceof EntityItem droppedItem) {
+            var stack = droppedItem.getItem();
+            fields.put("itemCount", Integer.toString(stack.getCount()));
+            if (!stack.isEmpty()) {
+                fields.put("itemClass", stack.getItem().getClass().getName());
+                var item = stack.getItem().getRegistryName();
+                if (item != null) fields.put("item", item.toString());
+            }
+        }
+        return RenderCaptures.open(new RenderSubject(RenderSubject.Kind.ENTITY, fields), stage, context(), false);
     }
 
     /** Copies block position and registration; GUI-only tiles retain an unknown dimension. */

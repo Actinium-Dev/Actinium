@@ -7,6 +7,16 @@ import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
 import com.dhj.actinium.render.model.ModelPoseBatch;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureStatus;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
@@ -44,11 +54,17 @@ import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -242,6 +258,51 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         endScope();
         batcher.flush();
         assertPixel(0.6F, 0, 0, 255);
+    }
+
+    @Test
+    void captureAssociatesStateFlushAndRepeatedEligibilityDecisions(@TempDir Path directory) throws Exception {
+        try (CaptureSession session = CaptureSession.create(directory)) {
+            RenderCaptures.install(session);
+            session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.ENTITY, "id=41"),
+                EnumSet.of(CaptureEvidence.STATE, CaptureEvidence.STACKS)));
+            assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
+            session.beginFrame(1, Map::of);
+            try (CaptureScope ignored = session.open(new RenderSubject(RenderSubject.Kind.ENTITY, Map.of("id", "41")),
+                    "entity_model", 1, false)) {
+                drawAt(0);
+                BatchStateGuard.beforeChange();
+                assertFalse(BatchEligibility.batchingAllowed());
+                endScope();
+                byte observed = BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+                assertEquals(BatchEligibility.UNKNOWN, observed);
+                for (int i = 0; i < 1200; i++) BatchEligibility.onStateChange(this, observed);
+            }
+            try (CaptureScope ignored = session.open(new RenderSubject(RenderSubject.Kind.ENTITY, Map.of("id", "42")),
+                    "entity_model", 1, false)) {
+                BatchEligibility.onStateChange(this, BatchEligibility.UNKNOWN);
+            }
+            session.stop("manual");
+            session.endFrame(true);
+            assertEquals(CaptureStatus.State.COMPLETE, session.status().state());
+            List<JsonObject> records = Files.readAllLines(session.status().file()).stream()
+                .map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+            var flushes = records.stream().filter(record -> record.get("type").getAsString().equals("batch_state_flush")).toList();
+            assertEquals(1, flushes.size());
+            var flush = flushes.getFirst();
+            assertTrue(flush.getAsJsonObject("data").get("insideRenderer").getAsBoolean());
+            assertTrue(flush.getAsJsonObject("data").get("modelGeometry").getAsBoolean());
+            assertEquals("change", flush.get("stackSite").getAsString());
+            var decisions = records.stream().filter(record -> record.get("type").getAsString().equals("batch_eligibility")).toList();
+            assertEquals(1200, decisions.size());
+            for (var decision : decisions) {
+                assertEquals(flush.get("operationId"), decision.get("operationId"));
+                assertEquals("detection", decision.get("stackSite").getAsString());
+                assertEquals("scope_state_change", decision.getAsJsonObject("data").get("reason").getAsString());
+                assertEquals(decisions.getFirst().get("stackId"), decision.get("stackId"));
+            }
+            assertEquals(1200, decisions.stream().map(record -> record.get("sequence")).distinct().count());
+        }
     }
 
     @Test

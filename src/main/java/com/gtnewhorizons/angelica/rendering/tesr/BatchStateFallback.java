@@ -1,19 +1,18 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import java.util.Map;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
 /** Uncaptured state changes draw the queued batch before the mutation takes effect. */
 final class BatchStateFallback {
-    private static final Logger LOGGER = LogManager.getLogger("BatchStateFallback");
     private static final Runnable FLUSH = BatchStateFallback::flush;
 
     static void install() {
@@ -29,15 +28,10 @@ final class BatchStateFallback {
         if (!models.isActive() && !tesrs.hasPendingGeometry()) return;
         // Pass setup may establish defaults after beginPass, before any renderer or queued draw.
         if (!models.hasQueuedGeometry() && !tesrs.hasQueuedGeometry() && !BatchEligibility.insideRenderer()) return;
-        if (models.entityPassActive() && ActiniumRuntime.options().debug.enableEntityRenderDiagnostics()) {
-            final boolean inside = BatchEligibility.insideRenderer();
-            final Throwable trace = new Throwable();
-            if (inside) {
-                logStateChangeSite(trace);
-            }
-            LOGGER.warn("Uncaptured state change {} a renderer flushed the entity batch early",
-                inside ? "inside" : "between", trace);
-        }
+        RenderCaptures.event(CaptureEvidence.STATE, "batch_state_flush", () -> Map.of(
+            "insideRenderer", BatchEligibility.insideRenderer(),
+            "modelGeometry", models.hasQueuedGeometry(),
+            "tesrGeometry", tesrs.hasQueuedGeometry()), CaptureStackSite.CHANGE);
         final int mode = GLSMMatrices.getMatrixMode().getMode();
         final int unit = GLSMTextures.getActiveTextureUnit();
         BatchEligibility.onUncapturedState();
@@ -54,19 +48,4 @@ final class BatchStateFallback {
         }
     }
 
-    private static void logStateChangeSite(Throwable trace) {
-        final StackTraceElement[] stack = trace.getStackTrace();
-        for (StackTraceElement frame : stack) {
-            final String className = frame.getClassName();
-            if (className.equals(BatchStateFallback.class.getName())
-                || className.equals(BatchStateGuard.class.getName())
-                || className.equals(GLStateManager.class.getName())
-                || className.startsWith("com.gtnewhorizons.angelica.glsm.")) {
-                continue;
-            }
-            final String site = frame.toString();
-            LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] uncapturedStateChange site={} stack", site, trace);
-            return;
-        }
-    }
 }

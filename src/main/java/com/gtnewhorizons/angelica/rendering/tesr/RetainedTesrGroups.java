@@ -1,7 +1,10 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.render.model.ModelPoseBatch;
-import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
@@ -98,12 +101,6 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     long redrawnInstances;
     long texMatrixRuns;
 
-    // Serialized input sizes describe selected routes; backend counters report actual upload traffic.
-    boolean submissionDiagnostics;
-    long templateParts, templateInputBytes;
-    long packedCubeParts, packedCubeInputBytes;
-    long compactCubeParts, compactCubeInputBytes;
-    long columnCubeParts, columnCubeInputBytes;
 
     private InstancedTemplateRenderer instanced;
     private final Reference2ObjectOpenHashMap<RenderLayer, ShadowInstanceStream> shadowInstances = new Reference2ObjectOpenHashMap<>();
@@ -422,11 +419,6 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void beginPass(Matrix4f base, double camX, double camY, double camZ, InstancedTemplateRenderer instancedRenderer, TesrInstancingPipeline deferred) {
-        submissionDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics();
-        templateParts = templateInputBytes = 0;
-        packedCubeParts = packedCubeInputBytes = 0;
-        compactCubeParts = compactCubeInputBytes = 0;
-        columnCubeParts = columnCubeInputBytes = 0;
         if (localPoses != null) localPoses.clear();
         startSegment(base, camX, camY, camZ, instancedRenderer, deferred);
         passMark++;
@@ -799,10 +791,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                     recordCompactCubeInput(cubes.length);
                 } else if (packed) {
                     group.cubeColumns.addPackedCubes(cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
-                    if (submissionDiagnostics) {
-                        packedCubeParts++;
-                        packedCubeInputBytes += (long) cubes.length * CubeInstancedAttribs.STRIDE;
-                    }
+                    recordInput("packed_cube", 1, (long) cubes.length * CubeInstancedAttribs.STRIDE);
                 } else {
                     group.cubeColumns.addCubes(deferred != null ? template : null, cubes, scale, currentMV, packedLight,
                         colorABGR, overlayABGR, entityInfo, atlasSlot, geometry);
@@ -878,22 +867,22 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private void recordTemplateInput(int parts, boolean atlas) {
-        if (!submissionDiagnostics) return;
-        templateParts += parts;
-        templateInputBytes += (long) parts * (atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE);
+        recordInput(atlas ? "atlas_template" : "template", parts,
+            (long) parts * (atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE));
     }
 
     private void recordCompactCubeInput(int cubes) {
-        if (!submissionDiagnostics) return;
-        compactCubeParts++;
-        compactCubeInputBytes += GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE;
+        recordInput("compact_cube", 1, GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE);
     }
 
     private void recordColumnCubeInput(int parts, int cubes, boolean gpu) {
-        if (!submissionDiagnostics) return;
-        columnCubeParts += parts;
-        columnCubeInputBytes += gpu ? (long) parts * GpuCubeLayout.PART_STRIDE
-            + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE : (long) cubes * CubeInstancedAttribs.STRIDE;
+        recordInput(gpu ? "gpu_cube_columns" : "cube_columns", parts, gpu ? (long) parts * GpuCubeLayout.PART_STRIDE
+            + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE : (long) cubes * CubeInstancedAttribs.STRIDE);
+    }
+
+    private static void recordInput(String route, int parts, long serializedBytes) {
+        RenderCaptures.event(CaptureEvidence.STATE, "model_input", () -> Map.of(
+            "route", route, "parts", parts, "serializedBytes", serializedBytes), CaptureStackSite.DETECTION);
     }
 
     private boolean templateInputAvailable(Group group, boolean atlas) {

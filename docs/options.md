@@ -36,6 +36,9 @@ DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、�
 GL 绘制、纹理单元、末地传送门和字体诊断统一使用手动渲染现场的状态证据。
 事件保存对象关联、绘制参数、顶点属性、shader 选择与字体纹理信息，按当前对象筛选采集。
 旧 GL、纹理单元和传送门独立开关已删除。字体事件逐次保存，已删除条数上限与 `actinium.fontDebug` JVM 开关。
+实体批处理诊断使用同一手动会话，记录资格变化、提前提交、模型输入格式与序列化字节数、
+材质拒绝、阴影重放拒绝、物品即时绘制和延迟纹理绑定。状态变化位置与检测位置分别标记调用栈，
+相同事件逐次保存。原实体诊断开关与定时汇总已删除。
 生产诊断由 `debug.enable_production_diagnostics` 控制，Mixin 应用和 Gibbed 渲染路径事件逐次记录。
 这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
 和 `actinium.productionDiagnostics` JVM 参数已移除。
