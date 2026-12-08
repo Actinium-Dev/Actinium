@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.debugger.cpu;
 
-import com.google.gson.JsonObject;
 import com.gtnewhorizons.angelica.glsm.profiling.CpuTiming;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileSnapshot;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
@@ -10,25 +9,30 @@ import net.morphismmc.jgdt.profiler.Profiler;
 
 /** Publishes game correlation data alongside JGDT zones and numeric plots. */
 public final class JgdtCpuProfileOutputImpl implements CpuProfileOutput {
+    private static final String HEX_DIGITS = "0123456789abcdef";
+    private final ThreadLocal<StringBuilder> messages = ThreadLocal.withInitial(() -> new StringBuilder(512));
+
     @Override
     public boolean capturesTimings() { return true; }
 
     @Override
     public void timing(CpuTiming timing) {
-        JsonObject event = new JsonObject();
-        event.addProperty("type", "cpu_interval");
-        event.addProperty("token", timing.token());
-        event.addProperty("parentToken", timing.parentToken());
-        event.addProperty("frameId", timing.frameId());
-        event.addProperty("threadId", timing.threadId());
-        event.addProperty("point", timing.point().name());
-        event.addProperty("samplePeriod", timing.point().samplePeriod());
-        event.addProperty("startNanos", timing.startNanos());
-        event.addProperty("endNanos", timing.endNanos());
-        event.addProperty("queueWaitNanos", timing.queueWaitNanos());
-        event.addProperty("taskId", timing.taskId());
-        event.addProperty("detail", timing.detail());
-        Profiler.mark(event.toString());
+        StringBuilder event = messages.get();
+        event.setLength(0);
+        event.append("{\"type\":\"cpu_interval\",\"token\":").append(timing.token())
+            .append(",\"parentToken\":").append(timing.parentToken())
+            .append(",\"frameId\":").append(timing.frameId())
+            .append(",\"threadId\":").append(timing.threadId())
+            .append(",\"point\":");
+        appendString(event, timing.point().name());
+        event.append(",\"samplePeriod\":").append(timing.point().samplePeriod())
+            .append(",\"startNanos\":").append(timing.startNanos())
+            .append(",\"endNanos\":").append(timing.endNanos())
+            .append(",\"queueWaitNanos\":").append(timing.queueWaitNanos())
+            .append(",\"taskId\":").append(timing.taskId())
+            .append(",\"detail\":");
+        appendString(event, timing.detail());
+        Profiler.mark(event.append('}').toString());
         if (timing.queueWaitNanos() >= 0) {
             Profiler.plot(timing.point().name() + ".queue_wait_ms", timing.queueWaitNanos() / 1_000_000.0);
         }
@@ -36,19 +40,53 @@ public final class JgdtCpuProfileOutputImpl implements CpuProfileOutput {
 
     @Override
     public void task(TaskEvent task) {
-        JsonObject event = new JsonObject();
-        event.addProperty("type", "cpu_task");
-        event.addProperty("taskId", task.task().id());
-        event.addProperty("point", task.task().point().name());
-        event.addProperty("submittedFrameId", task.task().frameId());
-        event.addProperty("submittedNanos", task.task().submittedNanos());
-        event.addProperty("stage", task.stage().name());
-        event.addProperty("frameId", task.frameId());
-        event.addProperty("threadId", task.threadId());
-        event.addProperty("timestampNanos", task.timestampNanos());
-        event.addProperty("cpuToken", task.cpuToken());
-        event.addProperty("uploadBytes", task.uploadBytes());
-        Profiler.mark(event.toString());
+        StringBuilder event = messages.get();
+        event.setLength(0);
+        event.append("{\"type\":\"cpu_task\",\"taskId\":").append(task.task().id())
+            .append(",\"point\":");
+        appendString(event, task.task().point().name());
+        event.append(",\"submittedFrameId\":").append(task.task().frameId())
+            .append(",\"submittedNanos\":").append(task.task().submittedNanos())
+            .append(",\"stage\":");
+        appendString(event, task.stage().name());
+        event.append(",\"frameId\":").append(task.frameId())
+            .append(",\"threadId\":").append(task.threadId())
+            .append(",\"timestampNanos\":").append(task.timestampNanos())
+            .append(",\"cpuToken\":").append(task.cpuToken())
+            .append(",\"uploadBytes\":").append(task.uploadBytes());
+        Profiler.mark(event.append('}').toString());
+    }
+
+    /** Matches JsonObject.toString() escaping without constructing a JSON object tree. */
+    private static void appendString(StringBuilder target, String value) {
+        if (value == null) {
+            target.append("null");
+            return;
+        }
+        target.append('"');
+        int start = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (character >= 32 && character != '"' && character != '\\'
+                    && character != '\u2028' && character != '\u2029') continue;
+            target.append(value, start, i);
+            switch (character) {
+                case '"' -> target.append("\\\"");
+                case '\\' -> target.append("\\\\");
+                case '\b' -> target.append("\\b");
+                case '\f' -> target.append("\\f");
+                case '\n' -> target.append("\\n");
+                case '\r' -> target.append("\\r");
+                case '\t' -> target.append("\\t");
+                default -> target.append("\\u")
+                    .append(HEX_DIGITS.charAt(character >>> 12))
+                    .append(HEX_DIGITS.charAt(character >>> 8 & 15))
+                    .append(HEX_DIGITS.charAt(character >>> 4 & 15))
+                    .append(HEX_DIGITS.charAt(character & 15));
+            }
+            start = i + 1;
+        }
+        target.append(value, start, value.length()).append('"');
     }
 
     @Override
