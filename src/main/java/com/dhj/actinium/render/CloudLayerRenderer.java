@@ -7,7 +7,11 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import com.gtnewhorizons.angelica.glsm.states.FogState;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
@@ -59,10 +63,12 @@ final class CloudLayerRenderer {
     static final int MODE_FANCY = 2;
     private static final int UPLOAD_SLICE_BYTES = 256 * 1024;
 
-    private static final Tracy.ZoneId Z_RENDER = Tracy.zoneId("cloudRender", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_SUBMIT = Tracy.zoneId("cloudSubmit", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_DRAW = Tracy.zoneId("cloudDraw", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_ASYNC_BUILD = Tracy.zoneId("cloudAsyncBuild", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_RENDER = new ProfilePoint("cloudRender");
+    private static final ProfilePoint Z_SUBMIT = new ProfilePoint("cloudSubmit");
+    private static final ProfilePoint Z_DRAW = new ProfilePoint("cloudDraw");
+    private static final ProfilePoint Z_ASYNC_BUILD = new ProfilePoint("cloudAsyncBuild");
+    private static final ProfilePoint Z_ASYNC_REORDER = new ProfilePoint("cloudAsyncReorder");
+    private static final Logger LOGGER = LogManager.getLogger("Actinium Cloud Builder");
     private static final Executor BUILD_THREAD = Executors.newSingleThreadExecutor(task -> {
         final Thread thread = new Thread(task, "Actinium Cloud Builder");
         thread.setDaemon(true);
@@ -171,12 +177,11 @@ final class CloudLayerRenderer {
     boolean render(float partialTicks, CloudView cloudView, Matrix4fc projection) {
         this.cloudView = cloudView;
         this.cloudProjection = projection;
-        if (!Tracy.ENABLED) return renderInner(partialTicks);
-        Tracy.beginZone(Z_RENDER);
+        long renderToken = RenderProfiling.beginCpu(Z_RENDER);
         try {
             return renderInner(partialTicks);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(renderToken);
         }
     }
 
@@ -290,92 +295,109 @@ final class CloudLayerRenderer {
             if (reorderInFlight == null && vertexMesh.orderStale(anchorX, anchorZ)) {
                 final CloudVertexMesh target = vertexMesh;
                 reorderMesh = target;
-                reorderInFlight = CompletableFuture.runAsync(() -> target.reorder(anchorX, anchorZ), BUILD_THREAD);
+                final long submittedFrame = RenderFrames.current();
+                final boolean timed = RenderProfiling.isEnabled();
+                final long submittedNanos = timed ? System.nanoTime() : 0;
+                reorderInFlight = CompletableFuture.runAsync(() -> {
+                    long token = RenderProfiling.beginCpu(Z_ASYNC_REORDER, submittedFrame,
+                        timed ? System.nanoTime() - submittedNanos : -1);
+                    try {
+                        target.reorder(anchorX, anchorZ);
+                    } catch (RuntimeException | Error failure) {
+                        LOGGER.error("Cloud reorder failed for submitted frame {}", submittedFrame, failure);
+                        throw failure;
+                    } finally {
+                        RenderProfiling.endCpu(token);
+                    }
+                }, BUILD_THREAD);
             }
         }
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_SUBMIT);
-        float r = layer.red();
-        float g = layer.green();
-        float b = layer.blue();
-        if (mc.gameSettings.anaglyph) {
-            final float tempR = (r * 30.0F + g * 59.0F + b * 11.0F) / 100.0F;
-            final float tempG = (r * 30.0F + g * 70.0F) / 100.0F;
-            final float tempB = (r * 30.0F + b * 70.0F) / 100.0F;
-            r = tempR;
-            g = tempG;
-            b = tempB;
-        }
+        long submitToken = RenderProfiling.beginCpu(Z_SUBMIT);
+        try {
+            float r = layer.red();
+            float g = layer.green();
+            float b = layer.blue();
+            if (mc.gameSettings.anaglyph) {
+                final float tempR = (r * 30.0F + g * 59.0F + b * 11.0F) / 100.0F;
+                final float tempG = (r * 30.0F + g * 70.0F) / 100.0F;
+                final float tempB = (r * 30.0F + b * 70.0F) / 100.0F;
+                r = tempR;
+                g = tempG;
+                b = tempB;
+            }
 
-        final float origFogStart = GLSMFog.getFogState().getStart();
-        final float origFogEnd = GLSMFog.getFogState().getEnd();
-        final float cloudExtentBlocks = renderRadiusChunks * CELLS_PER_CHUNK * cellWidthBlocks;
-        final boolean stretchFog = GLSMFog.getFogMode().isEnabled()
-            && GLSMFog.getFogState().getFogMode() == GL11.GL_LINEAR
-            && origFogEnd > 0.0f
-            && origFogEnd < cloudExtentBlocks;
-        final float fogStart = stretchFog ? origFogStart * (cloudExtentBlocks / origFogEnd) : origFogStart;
-        final float fogEnd = stretchFog ? cloudExtentBlocks : origFogEnd;
+            final float origFogStart = GLSMFog.getFogState().getStart();
+            final float origFogEnd = GLSMFog.getFogState().getEnd();
+            final float cloudExtentBlocks = renderRadiusChunks * CELLS_PER_CHUNK * cellWidthBlocks;
+            final boolean stretchFog = GLSMFog.getFogMode().isEnabled()
+                && GLSMFog.getFogState().getFogMode() == GL11.GL_LINEAR
+                && origFogEnd > 0.0f
+                && origFogEnd < cloudExtentBlocks;
+            final float fogStart = stretchFog ? origFogStart * (cloudExtentBlocks / origFogEnd) : origFogStart;
+            final float fogEnd = stretchFog ? cloudExtentBlocks : origFogEnd;
 
-        final boolean pushFog = stretchFog && shadersActive;
-        if (pushFog) {
-            GLSMFog.glFogf(GL11.GL_FOG_START, fogStart);
-            GLSMFog.glFogf(GL11.GL_FOG_END, fogEnd);
-        }
+            final boolean pushFog = stretchFog && shadersActive;
+            if (pushFog) {
+                GLSMFog.glFogf(GL11.GL_FOG_START, fogStart);
+                GLSMFog.glFogf(GL11.GL_FOG_END, fogEnd);
+            }
 
-        final float anchorDriftX = (float) (anchorX - anchorCellX);
-        final float anchorDriftZ = (float) (anchorZ - anchorCellZ);
-        // Face wedges are re-bucketed around the current cell; vertex wedges keep their build anchor.
-        final double cameraDriftX = (faceMeshActive ? 0 : anchorDriftX) + cellFractionX;
-        final double cameraDriftZ = (faceMeshActive ? 0 : anchorDriftZ) + cellFractionZ;
-        driftCells = Math.hypot(cameraDriftX, cameraDriftZ);
-        cullingHeightCells = Math.max(Math.abs(cloudBaseRelativeY), Math.abs(cloudBaseRelativeY + cellHeightBlocks)) / cellWidthBlocks;
+            final float anchorDriftX = (float) (anchorX - anchorCellX);
+            final float anchorDriftZ = (float) (anchorZ - anchorCellZ);
+            // Face wedges are re-bucketed around the current cell; vertex wedges keep their build anchor.
+            final double cameraDriftX = (faceMeshActive ? 0 : anchorDriftX) + cellFractionX;
+            final double cameraDriftZ = (faceMeshActive ? 0 : anchorDriftZ) + cellFractionZ;
+            driftCells = Math.hypot(cameraDriftX, cameraDriftZ);
+            cullingHeightCells = Math.max(Math.abs(cloudBaseRelativeY), Math.abs(cloudBaseRelativeY + cellHeightBlocks)) / cellWidthBlocks;
 
-        interiorDriftX = anchorDriftX;
-        interiorDriftZ = anchorDriftZ;
+            interiorDriftX = anchorDriftX;
+            interiorDriftZ = anchorDriftZ;
 
-        final float entityToCameraX = cloudView.offsetX / cellWidthBlocks;
-        final float entityToCameraZ = cloudView.offsetZ / cellWidthBlocks;
-        final float deckBaseY = cloudBaseRelativeY + cloudView.offsetY;
+            final float entityToCameraX = cloudView.offsetX / cellWidthBlocks;
+            final float entityToCameraZ = cloudView.offsetZ / cellWidthBlocks;
+            final float deckBaseY = cloudBaseRelativeY + cloudView.offsetY;
 
-        if (!shadersActive) {
-            program.bind();
-            final CloudUniforms uniforms = program.getInterface();
-            final Matrix4fStack modelView = GLSMMatrices.getModelViewMatrix();
-            modelView.pushMatrix();
-            modelView.scale(cellWidthBlocks, 1.0f, cellWidthBlocks);
-            if (interiorActive) {
+            if (!shadersActive) {
+                program.bind();
+                final CloudUniforms uniforms = program.getInterface();
+                final Matrix4fStack modelView = GLSMMatrices.getModelViewMatrix();
                 modelView.pushMatrix();
-                modelView.translate(entityToCameraX - cellFractionX, deckBaseY, entityToCameraZ - cellFractionZ);
-                cloudProjection.mul(modelView, mvpInteriorScratch);
+                modelView.scale(cellWidthBlocks, 1.0f, cellWidthBlocks);
+                if (interiorActive) {
+                    modelView.pushMatrix();
+                    modelView.translate(entityToCameraX - cellFractionX, deckBaseY, entityToCameraZ - cellFractionZ);
+                    cloudProjection.mul(modelView, mvpInteriorScratch);
+                    modelView.popMatrix();
+                }
+                modelView.translate(entityToCameraX - (cellFractionX + anchorDriftX), deckBaseY, entityToCameraZ - (cellFractionZ + anchorDriftZ));
+                modelViewScratch.set(modelView);
+                cloudProjection.mul(modelView, mvpScratch);
                 modelView.popMatrix();
+                uniforms.mvp.set(mvpScratch);
+                uniforms.modelView.set(modelViewScratch);
+                if (faceMeshActive) {
+                    uniforms.setCellHeight(cellHeightBlocks);
+                    uniforms.setScroll(textureOffset(faceMesh.buildAnchorX(), shape.width), textureOffset(faceMesh.buildAnchorZ(), shape.height), 1.0f / shape.width, 1.0f / shape.height);
+                }
+                uploadFogUniforms(uniforms, fogStart, fogEnd);
+                drawClouds(r, g, b, false);
+                program.unbind();
+            } else {
+                GLSMMatrices.glPushMatrix();
+                GLSMMatrices.glScalef(cellWidthBlocks, 1.0f, cellWidthBlocks);
+                GLSMMatrices.glTranslatef(entityToCameraX - (cellFractionX + anchorDriftX), deckBaseY, entityToCameraZ - (cellFractionZ + anchorDriftZ));
+                drawClouds(r, g, b, true);
+                GLSMMatrices.glPopMatrix();
             }
-            modelView.translate(entityToCameraX - (cellFractionX + anchorDriftX), deckBaseY, entityToCameraZ - (cellFractionZ + anchorDriftZ));
-            modelViewScratch.set(modelView);
-            cloudProjection.mul(modelView, mvpScratch);
-            modelView.popMatrix();
-            uniforms.mvp.set(mvpScratch);
-            uniforms.modelView.set(modelViewScratch);
-            if (faceMeshActive) {
-                uniforms.setCellHeight(cellHeightBlocks);
-                uniforms.setScroll(textureOffset(faceMesh.buildAnchorX(), shape.width), textureOffset(faceMesh.buildAnchorZ(), shape.height), 1.0f / shape.width, 1.0f / shape.height);
-            }
-            uploadFogUniforms(uniforms, fogStart, fogEnd);
-            drawClouds(r, g, b, false);
-            program.unbind();
-        } else {
-            GLSMMatrices.glPushMatrix();
-            GLSMMatrices.glScalef(cellWidthBlocks, 1.0f, cellWidthBlocks);
-            GLSMMatrices.glTranslatef(entityToCameraX - (cellFractionX + anchorDriftX), deckBaseY, entityToCameraZ - (cellFractionZ + anchorDriftZ));
-            drawClouds(r, g, b, true);
-            GLSMMatrices.glPopMatrix();
-        }
 
-        if (pushFog) {
-            GLSMFog.glFogf(GL11.GL_FOG_START, origFogStart);
-            GLSMFog.glFogf(GL11.GL_FOG_END, origFogEnd);
+            if (pushFog) {
+                GLSMFog.glFogf(GL11.GL_FOG_START, origFogStart);
+                GLSMFog.glFogf(GL11.GL_FOG_END, origFogEnd);
+            }
+        } finally {
+            RenderProfiling.endCpu(submitToken);
         }
-        if (Tracy.FINE_ZONES) Tracy.endZone();
         return true;
     }
 
@@ -424,12 +446,19 @@ final class CloudLayerRenderer {
         if (buildInFlight != null || uploadParams != null) return;
         final CloudVertexMesh target = spareMesh;
         buildParams = p;
+        final long submittedFrame = RenderFrames.current();
+        final boolean timed = RenderProfiling.isEnabled();
+        final long submittedNanos = timed ? System.nanoTime() : 0;
         buildInFlight = CompletableFuture.runAsync(() -> {
-            if (Tracy.ENABLED) Tracy.beginZone(Z_ASYNC_BUILD);
+            long asyncBuildToken = RenderProfiling.beginCpu(Z_ASYNC_BUILD, submittedFrame,
+                timed ? System.nanoTime() - submittedNanos : -1);
             try {
                 buildVertexMesh(target, p);
+            } catch (RuntimeException | Error failure) {
+                LOGGER.error("Cloud build failed for submitted frame {}", submittedFrame, failure);
+                throw failure;
             } finally {
-                if (Tracy.ENABLED) Tracy.endZone();
+                RenderProfiling.endCpu(asyncBuildToken);
             }
         }, BUILD_THREAD);
     }
@@ -491,11 +520,11 @@ final class CloudLayerRenderer {
     }
 
     private void drawClouds(float r, float g, float b, boolean shadersActive) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_DRAW);
+        long drawToken = RenderProfiling.beginCpu(Z_DRAW);
         try {
             drawCloudsInner(r, g, b, shadersActive);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(drawToken);
         }
     }
 

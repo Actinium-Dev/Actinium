@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
-
+import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.bytebuf.Pointer;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
@@ -12,7 +12,7 @@ import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
-import com.gtnewhorizons.angelica.glsm.debug.GpuCheckpointTracker;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
@@ -72,7 +72,6 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import lombok.Getter;
 import lombok.Setter;
@@ -92,6 +91,7 @@ import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.Drawable;
+import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -122,8 +122,6 @@ import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntSupplier;
 
@@ -221,16 +219,10 @@ public class GLStateManager {
         ctx().batchStateGeneration++;
     }
 
-    static final Set<String> warnedFFPFunctions = new ObjectOpenHashSet<>();
     private static final Reference2ObjectOpenHashMap<Object, GLContextState> drawableContexts = new Reference2ObjectOpenHashMap<>();
 
     public static final Logger LOGGER = LogManager.getLogger("GLSM");
-    private static final Set<String> WARN_ONCE = ConcurrentHashMap.newKeySet();
 
-    public static void warnOnce(String key, String fmt, Object... args) {
-        if (WARN_ONCE.add(key)) LOGGER.warn(fmt, args);
-    }
-    static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     public static Thread getMainThread() {
         return ClientRenderThread.get();
@@ -516,6 +508,7 @@ public class GLStateManager {
     @Getter @Setter private static Thread drawableGLHolder = Thread.currentThread();
     @Setter private static Drawable drawableGL = null;
     private static Object displayContextToken;
+    private static final ThreadLocal<Object> boundContextToken = new ThreadLocal<>();
     private static long displayContextHandle;
     private static long boundDisplayContextHandle;
 
@@ -663,7 +656,7 @@ public class GLStateManager {
             return;
         }
         final GpuCommandRecorder recorder = config.getGpuCommandRecorder();
-        if (recorder != null) {
+        if (recorder != null && recorder.isEnabled()) {
             final boolean cacheTrusted = isGpuDiagnosticCacheTrusted();
             recorder.record(
                 type,
@@ -687,8 +680,8 @@ public class GLStateManager {
             return;
         }
         final GpuCommandRecorder recorder = config.getGpuCommandRecorder();
-        if (recorder != null) {
-            GpuCheckpointTracker.checkpoint(recorder, type.code());
+        if (recorder != null && recorder.isEnabled()) {
+            recorder.requestCheckpoint(type.code());
         }
     }
 
@@ -710,7 +703,7 @@ public class GLStateManager {
      */
     private static boolean hasGpuCommandRecorder() {
         final GLSMInitConfig config = initConfig;
-        return config != null && config.getGpuCommandRecorder() != null;
+        return config != null && config.getGpuCommandRecorder() != null && config.getGpuCommandRecorder().isEnabled();
     }
 
     static boolean isGpuDiagnosticCacheTrusted() {
@@ -814,14 +807,10 @@ public class GLStateManager {
         if (BYPASS_CACHE) {
             LOGGER.info("GLStateManager cache bypassed");
         }
-        if (initConfig != null && (initConfig.isLwjglDebug() || CaptureGate.enabledAtStartup())) {
-            if (initConfig.isLwjglDebug()) {
-                LOGGER.info("LWJGL debug context requested; installing synchronous high-severity driver output");
-                GLDebug.setupDebugMessageCallback();
-            }
-
-            GLDebug.initDebugState();
-
+        GLDebug.initDebugState();
+        if (initConfig != null && initConfig.isLwjglDebug()) {
+            LOGGER.info("LWJGL debug context requested; installing synchronous high-severity driver output");
+            GLDebug.setupDebugMessageCallback();
             GLDebug.debugMessage("Actinium Debug Annotator Initialized");
         }
 
@@ -868,9 +857,8 @@ public class GLStateManager {
      * proxy textures are special query textures that shouldn't use DSA.
      */
     static boolean shouldUseDSA(int target) {
-        if (!isCachingEnabled()) return false;
-        // Proxy textures are for capability queries, not real textures
-        return target != GL11.GL_PROXY_TEXTURE_1D && target != GL11.GL_PROXY_TEXTURE_2D && target != GL12.GL_PROXY_TEXTURE_3D;
+        // Callers resolve the explicit name through the 2D server-state binding.
+        return isCachingEnabled() && target == GL11.GL_TEXTURE_2D;
     }
 
     public static void glEnable(int cap) { GLSMEnable.glEnable(cap); }
@@ -1667,11 +1655,12 @@ public class GLStateManager {
     static void prepareClientArrays(int first, int count) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.GL_PREPARE_CLIENT_ARRAYS) : 0L;
-        final VAOManager vaos = ctx().vaos;
-        if (ShaderManager.isEnabled() && vaos.hasAnyClientSideEnabledAttrib()) {
-            vaos.uploadClientArraysToVBO(first, count);
-        }
-        if (perfDebugEnabled) {
+        try {
+            final VAOManager vaos = ctx().vaos;
+            if (ShaderManager.isEnabled() && vaos.hasAnyClientSideEnabledAttrib()) {
+                vaos.uploadClientArraysToVBO(first, count);
+            }
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.GL_PREPARE_CLIENT_ARRAYS, perfStart);
         }
     }
@@ -1688,19 +1677,19 @@ public class GLStateManager {
 
     private static boolean isLegalClientArray(int conv, int size, int type, int stride) {
         if (stride < 0) {
-            warnOnce("client-array-stride-" + conv, "Negative client array stride {} for conventional slot {}; the array keeps it, the driver rejects it", stride, conv);
+            LOGGER.warn("Negative client array stride {} for conventional slot {}; the array keeps it, the driver rejects it", stride, conv);
         }
         if (VAOManager.isLegalConventional(conv, size, type)) return true;
-        warnOnce("client-array-illegal-" + conv, "Ignoring client array {} with size {} / type 0x{}", conv, size, Integer.toHexString(type));
+        LOGGER.warn("Ignoring client array {} with size {} / type 0x{}", conv, size, Integer.toHexString(type));
         return false;
     }
 
     static boolean isLegalVertexAttrib(int index, int size, int type, int stride, boolean integer) {
         if (stride < 0) {
-            warnOnce("vertex-attrib-stride-" + index, "Negative vertex attribute stride {} for location {}; the pointer keeps it, the driver rejects it", stride, index);
+            LOGGER.warn("Negative vertex attribute stride {} for location {}; the pointer keeps it, the driver rejects it", stride, index);
         }
         if (VAOManager.isLegalGeneric(index, size, type, integer)) return true;
-        warnOnce("vertex-attrib-illegal-" + index, "Ignoring vertex attribute {} with size {} / type 0x{}", index, size, Integer.toHexString(type));
+        LOGGER.warn("Ignoring vertex attribute {} with size {} / type 0x{}", index, size, Integer.toHexString(type));
         return false;
     }
 
@@ -2024,6 +2013,7 @@ public class GLStateManager {
         }
         if (!splashComplete) drawableGLHolder = Thread.currentThread();
         tlBoundContextHandle.set(nativeHandle);
+        boundContextToken.set(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         if (bindThreadContext(null)) replayStateToBackend();
     }
 
@@ -2054,6 +2044,7 @@ public class GLStateManager {
     public static void releaseBoundContext() {
         bindThreadContext(null);
         tlBoundContextHandle.remove();
+        boundContextToken.remove();
         if (drawableGLHolder == Thread.currentThread()) drawableGLHolder = null;
     }
 
@@ -2062,15 +2053,17 @@ public class GLStateManager {
         return handle != null ? handle : 0L;
     }
 
-
-
-
+    /** Identifies the native lifetime even when a context moves between rendering threads. */
+    public static Object getBoundContextToken() {
+        return boundContextToken.get();
+    }
 
     public static void retireDrawableContext(Object contextToken) {
         if (contextToken == displayContextToken) {
             retireDisplayContext(contextToken);
             return;
         }
+        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         final GLContextState retired;
         synchronized (GLStateManager.class) {
             retired = drawableContexts.remove(contextToken);
@@ -2080,6 +2073,7 @@ public class GLStateManager {
     }
 
     public static void retireDisplayContext(Object contextToken) {
+        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         synchronized (GLStateManager.class) {
             drawableContexts.remove(contextToken);
             if (displayContextToken == contextToken) {
@@ -2353,6 +2347,7 @@ public class GLStateManager {
         initializeDrawableResources(target);
         if (drawableGLHolder == Thread.currentThread()) drawableGLHolder = null;
         tlBoundContextHandle.set(nativeHandle);
+        boundContextToken.set(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
         if (bindThreadContext(target)) replayStateToBackend();
     }
 
@@ -2947,6 +2942,7 @@ public class GLStateManager {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.texStorage3D(target, levels, internalFormat, width, height, depth);
+        TextureAllocations.boundStorage("tex_storage_3d", target, levels, internalFormat, width, height, depth);
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
     }
@@ -2954,6 +2950,7 @@ public class GLStateManager {
     public static void glTextureStorage3D(int texture, int levels, int internalFormat, int width, int height, int depth) {
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.textureStorage3D(texture, levels, internalFormat, width, height, depth);
+        TextureAllocations.storage("texture_storage_3d", texture, 0, levels, internalFormat, width, height, depth);
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
     }
@@ -2972,6 +2969,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, pixels);
+        TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -2982,6 +2980,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
+        TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
@@ -2992,6 +2991,7 @@ public class GLStateManager {
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage3D(target, level, internalFormat, width, height, depth, border, pixels);
+        TextureAllocations.boundImage("compressed_tex_image_3d", target, level, internalFormat, width, height, depth);
         restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_3D);
@@ -3587,7 +3587,6 @@ public class GLStateManager {
     public static boolean vendorIsNVIDIA() {
         return VENDOR == NVIDIA;
     }
-
 
     public static void glBindFramebuffer(int target, int framebuffer) { GLSMFramebuffer.glBindFramebuffer(target, framebuffer); }
 

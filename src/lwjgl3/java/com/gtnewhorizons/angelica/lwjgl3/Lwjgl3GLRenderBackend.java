@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.lwjgl3;
 
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+
 import com.gtnewhorizons.angelica.glsm.GLESCaps;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
@@ -1903,6 +1905,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void queryCounter(int id, int target) {
         GL33C.glQueryCounter(id, target);
+    }
+
+    @Override
+    public Object timestampContext() { return GLStateManager.getBoundContextToken(); }
+
+    @Override
+    public long currentTimestamp() { return GL32C.glGetInteger64(GL33C.GL_TIMESTAMP); }
+
+    @Override
+    public int timestampCounterBits() {
+        GLCapabilities current = GL.getCapabilities();
+        return current.OpenGL33 || current.GL_ARB_timer_query
+            ? GL15C.glGetQueryi(GL33C.GL_TIMESTAMP, GL15C.GL_QUERY_COUNTER_BITS) : 0;
     }
 
     @Override

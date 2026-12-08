@@ -2,13 +2,9 @@ package com.dhj.actinium.compat.fontrenderer;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
 import net.minecraft.client.gui.FontRenderer;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 /** Compatibility policy for deciding whether Actinium's font batcher can handle a renderer. */
 public final class FontBatcherCompat {
-    /** Logger for startup diagnostics about font renderer compatibility. */
-    private static final Logger LOGGER = LogManager.getLogger("Actinium");
     /** Startup option that disables the batcher independently of installed mods. */
     private static final boolean DISABLED_BY_PROPERTY = Boolean.getBoolean("actinium.disableFontBatcher");
     /** Cached presence of NeoFontRender, whose renderer owns the glyph path. */
@@ -61,21 +57,13 @@ public final class FontBatcherCompat {
         return Mods.DRAGONCORE;
     }
 
-    /** Reads NeoFontRender presence once and records it when font diagnostics are enabled. */
+    /** Reads NeoFontRender presence once. */
     private static boolean resolveNeoFontRenderLoaded() {
-        final boolean loaded = Mods.NEOFONTRENDER;
-        if (Boolean.getBoolean("actinium.fontDebug")) {
-            LOGGER.info("font-batcher-check neofontrender={} renderer={}", loaded, FontRenderer.class.getName());
-        }
-        return loaded;
+        return Mods.NEOFONTRENDER;
     }
 
-    /** Reads Goslingcord/Emojicord presence once and records it when font diagnostics are enabled. */
+    /** Reads Goslingcord/Emojicord presence once. */
     private static boolean resolveEmojicordLoaded() {
-        final boolean loaded = Mods.EMOJICORD;
-        if (Boolean.getBoolean("actinium.fontDebug")) {
-            LOGGER.info("font-batcher-check emojicord={} renderer={}", loaded, FontRenderer.class.getName());
-        }
-        return loaded;
+        return Mods.EMOJICORD;
     }
 }

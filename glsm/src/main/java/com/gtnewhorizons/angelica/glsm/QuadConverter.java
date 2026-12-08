@@ -30,7 +30,6 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutShort;
  */
 public final class QuadConverter {
     public static final int INDEX_TYPE = GL11.GL_UNSIGNED_INT;
-    private static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     private static int eboId;
     private static int maxQuads;
@@ -102,24 +101,25 @@ public final class QuadConverter {
     public static synchronized void drawQuadsAsTriangles(int first, int vertexCount) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_ARRAYS) : 0L;
-        assert first % 4 == 0 : "QuadConverter: first (" + first + ") must be a multiple of 4";
-        assert vertexCount % 4 == 0 : "QuadConverter: vertexCount (" + vertexCount + ") must be a multiple of 4";
-        final int quadCount = vertexCount / 4;
-        final int prevEbo = GLStateManager.getBoundEBO();
-        ensureCapacity(first / 4 + quadCount);
-        // External native GL code can detach the shared EBO without updating GLStateManager,
-        // so rebind unconditionally before every indexed draw.
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
-        // Index offset: first vertex / 4 quads * 6 indices * 4 bytes per int
-        final long indexOffset = (long) (first / 4) * 6 * 4;
-        if (DEBUG_DRAW_LOGS) {
-            GLSMDebug.logQuadConversion(first, vertexCount, eboId, prevEbo, indexOffset);
-        }
-        RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, indexOffset);
-        if (prevEbo != eboId) {
-            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
-        }
-        if (perfDebugEnabled) {
+        try {
+            assert first % 4 == 0 : "QuadConverter: first (" + first + ") must be a multiple of 4";
+            assert vertexCount % 4 == 0 : "QuadConverter: vertexCount (" + vertexCount + ") must be a multiple of 4";
+            final int quadCount = vertexCount / 4;
+            final int prevEbo = GLStateManager.getBoundEBO();
+            ensureCapacity(first / 4 + quadCount);
+            // External native GL code can detach the shared EBO without updating GLStateManager,
+            // so rebind unconditionally before every indexed draw.
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
+            // Index offset: first vertex / 4 quads * 6 indices * 4 bytes per int
+            final long indexOffset = (long) (first / 4) * 6 * 4;
+            if (GLSMDebug.isEnabled()) {
+                GLSMDebug.logQuadConversion(first, vertexCount, eboId, prevEbo, indexOffset);
+            }
+            RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, indexOffset);
+            if (prevEbo != eboId) {
+                GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
+            }
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ARRAYS, perfStart);
         }
     }
@@ -130,18 +130,19 @@ public final class QuadConverter {
     public static synchronized void drawQuadsAsTrianglesInstanced(int first, int vertexCount, int primcount) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_ARRAYS) : 0L;
-        assert first % 4 == 0 : "QuadConverter: first (" + first + ") must be a multiple of 4";
-        assert vertexCount % 4 == 0 : "QuadConverter: vertexCount (" + vertexCount + ") must be a multiple of 4";
-        final int quadCount = vertexCount / 4;
-        final int prevEbo = GLStateManager.getBoundEBO();
-        ensureCapacity(first / 4 + quadCount);
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
-        final long indexOffset = (long) (first / 4) * 6 * 4;
-        RENDER_BACKEND.drawElementsInstanced(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, indexOffset, primcount);
-        if (prevEbo != eboId) {
-            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
-        }
-        if (perfDebugEnabled) {
+        try {
+            assert first % 4 == 0 : "QuadConverter: first (" + first + ") must be a multiple of 4";
+            assert vertexCount % 4 == 0 : "QuadConverter: vertexCount (" + vertexCount + ") must be a multiple of 4";
+            final int quadCount = vertexCount / 4;
+            final int prevEbo = GLStateManager.getBoundEBO();
+            ensureCapacity(first / 4 + quadCount);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
+            final long indexOffset = (long) (first / 4) * 6 * 4;
+            RENDER_BACKEND.drawElementsInstanced(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, indexOffset, primcount);
+            if (prevEbo != eboId) {
+                GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
+            }
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ARRAYS, perfStart);
         }
     }
@@ -158,21 +159,22 @@ public final class QuadConverter {
     private static void uploadAndDraw(ByteBuffer dst, int triIndexCount, int indexType) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_SCRATCH_UPLOAD_DRAW) : 0L;
-        final int prevEbo = GLStateManager.getBoundEBO();
+        try {
+            final int prevEbo = GLStateManager.getBoundEBO();
 
-        if (scratchEboId == 0) {
-            scratchEboId = RENDER_BACKEND.genBuffers();
-        }
+            if (scratchEboId == 0) {
+                scratchEboId = RENDER_BACKEND.genBuffers();
+            }
 
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, scratchEboId);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, scratchEboId);
 
-        RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, dst, GL15.GL_STREAM_DRAW);
+            RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, dst, GL15.GL_STREAM_DRAW);
 
-        RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, triIndexCount, indexType, 0L);
+            RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, triIndexCount, indexType, 0L);
 
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
-        memFree(dst);
-        if (perfDebugEnabled) {
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
+            memFree(dst);
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_SCRATCH_UPLOAD_DRAW, perfStart);
         }
     }
@@ -188,58 +190,54 @@ public final class QuadConverter {
     public static synchronized void drawQuadElementsAsTriangles(int indexCount, int type, long offset) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_ELEMENTS) : 0L;
-        if (indexCount == 0) {
-            if (perfDebugEnabled) {
-                GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ELEMENTS, perfStart);
+        try {
+            if (indexCount == 0) {
+                return;
             }
-            return;
-        }
-        assert indexCount % 4 == 0 : "QuadConverter: indexCount must be multiple of 4";
-        final int quadCount = indexCount / 4;
-        final int triIndexCount = quadCount * 6;
+            assert indexCount % 4 == 0 : "QuadConverter: indexCount must be multiple of 4";
+            final int quadCount = indexCount / 4;
+            final int triIndexCount = quadCount * 6;
 
-        final int bytesPerIndex = VAOManager.Attrib.glTypeSizeBytes(type);
+            final int bytesPerIndex = VAOManager.Attrib.glTypeSizeBytes(type);
 
-        // Read source indices from caller's EBO
-        final ByteBuffer src = memAlloc(indexCount * bytesPerIndex);
-        RENDER_BACKEND.getBufferSubData(GL15.GL_ELEMENT_ARRAY_BUFFER, offset, src);
-        final long srcAddr = memAddress0(src);
+            final ByteBuffer src = memAlloc(indexCount * bytesPerIndex);
+            RENDER_BACKEND.getBufferSubData(GL15.GL_ELEMENT_ARRAY_BUFFER, offset, src);
+            final long srcAddr = memAddress0(src);
 
-        // Allocate output as GL_UNSIGNED_INT
-        final ByteBuffer dst = memAlloc(triIndexCount * 4);
-        final long dstAddr = memAddress0(dst);
+            final ByteBuffer dst = memAlloc(triIndexCount * 4);
+            final long dstAddr = memAddress0(dst);
 
-        for (int i = 0; i < quadCount; i++) {
-            final int a, b, c, d;
-            switch (type) {
-                case GL11.GL_UNSIGNED_INT -> {
-                    final long p = srcAddr + (long) i * 16;
-                    a = memGetInt(p); b = memGetInt(p + 4); c = memGetInt(p + 8); d = memGetInt(p + 12);
+            for (int i = 0; i < quadCount; i++) {
+                final int a, b, c, d;
+                switch (type) {
+                    case GL11.GL_UNSIGNED_INT -> {
+                        final long p = srcAddr + (long) i * 16;
+                        a = memGetInt(p); b = memGetInt(p + 4); c = memGetInt(p + 8); d = memGetInt(p + 12);
+                    }
+                    case GL11.GL_UNSIGNED_SHORT -> {
+                        final long p = srcAddr + (long) i * 8;
+                        a = memGetShort(p) & 0xFFFF; b = memGetShort(p + 2) & 0xFFFF;
+                        c = memGetShort(p + 4) & 0xFFFF; d = memGetShort(p + 6) & 0xFFFF;
+                    }
+                    default /* GL_UNSIGNED_BYTE */ -> {
+                        final long p = srcAddr + (long) i * 4;
+                        a = memGetByte(p) & 0xFF; b = memGetByte(p + 1) & 0xFF;
+                        c = memGetByte(p + 2) & 0xFF; d = memGetByte(p + 3) & 0xFF;
+                    }
                 }
-                case GL11.GL_UNSIGNED_SHORT -> {
-                    final long p = srcAddr + (long) i * 8;
-                    a = memGetShort(p) & 0xFFFF; b = memGetShort(p + 2) & 0xFFFF;
-                    c = memGetShort(p + 4) & 0xFFFF; d = memGetShort(p + 6) & 0xFFFF;
-                }
-                default /* GL_UNSIGNED_BYTE */ -> {
-                    final long p = srcAddr + (long) i * 4;
-                    a = memGetByte(p) & 0xFF; b = memGetByte(p + 1) & 0xFF;
-                    c = memGetByte(p + 2) & 0xFF; d = memGetByte(p + 3) & 0xFF;
-                }
+                // GL_LAST_VERTEX_CONVENTION: (a,b,d), (b,c,d)
+                final long o = (long) i * 24;
+                memPutInt(dstAddr + o, a);
+                memPutInt(dstAddr + o + 4, b);
+                memPutInt(dstAddr + o + 8, d);
+                memPutInt(dstAddr + o + 12, b);
+                memPutInt(dstAddr + o + 16, c);
+                memPutInt(dstAddr + o + 20, d);
             }
-            // GL_LAST_VERTEX_CONVENTION: (a,b,d), (b,c,d)
-            final long o = (long) i * 24;
-            memPutInt(dstAddr + o, a);
-            memPutInt(dstAddr + o + 4, b);
-            memPutInt(dstAddr + o + 8, d);
-            memPutInt(dstAddr + o + 12, b);
-            memPutInt(dstAddr + o + 16, c);
-            memPutInt(dstAddr + o + 20, d);
-        }
 
-        memFree(src);
-        uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT);
-        if (perfDebugEnabled) {
+            memFree(src);
+            uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT);
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ELEMENTS, perfStart);
         }
     }

@@ -1,6 +1,7 @@
 package com.dhj.actinium.compat.sodium;
 
 import com.dhj.actinium.gui.ActiniumGameOptionPages;
+import com.dhj.actinium.debug.DebugEntrypoint;
 import com.dhj.actinium.gui.DynamicLightsOptionPage;
 import com.dhj.actinium.gui.GraphicsOptionPage;
 import com.dhj.actinium.gui.ResourcePackOptionPage;
@@ -46,8 +47,6 @@ public final class ActiniumOptionPages {
 
     static void appendGraphicsAndDebug(List<OptionPage> pages, SodiumGameOptions options) {
         pages.add(GraphicsOptionPage.create(options));
-        if (options.enableDebugTab) {
-            pages.add(ActiniumGameOptionPages.debug());
-        }
+        DebugEntrypoint.addPages(pages);
     }
 }

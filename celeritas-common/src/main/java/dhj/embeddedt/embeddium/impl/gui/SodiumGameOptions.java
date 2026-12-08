@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.annotations.SerializedName;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.options.TextProvider;
@@ -33,11 +34,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     private static final String DEFAULT_FILE_NAME = "actinium-options.json";
     private static final List<String> LEGACY_FILE_NAMES = List.of("embeddium-options.json");
 
-    /**
-     * Whether the video options screen exposes the DEBUG page. It defaults to
-     * disabled and is intentionally reachable only through the config file, so
-     * players cannot re-enable the page from the GUI it hides.
-     */
+    /** Retained for older configuration files; page availability follows the artifact. */
     public boolean enableDebugTab = false;
 
     public final QualitySettings quality = new QualitySettings();
@@ -100,6 +97,9 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         }
 
         SodiumGameOptions config = GSON.fromJson(json, SodiumGameOptions.class);
+        if (!(json.get("advanced") instanceof JsonObject advanced && advanced.has("ignore_framebuffer_errors"))) {
+            config.advanced.ignoreFramebufferErrors = config.debug.ignoreFramebufferErrors;
+        }
         if (json.get("performance") instanceof JsonObject performance && !performance.has("translucency_mode")) {
             // Prefer the versioned key written by Actinium when both legacy keys are present.
             var legacy = performance.has("use_translucent_face_sorting_v2")
@@ -174,6 +174,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public static class AdvancedSettings {
+        public boolean ignoreFramebufferErrors = false;
         /** Selects SDL GPU at the next startup, before the window and backend are created. */
         public boolean renderBackendSdlGpu = false;
         /** Preferred SDL GPU driver; an empty value selects the platform default. */
@@ -247,7 +248,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean glintWorld = true;
     }
 
-
     /** Atlas sample factors offered for GUI item rendering; the shader accepts powers of two up to sixteen. */
     public enum GuiSupersampling implements TextProvider {
         OFF(1, "options.actinium.guiSupersampling.off"),
@@ -282,9 +282,55 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public static class DebugSettings {
-        public boolean enableProductionDiagnostics = true;
-        public boolean enableEntityRenderDiagnostics = false;
-        public boolean enableRenderInventory = false;
+        /** Allows manual render recordings from video settings without automatically starting one. */
+        public boolean sceneCapture = false;
+        /** Exact subject kind and semicolon-separated field selection for the next recording. */
+        public String sceneCaptureKind = "ANY";
+        public String sceneCaptureFilter = "";
+        /** Evidence selections are frozen when a manual recording is requested. */
+        public boolean sceneCaptureState = true;
+        public boolean sceneCaptureChanges = true;
+        public boolean sceneCaptureStacks = true;
+        public boolean sceneCaptureResources = true;
+        public boolean sceneCapturePixels = false;
+
+        /** Applies the artifact gate before manual scene recording can be armed. */
+        public boolean enableSceneCapture() {
+            return DebugCapabilities.isAvailable() && sceneCapture;
+        }
+
+        /** Selects JGDT outputs without initializing unselected native libraries. */
+        public boolean profilerTracy = false;
+        /** Enables JGDT's periodic JVM memory, thread and GC metrics. */
+        public boolean profilerJvmMetrics = false;
+        /** Publishes OpenGL timestamps through the selected Tracy backend. */
+        public boolean profilerTracyGpu = false;
+        /** Selects RenderDoc loading before graphics device creation. */
+        public boolean renderDoc = false;
+        /** Enables the Vulkan implicit capture layer before instance creation. */
+        public boolean renderDocVulkanLayer = false;
+        /** Optional RenderDoc runtime library or installation directory. */
+        public String renderDocPath = "";
+
+        /** Starts a user-controlled JFR recording. */
+        public boolean jfrRecording = false;
+        /** Maximum age of retained JFR chunks. */
+        public int jfrHistorySeconds = 120;
+        /** Maximum retained JFR chunk size, in MiB. */
+        public int jfrHistoryMiB = 256;
+
+        /** Enables game instrumentation when a user selects Tracy or JFR. */
+        public boolean collectCpuProfiles() {
+            return DebugCapabilities.isAvailable() && (profilerTracy || jfrRecording);
+        }
+
+        public boolean enableCrashRecording = false;
+
+        /** Applies the diagnostic artifact gate to the saved crash-recording choice. */
+        public boolean enableCrashRecording() {
+            return DebugCapabilities.isAvailable() && enableCrashRecording;
+        }
+
         /** Enters the most recently played local world once after the title screen opens. */
         public boolean autoEnterRecentWorld = false;
         /** Seconds to render after the world and player are ready before a benchmark begins. */
@@ -292,18 +338,61 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         /** Benchmark duration in seconds; zero keeps the entered world open. */
         public int benchmarkDurationSeconds = 0;
         public boolean ignoreFramebufferErrors = false;
-        public boolean enableActiniumGlDebug = false;
         public boolean enableLwjglDebug = false;
-        public boolean enablePbrDebug = false;
-        public boolean enableCloudControlDebug = false;
-        public boolean enableActiniumPerfDebug = false;
-        public boolean enableActiniumGpuPerfDebug = false;
         public boolean enableFrameGlErrorCheck = false;
         public boolean enablePostRenderGlErrorCheck = false;
         public boolean disableErrorChecks = false;
         public boolean enableRedirectorDebug = false;
         public boolean enableRedirectorLogSpam = false;
         public boolean enableRedirectorClassDump = false;
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean autoEnterRecentWorld() {
+            return DebugCapabilities.isAvailable() && autoEnterRecentWorld;
+        }
+
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enableLwjglDebug() {
+            return DebugCapabilities.isAvailable() && enableLwjglDebug;
+        }
+
+
+
+        /** Enables GPU queries only when Tracy and its GPU timeline are selected. */
+        public boolean collectGpuProfiles() {
+            return DebugCapabilities.isAvailable() && profilerTracy && profilerTracyGpu;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enableFrameGlErrorCheck() {
+            return DebugCapabilities.isAvailable() && enableFrameGlErrorCheck;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enablePostRenderGlErrorCheck() {
+            return DebugCapabilities.isAvailable() && enablePostRenderGlErrorCheck;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean disableErrorChecks() {
+            return DebugCapabilities.isAvailable() && disableErrorChecks;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enableRedirectorDebug() {
+            return DebugCapabilities.isAvailable() && enableRedirectorDebug;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enableRedirectorLogSpam() {
+            return DebugCapabilities.isAvailable() && enableRedirectorLogSpam;
+        }
+
+        /** Applies artifact availability without changing the saved choice. */
+        public boolean enableRedirectorClassDump() {
+            return DebugCapabilities.isAvailable() && enableRedirectorClassDump;
+        }
     }
 
     public static class WindowSettings {

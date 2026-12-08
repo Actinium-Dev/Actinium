@@ -1,0 +1,57 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.jar.JarFile
+
+def variantEntry = 'com/dhj/actinium/debug/DebugEntrypoint.class'
+def refmapName = 'mixins.actinium-refmap.json'
+def debugOutputs = files(sourceSets.debug.output, project(':debugger').sourceSets.main.output)
+def debugEntries = provider {
+    def names = new HashSet<String>()
+    debugOutputs.asFileTree.visit { entry ->
+        if (!entry.directory) names.add(entry.relativePath.pathString)
+    }
+    names
+}
+def remappedDebug = tasks.named('remapDebugJar')
+def normalRefmap = tasks.register('prepareNormalRefmap') {
+    dependsOn remappedDebug
+    inputs.file(remappedDebug.flatMap { it.archiveFile })
+    inputs.files(debugOutputs)
+    def target = layout.buildDirectory.file("intermediates/normal/refmap/${refmapName}")
+    outputs.file(target)
+    doLast {
+        def data
+        new JarFile(remappedDebug.get().archiveFile.get().asFile).withCloseable { archive ->
+            archive.getInputStream(archive.getJarEntry(refmapName)).withCloseable { stream ->
+                data = new JsonSlurper().parse(stream, 'UTF-8')
+            }
+        }
+        def debugTypes = debugEntries.get().findAll { it.endsWith('.class') }
+            .collect { it.substring(0, it.length() - 6) }.toSet()
+        def filterMappings = { mappings ->
+            mappings?.keySet()?.removeIf { debugTypes.contains(it.replace('.', '/')) }
+        }
+        filterMappings(data.mappings)
+        data.data?.values()?.each { filterMappings(it) }
+        def output = target.get().asFile
+        output.parentFile.mkdirs()
+        output.setText(JsonOutput.toJson(data), 'UTF-8')
+    }
+}
+
+tasks.register('remapJar', Jar) {
+    group = 'build'
+    description = 'Selects ordinary gameplay from the shared remapped image.'
+    dependsOn remappedDebug, normalRefmap
+    archiveClassifier.set('thin')
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    inputs.files(debugOutputs)
+    from(remappedDebug.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF', refmapName
+        exclude { entry -> debugEntries.get().contains(entry.path) }
+    }
+    from(sourceSets.main.output) { include variantEntry }
+    from(normalRefmap)
+    manifest.from(tasks.named('jar').get().manifest)
+}

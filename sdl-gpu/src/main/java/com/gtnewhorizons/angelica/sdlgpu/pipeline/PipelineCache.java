@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UscaledRetype;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -102,7 +102,7 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 public final class PipelineCache {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_PIPELINE_CREATE = Tracy.zoneId("sdlPipelineCreate", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_SDL_PIPELINE_CREATE = new ProfilePoint("sdlPipelineCreate");
 
     private static final long OUTPUT_SEED = 0x9E3779B97F4A7C15L;
     private static final long SHADER_SEED = 0xBB67AE8584CAA73BL;
@@ -153,13 +153,10 @@ public final class PipelineCache {
     public int stencilCompareMask = 0xFF;
     public int stencilWriteMask = 0xFF;
 
-    private static final LongOpenHashSet loggedStencilMaskLost = new LongOpenHashSet();
-
-    private void warnOnceOnStencilMaskLost() {
+    private void warnOnStencilMaskLost() {
         if (!stencilTestEnabled || effectiveStencilTestEnabled()) return;
         if (stencilFrontCompareOp == SDL_GPU_COMPAREOP_ALWAYS && stencilBackCompareOp == SDL_GPU_COMPAREOP_ALWAYS && stencilFrontPassOp == SDL_GPU_STENCILOP_KEEP && stencilBackPassOp == SDL_GPU_STENCILOP_KEEP)
             return;
-        if (!loggedStencilMaskLost.add(Hashing.packHiLo(programId, debugFboId))) return;
         LOG.warn("Stencil mask dropped: bound target has no stencil aspect. fbo={} depthFormat={} program={} frontCmp={} frontPass={} writeMask=0x{}",
             debugFboId, textureFormatName(depthTargetFormat), programId, stencilFrontCompareOp, stencilFrontPassOp, Integer.toHexString(stencilWriteMask));
     }
@@ -361,8 +358,6 @@ public final class PipelineCache {
         markShaderDirty();
     }
 
-    private boolean zeroShaderWarned;
-
     private boolean buildFlipFrontFace;
     private int effectiveFrontFace() {
         if (!buildFlipFrontFace) return frontFace;
@@ -381,21 +376,18 @@ public final class PipelineCache {
 
     public long getOrCreatePipeline(PipelineStore store, ContextState cs) {
         if (vertexShader == 0 || fragmentShader == 0) {
-            if (!zeroShaderWarned) {
-                zeroShaderWarned = true;
-                LOG.warn("PipelineCache.getOrCreatePipeline: vs={} fs={} - one or both shaders missing, returning 0", vertexShader, fragmentShader);
-            }
+            LOG.warn("PipelineCache.getOrCreatePipeline: vs={} fs={} - one or both shaders missing, returning 0", vertexShader, fragmentShader);
             return 0;
         }
         final long lk = lastKey;
         if (lk != 0L && !outputDirty && !shaderDirty && !inputDirty) {
             final long lp = lastPipeline;
             if (lp != 0L) {
-                if (Tracy.ENABLED) fastPathHits++;
+                if (RenderProfiling.isEnabled()) fastPathHits++;
                 return lp;
             }
         }
-        if (Tracy.ENABLED) keyRecomputes++;
+        if (RenderProfiling.isEnabled()) keyRecomputes++;
         final long key = currentKey(store, cs);
         if (key == lastKey && lastPipeline != 0L) return lastPipeline;
         builder.store = store;
@@ -497,7 +489,7 @@ public final class PipelineCache {
             final int id = vao.slotInputSetId[s];
             if (id == 0) continue;
             if (id == shaderInputSetId && vao.slotEnabledMask[s] == enabledMask && vao.slotMaxAttribs[s] == maxAttribs) {
-                if (Tracy.ENABLED) inputHashHits++;
+                if (RenderProfiling.isEnabled()) inputHashHits++;
                 return vao.slotHash[s];
             }
         }
@@ -541,11 +533,11 @@ public final class PipelineCache {
     }
 
     private long createPipeline(PipelineStore store, ContextState cs) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_SDL_PIPELINE_CREATE);
+        long sdlPipelineCreateToken1 = RenderProfiling.beginCpu(Z_SDL_PIPELINE_CREATE);
         try {
             return createPipelineInner(store, cs);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(sdlPipelineCreateToken1);
         }
     }
 
@@ -572,7 +564,7 @@ public final class PipelineCache {
 
         try (var stack = stackPush()) {
             final int numColorTargets = colorTargetFormats().length;
-            warnOnceOnStencilMaskLost();
+            warnOnStencilMaskLost();
             final SDL_GPUColorTargetDescription.Buffer colorDesc = SDL_GPUColorTargetDescription.calloc(numColorTargets, stack);
             for (int i = 0; i < numColorTargets; i++) {
                 final var desc = colorDesc.get(i);
@@ -933,7 +925,7 @@ public final class PipelineCache {
             if (variantShader == 0L) {
                 for (int i = 0; i < maxAttribs; i++) {
                     if ((coercedMask & (1 << i)) == 0) continue;
-                    warnUnconvertedAttrib(store, cs, vao, i);
+                    warnUnconvertedAttrib(cs, vao, i);
                 }
                 coercedMask = 0;
             }
@@ -981,26 +973,20 @@ public final class PipelineCache {
                     fmt = correctSignedness(fmt, baseTypes[i]);
                     final ScalarKind shaderKind = shaderInputScalarKind(baseTypes[i]);
                     if (shaderKind != null && shaderKind != formatScalarKind(fmt)) {
-                        final long key = Hashing.packHiLo(cs.boundProgram, i);
-                        if (store.loggedMismatch.add(key)) {
-                            LOG.warn("Vertex format mismatch: program={} location={} producer-format=0x{} (size={} type=0x{} norm={} iPtr={}) shader expects baseType={} vecSize={}; skipping draw",
-                                cs.boundProgram, i, Integer.toHexString(fmt),
-                                vao.attribSize[i], Integer.toHexString(vao.attribType[i]),
-                                vao.attribNormalized[i], vao.attribIsInteger[i],
-                                baseTypes[i],
-                                i < shaderInputVecSize.length ? shaderInputVecSize[i] : -1);
-                        }
+                        LOG.warn("Vertex format mismatch: program={} location={} producer-format=0x{} (size={} type=0x{} norm={} iPtr={}) shader expects baseType={} vecSize={}; skipping draw",
+                            cs.boundProgram, i, Integer.toHexString(fmt),
+                            vao.attribSize[i], Integer.toHexString(vao.attribType[i]),
+                            vao.attribNormalized[i], vao.attribIsInteger[i],
+                            baseTypes[i],
+                            i < shaderInputVecSize.length ? shaderInputVecSize[i] : -1);
                         return null;
                     }
                 }
                 if (attribAlign > 0) {
                     final int span = boundComponentCount(vao.attribSize[i], vao.attribType[i]) * attribAlign;
                     if (relOff + span > stride) {
-                        final long key = Hashing.packHiLo(cs.boundProgram, i);
-                        if (store.loggedFormatSubstitution.add(key)) {
-                            LOG.warn("[PipelineCache] vertex attribute size promoted past the vertex: program={} location={} requested size={} type={} -> bound {} reading {} bytes at offset {} with stride {}",
-                                cs.boundProgram, i, vao.attribSize[i], GLTypes.name(vao.attribType[i]), vertexFormatName(fmt), span, relOff, stride);
-                        }
+                        LOG.warn("[PipelineCache] vertex attribute size promoted past the vertex: program={} location={} requested size={} type={} -> bound {} reading {} bytes at offset {} with stride {}",
+                            cs.boundProgram, i, vao.attribSize[i], GLTypes.name(vao.attribType[i]), vertexFormatName(fmt), span, relOff, stride);
                     }
                 }
                 attrs.get(i)
@@ -1031,18 +1017,14 @@ public final class PipelineCache {
     private boolean attribLive(PipelineStore store, ContextState cs, ContextState.VAOState vao, int i) {
         if (!vao.attribEnabled[i]) return false;
         if (vao.attribType[i] == 0) {
-            if (store.loggedTypeZeroAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
-                LOG.warn("[PipelineCache] vertex attrib location={} enabled with no pointer set (program={}); treating as disabled", i, cs.boundProgram);
-            }
+            LOG.warn("[PipelineCache] vertex attrib location={} enabled with no pointer set (program={}); treating as disabled", i, cs.boundProgram);
             return false;
         }
         final IntToLongFunction resolver = store.bufferHandleResolver();
         if (resolver != null) {
             final int bindingBuffer = vao.bindingBuffer[vao.attribBinding[i]];
             if (resolver.applyAsLong(bindingBuffer) == 0) {
-                if (store.loggedDeadBufferAttrib.add(Hashing.packHiLo(cs.boundProgram, i))) {
-                    LOG.warn("[PipelineCache] vertex attrib location={} enabled but binding buffer {} has no live handle (program={}); treating as disabled", i, bindingBuffer, cs.boundProgram);
-                }
+                LOG.warn("[PipelineCache] vertex attrib location={} enabled but binding buffer {} has no live handle (program={}); treating as disabled", i, bindingBuffer, cs.boundProgram);
                 return false;
             }
         }
@@ -1057,9 +1039,7 @@ public final class PipelineCache {
                              int numBuffers, int numAttributes, long vertexShaderOverride) {
     }
 
-    private void warnUnconvertedAttrib(PipelineStore store, ContextState cs, ContextState.VAOState vao, int i) {
-        final long key = Hashing.packHiLo(cs.boundProgram, i);
-        if (!store.loggedFormatSubstitution.add(key)) return;
+    private void warnUnconvertedAttrib(ContextState cs, ContextState.VAOState vao, int i) {
         final int used = mapVertexFormat(vao.attribSize[i], vao.attribType[i], vao.attribNormalized[i], false);
         LOG.warn("[PipelineCache] vertex attribute coerced to normalized: program={} location={} name={} requested size={} type={} normalized=false -> using {}. SDL GPU has no USCALED format and the integer-conversion variant could not be built, so the shader sees values divided by the type maximum instead of the original range. Declare the attribute GL_FLOAT, or use glVertexAttribIPointer with an integer shader input.",
             cs.boundProgram, i, i < shaderInputName.length ? shaderInputName[i] : "?", vao.attribSize[i], GLTypes.name(vao.attribType[i]), vertexFormatName(used));

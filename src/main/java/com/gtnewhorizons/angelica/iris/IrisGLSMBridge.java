@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.iris;
 
+import java.util.Map;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredAlphaHandler;
@@ -102,7 +103,8 @@ public final class IrisGLSMBridge {
         }
         registered = true;
 
-        IrisGlDebug.logDebugInfo("glsm-bridge register defaultTexUnit={} lightmapTexUnit={}", OpenGlHelper.defaultTexUnit, OpenGlHelper.lightmapTexUnit);
+        if (IrisGlDebug.isEnabled()) IrisGlDebug.event("glsm_bridge", Map.of(
+            "defaultTexUnit", OpenGlHelper.defaultTexUnit, "lightmapTexUnit", OpenGlHelper.lightmapTexUnit));
 
         IrisSamplers.initRenderer();
         GLSMHooks.immediateExtendedHandler = new ImmediateExtendedAttribs();
@@ -268,18 +270,10 @@ public final class IrisGLSMBridge {
                 updatePipeline = true;
             }
 
-            if (IrisGlDebug.shouldLogTextureUnitEvents() && (event.unit == IrisSamplers.ALBEDO_TEXTURE_UNIT || event.unit == IrisSamplers.LIGHTMAP_TEXTURE_UNIT)) {
-                if (IrisGlDebug.shouldLogGlsmEvent("texture-unit-state:" + event.unit, 16)) {
-                    IrisGlDebug.logDebugInfo(
-                            "texture-unit-state unit={} target={} enabled={} activeUnit={} albedo={} lightmap={}",
-                            event.unit,
-                            event.target,
-                            event.enabled,
-                            GLStateManager.getActiveTextureUnit(),
-                            StateTracker.INSTANCE.albedoSampler,
-                            StateTracker.INSTANCE.lightmapSampler
-                    );
-                }
+            if (IrisGlDebug.isEnabled() && (event.unit == IrisSamplers.ALBEDO_TEXTURE_UNIT || event.unit == IrisSamplers.LIGHTMAP_TEXTURE_UNIT)) {
+                IrisGlDebug.event("texture_unit_state", Map.of("unit", event.unit, "target", event.target,
+                    "enabled", event.enabled, "activeUnit", GLStateManager.getActiveTextureUnit(),
+                    "albedo", StateTracker.INSTANCE.albedoSampler, "lightmap", StateTracker.INSTANCE.lightmapSampler));
             }
 
             if (updatePipeline && GLStateManager.isForeignDraw()) {
@@ -287,8 +281,8 @@ public final class IrisGLSMBridge {
                 return;
             }
             if (updatePipeline) {
-                if (IrisGlDebug.shouldLogTextureUnitEvents() && IrisGlDebug.shouldLogGlsmEvent("pipeline-input-update", 16)) {
-                    IrisGlDebug.logDebugInfo("pipeline-input-update albedo={} lightmap={}", StateTracker.INSTANCE.albedoSampler, StateTracker.INSTANCE.lightmapSampler);
+                if (IrisGlDebug.isEnabled()) {
+                    IrisGlDebug.event("pipeline_input_update", Map.of("albedo", StateTracker.INSTANCE.albedoSampler, "lightmap", StateTracker.INSTANCE.lightmapSampler));
                 }
                 WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
                 if (pipeline != null) {

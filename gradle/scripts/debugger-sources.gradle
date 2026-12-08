@@ -1,0 +1,61 @@
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('https://repo.morphismmc.net/releases') } }
+        filter { includeGroup('net.morphismmc.jgdt') }
+    }
+}
+
+sourceSets {
+    debug {
+        compileClasspath += sourceSets.main.output + files(provider { sourceSets.main.compileClasspath })
+        runtimeClasspath += sourceSets.main.output + files(provider { sourceSets.main.runtimeClasspath })
+    }
+}
+
+configurations {
+    debugImplementation.extendsFrom(implementation)
+    debugCompileOnly.extendsFrom(compileOnly)
+    debugAnnotationProcessor.extendsFrom(annotationProcessor)
+}
+
+dependencies {
+    testImplementation 'org.mockito:mockito-core:5.17.0'
+    debugImplementation project(':debugger')
+    testImplementation project(':debugger')
+    testImplementation 'org.apache.logging.log4j:log4j-core:2.24.3'
+    testImplementation files(provider { rootProject.project(':debugger').configurations.jgdtLibraries })
+    testImplementation files(provider { rootProject.project(':debugger').sourceSets.jfr.output })
+        .builtBy(':debugger:jfrClasses')
+    testImplementation sourceSets.debug.output
+}
+
+tasks.named('compileDebugJava', JavaCompile) {
+    classpath += rootProject.ext.sharedMinecraftCompileClasspath()
+    options.encoding = 'UTF-8'
+    options.release.set(21)
+}
+
+tasks.named('test', Test) {
+    dependsOn tasks.named('debugClasses')
+    inputs.files(sourceSets.debug.output)
+    systemProperty 'actinium.test.debugClasses', sourceSets.debug.java.destinationDirectory.get().asFile.absolutePath
+    systemProperty 'actinium.test.debugResources', sourceSets.debug.output.resourcesDir.absolutePath
+}
+
+def variantEntry = 'com/dhj/actinium/debug/DebugEntrypoint.class'
+def debuggerOutput = project(':debugger').sourceSets.main.output
+def debugJar = tasks.register('debugJar', Jar) {
+    group = 'build'
+    description = 'Combines common gameplay with the DEBUG entry and diagnostic implementation.'
+    dependsOn tasks.named('jar'), tasks.named('debugClasses'), ':debugger:classes'
+    archiveClassifier.set('debug-unmapped')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/unmapped'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(tasks.named('jar').map { zipTree(it.archiveFile) }) {
+        exclude variantEntry, 'META-INF/MANIFEST.MF'
+    }
+    from(sourceSets.debug.output)
+    from(debuggerOutput)
+    manifest.from(tasks.named('jar').get().manifest)
+    manifest.attributes('Actinium-Debug': 'true')
+}

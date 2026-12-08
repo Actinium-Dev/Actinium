@@ -5,7 +5,7 @@ import com.mitchej123.lwjgl.GL43;
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
-import dhj.embeddedt.embeddium.impl.gl.debug.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniform;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformBlock;
 import org.apache.logging.log4j.LogManager;

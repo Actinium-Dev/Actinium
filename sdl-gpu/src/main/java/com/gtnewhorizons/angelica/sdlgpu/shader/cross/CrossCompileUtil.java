@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.cross;
 
 import org.lwjgl.system.MemoryUtil;
-import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -14,13 +13,11 @@ import org.lwjgl.util.spvc.Spv;
 import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
+import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 
 public final class CrossCompileUtil {
 
@@ -47,42 +44,16 @@ public final class CrossCompileUtil {
     }
 
     public static void dumpSpirv(ByteBuffer spirv, int id, int glShaderType) {
-        final Path dir = SystemProperties.shaderDumpDir("cross");
-        if (dir == null) return;
-        try {
-            Files.createDirectories(dir);
-            final ByteBuffer dup = spirv.duplicate();
-            final byte[] bytes = new byte[dup.remaining()];
-            dup.get(bytes);
-            Files.write(dir.resolve(id + "." + stageSuffix(glShaderType) + ".spv"), bytes);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump SPIR-V #{}: {}", id, e.getMessage());
-        }
+        dumpBytes(spirv, id, glShaderType, "spv");
     }
 
-    public static void dumpText(String src, int id, int glShaderType, String ext) {
-        final Path dir = SystemProperties.shaderDumpDir("cross");
-        if (dir == null) return;
-        try {
-            Files.createDirectories(dir);
-            Files.writeString(dir.resolve(id + "." + stageSuffix(glShaderType) + "." + ext), src, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump {} #{}: {}", ext, id, e.getMessage());
-        }
+    public static void dumpText(String source, int id, int glShaderType, String format) {
+        ShaderCapture.source("cross:" + id + ":" + stageSuffix(glShaderType), "cross_compile",
+            () -> Map.of("format", format, "source", source));
     }
 
-    public static void dumpBytes(ByteBuffer data, int id, int glShaderType, String ext) {
-        final Path dir = SystemProperties.shaderDumpDir("cross");
-        if (dir == null) return;
-        try {
-            Files.createDirectories(dir);
-            final ByteBuffer dup = data.duplicate();
-            final byte[] bytes = new byte[dup.remaining()];
-            dup.get(bytes);
-            Files.write(dir.resolve(id + "." + stageSuffix(glShaderType) + "." + ext), bytes);
-        } catch (IOException e) {
-            LOG.warn("Failed to dump {} #{}: {}", ext, id, e.getMessage());
-        }
+    public static void dumpBytes(ByteBuffer data, int id, int glShaderType, String format) {
+        ShaderCapture.binary("cross:" + id + ":" + stageSuffix(glShaderType), format, data);
     }
 
     public static int countResources(long resources, int resourceType, MemoryStack stack) {

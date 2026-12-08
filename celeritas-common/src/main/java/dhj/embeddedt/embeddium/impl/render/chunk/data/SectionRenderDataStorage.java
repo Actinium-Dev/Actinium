@@ -13,8 +13,26 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainMesh;
 
 public class SectionRenderDataStorage {
+    private static final AtomicLong NEXT_CAPTURE_GENERATION = new AtomicLong();
+    private final TerrainMesh[] captureMeshes = DebugCapabilities.isAvailable() ? new TerrainMesh[RenderRegion.REGION_SIZE] : null;
+
+    /** Returns the generation currently installed in this pass, including meshes built before recording. */
+    public TerrainMesh captureMesh(int index) { return captureMeshes == null ? null : captureMeshes[index]; }
+
+    /** Associates completed uploads with their copied worker attribution. */
+    public void attachCapture(int index, CaptureContext source, boolean indicesOnly) {
+        if (captureMeshes == null || captureMeshes[index] == null) return;
+        TerrainMesh mesh = captureMeshes[index];
+        captureMeshes[index] = indicesOnly
+            ? new TerrainMesh(mesh.generation(), mesh.indexGeneration(), mesh.build(), source)
+            : new TerrainMesh(mesh.generation(), mesh.indexGeneration(), source, null);
+    }
     private final GlBufferSegment[] allocations = new GlBufferSegment[RenderRegion.REGION_SIZE];
     private final GlBufferSegment[] indexAllocations = new GlBufferSegment[RenderRegion.REGION_SIZE];
 
@@ -181,12 +199,17 @@ public class SectionRenderDataStorage {
 
         this.storageStrategy.writeMeshesAndSliceMask(this.pMeshDataArray, localSectionIndex,
                 vertexOffset, indexOffset, ranges, this.primitiveType);
+        if (captureMeshes != null) {
+            long generation = NEXT_CAPTURE_GENERATION.incrementAndGet();
+            captureMeshes[localSectionIndex] = new TerrainMesh(generation, generation, null, null);
+        }
 
         this.invalidateCachedBatches();
         this.pushSectionMeta(localSectionIndex);
     }
 
     public void removeMeshes(int localSectionIndex) {
+        if (captureMeshes != null) captureMeshes[localSectionIndex] = null;
         if (this.allocations[localSectionIndex] != null) {
             this.allocations[localSectionIndex].delete();
             this.allocations[localSectionIndex] = null;
@@ -225,6 +248,10 @@ public class SectionRenderDataStorage {
         int indexOffset = indexAllocation.getOffset() * 4;
 
         this.storageStrategy.writeIndexOffsets(pMeshData, indexOffset, this.primitiveType);
+        if (captureMeshes != null && captureMeshes[localSectionIndex] != null) {
+            TerrainMesh mesh = captureMeshes[localSectionIndex];
+            captureMeshes[localSectionIndex] = new TerrainMesh(mesh.generation(), NEXT_CAPTURE_GENERATION.incrementAndGet(), mesh.build(), null);
+        }
 
         this.invalidateCachedBatches();
         this.pushSectionMeta(localSectionIndex);
@@ -417,6 +444,7 @@ public class SectionRenderDataStorage {
     }
 
     public void delete() {
+        if (captureMeshes != null) Arrays.fill(captureMeshes, null);
         this.invalidateCachedBatches();
         this.batchBufferRecycler.drain(GlMutableBuffer::delete);
 

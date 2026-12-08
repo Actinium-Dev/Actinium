@@ -164,7 +164,7 @@ if (abs(projectedShadowPosition.x) < 1.0 - 1.5/shadowMapResolution && ...)
 `(0, 1)`；越界时直接返回全亮结果，从而跳过后续 PCF 纹理访问。已经带有等价检查的 helper
 不会重复注入，无法确认签名或采样语义的函数也不会被改写。
 
-当 GLSM 性能调试由 GUI 或 `-Dactinium.glsmPerfDebug=true` 开启，并且运行环境支持 SSBO 与
+当 DEBUG Jar 中的 GLSM 性能调试由视频设置 DEBUG 页开启，并且运行环境支持 SSBO 与
 GLSL 4.30 以上时，`DeferredWorldRenderingPipeline` 会为当前 shader pack 选择未占用的 SSBO
 binding。变换器额外注入 `atomicAdd` 计数，`GLSM perf:` 日志会输出调用数、拒绝数和估算的
 采样节省量；关闭性能调试时不注入这些计数器，生产路径只保留 bounds check。
@@ -265,7 +265,7 @@ Actinium 现在以单个 400 条目的 access-order LRU 缓存 graphics 与 comp
 的 vertex/geometry/tessControl/tessEval/fragment source，或 compute source，以及完整的变换参数；结果 map
 在发布前冻结，避免调用方修改污染后续命中。`ShaderTransformer` 不再持有重复的 100 条目结果缓存。
 
-在 GUI 的“渲染计时 DEBUG”中开启 Actinium 性能调试，或以 `-Dactinium.glsmPerfDebug=true` 强制开启后，
+在 DEBUG Jar 的视频设置 DEBUG 页中开启 Actinium 性能调试后，
 可在游戏日志中观察 `[ShaderTransformCache]`：每次
 `graphics` / `compute` 的 `hit`、`miss`、`raceReuse` 和 `cleared` 都会记录 cache size，实际变换还会记录
 `transformMs`。同一 shader pack 连续 reload 时，命中数上升且 miss 的总变换时间下降即为该优化生效的直接证据。
@@ -438,7 +438,7 @@ generation，避免以主 context 可能已过期的缓存状态作为 uniform �
 
 `D:\Code\Actinium\glsm\src\main\java\com\gtnewhorizons\angelica\glsm\debug\GLSMPerfDebug.java`
 
-通过 `-Dactinium.glsmPerfDebug=true`（或 "Render Timing Debug" 选项 / `-Dactinium.perfDebug`）启用。跟踪 20+ 个 stage（stream draw、FFP uniforms、buffer upload、fence 操作、chunk upload/updateChunks/occlusionSearch 等），每秒自动报告。
+通过 DEBUG Jar 视频设置 DEBUG 页的性能调试选项启用。GLSMPerfDebug 将 stream draw、FFP uniforms、buffer upload、fence 和区块操作提交到 debugger 的统一 CPU collector；每秒输出有数据的统计窗口，保留执行线程和原始帧号。遮挡搜索在工作线程记录排队与执行耗时。
 
 统计段走 provider 列表扩展（`GLSMPerfDebugHooks.addStatsProvider`）：主模组注册 fastLitItemDisplayLists/adaptiveShadowBounds；`RenderSectionManager` 注册 `chunk.scheduler`（每任务类型 EMA 耗时/每秒完成数/targetInFlight/queue/busy/top-3 慢 section），`-Dbitraster.stats=true` 时追加 `chunk.raster`（每秒 tested/occluded、耗时均值、缓冲规模）。
 
@@ -599,7 +599,7 @@ if (fo && lu == 0) {
 | **P2** | LPV shared memory compute | 间接光照质量 | `shadowcomp.csh` | 参考储备 |
 | **P2** | 体积云层级裁剪 | 云雾 pass GPU 时间 | `volumetricClouds.glsl` | 参考储备 |
 | **P2** | SSRT 手电筒阴影 | 手持光源真实遮挡 | `diffuse_lighting.glsl` | 参考储备 |
-| **P3** | TransformPatcher 缓存调参 | 减少 shader 重编译 | `TransformPatcher.java` | 已接入；用 GUI 性能调试或 `actinium.glsmPerfDebug` 量化 |
+| **P3** | TransformPatcher 缓存调参 | 减少 shader 重编译 | `TransformPatcher.java` | 已接入；用 DEBUG 页的性能调试量化 |
 | **P3** | CompatUniformManager 分类脏追踪 | FFP 路径 uniform 上传优化 | Angelica CompatUniformManager | 已接入，已完成兼容性验证 |
 
 ---

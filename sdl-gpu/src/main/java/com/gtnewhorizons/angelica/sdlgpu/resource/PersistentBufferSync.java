@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -69,7 +69,7 @@ public final class PersistentBufferSync {
             resourceManager.endPersistentDrain();
         }
         try {
-            if (Tracy.ENABLED) frameManager.notePersistentDrain();
+            if (RenderProfiling.isEnabled()) frameManager.notePersistentDrain();
             sink.write(glId, handle, offset, bytes);
         } finally {
             MemoryUtil.memFree(bytes);

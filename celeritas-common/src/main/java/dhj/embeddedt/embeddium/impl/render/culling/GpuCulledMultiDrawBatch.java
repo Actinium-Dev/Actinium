@@ -4,6 +4,7 @@ import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
+import java.util.List;
 
 /**
  * A batch whose commands the compute cull pass wrote on the GPU, so the CPU side only carries the command range.
@@ -24,10 +25,11 @@ public final class GpuCulledMultiDrawBatch extends MultiDrawBatch {
     /**
      * Points this batch at one contiguous range of the shared indirect buffer.
      */
-    void prepare(int drawStart, int drawCount, int maxElementCount) {
+    void prepare(int drawStart, int drawCount, int maxElementCount, List<SectionCommands> commands) {
         this.drawStart = drawStart;
         this.size = drawCount;
         this.maxElementCount = maxElementCount;
+        replaceSectionCommands(commands);
     }
 
     @Override

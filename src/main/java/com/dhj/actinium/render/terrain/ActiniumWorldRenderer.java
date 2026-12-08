@@ -2,7 +2,6 @@ package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
 import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
-import com.dhj.actinium.debug.WorldRenderInventory;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
@@ -90,27 +89,13 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     // World-height bounds are stable until the renderer is rebuilt.
     private int minimumBuildHeight;
     private int maximumBuildHeight;
-    private @Nullable WorldRenderInventory worldRenderInventory;
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
     private final BlockEntityPassOrder blockEntityPassOrder = new BlockEntityPassOrder();
     private final EarlyBlockEntityRendering earlyBlockEntityRendering = new EarlyBlockEntityRendering();
 
-    /** Returns this renderer's diagnostic session when its terrain meshes carry inventory counts. */
-    public @Nullable WorldRenderInventory worldRenderInventory() {
-        if (this.worldRenderInventory == null && this.renderSectionManager != null) {
-            var terrain = this.renderSectionManager.terrainRenderInventory();
-            if (terrain != null) {
-                this.worldRenderInventory = new WorldRenderInventory(this.world, terrain,
-                        Minecraft.getMinecraft().gameDir.toPath());
-            }
-        }
-        return this.worldRenderInventory;
-    }
-
     @Override
     protected void initRenderer(CommandList commandList) {
-        this.closeRenderInventory();
         this.minimumBuildHeight = DepthsUpdateCompat.getMinBuildHeight(this.world);
         this.maximumBuildHeight = this.world.getHeight();
         super.initRenderer(commandList);
@@ -119,16 +104,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     protected void unloadWorld() {
         DynamicLights.unload(this.world);
-        this.closeRenderInventory();
         super.unloadWorld();
-    }
-
-    private void closeRenderInventory() {
-        var inventory = this.worldRenderInventory;
-        if (inventory != null) {
-            this.worldRenderInventory = null;
-            inventory.close();
-        }
     }
 
     /** Joins all builders before any model or atlas data is replaced. */
@@ -138,7 +114,6 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         ManagedCodeBoundary.enter();
         try {
-            this.closeRenderInventory();
             this.renderSectionManager.destroy();
             this.renderSectionManager = null;
             return true;

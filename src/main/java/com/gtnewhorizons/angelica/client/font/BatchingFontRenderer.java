@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.vao.IndexBuffer;
 import com.gtnewhorizons.angelica.config.FontConfig;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
@@ -29,7 +30,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
 
 
@@ -37,6 +37,9 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.stackPush;
@@ -63,16 +66,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
  * @author eigenraven
  */
 public class BatchingFontRenderer {
-    private static final Logger LOGGER = LogManager.getLogger("ActiniumFontDebug");
-    private static final int MAX_FONT_DEBUG_FLUSHES = 64;
-    private static final int MAX_FONT_DEBUG_SPLASH_FLUSHES = 4;
-    private static final int MAX_FONT_DEBUG_BINDS = 128;
-    private static final int MAX_FONT_DEBUG_SPLASH_BINDS = 8;
-    private static int fontDebugFlushCount;
-    private static int fontDebugSplashFlushCount;
-    private static int fontDebugBindCount;
-    private static int fontDebugSplashBindCount;
-
+    private static final Logger LOGGER = LogManager.getLogger("Actinium");
     /** The underlying FontRenderer object that's being accelerated */
     protected FontRenderer underlying;
     /** Array of width of all the characters in default.png */
@@ -121,15 +115,10 @@ public class BatchingFontRenderer {
         this.fontProvider = new FontProviderMC(this.charWidth, this.locationFontTexture, !this.isSplash);
         this.unicodeProvider = new FontProviderUnicode(glyphWidth, !this.isSplash);
 
-        logFontDebug(
-            "font-init-cpu renderer={} texture={} isSGA={} isSplash={} charWidthLen={} unicode={}",
-            underlying.getClass().getName(),
-            this.locationFontTexture,
-            this.isSGA,
-            this.isSplash,
-            this.charWidth != null ? this.charWidth.length : -1,
-            underlying.getUnicodeFlag()
-        );
+        FontRenderCapture.event("font_init", () -> Map.of(
+            "renderer", underlying.getClass().getName(), "texture", this.locationFontTexture.toString(),
+            "sga", this.isSGA, "splash", this.isSplash, "charWidths", this.charWidth,
+            "unicode", underlying.getUnicodeFlag()));
     }
 
     private static final int INITIAL_BATCH_SIZE = 2048;
@@ -228,17 +217,10 @@ public class BatchingFontRenderer {
             ebo
         );
         populateEBO(resources, rawCapacity / VERTEX_SIZE);
-        logFontDebug(
-            "font-init-gl shader={} samplerLoc={} aaLoc={} strengthLoc={} alphaLoc={} mvpLoc={} vao={} vbo={}",
-            fontShaderId,
-            samplerLocation,
-            aaModeLocation,
-            aaStrengthLocation,
-            alphaTestRefLocation,
-            mvpMatrixLocation,
-            fontVao,
-            vbo
-        );
+        FontRenderCapture.event("font_program", () -> Map.of(
+            "shader", fontShaderId, "samplerLocation", samplerLocation, "aaModeLocation", aaModeLocation,
+            "aaStrengthLocation", aaStrengthLocation, "alphaTestRefLocation", alphaTestRefLocation,
+            "mvpMatrixLocation", mvpMatrixLocation, "vao", fontVao, "vbo", vbo));
         return resources;
     }
 
@@ -478,37 +460,34 @@ public class BatchingFontRenderer {
 
         if (!preserveDrawOrder) batchCommands.sort(FontDrawCmd.DRAW_ORDER_COMPARATOR);
 
-        final boolean isAlphaTestEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_ALPHA_TEST);
-        final boolean isBlendEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_BLEND);
         final Color4 colorBefore = GLStateManager.getColor().copy();
         final int activeTextureBefore = GLStateManager.getActiveTextureUnit();
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         final boolean isTextureEnabledBefore = GLSMEnable.glIsEnabled(GL11.GL_TEXTURE_2D);
         final int boundTextureBefore = GLSMQueries.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         boolean textureChanged = false;
-        final boolean logFlush = shouldLogFontDebugFlush(this.isSplash);
-        if (logFlush) {
-            LOGGER.info(
-                "font-flush-start renderer={} shader={} prevProgram={} vertexBytes={} idx={} cmds={} activeBefore={} tex0Before={} texEnabled={} alphaEnabled={} blendEnabled={} vao={} vbo={} unicode={} aaMode={} aaStrength={} alphaRef={}",
-                underlying.getClass().getName(),
-                resources.fontShaderId,
-                prevProgram,
-                vertexDataPos,
-                idxWriterIndex,
-                batchCommands.size(),
-                activeTextureBefore,
-                boundTextureBefore,
-                isTextureEnabledBefore,
-                isAlphaTestEnabledBefore,
-                isBlendEnabledBefore,
-                resources.fontVao,
-                resources.vbo,
-                underlying.getUnicodeFlag(),
-                FontConfig.fontAAMode,
-                FontConfig.fontAAStrength,
-                GLStateManager.getAlphaState().getReference()
-            );
-        }
+        FontRenderCapture.event("font_flush_start", () -> {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("renderer", underlying.getClass().getName());
+            data.put("texture", locationFontTexture.toString());
+            data.put("sga", isSGA);
+            data.put("splash", isSplash);
+            data.put("charWidths", charWidth);
+            data.put("shader", resources.fontShaderId);
+            data.put("previousProgram", prevProgram);
+            data.put("vertexBytes", vertexDataPos);
+            data.put("indexCount", idxWriterIndex);
+            data.put("commandCount", batchCommands.size());
+            data.put("activeTextureBefore", activeTextureBefore);
+            data.put("textureBefore", boundTextureBefore);
+            data.put("textureEnabled", isTextureEnabledBefore);
+            data.put("alphaEnabled", GLSMEnable.glIsEnabled(GL11.GL_ALPHA_TEST));
+            data.put("blendEnabled", GLSMEnable.glIsEnabled(GL11.GL_BLEND));
+            data.put("vao", resources.fontVao);
+            data.put("vbo", resources.vbo);
+            data.put("unicode", underlying.getUnicodeFlag());
+            return data;
+        });
         ResourceLocation lastTexture = DUMMY_RESOURCE_LOCATION;
         GLStateManager.enableTexture();
         GLStateManager.enableAlphaTest();
@@ -534,18 +513,11 @@ public class BatchingFontRenderer {
 
         GLSMVertexInput.glBindVertexArray(resources.fontVao);
         setupFontVertexArray(resources);
-        if (logFlush) {
-            LOGGER.info(
-                "font-shader-ready shader={} activeProgram={} samplerLoc={} samplerUnit={} aaMode={} aaStrength={} alphaRef={}",
-                resources.fontShaderId,
-                GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-                resources.samplerLocation,
-                0,
-                FontConfig.fontAAMode,
-                FontConfig.fontAAStrength,
-                GLStateManager.getAlphaState().getReference()
-            );
-        }
+        FontRenderCapture.event("font_shader_ready", () -> Map.of(
+            "shader", resources.fontShaderId, "activeProgram", GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM),
+            "samplerLocation", resources.samplerLocation, "samplerUnit", 0,
+            "aaMode", FontConfig.fontAAMode, "aaStrength", FontConfig.fontAAStrength,
+            "alphaReference", GLStateManager.getAlphaState().getReference()));
 
         final FontDrawCmd[] cmdsData = batchCommands.elements();
         final int cmdsSize = batchCommands.size();
@@ -585,22 +557,12 @@ public class BatchingFontRenderer {
             GlStateManager.bindTexture(boundTextureBefore);
         }
         GLSMCurrentAttribs.glColor4f(colorBefore.getRed(), colorBefore.getGreen(), colorBefore.getBlue(), colorBefore.getAlpha());
-        if (logFlush) {
-            LOGGER.info(
-                "font-flush-end shader={} restoredProgram={} tex0Now={} activeBeforeRestore={} restoreTex={} textureChanged={} restoreColor=[{},{},{},{}]",
-                resources.fontShaderId,
-                prevProgram,
-                GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D),
-                GLStateManager.getActiveTextureUnit(),
-                boundTextureBefore,
-                textureChanged,
-                colorBefore.getRed(),
-                colorBefore.getGreen(),
-                colorBefore.getBlue(),
-                colorBefore.getAlpha()
-            );
-        }
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTextureBefore);
+        FontRenderCapture.event("font_flush_end", () -> Map.of(
+            "shader", resources.fontShaderId, "restoredProgram", prevProgram,
+            "activeTexture", GLStateManager.getActiveTextureUnit(), "textureRestoredOnUnit0", boundTextureBefore,
+            "restoredColor", List.of(colorBefore.getRed(), colorBefore.getGreen(), colorBefore.getBlue(), colorBefore.getAlpha())));
+
 
         clearBatch();
     }
@@ -923,79 +885,33 @@ public class BatchingFontRenderer {
         return textureId;
     }
 
-    private static boolean shouldLogFontDebug() {
-        String override = System.getProperty("actinium.fontDebug");
-        if (override != null) {
-            return Boolean.parseBoolean(override);
-        }
-
-        try {
-            return ActiniumRuntime.options().debug.enableActiniumGlDebug;
-        } catch (RuntimeException ignored) {
-            return false;
-        }
-    }
-
-    private static void logFontDebug(String message, Object... params) {
-        if (shouldLogFontDebug()) {
-            LOGGER.info(message, params);
-        }
-    }
-
-    private static boolean shouldLogFontDebugFlush(boolean splash) {
-        if (!shouldLogFontDebug()) {
-            return false;
-        }
-        if (splash) {
-            return fontDebugSplashFlushCount++ < MAX_FONT_DEBUG_SPLASH_FLUSHES;
-        }
-        return fontDebugFlushCount++ < MAX_FONT_DEBUG_FLUSHES;
-    }
-
     private void logFontTextureBind(ResourceLocation texture, int textureId, boolean unicode, boolean splash, int startVtx, int idxCount) {
-        if (!shouldLogFontDebug()) {
-            return;
-        }
-        if (splash) {
-            if (fontDebugSplashBindCount++ >= MAX_FONT_DEBUG_SPLASH_BINDS) {
-                return;
-            }
-        } else if (fontDebugBindCount++ >= MAX_FONT_DEBUG_BINDS) {
-            return;
-        }
+        FontRenderCapture.event("font_texture_bind", () -> {
+            ResourceLocation resolved = isSplash ? texture : ResourcePackHd.fontTexture(texture);
+            ITextureObject object = textureManager == null ? null : textureManager.getTexture(resolved);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("texture", texture.toString());
+            data.put("resolvedTexture", resolved.toString());
+            data.put("unicode", unicode);
+            data.put("splash", splash);
+            data.put("textureId", textureId);
+            data.put("boundTexture", BackendManager.RENDER_BACKEND.getInteger(GL11.GL_TEXTURE_BINDING_2D));
+            data.put("activeTexture", GLStateManager.getActiveTextureUnit());
+            data.put("textureClass", object == null ? null : object.getClass().getName());
+            data.put("startIndex", startVtx);
+            data.put("indexCount", idxCount);
+            data.put("width", textureParameter(GL11.GL_TEXTURE_WIDTH));
+            data.put("height", textureParameter(GL11.GL_TEXTURE_HEIGHT));
+            data.put("internalFormat", textureParameter(GL11.GL_TEXTURE_INTERNAL_FORMAT));
+            data.put("alphaBits", textureParameter(GL11.GL_TEXTURE_ALPHA_SIZE));
+            data.put("redBits", textureParameter(GL11.GL_TEXTURE_RED_SIZE));
+            data.put("greenBits", textureParameter(GL11.GL_TEXTURE_GREEN_SIZE));
+            data.put("blueBits", textureParameter(GL11.GL_TEXTURE_BLUE_SIZE));
+            return data;
+        });
+    }
 
-        String textureClass = "missing";
-        try {
-            if (textureManager == null) {
-                textureClass = "no-texture-manager";
-            } else {
-                ITextureObject textureObject = textureManager.getTexture(texture);
-                if (textureObject != null) {
-                    textureClass = textureObject.getClass().getName();
-                }
-            }
-        } catch (RuntimeException e) {
-            textureClass = "error:" + e.getClass().getSimpleName();
-        }
-
-        LOGGER.info(
-            "font-bind texture={} unicode={} splash={} managerId={} bound2D={} active={} textureClass={} startVtx={} idxCount={} tex={}x{} internal=0x{} alphaBits={} redBits={} greenBits={} blueBits={}",
-            texture,
-            unicode,
-            splash,
-            textureId,
-            GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D),
-            GLStateManager.getActiveTextureUnit(),
-            textureClass,
-            startVtx,
-            idxCount,
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH),
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT),
-            Integer.toHexString(GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT)),
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_ALPHA_SIZE),
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_RED_SIZE),
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_GREEN_SIZE),
-            GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_BLUE_SIZE)
-        );
+    private static int textureParameter(int parameter) {
+        return BackendManager.RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, parameter);
     }
 }

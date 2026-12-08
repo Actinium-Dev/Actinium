@@ -16,7 +16,15 @@ import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL46;
 
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
@@ -902,6 +910,26 @@ public abstract class RenderBackend {
     public abstract void getBufferSubData(int target, long offset, FloatBuffer data);
     public abstract void getBufferSubData(int target, long offset, DoubleBuffer data);
     public abstract int getBufferParameteri(int target, int pname);
+
+    /** Reads the backend binding without substituting a potentially stale GLSM cache entry. */
+    public int getBoundBuffer(int target) {
+        int query = switch (target) {
+            case GL15.GL_ARRAY_BUFFER -> GL15.GL_ARRAY_BUFFER_BINDING;
+            case GL15.GL_ELEMENT_ARRAY_BUFFER -> GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING;
+            case GL21.GL_PIXEL_PACK_BUFFER -> GL21.GL_PIXEL_PACK_BUFFER_BINDING;
+            case GL21.GL_PIXEL_UNPACK_BUFFER -> GL21.GL_PIXEL_UNPACK_BUFFER_BINDING;
+            case GL30.GL_TRANSFORM_FEEDBACK_BUFFER -> GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING;
+            case GL31.GL_UNIFORM_BUFFER -> GL31.GL_UNIFORM_BUFFER_BINDING;
+            case GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, GL31.GL_TEXTURE_BUFFER -> target;
+            case GL40.GL_DRAW_INDIRECT_BUFFER -> GL40.GL_DRAW_INDIRECT_BUFFER_BINDING;
+            case GL42.GL_ATOMIC_COUNTER_BUFFER -> GL42.GL_ATOMIC_COUNTER_BUFFER_BINDING;
+            case GL43.GL_DISPATCH_INDIRECT_BUFFER -> GL43.GL_DISPATCH_INDIRECT_BUFFER_BINDING;
+            case GL43.GL_SHADER_STORAGE_BUFFER -> GL43.GL_SHADER_STORAGE_BUFFER_BINDING;
+            case GL46.GL_PARAMETER_BUFFER -> GL46.GL_PARAMETER_BUFFER_BINDING;
+            default -> throw new IllegalArgumentException("Unknown buffer target: " + target);
+        };
+        return getInteger(query);
+    }
     public abstract boolean isBuffer(int buffer);
     public abstract boolean isTexture(int texture);
     public abstract boolean isFramebuffer(int framebuffer);
@@ -1031,6 +1059,12 @@ public abstract class RenderBackend {
     public int getQueryObjectui(int id, int pname) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public int getQueryObjecti(int id, int pname) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public void getQueryObjecti(int id, int pname, IntBuffer params) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
+    /** Returns the current timestamp-capable context identity, or null for unsupported backends. */
+    public Object timestampContext() { return null; }
+    /** Reports the precision of the current context's timestamp counter. */
+    public int timestampCounterBits() { return 0; }
+    /** Reads the current timestamp for external profiler clock calibration. */
+    public long currentTimestamp() { throw new UnsupportedOperationException("GPU timestamps unavailable"); }
     public void queryCounter(int id, int target) { throw new UnsupportedOperationException("timer queries unsupported"); }
     public long getQueryObjectui64(int id, int pname) { throw new UnsupportedOperationException("timer queries unsupported"); }
 

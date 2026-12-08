@@ -26,7 +26,10 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
-import dhj.embeddedt.embeddium.impl.gl.profiling.TimerQueryManager;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
@@ -215,12 +218,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private final EnumMap<Instancing, Map<Pair<String, InputAvailability>, Map<PatchShaderType, String>>> instancedAttributeTransforms = new EnumMap<>(Instancing.class);
 
 	private final HorizonRenderer horizonRenderer = new HorizonRenderer();
-    @Nullable
-    private TimerQueryManager finalizeOutputTimer;
-    @Nullable
-    private TimerQueryManager compositeOutputTimer;
-    @Nullable
-    private TimerQueryManager finalOutputTimer;
 
 	private final float sunPathRotation;
 	private final CloudSetting cloudSetting;
@@ -1814,12 +1811,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		deferredRenderer.destroy();
 		finalPassRenderer.destroy();
 		centerDepthSampler.destroy();
-        closeFinalizeTimer(finalizeOutputTimer);
-        closeFinalizeTimer(compositeOutputTimer);
-        closeFinalizeTimer(finalOutputTimer);
-        finalizeOutputTimer = null;
-        compositeOutputTimer = null;
-        finalOutputTimer = null;
 
 		if (setup != null) {
 			for (ComputeProgram compute : setup) {
@@ -2076,9 +2067,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 		isRenderingFullScreenPass = true;
 
-        IrisGlDebug.beginFramebufferSamplePhase("deferred-after-terrain");
 		deferredRenderer.renderAll();
-        IrisGlDebug.endFramebufferSamplePhase();
 		IrisGlDebug.check("level:begin-translucents:deferred");
 
 		GLStateManager.enableBlend();
@@ -2226,74 +2215,54 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 		isRenderingFullScreenPass = true;
 
-        boolean profileOutput = IrisGlDebug.shouldCaptureGpuPerfTiming();
-        if (profileOutput) {
-            updateFinalizeTimers();
-            finalizeOutputTimer.startProfiling();
+        long finalizeToken = GpuTimings.begin(GpuStage.WORLD_FINALIZE);
+        long finalizeCpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD_FINALIZE);
+        try {
+            IrisGlDebug.check("level:finalize:before-center-depth");
+            long centerCpuToken = RenderProfiling.beginCpu(ProfilePoint.CENTER_DEPTH);
+            try {
+                centerDepthSampler.sampleCenterDepth();
+            } finally {
+                RenderProfiling.endCpu(centerCpuToken);
+            }
+            IrisGlDebug.check("level:finalize:center-depth");
+            IrisGlDebug.check("level:finalize:before-composite");
+            long compositeToken = GpuTimings.begin(GpuStage.COMPOSITE);
+            long compositeCpuToken = RenderProfiling.beginCpu(ProfilePoint.COMPOSITE);
+            try {
+                compositeRenderer.renderAll();
+            } finally {
+                try {
+                    GpuTimings.end(compositeToken);
+                } finally {
+                    RenderProfiling.endCpu(compositeCpuToken);
+                }
+            }
+            IrisGlDebug.check("level:finalize:before-final");
+            long finalToken = GpuTimings.begin(GpuStage.FINAL_PASS);
+            long finalCpuToken = RenderProfiling.beginCpu(ProfilePoint.FINAL_PASS);
+            try {
+                finalPassRenderer.renderFinalPass();
+            } finally {
+                try {
+                    GpuTimings.end(finalToken);
+                } finally {
+                    RenderProfiling.endCpu(finalCpuToken);
+                }
+            }
+        } finally {
+            try {
+                GpuTimings.end(finalizeToken);
+            } finally {
+                try {
+                    RenderProfiling.endCpu(finalizeCpuToken);
+                } finally {
+                    if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
+                    isRenderingFullScreenPass = false;
+                }
+            }
         }
-
-        long cpuStart = System.nanoTime();
-        IrisGlDebug.check("level:finalize:before-center-depth");
-		centerDepthSampler.sampleCenterDepth();
-        long cpuAfterCenterDepth = System.nanoTime();
-        IrisGlDebug.check("level:finalize:center-depth");
-
-        IrisGlDebug.check("level:finalize:before-composite");
-        IrisGlDebug.beginFramebufferSamplePhase("finalize-after-terrain");
-        if (profileOutput) {
-            compositeOutputTimer.startProfiling();
-        }
-		compositeRenderer.renderAll();
-        if (profileOutput) {
-            compositeOutputTimer.finishProfiling();
-        }
-        long cpuAfterComposite = System.nanoTime();
-        IrisGlDebug.check("level:finalize:before-final");
-        if (profileOutput) {
-            finalOutputTimer.startProfiling();
-        }
-		finalPassRenderer.renderFinalPass();
-        if (profileOutput) {
-            finalOutputTimer.finishProfiling();
-            finalizeOutputTimer.finishProfiling();
-        }
-        long cpuAfterFinal = System.nanoTime();
-        IrisGlDebug.endFramebufferSamplePhase();
-        if (profileOutput) {
-            IrisGlDebug.logCompositeOutputTiming(
-                cpuAfterFinal - cpuStart,
-                cpuAfterCenterDepth - cpuStart,
-                cpuAfterComposite - cpuAfterCenterDepth,
-                cpuAfterFinal - cpuAfterComposite,
-                finalizeOutputTimer.getLastTime(),
-                compositeOutputTimer.getLastTime(),
-                finalOutputTimer.getLastTime()
-            );
-        }
-
-		if (isRenderingFullScreenPass) {
-			ModelDrawInputs.invalidateCurrent();
-		}
-		isRenderingFullScreenPass = false;
         IrisGlDebug.check("level:finalized");
-	}
-
-    private void updateFinalizeTimers() {
-        if (finalizeOutputTimer == null) {
-            finalizeOutputTimer = new TimerQueryManager();
-            compositeOutputTimer = new TimerQueryManager();
-            finalOutputTimer = new TimerQueryManager();
-        }
-
-        finalizeOutputTimer.updateTime();
-        compositeOutputTimer.updateTime();
-        finalOutputTimer.updateTime();
-    }
-
-    private static void closeFinalizeTimer(@Nullable TimerQueryManager timer) {
-        if (timer != null) {
-            timer.close();
-        }
     }
 
 	@Override

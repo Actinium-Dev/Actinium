@@ -41,4 +41,4 @@ plugins {
 
 rootProject.name = 'Actinium'
 
-include 'GTNHLib', 'glsm', 'lwjgl2-backend', 'celeritas-common', 'shader', 'sdl-gpu', 'moltenvk'
+include 'GTNHLib', 'glsm', 'lwjgl2-backend', 'celeritas-common', 'shader', 'sdl-gpu', 'moltenvk', 'debugger'

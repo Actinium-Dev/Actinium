@@ -19,8 +19,8 @@ public final class ActiniumStartupDebugConfig {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumStartupDebugConfig");
     private static final Path CONFIG_PATH = Paths.get("config", "actinium-options.json");
     private static final Path LEGACY_CONFIG_PATH = Paths.get("config", "embeddium-options.json");
-    private static final Snapshot SNAPSHOT = loadSnapshot();
-    private static final boolean LWJGL_DEBUG = resolveLwjglDebug(System.getProperty("actinium.lwjglDebug"), SNAPSHOT.enableLwjglDebug);
+    private static final Snapshot SNAPSHOT = DebugEntrypoint.isAvailable() ? loadSnapshot() : Snapshot.DEFAULT;
+    private static final boolean LWJGL_DEBUG = SNAPSHOT.enableLwjglDebug;
 
     private ActiniumStartupDebugConfig() {
     }
@@ -34,25 +34,20 @@ public final class ActiniumStartupDebugConfig {
     }
 
     public static boolean enableRedirectorDebug() {
-        return getBooleanOverride("actinium.redirectorDebug", SNAPSHOT.redirectorDebug);
+        return SNAPSHOT.redirectorDebug;
     }
 
     public static boolean enableRedirectorLogSpam() {
-        return getBooleanOverride("angelica.redirectorLogspam", SNAPSHOT.redirectorLogSpam);
+        return SNAPSHOT.redirectorLogSpam;
     }
 
     public static boolean enableClassDump() {
-        return getBooleanOverride("angelica.dumpClass", SNAPSHOT.classDump);
+        return SNAPSHOT.classDump;
     }
 
-    private static boolean getBooleanOverride(String property, boolean fallback) {
-        String override = System.getProperty(property);
-        return override != null ? Boolean.parseBoolean(override) : fallback;
-    }
-
-    static boolean resolveLwjglDebug(String override, boolean configured) {
-        return override != null ? Boolean.parseBoolean(override) : configured;
-    }
+    public static boolean enableRenderDoc() { return SNAPSHOT.renderDoc; }
+    public static boolean enableRenderDocVulkanLayer() { return SNAPSHOT.renderDocVulkanLayer; }
+    public static String renderDocPath() { return SNAPSHOT.renderDocPath; }
 
     private static Snapshot loadSnapshot() {
         Path path = Files.isRegularFile(CONFIG_PATH) ? CONFIG_PATH : LEGACY_CONFIG_PATH;
@@ -75,7 +70,10 @@ public final class ActiniumStartupDebugConfig {
                 getBoolean(debug, "enable_redirector_debug"),
                 getBoolean(debug, "enable_redirector_log_spam"),
                 getBoolean(debug, "enable_redirector_class_dump"),
-                getBoolean(debug, "enable_lwjgl_debug")
+                getBoolean(debug, "enable_lwjgl_debug"),
+                getBoolean(debug, "render_doc"),
+                getBoolean(debug, "render_doc_vulkan_layer"),
+                getString(debug, "render_doc_path")
             );
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("Failed to read startup debug options from {}", path, e);
@@ -88,7 +86,13 @@ public final class ActiniumStartupDebugConfig {
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean() && element.getAsBoolean();
     }
 
-    private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug) {
-        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false);
+    private static String getString(JsonObject object, String key) {
+        JsonElement element = object.get(key);
+        return element == null ? "" : element.getAsString();
+    }
+
+    private record Snapshot(boolean redirectorDebug, boolean redirectorLogSpam, boolean classDump, boolean enableLwjglDebug,
+                            boolean renderDoc, boolean renderDocVulkanLayer, String renderDocPath) {
+        private static final Snapshot DEFAULT = new Snapshot(false, false, false, false, false, false, "");
     }
 }

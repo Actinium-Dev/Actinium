@@ -9,6 +9,7 @@ import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Consumer;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 
 /**
  * The build-thread half of a deferred mesh: encodes a capture produced on the render thread and
@@ -36,6 +37,9 @@ public final class DeferredFinishTask extends ChunkBuilderTask<ChunkBuildOutput>
         this.scheduler = scheduler;
         this.collector = collector;
     }
+
+    @Override
+    public CaptureContext captureParent() { return mesh.renderCapture(); }
 
     @Override
     public ChunkBuildOutput execute(ChunkBuildContext context, CancellationToken cancellationToken) {

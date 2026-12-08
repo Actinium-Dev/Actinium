@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
@@ -18,7 +20,6 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ffpClientArrayPointer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isLegalVertexAttrib;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.texCoordConventional;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMVertexInput {
@@ -140,7 +141,7 @@ public final class GLSMVertexInput {
         rejectExitCapture();
         final int conv = VAOManager.pnameToConventional(cap, ctx().clientActiveTextureUnit);
         if (conv < 0) {
-            warnOnce("client-state-" + cap, "glEnableClientState(0x{}) is not a client array GLSM tracks; ignoring", Integer.toHexString(cap));
+            GLStateManager.LOGGER.warn("glEnableClientState(0x{}) is not a client array GLSM tracks; ignoring", Integer.toHexString(cap));
             return;
         }
         ctx().vaos.applyConventionalEnabled(conv, true);
@@ -152,7 +153,7 @@ public final class GLSMVertexInput {
         rejectExitCapture();
         final int conv = VAOManager.pnameToConventional(cap, ctx().clientActiveTextureUnit);
         if (conv < 0) {
-            warnOnce("client-state-" + cap, "glDisableClientState(0x{}) is not a client array GLSM tracks; ignoring", Integer.toHexString(cap));
+            GLStateManager.LOGGER.warn("glDisableClientState(0x{}) is not a client array GLSM tracks; ignoring", Integer.toHexString(cap));
             return;
         }
         ctx().vaos.applyConventionalEnabled(conv, false);
@@ -233,6 +234,7 @@ public final class GLSMVertexInput {
             RENDER_BACKEND.bindVertexArray(glCtx.defaultVAO);
         }
         RENDER_BACKEND.deleteVertexArrays(array);
+        CaptureResources.deleted("vertex_array", array);
     }
 
     public static void glDeleteVertexArrays(IntBuffer arrays) {
@@ -245,6 +247,7 @@ public final class GLSMVertexInput {
 
     public static int glGenVertexArrays() {
         final int array = RENDER_BACKEND.genVertexArrays();
+        CaptureResources.created("vertex_array", array);
         ctx().vaos.onDeleteVertexArray(array);
         return array;
     }

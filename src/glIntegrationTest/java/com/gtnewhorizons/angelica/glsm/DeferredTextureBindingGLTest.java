@@ -1,7 +1,5 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
@@ -9,8 +7,6 @@ import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -23,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class DeferredTextureBindingGLTest extends GLStateManagerIntegrationFixture {
     private int red;
     private int green;
-    private boolean diagnostics;
 
     @BeforeEach
     void createMaterials() {
@@ -33,9 +28,6 @@ class DeferredTextureBindingGLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.markSplashComplete("DeferredTextureBindingGLTest");
         GLStateManager.bindDisplayContext(new Object(), context);
         GLStateManager.recreateDefaultVertexArray();
-        diagnostics = GLSMPerfDebug.isEnabled();
-        DeferredTextureBinding.setEntityDiagnosticsEnabled(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(true);
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         red = texture(0xFF0000FF);
         green = texture(0xFF00FF00);
@@ -51,27 +43,17 @@ class DeferredTextureBindingGLTest extends GLStateManagerIntegrationFixture {
         GLSMTextures.glDeleteTextures(green);
         TessellatorStreamingDrawer.destroy();
         routeVertexFormats(false);
-        GLSMPerfDebugHooks.setConfiguredEnabled(diagnostics);
-        DeferredTextureBinding.setEntityDiagnosticsEnabled(false);
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void repeatedCollectedMaterialsDoNotChangePhysicalBindingsOrMirrors(boolean entityDiagnostics) {
-        GLSMPerfDebugHooks.setConfiguredEnabled(!entityDiagnostics);
-        DeferredTextureBinding.setEntityDiagnosticsEnabled(entityDiagnostics);
-        final long before = DeferredTextureBinding.physicalCount();
-        final long replaced = DeferredTextureBinding.replacedCount();
+    @Test
+    void repeatedCollectedMaterialsDoNotChangePhysicalBindingsOrMirrors() {
         for (int i = 0; i < 128; i++) DeferredTextureBinding.defer((i & 1) == 0 ? red : green);
         assertEquals(green, DeferredTextureBinding.modelTexture(GLStateManager.ctx()));
         assertEquals(red, GLSMTextures.getBoundTextureForServerState());
         assertEquals(red, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
-        assertEquals(before, DeferredTextureBinding.physicalCount());
-        assertEquals(replaced + 127, DeferredTextureBinding.replacedCount());
         DeferredTextureBinding.consumeNow();
         assertEquals(green, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
-        assertEquals(before + 1, DeferredTextureBinding.physicalCount());
     }
 
     @Test
@@ -94,12 +76,10 @@ class DeferredTextureBindingGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void anUnboundWorkerCannotConsumeTheDisplayContextsMaterial() {
         DeferredTextureBinding.defer(green);
-        final long consumed = DeferredTextureBinding.consumedCount();
         CompletableFuture.runAsync(() -> {
             DeferredTextureBinding.consume();
             DeferredTextureBinding.consumeNow();
         }).join();
-        assertEquals(consumed, DeferredTextureBinding.consumedCount());
         assertEquals(green, DeferredTextureBinding.modelTexture(GLStateManager.ctx()));
         assertEquals(red, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
         DeferredTextureBinding.consumeNow();

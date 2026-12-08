@@ -24,6 +24,13 @@ import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
+import com.dhj.actinium.debug.DebugEntrypoint;
+import net.coderbot.iris.debug.IrisGlDebug;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
@@ -75,8 +82,8 @@ public class MixinMinecraft {
             actinium$displayListsChecked = true;
             DisplayListManager.abortIfLeaked();
         }
+        GlFlightRecording.beginFrame(RenderFrames.current());
         SdlFrameLifecycle.beginFrame();
-        GlFlightRecording.beginFrame();
         EndPortalCompositeRenderer.beginFrame();
         GlintClock.beginFrame(Minecraft.getSystemTime());
         if (AngelicaConfig.entityShadowReplayEnabled()) {
@@ -151,13 +158,18 @@ public class MixinMinecraft {
             at = @At(value = "INVOKE", target = "Ljava/lang/Thread;yield()V", remap = false)
     )
     private void actinium$paceFrame(Operation<Void> original) {
-        final Minecraft minecraft = (Minecraft) (Object) this;
-        FpsReducer.evaluateFrame();
-        final int userCap = minecraft.isFramerateLimitBelowMax() ? minecraft.getLimitFramerate() : 0;
-        final int capHz = FpsReducer.effectiveCap(userCap, minecraft.world == null && minecraft.currentScreen != null);
-        FramePacer.endFrame(capHz, null);
-        if (!FramePacer.pacedLastFrame()) {
-            original.call();
+        long token = RenderProfiling.beginCpu(ProfilePoint.FRAME_LIMIT);
+        try {
+            final Minecraft minecraft = (Minecraft) (Object) this;
+            FpsReducer.evaluateFrame();
+            final int userCap = minecraft.isFramerateLimitBelowMax() ? minecraft.getLimitFramerate() : 0;
+            final int capHz = FpsReducer.effectiveCap(userCap, minecraft.world == null && minecraft.currentScreen != null);
+            FramePacer.endFrame(capHz, null);
+            if (!FramePacer.pacedLastFrame()) {
+                original.call();
+            }
+        } finally {
+            RenderProfiling.endCpu(token);
         }
     }
 
@@ -173,14 +185,60 @@ public class MixinMinecraft {
         // The pacer owns the cadence, so the vanilla limiter's sleep-and-yield loop is not called.
     }
 
-    @Inject(method = "runGameLoop", at = @At("RETURN"))
-    private void actinium$finishFlightRecorderFrame(CallbackInfo ci) {
-        GlFlightRecording.endFrame();
+    @WrapMethod(method = "runGameLoop")
+    private void actinium$recordRenderFrame(Operation<Void> original) {
+        RenderFrames.begin();
+        long cpuToken = 0;
+        boolean successful = false;
+        try {
+            DebugEntrypoint.beginFrame();
+            cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
+            original.call();
+            successful = true;
+        } finally {
+            try {
+                try {
+                    DebugEntrypoint.endFrame(successful);
+                } finally {
+                    RenderProfiling.endCpu(cpuToken);
+                }
+                RenderProfiling.poll(false);
+                GpuTimings.poll();
+            } finally {
+                try {
+                    GlFlightRecording.endFrame();
+                } finally {
+                    RenderFrames.end();
+                }
+            }
+        }
     }
 
-    @Inject(method = "shutdownMinecraftApplet", at = @At("RETURN"))
+    @Inject(method = "shutdownMinecraftApplet",
+        at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;destroy()V", remap = false))
     private void actinium$closeFlightRecorder(CallbackInfo ci) {
-        GlFlightRecording.closeNormally();
+        DebugEntrypoint.shutdown();
+    }
+
+    @WrapMethod(method = "runTick")
+    private void actinium$profileTick(Operation<Void> original) {
+        long token = RenderProfiling.beginCpu(ProfilePoint.TICK);
+        try {
+            original.call();
+        } finally {
+            RenderProfiling.endCpu(token);
+        }
+    }
+
+    @WrapOperation(method = "runGameLoop",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;updateDisplay()V"))
+    private void actinium$profilePresentation(Minecraft minecraft, Operation<Void> original) {
+        long token = RenderProfiling.beginCpu(ProfilePoint.PRESENT);
+        try {
+            original.call(minecraft);
+        } finally {
+            RenderProfiling.endCpu(token);
+        }
     }
 
     @Inject(method = "shutdownMinecraftApplet", at = @At("RETURN"))
@@ -198,4 +256,3 @@ public class MixinMinecraft {
         return LWJGLServiceProvider.LWJGL.isOpenGLVersionSupported(3, 2);
     }
 }
-

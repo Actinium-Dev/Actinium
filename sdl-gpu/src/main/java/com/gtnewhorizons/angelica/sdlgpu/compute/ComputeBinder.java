@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
@@ -15,7 +16,6 @@ import org.lwjgl.opengl.GL30;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,20 +40,15 @@ import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUComputeUniformData;
 
 public final class ComputeBinder implements ComputeDispatchSink {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final Tracy.ZoneId Z_SDL_COMPUTE_PASS = Tracy.zoneId("sdlComputePass", Tracy.COLOR_TERRAIN);
+    private static final ProfilePoint Z_SDL_COMPUTE_PASS = new ProfilePoint("sdlComputePass");
     private final ThreadLocal<ComputeImageBindings> activeImages = new ThreadLocal<>();
-    private final LongOpenHashSet loggedMissingBindings = new LongOpenHashSet();
-    private boolean droppedDispatchWarned;
     private ShaderManager.ProgramObject lastUniformProgram;
     private long lastUniformCb;
     private long[] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
 
-
-    private void warnMissingBinding(ContextState st, int kindId, String kind, int slotOrUnit, boolean dropped) {
-        final long key = ((long) st.boundProgram << 32) | ((long) kindId << 9) | ((long) (dropped ? 1 : 0) << 8) | (slotOrUnit & 0xFFL);
-        if (!loggedMissingBindings.add(key)) return;
+    private void warnMissingBinding(ContextState st, String kind, int slotOrUnit, boolean dropped) {
         LOG.warn("[ComputeBinder] program " + st.boundProgram + " has nothing bound at " + kind + " " + slotOrUnit + (dropped ? "; skipping the dispatch" : "; substituting a zeroed stand-in"), new Throwable("binding site"));
     }
 
@@ -123,8 +118,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             frameManager.endCopyPassIfActive();
             final long cb = frameManager.getCommandBuffer();
             if (cb == 0) {
-                FrameManager.warnDroppedOutsideFrame(droppedDispatchWarned, "compute dispatch");
-                droppedDispatchWarned = true;
+                FrameManager.warnDroppedOutsideFrame("compute dispatch");
                 return 0;
             }
             pass = SDL_BeginGPUComputePass(cb, rwTex, rwBuf);
@@ -184,7 +178,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
-        Tracy.beginZone(Z_SDL_COMPUTE_PASS);
+        long sdlComputePassToken1 = RenderProfiling.beginCpu(Z_SDL_COMPUTE_PASS);
         try {
             if (st.computeBatchRequested) {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
@@ -196,7 +190,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             else SDL_DispatchGPUCompute(pass, gx, gy, gz);
             endBatchedComputeDispatch(pass);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlComputePassToken1);
         }
     }
 
@@ -311,7 +305,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             final long handle = rwBufferOverrides != null && slots[i] < rwBufferOverrides.length ? rwBufferOverrides[slots[i]] : resolveStorageBufHandle(st, slots[i]);
 
             if (handle == 0) {
-                warnMissingBinding(st, 1, "RW storage buffer slot", slots[i], true);
+                warnMissingBinding(st, "RW storage buffer slot", slots[i], true);
                 return null;
             }
             buf.get(i).buffer(handle).cycle(cycle);
@@ -398,10 +392,10 @@ public final class ComputeBinder implements ComputeDispatchSink {
             if (handle == 0) {
                 handle = standInStorageTex(st, map, i, unit, true);
                 if (handle == 0) {
-                    warnMissingBinding(st, 0, "RW storage image unit", unit, true);
+                    warnMissingBinding(st, "RW storage image unit", unit, true);
                     return null;
                 }
-                warnMissingBinding(st, 0, "RW storage image unit", unit, false);
+                warnMissingBinding(st, "RW storage image unit", unit, false);
             }
             buf.get(i).texture(handle).mip_level(images.writeMips[i]).layer(images.writeLayers[i]).cycle(false);
         }
@@ -454,15 +448,15 @@ public final class ComputeBinder implements ComputeDispatchSink {
             }
             if (texHandle == 0) {
                 texHandle = resourceManager.getOrCreateFallbackTexture();
-                if (texHandle == 0) { warnMissingBinding(st, 2, "sampler texture unit", unit, true); return false; }
-                warnMissingBinding(st, 2, "sampler texture unit", unit, false);
+                if (texHandle == 0) { warnMissingBinding(st, "sampler texture unit", unit, true); return false; }
+                warnMissingBinding(st, "sampler texture unit", unit, false);
             }
             final long override = samplerOverrides != null && unit >= 0 && unit < samplerOverrides.length ? samplerOverrides[unit] : 0;
             long sampHandle = override != 0 ? override : samplerBinder.getSamplerForUnit(st, unit, texGlId);
             if (sampHandle == 0) {
                 sampHandle = resourceManager.getOrCreateDefaultSampler();
-                if (sampHandle == 0) { warnMissingBinding(st, 3, "sampler unit", unit, true); return false; }
-                warnMissingBinding(st, 3, "sampler unit", unit, false);
+                if (sampHandle == 0) { warnMissingBinding(st, "sampler unit", unit, true); return false; }
+                warnMissingBinding(st, "sampler unit", unit, false);
             }
             buf.get(i).texture(texHandle).sampler(sampHandle);
         }
@@ -533,7 +527,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 final String kind = moved ? "sampler texture unit" : "RO storage image unit";
                 handle = moved ? resourceManager.getOrCreateComputeStandInTexture(GL11.GL_RGBA8, GL11.GL_TEXTURE_2D, false)
                     : standInStorageTex(st, map, i, unit, false);
-                warnMissingBinding(st, moved ? 2 : 4, kind, unit, handle == 0);
+                warnMissingBinding(st, kind, unit, handle == 0);
                 if (handle == 0) return false;
             }
             ptrs.put(i, handle);
@@ -549,8 +543,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
             long handle = resolveStorageBufHandle(st, slots[i]);
             if (handle == 0) {
                 handle = resourceManager.getOrCreateFallbackStorageBuffer();
-                if (handle == 0) { warnMissingBinding(st, 5, "RO storage buffer slot", slots[i], true); return false; }
-                warnMissingBinding(st, 5, "RO storage buffer slot", slots[i], false);
+                if (handle == 0) { warnMissingBinding(st, "RO storage buffer slot", slots[i], true); return false; }
+                warnMissingBinding(st, "RO storage buffer slot", slots[i], false);
             }
             ptrs.put(i, handle);
             st.frameUses.add(handle);

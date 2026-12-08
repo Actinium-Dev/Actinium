@@ -61,6 +61,7 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
                     backend.voxelizeRegion(encoder, region > 0,
                         this.table.offsetX(region), this.table.offsetY(region), this.table.offsetZ(region),
                         this.table.rangeBase(region), this.table.rangeCount(region), this.table.vertexTotal(region));
+                    VoxelizationCapture.dispatched(this.table, region);
                 }
             } finally {
                 backend.endVoxelizationBatch(encoder);

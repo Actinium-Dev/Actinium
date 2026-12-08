@@ -62,7 +62,7 @@ public class LightDataCache extends LightDataAccess {
         float aoLevel = BlockRenderingSettings.INSTANCE.getAmbientOcclusionLevel();
         float ao = lu == 0 ? applyAmbientOcclusionLevel(vanillaAo, aoLevel) : 1.0f;
 
-        AODebug.logLightData(
+        if (AODebug.isEnabled()) AODebug.logLightData(
             "cache",
             Block.getIdFromBlock(state.getBlock()),
             x,

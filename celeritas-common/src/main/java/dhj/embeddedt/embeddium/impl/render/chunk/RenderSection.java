@@ -16,12 +16,20 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
+import java.util.LinkedHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 
 /**
  * The render state object for a chunk section. This contains all the graphics state for each render pass along with
  * data about the render in the chunk visibility graph.
  */
 public class RenderSection extends AbstractSection {
+    private static final AtomicLong NEXT_CAPTURE_ID = new AtomicLong();
+    /** Distinguishes section lifetimes even when a world or region reuses its coordinates. */
+    private final long captureId = DebugCapabilities.isAvailable() ? NEXT_CAPTURE_ID.incrementAndGet() : 0;
+    private final Integer captureDimension;
     private final RenderRegion region;
 
     // We must use EVERYTHING here for the default visibility encoding, so that ContextBundle.empty() would correspond
@@ -108,12 +116,31 @@ public class RenderSection extends AbstractSection {
     public double lastCameraX, lastCameraY, lastCameraZ;
 
     public RenderSection(RenderRegion region, int chunkX, int chunkY, int chunkZ) {
+        this(region, chunkX, chunkY, chunkZ, null);
+    }
+
+    /** Copies the host's dimension identity without retaining its world object. */
+    public RenderSection(RenderRegion region, int chunkX, int chunkY, int chunkZ, Integer dimension) {
         super(chunkX, chunkY, chunkZ);
+        this.captureDimension = dimension;
 
         this.region = region;
 
         this.contextData = null;
         this.updateCachedContextDataFlags();
+    }
+
+    /** Returns a lifetime identity suitable for persistent mesh references. */
+    public long captureId() { return this.captureId; }
+
+    /** Copies section coordinates only when a manual capture needs an object selection. */
+    public RenderSubject captureSubject() {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("x", Integer.toString(getChunkX()));
+        fields.put("y", Integer.toString(getChunkY()));
+        fields.put("z", Integer.toString(getChunkZ()));
+        if (captureDimension != null) fields.put("dimension", captureDimension.toString());
+        return new RenderSubject(RenderSubject.Kind.SECTION, fields);
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.client.rendering;
 
+import java.util.Map;
 import com.gtnewhorizon.gtnhlib.client.opengl.UniversalVAO;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.mitchej123.glsm.GLStateManagerService;
@@ -23,7 +24,7 @@ public class AngelicaGLStateManagerService implements GLStateManagerService {
     private IntBuffer intArrayBuffer = BufferUtils.createIntBuffer(16);
 
     public AngelicaGLStateManagerService() {
-        IrisGlDebug.logDebugInfo("glsm-service instantiated class={}", getClass().getName());
+        if (IrisGlDebug.isEnabled()) IrisGlDebug.event("glsm_service", Map.of("class", getClass().getName()));
     }
 
     private IntBuffer getIntArrayBuffer(int size) {

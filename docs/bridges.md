@@ -1,6 +1,6 @@
 # 桥（Bridge）与宿主能力注入清单
 
-最后更新：2026-11-28
+最后更新：2026-12-06
 
 ## 目的
 
@@ -17,11 +17,24 @@
 |----|------------------|-----------|--------|--------|
 | `PostProcessingBridge` | GTNHLib `postprocessing` | 深度纹理 id、lightmap 颜色/纹理、night vision 亮度（经 mixin accessor 访问原版字段） | `Actinium.onConstruct` | shader |
 | `RuntimeOptionsBridge` | GTNHLib `renderer` | 直接内存访问开关 | `Actinium.onConstruct` | GTNHLib 内部 |
-| `IrisDebugOptions.Bridge` | shader `net.coderbot.iris.debug` | debug 开关（8 项）、功能开关（enableIris/enableCeleritas 等 6 项）、`cycleAnimationsMode` | `Actinium.onConstruct` | shader |
+| `IrisDebugOptions.Bridge` | shader `net.coderbot.iris.debug` | GL、纹理单元、传送门、PBR、云和性能等诊断开关，渲染功能选项与 `cycleAnimationsMode` | `Actinium.onConstruct` | shader |
 | `WorldRendererCompatBridge` | shader `net.coderbot.iris.celeritas` | 阴影 pass 的地形渲染面（绘制/视口/图脏/统计） | `Actinium.onConstruct` | shader |
 | `InstancingSupportProvider` | shader `net.coderbot.iris.pipeline` | cube instancing 开关（决定 CUBE 变体是否可用） | `Actinium.onConstruct` | shader |
 | `EmbeddiumRuntimeOptions` | celeritas-common | chunk multi-draw 模式 | `Actinium.onConstruct` | celeritas |
-| `GLSMPerfDebugHooks` | glsm `hooks` | perf 统计、开关与监听 | `Actinium.onConstruct` | glsm |
+| `GLSMPerfDebugHooks` | glsm `debug` | 补充统计 provider、GUI 开关与监听 | `Actinium.onConstruct` | glsm、debugger |
+| `GlPerfDiagnostics` / `GLSMPerfDebug` | glsm `debug` | GL 计时、显式绘制来源、上传字节与 fence 汇总；实现委托统一 CPU 采样 | DEBUG `DebugEntrypoint.initialize` | 根项目、glsm、shader、celeritas-common |
+| `GlDiagnostics` / `GLSMDebug` | glsm `debug` | GL 诊断、配置与世界状态供应函数 | DEBUG `DebugEntrypoint.initialize` | glsm |
+| `PbrDiagnostics` / `PBRDebug` | glsm `debug` 接口、shader `debug` 状态读取 | PBR 资源加载、缺失、失败与 atlas 生命周期日志 | DEBUG `DebugEntrypoint.initialize` | shader |
+| `ShaderDiagnostics` / `ShaderRegressionDebug` | glsm `debug` 接口、shader `debug` 状态读取 | 实体与物品颜色、渲染阶段、地形材质 ID 和 metadata 查询；debugger 负责计数和格式化 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader |
+| `RenderStageDiagnostics` / `IrisGlDebug` | glsm `debug` 接口、shader 阶段调用 | 世界阶段与 RenderGlobal 连续区间、实体与地形累计工作量；debugger 按线程保存嵌套状态并汇总 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common |
+| `GlFlightEvents` / `GlFlightRecording` | glsm `net.coderbot.iris.debug.flight` | 帧、命令、checkpoint 与崩溃记录事件 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、glsm |
+| `PresentationDiagnostics` / `Presentations` | glsm `profiling` | 异步呈现的 frameId、submissionId 和提交时的记录会话 | DEBUG `DebugEntrypoint.initialize` | sdl-gpu |
+| `RenderProfiler` / `RenderProfiling` | glsm `profiling` | CPU 区间、父区间帧号继承、对象说明、区块和 SDL 工作量与独立累计快照 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、sdl-gpu |
+| `GpuProfiler` / `GpuTimings` | glsm `profiling` | 非阻塞 GPU 区间、视图与上下文生命周期 | DEBUG `DebugEntrypoint.initialize` | 根项目、shader、celeritas-common、glsm |
+| `LowFrameMonitor` / `LowFrameReports` | debugger `low` | 帧状态、环境快照、CPU/GPU/任务及呈现关联、离线报告 | DEBUG `MinecraftLowFrameDiagnostics` | DEBUG 帧入口与诊断输出 |
+| `RecordingExports` / `JvmRecording` | debugger `jfr` | JFR 启停、快照与异步导出，Java 21 实现通过 service 加载 | DEBUG `DebugEntrypoint` | DEBUG 页、热键、掉帧报告 |
+| `FrameCapture` | debugger `capture` | JGDT RenderDoc 加载、单帧请求、结果与错误状态 | DEBUG 早期入口 | DEBUG 页、热键与主帧边界 |
+| `GpuTimeline` | debugger `gpu` | 向 JGDT Tracy 输出既有 timestamp 查询结果 | DEBUG `DebugEntrypoint.initialize` | `OpenGlGpuProfilerImpl` |
 
 ### 服务提供（ServiceLoader 模式）
 

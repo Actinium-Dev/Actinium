@@ -1,21 +1,27 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.gtnewhorizons.angelica.AngelicaMod;
+import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
+
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.ExitState;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCommands.DrawInputs;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import lombok.Setter;
 import net.coderbot.iris.pipeline.ShadowRenderer;
@@ -35,18 +41,17 @@ import java.util.List;
  * Records a shadow-pass entity call, then submits its models, fire, and deferred overlays in the main pass.
  */
 public final class EntityShadowReplay {
-    private static final Tracy.ZoneId Z_REPLAY = Tracy.zoneId("entityReplay", Tracy.COLOR_CLIENT);
-    private static final long P_REPLAYED = Tracy.plotHandle("entityReplay.replayed");
-    private static final long P_SHARED_PARTS = Tracy.plotHandle("entityReplay.sharedParts");
-    private static final long P_SHARED_RANGES = Tracy.plotHandle("entityReplay.sharedRanges");
-    private static final long P_STREAM_ENTRIES = Tracy.plotHandle("entityReplay.streamEntries");
-    private static final long P_RECORDED = Tracy.plotHandle("entityReplay.recorded");
-    private static final long P_OUTSIDE_MAIN_VIEW = Tracy.plotHandle("entityReplay.outsideMainView");
+    private static final ProfilePoint Z_REPLAY = new ProfilePoint("entityReplay", 256);
+    private static final ProfileGauge P_REPLAYED = ProfileGauge.ENTITY_REPLAY_REPLAYED;
+    private static final ProfileGauge P_SHARED_PARTS = ProfileGauge.ENTITY_REPLAY_SHARED_PARTS;
+    private static final ProfileGauge P_SHARED_RANGES = ProfileGauge.ENTITY_REPLAY_SHARED_RANGES;
+    private static final ProfileGauge P_STREAM_ENTRIES = ProfileGauge.ENTITY_REPLAY_STREAM_ENTRIES;
+    private static final ProfileGauge P_RECORDED = ProfileGauge.ENTITY_REPLAY_RECORDED;
+    private static final ProfileGauge P_OUTSIDE_MAIN_VIEW = ProfileGauge.ENTITY_REPLAY_OUTSIDE_MAIN_VIEW;
     private static final Rejection[] REJECTIONS = Rejection.VALUES;
     private static final long[] rejected = new long[REJECTIONS.length];
     private static final Reference2ObjectOpenHashMap<Entity, Record> records = new Reference2ObjectOpenHashMap<>();
     private static final Reference2BooleanOpenHashMap<Class<?>> excluded = new Reference2BooleanOpenHashMap<>();
-    private static final Reference2ObjectOpenHashMap<Class<?>, Reference2IntOpenHashMap<Class<?>>> loggedRejections = new Reference2ObjectOpenHashMap<>();
     private static final Pool<Record> recordPool = new Pool<>(Record::new, Record::clear);
     private static final EntityRenderCommands commands = new EntityRenderCommands();
     private static final Matrix4f shadowInverse = new Matrix4f();
@@ -57,7 +62,7 @@ public final class EntityShadowReplay {
     private static Class<?> lastType;
     private static boolean lastExcluded;
     private static long drawsAtStart, replayed, outsideMainView;
-    private static boolean shadowViewValid, shadowAvailable, mainReady, logRejections;
+    private static boolean shadowViewValid, shadowAvailable, mainReady;
     private static double shadowX, shadowY, shadowZ;
     private static float shadowYaw, shadowPitch;
 
@@ -65,21 +70,20 @@ public final class EntityShadowReplay {
     }
 
     public static void beginFrame() {
-        if (Tracy.ENABLED) {
-            Tracy.plotInt(P_REPLAYED, replayed);
-            Tracy.plotInt(P_SHARED_PARTS, commands.sharedParts);
-            Tracy.plotInt(P_SHARED_RANGES, commands.sharedRanges);
-            Tracy.plotInt(P_STREAM_ENTRIES, commands.streamEntries);
-            Tracy.plotInt(P_RECORDED, recordPool.size());
-            Tracy.plotInt(P_OUTSIDE_MAIN_VIEW, outsideMainView);
-            for (Rejection reason : REJECTIONS) Tracy.plotInt(reason.plot, rejected[reason.ordinal()]);
+        if (RenderProfiling.isEnabled()) {
+            RenderProfiling.set(P_REPLAYED, EntityShadowReplay.class, replayed);
+            RenderProfiling.set(P_SHARED_PARTS, EntityShadowReplay.class, commands.sharedParts);
+            RenderProfiling.set(P_SHARED_RANGES, EntityShadowReplay.class, commands.sharedRanges);
+            RenderProfiling.set(P_STREAM_ENTRIES, EntityShadowReplay.class, commands.streamEntries);
+            RenderProfiling.set(P_RECORDED, EntityShadowReplay.class, recordPool.size());
+            RenderProfiling.set(P_OUTSIDE_MAIN_VIEW, EntityShadowReplay.class, outsideMainView);
+            for (Rejection reason : REJECTIONS) RenderProfiling.set(reason.plot, EntityShadowReplay.class, rejected[reason.ordinal()]);
         }
         replayed = outsideMainView = 0;
         commands.sharedParts = commands.sharedRanges = commands.streamEntries = 0;
         Arrays.fill(rejected, 0);
         resetRecords();
         mainView = null;
-        logRejections = SystemProperties.debugTooling();
     }
 
     private static void resetRecords() {
@@ -221,7 +225,7 @@ public final class EntityShadowReplay {
         }
         if (!shadowAvailable || ShadowRenderer.ACTIVE) return false;
         final Record record = records.get(entity);
-        if (record == null && !Tracy.ENABLED && !logRejections) return false;
+        if (record == null && !RenderProfiling.isEnabled() && !RenderCaptures.accepts(CaptureEvidence.STATE)) return false;
         Rejection reason = renderPass != 0 ? Rejection.RENDER_PASS
             : record != null ? record.rejection
             : isExcluded(entity.getClass()) ? Rejection.EXCLUDED
@@ -239,35 +243,28 @@ public final class EntityShadowReplay {
         }
         if (reason != null) {
             rejected[reason.ordinal()]++;
-            logRejection(entity.getClass(), record == null || record.renderer == null ? null : record.renderer.getClass(), reason);
+            captureRejection(entity, record, reason);
             return false;
         }
         replayed++;
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_REPLAY);
-        try {
+        long replayToken = RenderProfiling.beginCpu(Z_REPLAY);
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, record.renderer, "entity_replay")) {
             ModelPartBatcher.INSTANCE.beginReplay(mainFromShadow);
             commands.replay(record.start, record.end);
             GLStateManager.applyExitState(record.exitState);
             record.texture.apply();
         } finally {
-            if (Tracy.FINE_ZONES) Tracy.endZone();
+            RenderProfiling.endCpu(replayToken);
         }
         return true;
     }
 
-    private static void logRejection(Class<?> entity, Class<?> renderer, Rejection reason) {
-        if (!logRejections) return;
-        Reference2IntOpenHashMap<Class<?>> reasons = loggedRejections.get(entity);
-        if (reasons == null) {
-            reasons = new Reference2IntOpenHashMap<>();
-            loggedRejections.put(entity, reasons);
+    private static void captureRejection(Entity entity, Record record, Rejection reason) {
+        if (!RenderCaptures.accepts(CaptureEvidence.STATE)) return;
+        try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, record == null ? null : record.renderer, "entity_replay_rejected")) {
+            RenderCaptures.event(CaptureEvidence.STATE, "entity_replay_rejected", () -> Map.of(
+                "reason", reason.label, "recordAvailable", record != null), CaptureStackSite.DETECTION);
         }
-        final int bit = 1 << reason.ordinal();
-        final int logged = reasons.getInt(renderer);
-        if ((logged & bit) != 0) return;
-        reasons.put(renderer, logged | bit);
-        AngelicaMod.LOGGER.info("Entity shadow replay fallback: entity={} capturedRenderer={} reason={}: {}",
-            entity.getName(), renderer == null ? "<not captured>" : renderer.getName(), reason.label, reason.description);
     }
 
     static EntityRenderCommands.Model recordModel(InstanceColumns source, RenderLayer layer, DrawInputs inputs, int entityId,
@@ -381,47 +378,49 @@ public final class EntityShadowReplay {
     }
 
     public static void clear() {
+        RenderProfiling.removeGaugeOwner(EntityShadowReplay.class);
+        replayed = outsideMainView = 0;
+        commands.sharedParts = commands.sharedRanges = commands.streamEntries = 0;
+        Arrays.fill(rejected, 0);
         resetRecords();
         mainView = null;
         commands.release();
         recordPool.release();
         excluded.clear();
         lastType = null;
-        loggedRejections.clear();
     }
 
     enum Rejection {
-        EXCLUDED(               "excluded",             "Player or configured excluded class."),
-        FOREIGN_DRAW(           "foreignDraw",          "Uncaptured draw or nested entity rendering."),
-        SHADOW_ONLY_SKIP(       "shadowOnlySkip",       "Shadow rendering skipped work needed in the main view."),
-        RENDER_PASS(            "renderPass",           "Entity requires a render pass outside the supported pass 0."),
-        NOT_IN_SHADOW_PASS(     "notInShadowPass",      "No shadow record this frame; shadow range or culling can cause this!"),
-        UNSAFE_RENDERER(        "unsafeRenderer",       "Renderer is not marked safe for batching, or no renderer ran."),
-        EMPTY_RECORD(           "emptyRecord",          "No replayable rendering commands were captured."),
-        UNCAPTURED_STATE(       "uncapturedState",      "Unsupported render state."),
-        PART_FALLBACK(          "partFallback",         "A model part used the live rendering path."),
-        BATCHER_BAIL(           "batcherBail",          "A draw could not use the model batcher."),
-        RENDER_FAILED(          "renderFailed",         "The captured renderer call did not complete successfully."),
-        NOT_READY(              "notReady",             "Main-pass batching is inactive or a required instanced shader variant is missing."),
-        RENDERER_CHANGED(       "rendererChanged",      "The main renderer differs from the captured renderer."),
-        PARTIAL_TICKS_CHANGED(  "partialTicksChanged",  "Animation time differs from the one the shadow pass recorded."),
-        VIEW_CHANGED(           "viewChanged",          "Camera angles changed between shadow and main views."),
-        EXIT_STATE_UNSUPPORTED( "exitStateUnsupported", "Renderer state includes an unsupported operation, state query, or unbalanced stack."),
-        ENTRY_STATE_CHANGED(    "entryStateChanged",    "Main renderer entry state differs from a captured dependency, or a texture was deleted."),
-        SHARED_RANGE_CHANGED(   "sharedRangeChanged",   "Captured instance storage was rebuilt or shortened.");
+        EXCLUDED(ProfileGauge.ENTITY_REPLAY_REJECT_EXCLUDED, "excluded"),
+        FOREIGN_DRAW(ProfileGauge.ENTITY_REPLAY_REJECT_FOREIGN_DRAW, "foreignDraw"),
+        SHADOW_ONLY_SKIP(ProfileGauge.ENTITY_REPLAY_REJECT_SHADOW_ONLY_SKIP, "shadowOnlySkip"),
+        RENDER_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_PASS, "renderPass"),
+        NOT_IN_SHADOW_PASS(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_IN_SHADOW_PASS, "notInShadowPass"),
+        UNSAFE_RENDERER(ProfileGauge.ENTITY_REPLAY_REJECT_UNSAFE_RENDERER, "unsafeRenderer"),
+        EMPTY_RECORD(ProfileGauge.ENTITY_REPLAY_REJECT_EMPTY_RECORD, "emptyRecord"),
+        UNCAPTURED_STATE(ProfileGauge.ENTITY_REPLAY_REJECT_UNCAPTURED_STATE, "uncapturedState"),
+        PART_FALLBACK(ProfileGauge.ENTITY_REPLAY_REJECT_PART_FALLBACK, "partFallback"),
+        BATCHER_BAIL(ProfileGauge.ENTITY_REPLAY_REJECT_BATCHER_BAIL, "batcherBail"),
+        RENDER_FAILED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDER_FAILED, "renderFailed"),
+        NOT_READY(ProfileGauge.ENTITY_REPLAY_REJECT_NOT_READY, "notReady"),
+        RENDERER_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_RENDERER_CHANGED, "rendererChanged"),
+        PARTIAL_TICKS_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_PARTIAL_TICKS_CHANGED, "partialTicksChanged"),
+        VIEW_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_VIEW_CHANGED, "viewChanged"),
+        EXIT_STATE_UNSUPPORTED(ProfileGauge.ENTITY_REPLAY_REJECT_EXIT_STATE_UNSUPPORTED, "exitStateUnsupported"),
+        ENTRY_STATE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_ENTRY_STATE_CHANGED, "entryStateChanged"),
+        SHARED_RANGE_CHANGED(ProfileGauge.ENTITY_REPLAY_REJECT_SHARED_RANGE_CHANGED, "sharedRangeChanged");
 
         /**
          * Shared declaration-order values; callers must not modify this array.
          */
         public static final Rejection[] VALUES = values();
 
-        final long plot;
-        final String label, description;
+        final ProfileGauge plot;
+        final String label;
 
-        Rejection(String name, String description) {
-            plot = Tracy.plotHandle("entityReplay." + name);
+        Rejection(ProfileGauge plot, String name) {
+            this.plot = plot;
             label = name;
-            this.description = description;
         }
     }
 

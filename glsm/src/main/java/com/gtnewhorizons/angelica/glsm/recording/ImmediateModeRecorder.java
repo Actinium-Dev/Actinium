@@ -14,7 +14,7 @@ import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetByte;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
@@ -193,8 +193,7 @@ public final class ImmediateModeRecorder {
     private static int nonPositionCount;
     private static final int[] nonPositionIndices = new int[NUM_ATTRIBS - 1];
     private static int positionReaderIndex = -1;
-    private static final AtomicInteger INVALID_READ_LOG_COUNT = new AtomicInteger();
-    private static final int INVALID_READ_LOG_LIMIT = 64;
+    private static final AtomicLong INVALID_READ_LOG_COUNT = new AtomicLong();
 
     static {
         for (int i = 0; i < NUM_ATTRIBS; i++) {
@@ -476,21 +475,19 @@ public final class ImmediateModeRecorder {
     }
 
     private static void logInvalidRead(AttribReader reader, int vertexIndex, int base) {
-        final int logNumber = INVALID_READ_LOG_COUNT.incrementAndGet();
-        if (logNumber <= INVALID_READ_LOG_LIMIT) {
-            GLStateManager.LOGGER.warn(
-                "[ImmediateModeRecorder] Skipping out-of-bounds vertex attribute read #{} location={} vertex={} "
-                    + "base={} capacity={} size={} type=0x{} stride={} vbo={}",
-                logNumber,
-                reader.loc,
-                vertexIndex,
-                base,
-                reader.data == null ? -1 : reader.data.capacity(),
-                reader.size,
-                Integer.toHexString(reader.attrib.type),
-                reader.stride,
-                reader.attrib.vboId);
-        }
+        final long logNumber = INVALID_READ_LOG_COUNT.incrementAndGet();
+        GLStateManager.LOGGER.warn(
+            "[ImmediateModeRecorder] Skipping out-of-bounds vertex attribute read #{} location={} vertex={} "
+                + "base={} capacity={} size={} type=0x{} stride={} vbo={}",
+            logNumber,
+            reader.loc,
+            vertexIndex,
+            base,
+            reader.data == null ? -1 : reader.data.capacity(),
+            reader.size,
+            Integer.toHexString(reader.attrib.type),
+            reader.stride,
+            reader.attrib.vboId);
     }
 
     private static void emitAttrib(DirectTessellator t, AttribReader r, int base) {

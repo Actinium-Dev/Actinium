@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.debug.WorldRenderInventory;
+import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.BeaconRendererAccess;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -36,8 +37,7 @@ public final class TileEntityRenderCalls {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
         Throwable failure = null;
-        try {
-            WorldRenderInventory.recordBlockEntity(tile, renderer);
+        try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity")) {
             TesrBrackets.renderTileEntity(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
         } catch (Throwable thrown) {
             failure = thrown;
@@ -57,8 +57,7 @@ public final class TileEntityRenderCalls {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
         Throwable failure = null;
-        try {
-            WorldRenderInventory.recordBlockEntity(tile, renderer);
+        try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity_fast")) {
             if (shadow) {
                 ShadowFastTesr.render(dispatcher, renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
             } else {
@@ -92,7 +91,7 @@ public final class TileEntityRenderCalls {
             final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
             if (next != state) {
                 holder.angelica$setBatchState(next);
-                BatchEligibility.onStateChange(renderer, tile, next);
+                BatchEligibility.onStateChange(renderer, next);
             }
         }
     }
@@ -100,7 +99,7 @@ public final class TileEntityRenderCalls {
     static void renderDirect(TileEntitySpecialRenderer<TileEntity> renderer, TileEntity tile,
                              double x, double y, double z, float partialTicks, int destroyStage, float alpha) {
         TesrBatchRenderer.INSTANCE.beginScope();
-        try {
+        try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity_replay")) {
             if (!TesrProviderDispatch.tryRender(renderer, tile, x, y, z)) {
                 renderer.render(tile, x, y, z, partialTicks, destroyStage, alpha);
             }

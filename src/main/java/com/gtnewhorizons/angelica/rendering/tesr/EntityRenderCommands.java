@@ -4,7 +4,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay.Rejection;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
@@ -143,7 +143,7 @@ final class EntityRenderCommands {
         for (int i = start; i < end; i++) {
             final Command command = (Command) commandsArray[i];
             command.replay();
-            if (Tracy.ENABLED) {
+            if (RenderProfiling.isEnabled()) {
                 if (command instanceof Model model && model.source != null) {
                     sharedParts += model.end - model.start;
                     sharedRanges++;

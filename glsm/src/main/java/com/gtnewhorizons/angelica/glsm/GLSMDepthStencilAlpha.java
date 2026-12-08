@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredAlphaHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -35,9 +36,11 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || func != ctx().depthState.getFunc()) {
+            int previous = ctx().depthState.getFunc();
             if (func != ctx().depthState.getFunc()) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().depthState).setFunc(func);
             RENDER_BACKEND.depthFunc(func);
+            CaptureChanges.integer("depth_func", previous, func);
         }
     }
 
@@ -63,9 +66,11 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || mask != ctx().depthState.isMaskEnabled()) {
+            boolean previous = ctx().depthState.isMaskEnabled();
             if (mask != ctx().depthState.isMaskEnabled()) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().depthState).setMaskEnabled(mask);
             RENDER_BACKEND.depthMask(mask);
+            CaptureChanges.integer("depth_write", previous ? 1 : 0, mask ? 1 : 0);
         }
     }
 

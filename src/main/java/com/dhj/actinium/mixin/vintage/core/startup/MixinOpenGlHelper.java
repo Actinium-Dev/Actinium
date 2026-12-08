@@ -32,12 +32,12 @@ public class MixinOpenGlHelper {
         GLStateManager.setDrawableGL(Display.getDrawable());
         GLStateManager.initialize(GLSMInitConfig.builder()
             .lwjglDebug(ActiniumStartupDebugConfig.enableLwjglDebug())
-            .noErrorChecks(ActiniumRuntime.options().debug.disableErrorChecks && !ActiniumStartupDebugConfig.enableLwjglDebug())
+            .noErrorChecks(ActiniumRuntime.options().debug.disableErrorChecks() && !ActiniumStartupDebugConfig.enableLwjglDebug())
             .displaySize(mc.displayWidth, mc.displayHeight)
             .framebufferSupported(OpenGlHelper.framebufferSupported)
             .fboEnabled(mc.gameSettings.fboEnable)
             .streamingUploadStrategy(celeritas$streamingUploadStrategy())
-            .gpuCommandRecorder(GlFlightRecording.isEnabled() ? GlFlightGpuCommandRecorder.INSTANCE : null)
+            .gpuCommandRecorder(GlFlightGpuCommandRecorder.INSTANCE)
             .directDrawer(TessellatorStreamingDrawer::drawDirect)
             .streamingDrawerDestroy(() -> {
                 TessellatorStreamingDrawer.destroy();

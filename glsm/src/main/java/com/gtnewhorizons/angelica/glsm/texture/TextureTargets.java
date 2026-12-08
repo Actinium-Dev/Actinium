@@ -12,6 +12,12 @@ public final class TextureTargets {
 
     private TextureTargets() {}
 
+    /** Resolves an image face to the target accepted by texture binding operations. */
+    public static int bindingTarget(int target) {
+        return target >= GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
+            ? GL13.GL_TEXTURE_CUBE_MAP : target;
+    }
+
     /**
      * Reports whether {@code target} is a proxy texture target. Proxy targets only run the image
      * allocation through the driver to report whether it would be legal: they never create storage
@@ -40,7 +46,7 @@ public final class TextureTargets {
      * their own resolve to {@link GL11#GL_TEXTURE_BINDING_2D}, the binding every 2D-only path uses.
      */
     public static int bindingQuery(int target) {
-        return switch (target) {
+        return switch (bindingTarget(target)) {
             case GL11.GL_TEXTURE_1D -> GL11.GL_TEXTURE_BINDING_1D;
             case GL12.GL_TEXTURE_3D -> GL12.GL_TEXTURE_BINDING_3D;
             case GL13.GL_TEXTURE_CUBE_MAP -> GL13.GL_TEXTURE_BINDING_CUBE_MAP;

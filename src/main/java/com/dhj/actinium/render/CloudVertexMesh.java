@@ -7,7 +7,8 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -59,14 +60,14 @@ final class CloudVertexMesh {
     private static final int RADIX_BITS = 10;
     private static final int RADIX_SIZE = 1 << RADIX_BITS;
     private static final int RADIX_MASK = RADIX_SIZE - 1;
-    private static final Tracy.ZoneId Z_STAMP_PLATES = Tracy.zoneId("cloudVertexStampPlates", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_PLATE_COVER = Tracy.zoneId("cloudPlateCover", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_STAMP_WALLS = Tracy.zoneId("cloudVertexStampWalls", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_UPLOAD = Tracy.zoneId("cloudVertexUpload", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_GEOMETRY = Tracy.zoneId("cloudVertexGeometry", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_REORDER = Tracy.zoneId("cloudVertexReorder", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_WALL_SORT = Tracy.zoneId("cloudVertexWallSort", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_REORDER_UPLOAD = Tracy.zoneId("cloudVertexReorderUpload", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_STAMP_PLATES = new ProfilePoint("cloudVertexStampPlates");
+    private static final ProfilePoint Z_PLATE_COVER = new ProfilePoint("cloudPlateCover");
+    private static final ProfilePoint Z_STAMP_WALLS = new ProfilePoint("cloudVertexStampWalls");
+    private static final ProfilePoint Z_UPLOAD = new ProfilePoint("cloudVertexUpload");
+    private static final ProfilePoint Z_GEOMETRY = new ProfilePoint("cloudVertexGeometry");
+    private static final ProfilePoint Z_REORDER = new ProfilePoint("cloudVertexReorder");
+    private static final ProfilePoint Z_WALL_SORT = new ProfilePoint("cloudVertexWallSort");
+    private static final ProfilePoint Z_REORDER_UPLOAD = new ProfilePoint("cloudVertexReorderUpload");
 
     static {
         FACE_SHADE_PACKED = new int[4];
@@ -131,7 +132,7 @@ final class CloudVertexMesh {
     private int uploadCursorBytes = -1;
     private int uploadTotalBytes;
     private int uploadVertices;
-    private static final Tracy.ZoneId Z_EBO = Tracy.zoneId("cloudVertexEbo", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_EBO = new ProfilePoint("cloudVertexEbo");
     private static IntBuffer sharedSequentialIndices;
     private static int sharedSequentialQuads;
 
@@ -197,18 +198,27 @@ final class CloudVertexMesh {
         final double plateTopY = deckTopY - EDGE_OVERLAP;
 
         if (emitPlates) {
-            if (Tracy.FINE_ZONES) Tracy.beginZone(Z_STAMP_PLATES);
-            addPlates(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, emitUnderside, emitTopSurface, plateTopY, scrollX, scrollZ, plateLodCells);
-            if (Tracy.FINE_ZONES) Tracy.endZone();
+            long stampPlatesToken = RenderProfiling.beginCpu(Z_STAMP_PLATES);
+            try {
+                addPlates(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, emitUnderside, emitTopSurface, plateTopY, scrollX, scrollZ, plateLodCells);
+            } finally {
+                RenderProfiling.endCpu(stampPlatesToken);
+            }
         }
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_STAMP_WALLS);
-        addWalls(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, deckTopY, scrollX, scrollZ);
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long stampWallsToken = RenderProfiling.beginCpu(Z_STAMP_WALLS);
+        try {
+            addWalls(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, deckTopY, scrollX, scrollZ);
+        } finally {
+            RenderProfiling.endCpu(stampWallsToken);
+        }
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_GEOMETRY);
-        finishGeometry();
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long geometryToken = RenderProfiling.beginCpu(Z_GEOMETRY);
+        try {
+            finishGeometry();
+        } finally {
+            RenderProfiling.endCpu(geometryToken);
+        }
     }
 
     void buildInterior(CloudShape shape, int anchorX, int anchorZ, double deckTopY,
@@ -238,9 +248,12 @@ final class CloudVertexMesh {
         final int bytesPerRect = (emitUnderside ? quadBytes : 0) + (emitTopSurface ? quadBytes : 0);
         if (bytesPerRect == 0) return;
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_PLATE_COVER);
-        plates.build(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, plateLodCells, !forPackShader);
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long plateCoverToken = RenderProfiling.beginCpu(Z_PLATE_COVER);
+        try {
+            plates.build(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, plateLodCells, !forPackShader);
+        } finally {
+            RenderProfiling.endCpu(plateCoverToken);
+        }
 
         if (forPackShader) {
             nextQuadDir = DIR_NONE;
@@ -309,9 +322,12 @@ final class CloudVertexMesh {
                 | ((long) wallRunDistance[i] << WALL_SORT_INDEX_BITS)
                 | i;
         }
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_WALL_SORT);
-        radixSortWallKeys(found);
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long wallSortToken = RenderProfiling.beginCpu(Z_WALL_SORT);
+        try {
+            radixSortWallKeys(found);
+        } finally {
+            RenderProfiling.endCpu(wallSortToken);
+        }
 
         for (int i = 0; i < found; i++) {
             final long key = wallSortKey[i];
@@ -577,7 +593,7 @@ final class CloudVertexMesh {
             return false;
         }
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_UPLOAD);
+        long uploadToken = RenderProfiling.beginCpu(Z_UPLOAD);
         try {
             final boolean wantUv = vertexStride == STRIDE_WITH_UV;
             if (vao != null && vaoHasUv != wantUv) {
@@ -610,13 +626,13 @@ final class CloudVertexMesh {
             uploadCursorBytes = uploadTotalBytes;
             return true;
         } finally {
-            if (Tracy.FINE_ZONES) Tracy.endZone();
+            RenderProfiling.endCpu(uploadToken);
         }
     }
 
     boolean uploadSlice(int maxBytes) {
         if (uploadCursorBytes < 0) return true;
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_UPLOAD);
+        long uploadToken = RenderProfiling.beginCpu(Z_UPLOAD);
         try {
             if (uploadCursorBytes < uploadTotalBytes) {
                 final int sliceBytes = Math.min(maxBytes, uploadTotalBytes - uploadCursorBytes);
@@ -629,7 +645,7 @@ final class CloudVertexMesh {
             finishUpload();
             return true;
         } finally {
-            if (Tracy.FINE_ZONES) Tracy.endZone();
+            RenderProfiling.endCpu(uploadToken);
         }
     }
 
@@ -637,9 +653,12 @@ final class CloudVertexMesh {
         uploadCursorBytes = -1;
         pendingUpload = null;
         vertexCount = uploadVertices;
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_EBO);
-        ensureEbo(uploadVertices / 4);
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long eboToken = RenderProfiling.beginCpu(Z_EBO);
+        try {
+            ensureEbo(uploadVertices / 4);
+        } finally {
+            RenderProfiling.endCpu(eboToken);
+        }
         orderAnchorX = Integer.MIN_VALUE;
         orderAnchorZ = Integer.MIN_VALUE;
     }
@@ -665,106 +684,110 @@ final class CloudVertexMesh {
         final int quads = vertexCount / 4;
         if (quads == 0) return;
         if (quads > quadCell.length) return;
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_REORDER);
+        long reorderToken = RenderProfiling.beginCpu(Z_REORDER);
+        try {
+            final int dx = anchorX - buildAnchorX;
+            final int dz = anchorZ - buildAnchorZ;
+            final int bands = (buildRadiusCells + 2) * ORDER_BANDS_PER_CELL;
+            final int bucketCount = ORDER_GROUP_COUNT * bands;
 
-        final int dx = anchorX - buildAnchorX;
-        final int dz = anchorZ - buildAnchorZ;
-        final int bands = (buildRadiusCells + 2) * ORDER_BANDS_PER_CELL;
-        final int bucketCount = ORDER_GROUP_COUNT * bands;
+            if (orderBucketCount.length < bucketCount + 1) orderBucketCount = new int[bucketCount + 1];
+            else Arrays.fill(orderBucketCount, 0, bucketCount + 1, 0);
 
-        if (orderBucketCount.length < bucketCount + 1) orderBucketCount = new int[bucketCount + 1];
-        else Arrays.fill(orderBucketCount, 0, bucketCount + 1, 0);
+            if (quadBucket.length < quads) quadBucket = new int[quads];
 
-        if (quadBucket.length < quads) quadBucket = new int[quads];
+            for (int q = 0; q < quads; q++) {
+                final int cell = quadCell[q];
+                final int cx = (short) (cell >> 16) - dx;
+                final int cz = (short) cell - dz;
+                final int groupBits = quadGroupBits[q];
+                final int group = (groupBits >> 5) & 3;
+                final int wedge = groupBits & 31;
 
-        for (int q = 0; q < quads; q++) {
-            final int cell = quadCell[q];
-            final int cx = (short) (cell >> 16) - dx;
-            final int cz = (short) cell - dz;
-            final int groupBits = quadGroupBits[q];
-            final int group = (groupBits >> 5) & 3;
-            final int wedge = groupBits & 31;
+                final boolean facingAway = group == GROUP_WALL_WEDGE && switch ((groupBits >> 7) & 7) {
+                    case DIR_WEST -> cx < 1;
+                    case DIR_EAST -> cx > -1;
+                    case DIR_NORTH -> cz < 1;
+                    case DIR_SOUTH -> cz > -1;
+                    default -> false;
+                };
 
-            final boolean facingAway = group == GROUP_WALL_WEDGE && switch ((groupBits >> 7) & 7) {
-                case DIR_WEST -> cx < 1;
-                case DIR_EAST -> cx > -1;
-                case DIR_NORTH -> cz < 1;
-                case DIR_SOUTH -> cz > -1;
-                default -> false;
-            };
+                int band = (int) (Math.sqrt((double) cx * cx + (double) cz * cz) * ORDER_BANDS_PER_CELL);
+                if (band >= bands) band = bands - 1;
 
-            int band = (int) (Math.sqrt((double) cx * cx + (double) cz * cz) * ORDER_BANDS_PER_CELL);
-            if (band >= bands) band = bands - 1;
+                final int groupSlot = facingAway ? 2 + 2 * WEDGE_COUNT : switch (group) {
+                    case GROUP_PLATE_ALWAYS -> 0;
+                    case GROUP_PLATE_WEDGE -> 1 + wedge;
+                    case GROUP_ALWAYS_DRAWN -> 1 + WEDGE_COUNT;
+                    default -> 2 + WEDGE_COUNT + wedge;
+                };
+                final int bucket = groupSlot * bands + band;
+                quadBucket[q] = bucket;
+                orderBucketCount[bucket]++;
+            }
 
-            final int groupSlot = facingAway ? 2 + 2 * WEDGE_COUNT : switch (group) {
-                case GROUP_PLATE_ALWAYS -> 0;
-                case GROUP_PLATE_WEDGE -> 1 + wedge;
-                case GROUP_ALWAYS_DRAWN -> 1 + WEDGE_COUNT;
-                default -> 2 + WEDGE_COUNT + wedge;
-            };
-            final int bucket = groupSlot * bands + band;
-            quadBucket[q] = bucket;
-            orderBucketCount[bucket]++;
+            int acc = 0;
+            for (int b = 0; b < bucketCount; b++) {
+                final int count = orderBucketCount[b];
+                orderBucketCount[b] = acc;
+                acc += count;
+            }
+            orderBucketCount[bucketCount] = acc;
+
+            for (int w = 0; w < WEDGE_COUNT; w++) plateStartScratch[w] = orderBucketCount[(1 + w) * bands];
+            plateStartScratch[WEDGE_COUNT] = orderBucketCount[(1 + WEDGE_COUNT) * bands];
+            for (int w = 0; w < WEDGE_COUNT; w++) wallStartScratch[w] = orderBucketCount[(2 + WEDGE_COUNT + w) * bands];
+            wallStartScratch[WEDGE_COUNT] = orderBucketCount[(2 + 2 * WEDGE_COUNT) * bands];
+
+            final int needed = quads * 6;
+            if (orderIndexBuffer == null || orderIndexBuffer.capacity() < needed) {
+                orderIndexBuffer = BufferUtils.createIntBuffer(Math.max(needed, 4096));
+            }
+
+            if (orderIndexScratch.length < needed) orderIndexScratch = new int[needed];
+            final int[] out = orderIndexScratch;
+            for (int q = 0; q < quads; q++) {
+                final int slot = orderBucketCount[quadBucket[q]]++;
+                final int v = q * 4;
+                final int base = slot * 6;
+                out[base] = v;
+                out[base + 1] = v + 1;
+                out[base + 2] = v + 2;
+                out[base + 3] = v;
+                out[base + 4] = v + 2;
+                out[base + 5] = v + 3;
+            }
+
+            final IntBuffer indices = orderIndexBuffer;
+            indices.clear();
+            indices.put(out, 0, needed);
+            indices.flip();
+
+            orderPendingQuads = quads;
+            orderPendingAnchorX = anchorX;
+            orderPendingAnchorZ = anchorZ;
+        } finally {
+            RenderProfiling.endCpu(reorderToken);
         }
-
-        int acc = 0;
-        for (int b = 0; b < bucketCount; b++) {
-            final int count = orderBucketCount[b];
-            orderBucketCount[b] = acc;
-            acc += count;
-        }
-        orderBucketCount[bucketCount] = acc;
-
-        for (int w = 0; w < WEDGE_COUNT; w++) plateStartScratch[w] = orderBucketCount[(1 + w) * bands];
-        plateStartScratch[WEDGE_COUNT] = orderBucketCount[(1 + WEDGE_COUNT) * bands];
-        for (int w = 0; w < WEDGE_COUNT; w++) wallStartScratch[w] = orderBucketCount[(2 + WEDGE_COUNT + w) * bands];
-        wallStartScratch[WEDGE_COUNT] = orderBucketCount[(2 + 2 * WEDGE_COUNT) * bands];
-
-        final int needed = quads * 6;
-        if (orderIndexBuffer == null || orderIndexBuffer.capacity() < needed) {
-            orderIndexBuffer = BufferUtils.createIntBuffer(Math.max(needed, 4096));
-        }
-
-        if (orderIndexScratch.length < needed) orderIndexScratch = new int[needed];
-        final int[] out = orderIndexScratch;
-        for (int q = 0; q < quads; q++) {
-            final int slot = orderBucketCount[quadBucket[q]]++;
-            final int v = q * 4;
-            final int base = slot * 6;
-            out[base] = v;
-            out[base + 1] = v + 1;
-            out[base + 2] = v + 2;
-            out[base + 3] = v;
-            out[base + 4] = v + 2;
-            out[base + 5] = v + 3;
-        }
-
-        final IntBuffer indices = orderIndexBuffer;
-        indices.clear();
-        indices.put(out, 0, needed);
-        indices.flip();
-
-        orderPendingQuads = quads;
-        orderPendingAnchorX = anchorX;
-        orderPendingAnchorZ = anchorZ;
-
-        if (Tracy.FINE_ZONES) Tracy.endZone();
     }
 
     void reorderUpload() {
         if (orderPendingQuads <= 0) return;
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_REORDER_UPLOAD);
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
-        GLSMBuffers.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, orderIndexBuffer, GL15.GL_DYNAMIC_DRAW);
-        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
-        System.arraycopy(plateStartScratch, 0, plateStart, 0, plateStart.length);
-        System.arraycopy(wallStartScratch, 0, wallStart, 0, wallStart.length);
-        eboQuadCapacity = orderPendingQuads;
-        eboIsSequential = false;
-        orderAnchorX = orderPendingAnchorX;
-        orderAnchorZ = orderPendingAnchorZ;
-        orderPendingQuads = 0;
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long reorderUploadToken = RenderProfiling.beginCpu(Z_REORDER_UPLOAD);
+        try {
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
+            GLSMBuffers.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, orderIndexBuffer, GL15.GL_DYNAMIC_DRAW);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
+            System.arraycopy(plateStartScratch, 0, plateStart, 0, plateStart.length);
+            System.arraycopy(wallStartScratch, 0, wallStart, 0, wallStart.length);
+            eboQuadCapacity = orderPendingQuads;
+            eboIsSequential = false;
+            orderAnchorX = orderPendingAnchorX;
+            orderAnchorZ = orderPendingAnchorZ;
+            orderPendingQuads = 0;
+        } finally {
+            RenderProfiling.endCpu(reorderUploadToken);
+        }
     }
 
     void discardPendingReorder() {

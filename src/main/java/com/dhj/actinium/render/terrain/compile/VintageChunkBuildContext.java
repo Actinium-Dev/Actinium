@@ -26,6 +26,9 @@ import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.buffers.ChunkModelBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
@@ -47,6 +50,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Map;
 
 import static net.minecraft.block.material.Material.LAVA;
 import static net.minecraft.block.material.Material.WATER;
@@ -161,28 +165,6 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         return builder;
     }
 
-    /** Counts staged and direct vertices without creating any new builders. */
-    public long countMeshVertices() {
-        long count = 0;
-        for (int i = 0; i < this.worldRenderers.length; i++) {
-            if (this.usedWorldRenderers[i]) {
-                count += this.worldRenderers[i].getVertexCount();
-            }
-        }
-
-        ChunkBuildBuffers buffers = this.getRenderBuffers();
-        for (var pass : buffers.getBuilderPasses()) {
-            var builder = buffers.get(pass);
-            if (pass.isSorted()) {
-                count += builder.getVertexBuffer(ModelQuadFacing.UNASSIGNED).count();
-            } else {
-                for (var facing : ModelQuadFacing.VALUES) {
-                    count += builder.getVertexBuffer(facing).count();
-                }
-            }
-        }
-        return count;
-    }
 
     /** Returns the count for a vanilla buffer without creating one for an unused layer. */
     public int getExistingVertexCount(BlockRenderLayer layer) {
@@ -425,6 +407,15 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
 
             ChunkModelBuilder builder = buffers.get(correctMaterial);
             ContextAwareChunkVertexEncoder encoder = this.prepareVanillaEncoder(builder, quadContext);
+            if (RenderCaptures.wants(CaptureEvidence.RESOURCES)) {
+                VanillaQuadContext captured = quadContext;
+                TerrainCapture.quad("vanilla_buffer", correctMaterial, quad, () -> captured == null
+                    ? Map.of("layer", layer.name(), "blockIdentityAvailable", false)
+                    : Map.of("layer", layer.name(), "blockIdentityAvailable", true,
+                        "blockPosition", new int[]{captured.localPosX(), captured.localPosY(), captured.localPosZ()},
+                        "blockStateId", captured.blockStateId(), "renderType", (int) captured.renderType(),
+                        "lightValue", (int) captured.lightValue()));
+            }
             builder.getVertexBuffer(facing).push(quad, correctMaterial);
             if (encoder != null) {
                 encoder.finishRenderingBlock();

@@ -129,16 +129,11 @@ public class HandRenderer {
             this.handRenderCancelled = isHandRenderingCancelled(gameRenderer, tickDelta);
             if (!this.handRenderCancelled) {
                 IrisGlDebug.logWorldPassState("before-render-item", WorldRenderingPhase.HAND_SOLID.name(), "hand-solid");
-                IrisGlDebug.beginFramebufferSamplePhase("hand-solid-draw");
-                try {
-                    IrisGlDebug.logCurrentFramebufferSamples("before-render-item", 1);
-                    mc.entityRenderer.itemRenderer.renderItemInFirstPerson(tickDelta);
-                    IrisGlDebug.markStage("hand-solid:render-item");
-                    IrisGlDebug.logCurrentFramebufferSamples("after-render-item", 1);
-                    IrisGlDebug.logWorldPassState("after-render-item", WorldRenderingPhase.HAND_SOLID.name(), "hand-solid");
-                } finally {
-                    IrisGlDebug.endFramebufferSamplePhase();
-                }
+                IrisGlDebug.logCurrentFramebufferSamples("hand:before-render-item", 1);
+                mc.entityRenderer.itemRenderer.renderItemInFirstPerson(tickDelta);
+                IrisGlDebug.markStage("hand-solid:render-item");
+                IrisGlDebug.logCurrentFramebufferSamples("hand:after-render-item", 1);
+                IrisGlDebug.logWorldPassState("after-render-item", WorldRenderingPhase.HAND_SOLID.name(), "hand-solid");
             }
         } finally {
             mc.entityRenderer.disableLightmap();
@@ -185,16 +180,14 @@ public class HandRenderer {
         GbufferPrograms.setBlockEntityDefaults();
 
         IrisGlDebug.logWorldPassState("before-render-item", WorldRenderingPhase.HAND_TRANSLUCENT.name(), "hand-translucent");
-        IrisGlDebug.beginFramebufferSamplePhase("hand-translucent-draw");
         try {
-            IrisGlDebug.logCurrentFramebufferSamples("before-render-item", 1);
+            IrisGlDebug.logCurrentFramebufferSamples("hand:before-render-item", 1);
             mc.entityRenderer.enableLightmap();
             mc.entityRenderer.itemRenderer.renderItemInFirstPerson(tickDelta);
             IrisGlDebug.markStage("hand-translucent:render-item");
-            IrisGlDebug.logCurrentFramebufferSamples("after-render-item", 1);
+            IrisGlDebug.logCurrentFramebufferSamples("hand:after-render-item", 1);
             IrisGlDebug.logWorldPassState("after-render-item", WorldRenderingPhase.HAND_TRANSLUCENT.name(), "hand-translucent");
         } finally {
-            IrisGlDebug.endFramebufferSamplePhase();
             mc.entityRenderer.disableLightmap();
         }
 

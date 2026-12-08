@@ -4,6 +4,14 @@ package com.gtnewhorizons.angelica.glsm.hooks;
  * Receives allocation-free GPU command breadcrumbs immediately before native submission.
  */
 public interface GpuCommandRecorder {
+    /** Gates metadata collection and native fences before recording callbacks are invoked. */
+    default boolean isEnabled() {
+        return true;
+    }
+
+    /** Allows a diagnostic implementation to own native fences for the active recording. */
+    default void requestCheckpoint(int commandCode) {}
+
     /**
      * Records one command with the GLSM state active at submission time.
      *

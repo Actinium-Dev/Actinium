@@ -1,16 +1,21 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
+import java.util.LinkedHashMap;
+
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
-import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.common.util.TimeUtil;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
-import dhj.embeddedt.embeddium.impl.gl.profiling.TimerQueryManager;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
@@ -19,6 +24,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
@@ -51,7 +57,6 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
@@ -168,7 +173,6 @@ public abstract class RenderSectionManager {
 
     protected final ReferenceSet<RenderSection> sectionsWithGlobalEntities = new ReferenceOpenHashSet<>();
 
-    private final Object2ObjectOpenHashMap<TerrainRenderPass, TimerQueryManager> renderPassDrawTimers = new Object2ObjectOpenHashMap<>();
 
     protected final ReferenceSet<RenderSection> sectionsRequestingUpdate = new ReferenceOpenHashSet<>();
 
@@ -182,7 +186,7 @@ public abstract class RenderSectionManager {
      * GLSM perf report extension, kept as a field so {@link #destroy()} can deregister the identical
      * instance. Registered and invoked on the render thread, matching GLSMPerfDebugHooks' threading contract.
      */
-    private final Supplier<String> perfStatsProvider = this::dumpPerfStats;
+    private final Supplier<Map<String, Number>> perfStatsProvider = this::collectPerfStats;
 
     private final RasterPerfStatsDiffer rasterStatsDiffer = new RasterPerfStatsDiffer();
 
@@ -247,9 +251,9 @@ public abstract class RenderSectionManager {
         while ((task = this.asyncSubmittedTasks.poll()) != null) {
             task.run();
         }
-
-        if (RenderDebugHooksHolder.shouldCaptureGpuPerfTiming()) {
-            this.renderPassDrawTimers.values().forEach(TimerQueryManager::updateTime);
+        if (RenderProfiling.isEnabled()) {
+            RenderProfiling.set(ProfileGauge.CHUNK_QUEUE_LENGTH, this.builder, this.builder.getScheduledJobCount());
+            RenderProfiling.set(ProfileGauge.CHUNK_WORKERS_BUSY, this.builder, this.builder.getBusyThreadCount());
         }
     }
 
@@ -406,18 +410,17 @@ public abstract class RenderSectionManager {
             ChunkJobResult.Success<? extends ChunkTaskOutput> holder = (ChunkJobResult.Success<? extends ChunkTaskOutput>) holderArray[i];
             var output = holder.output();
             if (output.render.isDisposed()) {
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_DISPOSED, 0, -1);
                 releaseBuildCancellationToken(output);
                 continue;
             }
             if (output.render.getLastBuiltFrame() > output.buildTime
                 || (output instanceof ChunkBuildOutput buildOutput
                 && output.render.getLastSubmittedBuildFrame() > buildOutput.buildTime)) {
-                // Dropped results never reach processChunkBuildResults, so the token release has to
-                // happen here; skipping it pinned the section's buildInFlight bit and made the graph
-                // search skip the section permanently.
                 LOGGER.warn("Discarding stale chunk build result for section [{}, {}, {}]: buildTime={}, lastBuiltFrame={}, lastSubmittedFrame={}",
                     output.render.getChunkX(), output.render.getChunkY(), output.render.getChunkZ(),
                     output.buildTime, output.render.getLastBuiltFrame(), output.render.getLastSubmittedFrame());
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_STALE, 0, -1);
                 releaseBuildCancellationToken(output);
                 continue;
             }
@@ -426,7 +429,10 @@ public abstract class RenderSectionManager {
             var previousHolder = map.get(render);
 
             if (previousHolder == null || previousHolder.output().buildTime < output.buildTime) {
+                if (previousHolder != null) previousHolder.output().finishProfileTask(TaskEvent.Stage.DISCARDED_SUPERSEDED, 0, -1);
                 map.put(render, holder);
+            } else {
+                output.finishProfileTask(TaskEvent.Stage.DISCARDED_SUPERSEDED, 0, -1);
             }
         }
 
@@ -513,6 +519,9 @@ public abstract class RenderSectionManager {
 
     protected abstract boolean isSectionVisuallyEmpty(int x, int y, int z);
 
+    /** Supplies the host's dimension identity for copied diagnostic section subjects. */
+    protected Integer captureDimension() { return null; }
+
     public void onSectionAdded(int x, int y, int z) {
         long key = PositionUtil.packSection(x, y, z);
 
@@ -522,7 +531,7 @@ public abstract class RenderSectionManager {
 
         RenderRegion region = this.regions.createForChunk(x, y, z);
 
-        RenderSection renderSection = new RenderSection(region, x, y, z);
+        RenderSection renderSection = new RenderSection(region, x, y, z, captureDimension());
         region.addSection(renderSection);
         renderSection.setMetadataSink(this.metadataSink);
 
@@ -584,21 +593,11 @@ public abstract class RenderSectionManager {
         RenderDevice device = RenderDevice.INSTANCE;
         CommandList commandList = device.createCommandList();
 
-        boolean shouldProfile = isDebugInfoShown() && RenderDebugHooksHolder.shouldCaptureGpuPerfTiming();
-
-        TimerQueryManager timer = null;
-
-        if (shouldProfile) {
-            timer = renderPassDrawTimers.computeIfAbsent(pass, $ -> new TimerQueryManager());
-            timer.startProfiling();
-        }
-
+        long token = GpuTimings.begin(gpuStage(pass), pass.name());
         try {
             this.chunkRenderer.render(matrices, commandList, this.getCurrentRenderListManager().getRenderLists(), pass, occlusionCamera, camera);
         } finally {
-            if (shouldProfile) {
-                timer.finishProfiling();
-            }
+            GpuTimings.end(token);
         }
 
         commandList.flush();
@@ -789,11 +788,11 @@ public abstract class RenderSectionManager {
             this.finishAllGraphUpdates();
             this.processChunkBuildResults(results);
         } finally {
-            // Upload/shader failures must not leave every collected native mesh for GC recovery.
             final var resultCount = results.size();
             final Object[] resultArray = results.elements();
             for (int i = 0; i < resultCount; i++) {
                 ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
+                result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
                 result.output().delete();
             }
         }
@@ -936,6 +935,14 @@ public abstract class RenderSectionManager {
                 }
                 results.add(successfulResult);
             } else if (result instanceof ChunkJobResult.Failure<? extends ChunkTaskOutput> failure) {
+                for (var completed : results) {
+                    try {
+                        completed.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
+                        completed.output().delete();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        failure.throwable().addSuppressed(cleanupFailure);
+                    }
+                }
                 failure.abort();
             } else {
                 throw new AssertionError();
@@ -1064,7 +1071,8 @@ public abstract class RenderSectionManager {
         final Object[] resultArray = results.elements();
         for (int i = 0; i < resultCount; i++) {
             ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
-            result.output().delete(); // delete resources for any pending tasks (including those that were cancelled)
+            result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_SHUTDOWN, 0, -1);
+            result.output().delete();
         }
 
         this.renderListManager.destroy();
@@ -1078,8 +1086,6 @@ public abstract class RenderSectionManager {
             this.chunkRenderer.delete(commandList);
         }
 
-        this.renderPassDrawTimers.values().forEach(TimerQueryManager::close);
-        this.renderPassDrawTimers.clear();
 
         this.sectionsWithGlobalEntities.clear();
     }
@@ -1303,11 +1309,20 @@ public abstract class RenderSectionManager {
 
     private Object2LongMap<TerrainRenderPass> computeRenderPassTimingsMap() {
         Object2LongOpenHashMap<TerrainRenderPass> map = new Object2LongOpenHashMap<>();
-        for (var iterator = FastutilIterators.fastIterator(renderPassDrawTimers); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            map.put(entry.getKey(), entry.getValue().getLastTime());
-        }
+        this.renderPassConfiguration.getAllKnownRenderPasses().forEach(pass -> {
+            var timing = GpuTimings.latest(gpuStage(pass), pass.name());
+            if (timing != null) map.put(pass, timing.gpuNanos());
+        });
         return map;
+    }
+
+    private static GpuStage gpuStage(TerrainRenderPass pass) {
+        return switch (pass.semantic()) {
+            case SOLID -> GpuStage.TERRAIN_SOLID;
+            case CUTOUT -> GpuStage.TERRAIN_CUTOUT;
+            case TRANSLUCENT -> GpuStage.TERRAIN_TRANSLUCENT;
+            case WATER -> GpuStage.TERRAIN_WATER;
+        };
     }
 
     protected final Supplier<Object2LongMap<TerrainRenderPass>> renderPassTimingsDebounced = new ExpiringSupplier<>(this::computeRenderPassTimingsMap, 1, TimeUnit.SECONDS);
@@ -1460,85 +1475,36 @@ public abstract class RenderSectionManager {
         return this.getCurrentRenderListManager().getTickerDebugString();
     }
 
-    /**
-     * Extra stats appended to the periodic GLSM perf report. Invoked on the render thread once per report
-     * interval (plus once whenever perf debug toggles, which drains the interval the same way the other
-     * dump-and-reset providers do). Only called while perf debug is enabled, so it does not re-check.
-     */
-    private String dumpPerfStats() {
-        final StringBuilder sb = new StringBuilder(192);
-
-        sb.append("chunk.scheduler[");
-        this.appendJobStats(sb, "build", ChunkBuildOutput.class);
-        sb.append(',');
-        this.appendJobStats(sb, "sort", ChunkSortOutput.class);
-        sb.append(",targetInFlight=").append(this.builder.getTargetQueueSize())
-            .append(",sortsPerMesh=").append(String.format("%.1f", this.builder.getSortsPerMesh()))
-            .append(",frameMs=").append(String.format("%.2f", this.builder.getFrameTimeEmaNanos() / 1_000_000.0))
-            .append(",queued=").append(this.builder.getScheduledJobCount())
-            .append(",busy=").append(this.builder.getBusyThreadCount()).append('/').append(this.builder.getTotalThreadCount());
-        this.appendSlowestSections(sb);
-        sb.append(']');
-
-        if (AbstractRasterizer.STATS) {
-            this.appendRasterStats(sb);
-        }
-
-        return sb.toString();
+    private Map<String, Number> collectPerfStats() {
+        Map<String, Number> metrics = new LinkedHashMap<>();
+        this.collectJobStats(metrics, "build", ChunkBuildOutput.class);
+        this.collectJobStats(metrics, "sort", ChunkSortOutput.class);
+        metrics.put("chunk.scheduler.targetInFlight", this.builder.getTargetQueueSize());
+        metrics.put("chunk.scheduler.sortsPerMesh", this.builder.getSortsPerMesh());
+        metrics.put("chunk.scheduler.frameNanos", this.builder.getFrameTimeEmaNanos());
+        metrics.put("chunk.scheduler.queued", this.builder.getScheduledJobCount());
+        metrics.put("chunk.scheduler.busy", this.builder.getBusyThreadCount());
+        metrics.put("chunk.scheduler.workers", this.builder.getTotalThreadCount());
+        if (AbstractRasterizer.STATS) this.collectRasterStats(metrics);
+        return metrics;
     }
 
-    private void appendJobStats(StringBuilder sb, String name, Class<? extends ChunkTaskOutput> outputType) {
-        final double emaNanos = this.jobMetricsTracker.getAverageExecutionNanos(outputType, Double.NaN);
-        final var data = this.jobMetricsTracker.getMetrics().get(outputType);
-        sb.append(name).append("EmaMs=").append(Double.isNaN(emaNanos) ? "n/a" : String.format("%.2f", emaNanos / 1_000_000.0))
-            .append(',').append(name).append("PerSec=").append(data != null ? data.getObservationsInLastTimeInterval() : 0);
+    private void collectJobStats(Map<String, Number> metrics, String name, Class<? extends ChunkTaskOutput> outputType) {
+        double nanos = this.jobMetricsTracker.getAverageExecutionNanos(outputType, Double.NaN);
+        var data = this.jobMetricsTracker.getMetrics().get(outputType);
+        metrics.put("chunk.scheduler." + name + ".executionNanosAvailable", Double.isNaN(nanos) ? 0 : 1);
+        if (!Double.isNaN(nanos)) metrics.put("chunk.scheduler." + name + ".executionNanos", nanos);
+        metrics.put("chunk.scheduler." + name + ".observations", data != null ? data.getObservationsInLastTimeInterval() : 0);
     }
 
-    private void appendSlowestSections(StringBuilder sb) {
-        final var slowest = new ObjectArrayList<>(this.sectionMetricsTracker.getSlowestSections());
-        if (slowest.isEmpty()) {
-            return;
-        }
-        // The tracker's heap iterates in no particular order, so sort here to take the true top 3.
-        slowest.sort(RenderSectionMetricsTracker.BY_BUILD_TIME.reversed());
-        sb.append(",slowest=");
-        final var count = Math.min(3, slowest.size());
-        final Object[] array = slowest.elements();
-        for (int i = 0; i < count; i++) {
-            final RenderSection section = (RenderSection) array[i];
-            if (i > 0) {
-                sb.append(';');
-            }
-            sb.append('(').append(section.getChunkX()).append(',').append(section.getChunkY()).append(',').append(section.getChunkZ())
-                .append(")=").append(String.format("%.2f", section.getLastBuildDurationNanos() / 1_000_000.0)).append("ms");
-        }
+    private void collectRasterStats(Map<String, Number> metrics) {
+        var diff = this.rasterStatsDiffer.diff(RasterOccluder.STAT_SECTIONS, RasterOccluder.STAT_OCCLUDED_SECTIONS,
+            RasterOccluder.STAT_TEST_NANOS, RasterOccluder.STAT_OCCLUDE_NANOS);
+        metrics.put("chunk.raster.testedSections", diff.testedSections());
+        metrics.put("chunk.raster.occludedSections", diff.occludedSections());
+        if (!Double.isNaN(diff.occludedFraction())) metrics.put("chunk.raster.occludedFraction", diff.occludedFraction());
+        if (!Double.isNaN(diff.testMicrosPerSection())) metrics.put("chunk.raster.testMicrosPerSection", diff.testMicrosPerSection());
+        if (!Double.isNaN(diff.occludeMicrosPerSection())) metrics.put("chunk.raster.occludeMicrosPerSection", diff.occludeMicrosPerSection());
+        metrics.put("chunk.raster.backtracks", this.renderListManager.rasterBacktrackCount());
     }
-
-    /**
-     * Raster culling counters only exist when {@code -Dbitraster.stats} is set. The raster counters are
-     * cumulative and written by whichever thread ran the search; the differ turns them into per-interval
-     * rates here on the render thread. Values may be stale by one search while async culling is in flight,
-     * which is acceptable for a diagnostic line.
-     */
-    private void appendRasterStats(StringBuilder sb) {
-        final var diff = this.rasterStatsDiffer.diff(
-                RasterOccluder.STAT_SECTIONS, RasterOccluder.STAT_OCCLUDED_SECTIONS,
-                RasterOccluder.STAT_TEST_NANOS, RasterOccluder.STAT_OCCLUDE_NANOS);
-
-        sb.append(" chunk.raster[testedPerSec=").append(diff.testedSections())
-            .append(",occludedPerSec=").append(diff.occludedSections());
-        final double fraction = diff.occludedFraction();
-        sb.append('(').append(Double.isNaN(fraction) ? "n/a" : String.format("%.1f%%", fraction * 100.0)).append(')');
-        final double testUs = diff.testMicrosPerSection();
-        sb.append(",testAvgUs=").append(Double.isNaN(testUs) ? "n/a" : String.format("%.2f", testUs));
-        final double occludeUs = diff.occludeMicrosPerSection();
-        sb.append(",occludeAvgUs=").append(Double.isNaN(occludeUs) ? "n/a" : String.format("%.2f", occludeUs));
-        final String bufferSize = this.renderListManager.rasterBufferSize();
-        if (bufferSize != null) {
-            sb.append(",buffer=").append(bufferSize);
-        }
-        sb.append(",backtracks=").append(this.renderListManager.rasterBacktrackCount())
-            .append(']');
-    }
-
 }

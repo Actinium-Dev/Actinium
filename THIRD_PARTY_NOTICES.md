@@ -26,5 +26,6 @@
 | ANTLR 4 Runtime | `gradle/scripts/dependencies.gradle`（打包依赖） | BSD-3-Clause |
 | JvmDowngrader Java API | `gradle/scripts/dependencies.gradle`（打包依赖） | LGPL-2.1 或商业许可 |
 | MoltenVK | `moltenvk/` | [Apache-2.0](moltenvk/src/main/resources/LICENSE-MoltenVK) |
+| JGDT | All nine library modules and their published native libraries in the DEBUG artifact; `net.morphismmc.jgdt:jgdt-*:0.1.0`, Tracy `0.15.0-0.1.0`, from `https://repo.morphismmc.net/releases` | Apache-2.0; bundled `META-INF/licenses/jgdt/LICENSE` and `NOTICE`. Tracy, libbacktrace, RenderDoc API, NVTX, ITTAPI and PIX header licenses remain under `META-INF/licenses/`. |
 
 OptiFine 1.12.2 HD U G5 用于核对资源包语法与行为。

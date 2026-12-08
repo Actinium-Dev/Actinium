@@ -25,7 +25,6 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.DEBUG_DRAW_LOGS;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.PIXELTRANSFER_MSG;
@@ -40,8 +39,6 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.selectWarned;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.setLineStippleActive;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnOnce;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.warnedFFPFunctions;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.wideLineEmulationEnabled;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
@@ -131,7 +128,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("byte-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -171,7 +168,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("int-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_INT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -215,7 +212,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("short-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
@@ -259,7 +256,7 @@ public final class GLSMDraws {
             }
             preDrawFFP();
             prepareClientArrays();
-            if (DEBUG_DRAW_LOGS) {
+            if (GLSMDebug.isEnabled()) {
                 GLSMDebug.logDrawElements("typed-byte-buffer", mode, count, type, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
@@ -317,7 +314,7 @@ public final class GLSMDraws {
             try {
                 preDrawFFP();
                 prepareClientArrays();
-                if (DEBUG_DRAW_LOGS) {
+                if (GLSMDebug.isEnabled()) {
                     GLSMDebug.logDrawElements("ebo-offset", mode, indices_count, type, indices_buffer_offset);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices_count);
@@ -366,7 +363,7 @@ public final class GLSMDraws {
             try {
                 preDrawFFP();
                 prepareClientArrays(first, count);
-                if (DEBUG_DRAW_LOGS) {
+                if (GLSMDebug.isEnabled()) {
                     GLSMDebug.logDrawArrays("draw-arrays", mode, first, count);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
@@ -460,9 +457,7 @@ public final class GLSMDraws {
             if (!FFP_WARN_ON_UNSUPPORTED) {
                 throw new UnsupportedOperationException(function + ": " + explanation);
             }
-            if (warnedFFPFunctions.add(function)) {
-                LOGGER.warn("{}: {}", function, explanation, new Throwable("Stack trace"));
-            }
+            LOGGER.warn("{}: {}", function, explanation, new Throwable("Stack trace"));
             return true;
         }
 
@@ -723,7 +718,7 @@ public final class GLSMDraws {
     private static void drawLinesAsQuads(GLContextState glCtx, DirectTessellator lines) {
         if (lines == null) return;
         if (readsBufferObject(glCtx.vaos)) {
-            warnOnce("line-readback", "Wide GL_LINES drawn from a buffer object; widening them reads the buffer back, which waits for the GPU");
+            GLStateManager.LOGGER.warn("Wide GL_LINES drawn from a buffer object; widening them reads the buffer back, which waits for the GPU");
         }
         final int vao = glCtx.boundVAO;
         final int vbo = glCtx.boundVBO;
@@ -746,7 +741,7 @@ public final class GLSMDraws {
 
     private static void warnIfInstancedWideLines(int mode) {
         if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
-            warnOnce("instanced-wide-lines", "Instanced wide GL_LINES are not widened and draw 1 px wide");
+            GLStateManager.LOGGER.warn("Instanced wide GL_LINES are not widened and draw 1 px wide");
         }
     }
 

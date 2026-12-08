@@ -117,7 +117,6 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
             this.actinium$prepareFramebufferOutputState();
         }
         IrisGlDebug.markStage("framebuffer-output:entry");
-        IrisGlDebug.beginFramebufferSamplePhase("minecraft-output");
         IrisGlDebug.logFramebufferOutputState(
             "entry",
             this.framebufferTexture,
@@ -129,7 +128,6 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
             height,
             disableBlend
         );
-        IrisGlDebug.logCurrentFramebufferSamples("before-framebuffer-render-ext", 1);
     }
 
     @Inject(
@@ -224,8 +222,6 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
             height,
             disableBlend
         );
-        IrisGlDebug.logCurrentFramebufferSamples("after-framebuffer-render-ext", 1);
-        IrisGlDebug.endFramebufferSamplePhase();
         IrisGlDebug.markStage("framebuffer-output:return");
     }
 

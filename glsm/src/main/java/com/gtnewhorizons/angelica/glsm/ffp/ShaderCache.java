@@ -1,23 +1,17 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
-import lombok.Setter;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
+import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 
 
 /**
  * Open-addressed cache for FFP shader program variants.
  * Keyed on (vertexKey, fragmentKey) pairs stored inline as raw longs — zero allocation on cache hits.
- * Converges on Mesa's prog_cache.c: hash+memcmp over packed bytes, open addressing.
  *
  * <p>Layout per slot in {@code keys[]}: {@link #SLOT_STRIDE}=6 longs
  * <pre>
@@ -47,9 +41,6 @@ public class ShaderCache {
     private long lastFK0, lastFK1, lastFK2, lastFK3;
     private Program lastProgram;
 
-    private int fragmentDumpCounter;
-
-    @Setter private Path dumpDir = null;
 
     public ShaderCache() {
         capacity = INITIAL_CAPACITY;
@@ -123,10 +114,9 @@ public class ShaderCache {
 
         GLStateManager.LOGGER.debug("FFP variant compiled: {} + {} (total: {} programs)", vk, fk, count);
 
-        if (dumpDir != null) {
-            dumpShader(Long.toHexString(vkPacked), ".vert.glsl", vertSrc);
-            dumpShader("frag_" + fragmentDumpCounter++, ".frag.glsl", fragSrc);
-        }
+        final String capturedFragment = fragSrc;
+        ShaderCapture.source("ffp:" + program.getProgramId(), "ffp_compile",
+            () -> Map.of("program", program.getProgramId(), "vertex", vertSrc, "fragment", capturedFragment));
 
         return program;
     }
@@ -214,42 +204,6 @@ public class ShaderCache {
 
     private String getOrGenerateVertex(VertexKey vk) {
         return vertexSourceCache.computeIfAbsent(vk.pack(), k -> VertexShaderGenerator.generate(vk));
-    }
-
-    private void dumpShader(String name, String suffix, String source) {
-        if (dumpDir == null) return;
-        try {
-            Files.createDirectories(dumpDir);
-            final Path file = dumpDir.resolve("ffp_" + name + suffix);
-            if (!Files.exists(file)) {
-                Files.writeString(file, source, StandardCharsets.UTF_8);
-            }
-        } catch (IOException e) {
-            GLStateManager.LOGGER.warn("Failed to dump FFP shader to {}: {}", dumpDir, e.getMessage());
-        }
-    }
-
-    /** Dump all cached shaders to disk. */
-    public void dumpAll(Path outputDir) {
-        try {
-            Files.createDirectories(outputDir);
-            for (var iterator = FastutilIterators.fastIterator(vertexSourceCache); iterator.hasNext(); ) {
-                var entry = iterator.next();
-                dumpShader(Long.toHexString(entry.getLongKey()), ".vert.glsl", entry.getValue());
-            }
-            final Reference2IntOpenHashMap<String> seen = new Reference2IntOpenHashMap<>();
-            for (int i = 0; i < capacity; i++) {
-                if (fragSources[i] != null && !seen.containsKey(fragSources[i])) {
-                    final int idx = seen.size();
-                    seen.put(fragSources[i], idx);
-                    dumpShader("frag_" + idx, ".frag.glsl", fragSources[i]);
-                }
-            }
-            GLStateManager.LOGGER.info("Dumped {} vertex and {} fragment FFP shader sources to {}",
-                vertexSourceCache.size(), seen.size(), outputDir);
-        } catch (IOException e) {
-            GLStateManager.LOGGER.warn("Failed to dump FFP shaders: {}", e.getMessage());
-        }
     }
 
     /** Destroy all cached programs and clear caches. */

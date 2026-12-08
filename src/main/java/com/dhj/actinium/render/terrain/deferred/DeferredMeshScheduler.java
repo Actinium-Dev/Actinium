@@ -16,6 +16,7 @@ import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -167,16 +168,16 @@ public final class DeferredMeshScheduler {
         DeferredSectionMesh mesh;
 
         while ((mesh = this.important.poll()) != null) {
-            releaseOrphan(mesh);
+            releaseOrphan(mesh, "scheduler_shutdown");
         }
 
         while ((mesh = this.normal.poll()) != null) {
-            releaseOrphan(mesh);
+            releaseOrphan(mesh, "scheduler_shutdown");
         }
 
         for (DeferredSectionMesh orphan : this.inFlight) {
             if (this.inFlight.remove(orphan)) {
-                releaseOrphan(orphan);
+                releaseOrphan(orphan, "scheduler_shutdown");
             }
         }
 
@@ -223,6 +224,8 @@ public final class DeferredMeshScheduler {
             try {
                 release(mesh);
             } catch (Throwable releaseFailure) {
+                mesh.captureEvent("deferred_release_failed", Map.of("exception", releaseFailure.getClass().getName(),
+                    "message", String.valueOf(releaseFailure.getMessage())));
                 out = new ChunkJobResult.Failure<>(releaseFailure);
                 discardMesh(completed);
             }
@@ -230,6 +233,7 @@ public final class DeferredMeshScheduler {
             // releaseOrphans already returned the resources to pools that may hand them out again,
             // so a late result must not reach the upload path.
             LOGGER.debug("Dropping the result of a deferred mesh that was released as an orphan");
+            mesh.captureEvent("deferred_result_discarded", Map.of("reason", "released_as_orphan"));
             out = null;
         }
 
@@ -281,7 +285,7 @@ public final class DeferredMeshScheduler {
         for (int meshTraversalIndex = 0; meshTraversalIndex < meshTraversalSize; meshTraversalIndex++) {
             DeferredSectionMesh mesh = (DeferredSectionMesh) meshTraversalArray[meshTraversalIndex];
             if (mesh.isObsolete()) {
-                releaseOrphan(mesh);
+                releaseOrphan(mesh, "obsolete");
             } else {
                 live.add(mesh);
             }
@@ -304,7 +308,7 @@ public final class DeferredMeshScheduler {
 
     /** Releases a mesh the queue had no room for and asks its handler to rebuild the section later. */
     private void retryTrimmed(DeferredSectionMesh mesh) {
-        releaseOrphan(mesh);
+        releaseOrphan(mesh, "queue_trimmed");
 
         try {
             mesh.retryLater();
@@ -323,7 +327,7 @@ public final class DeferredMeshScheduler {
 
             while ((mesh = this.normal.poll()) != null) {
                 if (mesh.isObsolete()) {
-                    releaseOrphan(mesh);
+                    releaseOrphan(mesh, "obsolete");
                     continue;
                 }
 
@@ -378,6 +382,7 @@ public final class DeferredMeshScheduler {
                 failure = captureFailure(mesh);
 
                 if (failure == null) {
+                    mesh.captureEvent("deferred_capture_completed", Map.of());
                     DeferredFinishTask task = new DeferredFinishTask(mesh, this, collector);
                     this.inFlight.add(mesh);
                     ChunkJobTyped<DeferredFinishTask, ChunkBuildOutput> job =
@@ -388,6 +393,8 @@ public final class DeferredMeshScheduler {
                         collector.addSubmittedJob(job);
                     }
                 }
+            } else {
+                mesh.captureEvent("deferred_discarded", Map.of("reason", this.destroyed ? "scheduler_shutdown" : "obsolete"));
             }
         } catch (Throwable captureFailure) {
             failure = new ChunkJobResult.Failure<>(captureFailure);
@@ -403,6 +410,11 @@ public final class DeferredMeshScheduler {
             }
         }
 
+        if (failure != null) {
+            Throwable cause = failure.throwable();
+            mesh.captureEvent("deferred_capture_failed", Map.of("exception", cause.getClass().getName(),
+                "message", String.valueOf(cause.getMessage())));
+        }
         return failure;
     }
 
@@ -435,7 +447,8 @@ public final class DeferredMeshScheduler {
         }
     }
 
-    private void releaseOrphan(DeferredSectionMesh mesh) {
+    private void releaseOrphan(DeferredSectionMesh mesh, String reason) {
+        mesh.captureEvent("deferred_discarded", Map.of("reason", reason));
         try {
             release(mesh);
         } catch (Throwable releaseFailure) {

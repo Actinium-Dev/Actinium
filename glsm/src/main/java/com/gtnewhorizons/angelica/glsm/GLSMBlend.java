@@ -1,6 +1,10 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.List;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredBlendHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -31,6 +35,18 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public final class GLSMBlend {
 
     private GLSMBlend() {}
+
+    private static int[] captureBlend() {
+        if (!RenderCaptures.wants(CaptureEvidence.STATE_CHANGES)) return null;
+        var blend = ctx().blendState;
+        return new int[] { blend.getSrcRgb(), blend.getDstRgb(), blend.getSrcAlpha(), blend.getDstAlpha() };
+    }
+
+    private static int[] captureEquation() {
+        if (!RenderCaptures.wants(CaptureEvidence.STATE_CHANGES)) return null;
+        var blend = ctx().blendState;
+        return new int[] { blend.getEquationRgb(), blend.getEquationAlpha() };
+    }
 
     public static void glBlendColor(float red, float green, float blue, float alpha) {
         rejectExitCapture();
@@ -73,7 +89,6 @@ public final class GLSMBlend {
             postVanillaBlendChangeIfMoved(snapshotted);
             return;
         }
-        // Cache thread check - only update state on main thread, but always make GL call if needed
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass
@@ -82,6 +97,7 @@ public final class GLSMBlend {
                 || ctx().blendState.getDstRgb() != dstFactor
                 || ctx().blendState.getSrcAlpha() != srcFactor
                 || ctx().blendState.getDstAlpha() != dstFactor) {
+            int[] previous = captureBlend();
             if (ctx().blendState.isFuncUnknown() || ctx().blendState.getSrcRgb() != srcFactor
                 || ctx().blendState.getDstRgb() != dstFactor || ctx().blendState.getSrcAlpha() != srcFactor
                 || ctx().blendState.getDstAlpha() != dstFactor) ctx().invalidateModelDrawInputs();
@@ -91,6 +107,7 @@ public final class GLSMBlend {
                 blend.clearFuncUnknownState();
             }
             issueBlendFunc(srcFactor, dstFactor, srcFactor, dstFactor);
+            if (previous != null) CaptureChanges.values("blend_func", previous, new int[] { srcFactor, dstFactor, srcFactor, dstFactor });
             postBlendFuncChange(srcFactor, dstFactor, srcFactor, dstFactor);
         }
         postVanillaBlendChangeIfMoved(snapshotted);
@@ -104,6 +121,7 @@ public final class GLSMBlend {
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass || ctx().blendState.getEquationRgb() != modeRGB || ctx().blendState.getEquationAlpha() != modeAlpha) {
+            int[] previous = captureEquation();
             beforeUncapturedStateChange();
             if (caching) {
                 mod(ctx().blendState);
@@ -111,6 +129,7 @@ public final class GLSMBlend {
                 ctx().blendState.setEquationAlpha(modeAlpha);
             }
             RENDER_BACKEND.blendEquationSeparate(modeRGB, modeAlpha);
+            if (previous != null) CaptureChanges.values("blend_equation", previous, new int[] { modeRGB, modeAlpha });
         }
     }
 
@@ -133,13 +152,16 @@ public final class GLSMBlend {
             dch.deferColorMask(red, green, blue, alpha);
             return;
         }
-        // Cache thread check - only update state on main thread, but always make GL call if needed
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass || red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) {
+            var mask = ctx().colorMask;
+            List<Boolean> previous = RenderCaptures.wants(CaptureEvidence.STATE_CHANGES)
+                ? List.of(mask.red, mask.green, mask.blue, mask.alpha) : null;
             if (red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().colorMask).setAll(red, green, blue, alpha);
             RENDER_BACKEND.colorMask(red, green, blue, alpha);
+            if (previous != null) CaptureChanges.values("color_mask", previous, List.of(red, green, blue, alpha));
         }
     }
 
@@ -298,6 +320,7 @@ public final class GLSMBlend {
             final boolean caching = isCachingEnabled();
             final boolean bypass = BYPASS_CACHE || !caching;
             if (bypass || ctx().blendState.getEquationRgb() != mode || ctx().blendState.getEquationAlpha() != mode) {
+                int[] previous = captureEquation();
                 // The batch records the blend factors per draw but not the equation, so changing it
                 // has to drain what is already queued.
                 beforeUncapturedStateChange();
@@ -307,6 +330,7 @@ public final class GLSMBlend {
                     ctx().blendState.setEquationAlpha(mode);
                 }
                 RENDER_BACKEND.blendEquation(mode);
+                if (previous != null) CaptureChanges.values("blend_equation", previous, new int[] { mode, mode });
             }
         }
 
@@ -328,12 +352,12 @@ public final class GLSMBlend {
                 postVanillaBlendChangeIfMoved(snapshotted);
                 return;
             }
-            // Cache thread check - only update state on main thread, but always make GL call if needed
             final boolean caching = isCachingEnabled();
             final boolean bypass = BYPASS_CACHE || !caching;
             final BlendStateStack blend = glCtx.blendState;
             if (bypass || blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
                 || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) {
+                int[] previous = captureBlend();
                 if (blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
                     || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) glCtx.invalidateModelDrawInputs();
                 if (caching) {
@@ -341,6 +365,7 @@ public final class GLSMBlend {
                     blend.clearFuncUnknownState();
                 }
                 issueBlendFunc(srcRgb, dstRgb, srcAlpha, dstAlpha);
+                if (previous != null) CaptureChanges.values("blend_func", previous, new int[] { srcRgb, dstRgb, srcAlpha, dstAlpha });
                 postBlendFuncChange(srcRgb, dstRgb, srcAlpha, dstAlpha);
             }
             postVanillaBlendChangeIfMoved(snapshotted);

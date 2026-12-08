@@ -18,6 +18,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +30,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Stream;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,6 +81,29 @@ class MixinConfigurationTest {
     private static final List<String> CONFIGS = MAIN_CONFIGS;
 
     @Test
+    void debugVariantDeclaresAndRegistersEveryDedicatedMixin() throws Exception {
+        Path classes = Path.of(System.getProperty("actinium.test.debugClasses"));
+        Path resources = Path.of(System.getProperty("actinium.test.debugResources"));
+        try (var loader = new URLClassLoader(new URL[] {classes.toUri().toURL(), resources.toUri().toURL()}, null)) {
+            String name = "mixins.actinium.debug.json";
+            JsonObject config = readConfig(loader, name);
+            assertEquals(EXPECTED_REFMAP, config.get("refmap").getAsString());
+            assertEquals("JAVA_8", config.get("compatibilityLevel").getAsString());
+            assertTrue(config.get("required").getAsBoolean());
+            assertEquals(Set.of(name), compiledMixinConfigs(loader, "com/dhj/actinium/debug/DebugEntrypoint.class"));
+            Map<String, String> declarations = new HashMap<>();
+            String packageName = config.get("package").getAsString();
+            for (String side : List.of("mixins", "client", "server")) {
+                addDeclarations(declarations, name, packageName, config.getAsJsonArray(side));
+                assertDeclaredClassesExist(loader, name, packageName, config.getAsJsonArray(side));
+            }
+            assertEquals(compiledMixins(classes.resolve("com/dhj/actinium/mixin")), declarations.keySet());
+            assertTrue(declaredMainMixins(getClass().getClassLoader()).keySet().stream()
+                .noneMatch(declarations::containsKey));
+        }
+    }
+
+    @Test
     void everyDeclaredMixinClassExists() throws IOException {
         ClassLoader classLoader = MixinConfigurationTest.class.getClassLoader();
 
@@ -108,7 +133,7 @@ class MixinConfigurationTest {
         // MixinLate loads its configs from mixins.actinium.conditions.properties.
         Set<String> lateConfigs = readConditions(classLoader).keySet().stream()
             .map(String::valueOf)
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
         Set<String> allLoadedConfigs = new HashSet<>(earlyConfigs);
 
         assertTrue(earlyConfigs.stream().noneMatch(lateConfigs::contains),
@@ -140,7 +165,7 @@ class MixinConfigurationTest {
             classLoader, "com/dhj/actinium/mixins/MixinEarly.class");
         final Set<String> lateConfigs = readConditions(classLoader).keySet().stream()
             .map(String::valueOf)
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
         final Properties conditions = readConditions(classLoader);
 
         for (String configName : MAIN_CONFIGS) {
@@ -171,9 +196,6 @@ class MixinConfigurationTest {
 
     private static Set<String> compiledMixinConfigs(ClassLoader classLoader, String resourceName)
         throws IOException {
-        // The loader collects its config strings in <clinit> and any helper
-        // methods it calls; scan every method body so refactors that move the
-        // literals into a builder method keep the test meaningful.
         ClassNode node = readClass(classLoader, resourceName);
         Set<String> configs = new HashSet<>();
         for (MethodNode method : node.methods) {
@@ -236,6 +258,10 @@ class MixinConfigurationTest {
         assertEquals("file", anchorUrl.getProtocol(), "Compiled Mixin classes must be available as files during tests");
 
         Path mixinRoot = Path.of(anchorUrl.toURI()).getParent().getParent().getParent();
+        return compiledMixins(mixinRoot);
+    }
+
+    private static Set<String> compiledMixins(Path mixinRoot) throws IOException {
         Set<String> mixins = new HashSet<>();
         try (Stream<Path> paths = Files.walk(mixinRoot)) {
             for (Path classFile : paths.filter(path -> path.getFileName().toString().endsWith(".class")).toList()) {
