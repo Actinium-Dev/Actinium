@@ -4,7 +4,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -38,6 +40,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -429,7 +432,7 @@ public final class PipelineApplier {
 
     private boolean applyPipelineAndStateImpl(ContextState st, FrameState f) {
         if (RenderProfiling.isEnabled()) frameManager.noteStateApply();
-        if (GLSMDebug.isEnabled() && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (RenderCaptures.wants(CaptureEvidence.STATE) && Thread.currentThread() == GLStateManager.getMainThread()) {
             StateSyncVerifier.verify(
                 GLSMVertexInput.getBoundVAO(), st.boundVAO,
                 GLSMFramebuffer.getDrawFramebuffer(), st.boundFboId,
@@ -645,7 +648,7 @@ public final class PipelineApplier {
 
         if (st.boundProgram != 0) pushUniforms(rp, st, f);
 
-        if (GLSMDebug.isEnabled() && f.renderPassGeneration != rpGeneration) {
+        if (RenderCaptures.wants(CaptureEvidence.STATE) && f.renderPassGeneration != rpGeneration) {
             final String msg = "render pass ended during applyPipelineAndState (generation " + rpGeneration + " -> " + f.renderPassGeneration + "); the captured pass handle is dead";
             LOG.error(msg);
             throw new IllegalStateException(msg);
@@ -834,7 +837,8 @@ public final class PipelineApplier {
 
     private void notePerFrameBlockDrift(ShaderManager.ProgramObject prog, int location) {
         final String name = prog.locationToName.getOrDefault(location, "?");
-        LOG.warn("per-frame block member '{}' changed after this frame's upload; it is not frame-global and must be excluded from the block", name);
+        RenderCaptures.event(CaptureEvidence.STATE, "sdl_uniform_after_upload",
+            () -> Map.of("name", name, "location", location), CaptureStackSite.CHANGE);
     }
 
     public void putUniform(ContextState st, int location, float[] data) {
@@ -877,7 +881,7 @@ public final class PipelineApplier {
             writeMember(st, prog, blockFb, prog.blockSize[b], info, data, location, false);
             block.cacheWrite(info.offset(), info.size(), blockKey);
             block.dirty = true;
-            if (GLSMDebug.isEnabled() && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, location);
             }
             return;
@@ -941,7 +945,7 @@ public final class PipelineApplier {
             block.cacheWrite(offset, size, valueKey);
             sharedBlockChanged = true;
             block.dirty = true;
-            if (GLSMDebug.isEnabled() && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, base);
             }
         }

@@ -205,6 +205,8 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 
 ## 验收
 
+- 环境诊断已提交为 `abaa59e7e`。启动文本汇总改为每次手动会话的环境快照，保存模组版本、设置与符合加载条件的 Mixin 配置；Gibbed 路径进入对象事件。完整 `check build`、Java 21/25 双产物、JGDT 打包及 Tracy 验证通过，日志为 `build/debugger-environment-check.log`。
+
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。
 - Tracy CPU/GPU 区间、任务关联及断线重连继续有效；JFR 手动录制、停止和导出有效。
 - 抓取一个指定实体，能关联 renderer、阶段、GL 状态和 Java 调用栈；范围外对象不执行昂贵采集。

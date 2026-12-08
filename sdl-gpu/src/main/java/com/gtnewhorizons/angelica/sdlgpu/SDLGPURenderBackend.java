@@ -12,7 +12,6 @@ import com.gtnewhorizons.angelica.glsm.backend.MainThreadPump;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
@@ -37,7 +36,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthStencilReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
-import com.gtnewhorizons.angelica.sdlgpu.pipeline.FFPTrace;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FullscreenPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
@@ -221,7 +220,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
-    private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
+    private final SdlDrawCapture drawCapture = new SdlDrawCapture(resourceManager);
 
     private TransferThread transferThread;
 
@@ -326,11 +325,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void init() {
         final boolean lwjglDebugFlag = GLStateManager.getInitConfig() != null && GLStateManager.getInitConfig().isLwjglDebug();
-        final boolean guiDebug = GLSMDebug.isEnabled();
-        final boolean enableMarkers = lwjglDebugFlag || guiDebug;
+        final boolean enableMarkers = lwjglDebugFlag;
         debugLabels = new DebugLabels(frameManager, enableMarkers);
         if (enableMarkers) {
-            LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={})", lwjglDebugFlag, guiDebug);
+            LOG.info("SDL-GPU debug markers enabled");
         }
         frameManager.setResourceManager(resourceManager);
         samplerBinder.setSampledViews(sampledViews);
@@ -928,7 +926,6 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         if (f.frameActive) fboClearTracker.materializeAllPendingClears(s());
         awaitUploadFlush();
-        if (GLSMDebug.isEnabled()) ffpTrace.frameEnd(f);
         final long frameSync = f.frameActive ? fenceTracker.fenceSync() : 0L;
         frameManager.endFrame();
         frameManager.presentFinalTarget();
@@ -1622,7 +1619,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 f.droppedDrawsThisFrame++;
                 return;
             }
-            if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arraysFan", mode, count, 0, first, 0);
+            drawCapture.draw(st, "arraysFan", mode, count, 0, first, 0, 1);
             captureVertexWrites(st, first, count, 1, 0, 0, 0);
             return;
         }
@@ -1637,7 +1634,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             f.droppedDrawsThisFrame++;
             return;
         }
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arrays", mode, count, 0, first, 0);
+        drawCapture.draw(st, "arrays", mode, count, 0, first, 0, 1);
         SDL_DrawGPUPrimitives(f.renderPass, count, 1, first, 0);
         captureVertexWrites(st, first, count, 1, 0, 0, 0);
     }
@@ -1652,7 +1649,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElements");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elements", mode, count, type, firstIndex, 0);
+        drawCapture.draw(st, "elements", mode, count, type, firstIndex, 0, 1);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, 1, firstIndex, 0);
         captureVertexWrites(st, 0, count, 1, type, indices, 0);
     }
@@ -1667,7 +1664,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsInstanced");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsInstanced", mode, count, type, firstIndex, 0);
+        drawCapture.draw(st, "elementsInstanced", mode, count, type, firstIndex, 0, primcount);
         pipelineApplier.bindInstancedConstants(st, rp, primcount);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, primcount, firstIndex, 0);
         captureVertexWrites(st, 0, count, primcount, type, indices, 0);
@@ -1684,7 +1681,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsBaseVertex");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsBaseVertex", mode, count, type, firstIndex, baseVertex);
+        drawCapture.draw(st, "elementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, 1, firstIndex, baseVertex);
         captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
     }
@@ -1728,8 +1725,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             final long indices = MemoryUtil.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE);
             final int firstIndex = (int) (indices / elementSize);
             final int baseVertex = MemoryUtil.memGetInt(pBaseVertex + offset);
-            if (GLSMDebug.isEnabled())
-                ffpTrace.trace(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex);
+            drawCapture.draw(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
             drawDispatch.issueIndexedDraw(st, rp, ebo, type, count, 1, firstIndex, baseVertex);
             captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
         }
@@ -1760,7 +1756,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
             }
-            if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsIndirect", mode, drawcount, type, (int) indirect, 0);
+            drawCapture.indirect(st, mode, type, indirect, drawcount, stride);
             SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
             st.frameUses.add(indirectHandle);
             if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
@@ -6238,7 +6234,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineApplier.ensureDrawRenderPass(st);
         if (!frameManager.isRenderPassActive()) return;
         if (!pipelineApplier.applyPipelineAndState(st)) return;
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arraysInstanced", mode, count, 0, first, 0);
+        drawCapture.draw(st, "arraysInstanced", mode, count, 0, first, 0, primcount);
         final long rp = frameManager.getRenderPass();
         pipelineApplier.bindInstancedConstants(st, rp, primcount);
         SDL_DrawGPUPrimitives(rp, count, primcount, first, 0);

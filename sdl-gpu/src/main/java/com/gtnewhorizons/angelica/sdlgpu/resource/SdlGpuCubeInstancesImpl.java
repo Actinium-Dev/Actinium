@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
@@ -18,13 +20,12 @@ import com.gtnewhorizons.angelica.glsm.streaming.ModelPoseSource;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -35,7 +36,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 
 /** Uploads one part pose and eight-byte cube references for vertex-stage storage reads. */
 public final class SdlGpuCubeInstancesImpl implements GpuCubeInstances {
-    private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private final String driver;
     private final RenderBackend backend;
     private final ComputeBinder compute;
@@ -138,9 +138,9 @@ public final class SdlGpuCubeInstancesImpl implements GpuCubeInstances {
             poses.apply(source, input.getBufferId(), partOffset, partCount);
         }
         synchronizeEpoch();
-        if (GLSMDebug.isEnabled()) {
-            LOG.info("gpu-cube-data backend=SDL GPU driver={} mode=shared-vertex parts={} cubes={}", driver, partCount, cubeCount);
-        }
+        RenderCaptures.event(CaptureEvidence.STATE, "sdl_cube_input", () -> Map.of(
+            "driver", driver, "mode", "shared_vertex", "parts", partCount, "cubes", cubeCount,
+            "partBytes", partBytes, "referenceBytes", referenceBytes), CaptureStackSite.DETECTION);
         return GpuCubeLayout.token(partOffset + partBytes, (int) (partOffset / GpuCubeLayout.PART_STRIDE));
     }
 

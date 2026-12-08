@@ -17,6 +17,10 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.frame.StateSyncVerifier;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -27,6 +31,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryUtil;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
@@ -44,6 +49,8 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.markSplashComplete("DrawCaptureGLTest");
         var format = DefaultVertexFormat.POSITION_COLOR_TEXTURE_LIGHT_NORMAL;
         ByteBuffer packed = memAlloc(8 + format.getVertexSize() * 2);
+        ContextState sdl = new ContextState();
+        SdlDrawCapture sdlCapture = new SdlDrawCapture(null);
         try (CaptureSession session = CaptureSession.create(directory)) {
             RenderCaptures.install(session);
             session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.PASS, "name=selected"),
@@ -54,6 +61,7 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
             try (CaptureScope ignored = pass(session, "other")) {
                 diagnostics.logStreamingDraw(0, -1, -1, 2, 0, 0, false, 0, 0, packed);
                 FontRenderCapture.event("unselected", () -> { fail("Unselected metadata evaluated"); return Map.of(); });
+                sdlCapture.draw(null, "unselected", 0, 0, 0, 0, 0, 0);
             }
             int[] vertex = {Float.floatToRawIntBits(1.25f), Float.floatToRawIntBits(-2f), Float.floatToRawIntBits(3.5f),
                 Float.floatToRawIntBits(.25f), Float.floatToRawIntBits(.75f), 0xFFFFFFFF, 0x007F00FF, 0x00F000A0};
@@ -62,6 +70,19 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
             format.writeToBuffer0(memAddress0(packed) + 8 + format.getVertexSize(), vertex, 8);
             packed.position(8).order(ByteOrder.BIG_ENDIAN);
             try (CaptureScope ignored = pass(session, "selected")) {
+                sdl.boundProgram = 42;
+                sdl.boundProgramObj = new ShaderManager.ProgramObject();
+                sdl.boundProgramObj.uniformSlotCount = 1;
+                sdl.boundProgramObj.nameToLocation.put("u_AlphaRef", 0);
+                sdl.uniformStaging(sdl.boundProgramObj).uniformDataBySlot[0] = new float[]{0.25f};
+                sdl.currentVao.attribEnabledMask = 1;
+                sdl.currentVao.attribSize[0] = 3;
+                sdl.currentVao.bindingBuffer[0] = 17;
+                sdl.currentVao.bindingOffset[0] = 64;
+                sdlCapture.draw(sdl, "elementsInstanced", GL11.GL_TRIANGLES, 12, GL11.GL_UNSIGNED_SHORT, 3, 7, 5);
+                sdl.uniformStaging(sdl.boundProgramObj).uniformDataBySlot[0][0] = 0.75f;
+                sdlCapture.indirect(sdl, GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, 0x100000040L, 4, 20);
+                StateSyncVerifier.verify(1, 2, 3, 4, 5, 6, 7, 8);
                 diagnostics.logStreamingDraw(GL11.GL_TRIANGLES, format.getVertexFlags(), format.getVertexSize(), 2,
                     format.getVertexSize() * 2, 0, false, 0, 0, packed);
                 for (int i = 0; i < 1200; i++) {
@@ -91,6 +112,14 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
                 .get(0).getAsJsonObject().getAsJsonArray("components").get(0).getAsString());
             assertEquals(1200, events(records, "ffp_pre_draw").size());
             assertEquals(1200, events(records, "font_color").size());
+            JsonObject sdlDraw = events(records, "sdl_draw").getFirst().getAsJsonObject("data");
+            assertEquals(5, sdlDraw.get("instances").getAsInt());
+            assertEquals(7, sdlDraw.get("baseVertex").getAsInt());
+            assertEquals(0.25f, sdlDraw.getAsJsonObject("uniforms").getAsJsonArray("u_AlphaRef").get(0).getAsFloat());
+            assertEquals(17, sdlDraw.getAsJsonArray("attributes").get(0).getAsJsonObject().get("buffer").getAsInt());
+            assertEquals(64, sdlDraw.getAsJsonArray("attributes").get(0).getAsJsonObject().get("bufferOffset").getAsInt());
+            assertEquals(0x100000040L, events(records, "sdl_draw_indirect").getFirst().getAsJsonObject("data").get("offset").getAsLong());
+            assertEquals(4, events(records, "sdl_state_difference").size());
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             assertTrue(session.request(CaptureSession.Mode.CONTINUOUS));
             session.beginFrame(2, Map::of);
@@ -109,6 +138,12 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
             }
             session.endFrame(true);
         } finally {
+            if (sdl.boundProgramObj != null) sdl.uniformStaging(sdl.boundProgramObj).free();
+            MemoryUtil.nmemFree(sdl.vboBindingsAddr);
+            sdl.eboBinding.free();
+            sdl.cachedViewport.free();
+            sdl.cachedScissor.free();
+            sdl.cachedBlendColor.free();
             memFree(packed);
             GLStateManager.retireDisplayContext(identity);
         }
