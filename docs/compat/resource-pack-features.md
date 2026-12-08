@@ -48,6 +48,29 @@ CTM 的 `matchBlocks`、`connectBlocks` 和随机实体的 `blocks.N` 都按空�
 
 自定义天空在原版绕 Y 轴旋转 `-90°` 后绘制，随后应用光影包的太阳轨迹角度和原版天体旋转。当前维度只要加载了有效 `sky*.properties` 层，就按 G5 规则关闭原版星星，天空层处于时段或天气条件外时也执行该规则。
 
+## Forge 1.12.2 资源加载兼容
+
+2026-12-06，用户在 Windows 的 `crl_t` 实例中验证通过。报告环境为 Minecraft 1.12.2、Forge
+14.23.5.2864、Java 8、fastutil 7.1.0 和 Gson 2.8.0。实测产物
+`Actinium-beta-0.1.1-86d54afd3.jar` 基于提交 `86d54afd3`，包含本节记录的 Gson 修复，
+SHA-256 为 `7b312db0dea1ea0b98d0a360d84ea5f08a0f84c3f1d71bc666263132531313a6`。
+
+资源包索引在解包旧格式资源包、读取目录或 ZIP 路径时，曾调用 Cleanroom 提供的
+`LegacyV2Adapter.getUnadaptedPack()` 和 `AbstractResourcePack.getResourcePackFile()`。
+Forge 1.12.2 缺少这两个方法，资源加载会抛出 `NoSuchMethodError`。现在通过 AT 开放
+`LegacyV2Adapter.pack` 和 `AbstractResourcePack.resourcePackFile`，直接读取字段。
+发布包使用对应的 SRG 字段名 `field_191383_a` 和 `field_110597_b`。
+
+CTM 逻辑加载随后因 Gson 2.8.0 缺少静态 `JsonParser.parseReader(Reader)` 而中断。
+资源包配置、CTM 和 CEM 解析统一使用实例 `JsonParser.parse(Reader)`。该版本的
+`deepCopy()` 为包内访问，CTM 覆盖数据和 CEM 继承数据改用 `JsonCopies` 递归复制对象与数组，
+保留不同模型之间的数据独立性。
+
+`./gradlew check build --no-daemon --no-parallel --max-workers=1` 通过。Forge 加载回归通过
+移除测试环境中的两个 Cleanroom getter 验证字段访问。`testLegacyGson` 使用 Gson 2.8.0
+执行真实 CTM 加载和 CEM 继承入口，验证内置与资源包自定义逻辑、外部 JPM 以及嵌套数据独立性。
+发布 Jar 的 50 个 Gson 成员引用均已核对为 Gson 2.8.0 中可公开访问的成员。
+
 ## 四种资源包格式的代码覆盖
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。

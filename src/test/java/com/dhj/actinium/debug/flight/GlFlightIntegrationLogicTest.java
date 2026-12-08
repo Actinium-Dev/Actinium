@@ -8,8 +8,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.GpuCheckpointType;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
-import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,9 +69,9 @@ class GlFlightIntegrationLogicTest {
         String dimension
     ) {
         assertEquals(List.of(GlFlightEventPhase.BEGIN, GlFlightEventPhase.END), events.stream().map(CapturedEvent::phase).toList());
-        assertEquals(LongList.of(action.code(), action.code()), LongList.of(events.stream().mapToLong(CapturedEvent::argument0).toArray()));
+        assertEquals(new LongArrayList(new long[]{action.code(), action.code()}), new LongArrayList(events.stream().mapToLong(CapturedEvent::argument0).toArray()));
         long dimensionHash = GlFlightHash.stableHash(dimension);
-        assertEquals(LongList.of(dimensionHash, dimensionHash), LongList.of(events.stream().mapToLong(CapturedEvent::argument1).toArray()));
+        assertEquals(new LongArrayList(new long[]{dimensionHash, dimensionHash}), new LongArrayList(events.stream().mapToLong(CapturedEvent::argument1).toArray()));
     }
 
     @Test
@@ -112,9 +112,9 @@ class GlFlightIntegrationLogicTest {
                 (long) GlFlightStreamingSource.BUFFER_BUILDER.code(),
                 (long) GlFlightStreamingSource.BUFFER_BUILDER.code()
             ),
-            LongList.of(boundaries.stream().mapToLong(CapturedEvent::argument0).toArray())
+            new LongArrayList(boundaries.stream().mapToLong(CapturedEvent::argument0).toArray())
         );
-        assertEquals(LongList.of(0L, 0L, 0L, 0L), LongList.of(boundaries.stream().mapToLong(CapturedEvent::frame).toArray()));
+        assertEquals(new LongArrayList(new long[]{0L, 0L, 0L, 0L}), new LongArrayList(boundaries.stream().mapToLong(CapturedEvent::frame).toArray()));
         session.endFrame();
         session.close();
     }
@@ -133,12 +133,12 @@ class GlFlightIntegrationLogicTest {
     @Test
     void gpuDiagnosticEnumsRoundTripStableCodes() {
         assertEquals(
-            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21),
-            IntList.of(List.of(GpuCommandType.values()).stream().mapToInt(GpuCommandType::code).toArray())
+            new IntArrayList(new int[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}),
+            new IntArrayList(List.of(GpuCommandType.values()).stream().mapToInt(GpuCommandType::code).toArray())
         );
         assertEquals(
-            IntList.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
-            IntList.of(List.of(GpuCheckpointType.values()).stream().mapToInt(GpuCheckpointType::code).toArray())
+            new IntArrayList(new int[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}),
+            new IntArrayList(List.of(GpuCheckpointType.values()).stream().mapToInt(GpuCheckpointType::code).toArray())
         );
         for (GpuCommandType type : GpuCommandType.values()) {
             assertSame(type, GpuCommandType.fromCode(type.code()));
@@ -198,7 +198,7 @@ class GlFlightIntegrationLogicTest {
         );
         assertEquals(List.of(GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE, GlFlightStage.COMPOSITE),
             commands.stream().map(CapturedEvent::stage).toList());
-        assertEquals(LongList.of(0L, 0L, 0L), LongList.of(commands.stream().mapToLong(CapturedEvent::frame).toArray()));
+        assertEquals(new LongArrayList(new long[]{0L, 0L, 0L}), new LongArrayList(commands.stream().mapToLong(CapturedEvent::frame).toArray()));
 
         CapturedEvent draw = commands.getFirst();
         assertEquals(GpuCommandType.DRAW_ELEMENTS.code(), draw.argument0());
@@ -382,7 +382,7 @@ class GlFlightIntegrationLogicTest {
             ),
             recorder.events.stream().map(CapturedEvent::phase).toList()
         );
-        assertEquals(LongList.of(-1L, 0L, 0L, 0L, 0L, -1L), LongList.of(recorder.events.stream().mapToLong(CapturedEvent::frame).toArray()));
+        assertEquals(new LongArrayList(new long[]{-1L, 0L, 0L, 0L, 0L, -1L}), new LongArrayList(recorder.events.stream().mapToLong(CapturedEvent::frame).toArray()));
         assertEquals(1, recorder.closeCount);
         assertEquals(1L, recorder.events.stream()
             .filter(event -> event.kind() == GlFlightEventKind.LIFECYCLE)

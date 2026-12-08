@@ -1,6 +1,6 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
-import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -38,7 +38,7 @@ class FlatteningMapTest {
         List<BlockEntry> entries = FlatteningMap.toLegacy("rail", Map.of("shape", "north_west"));
 
         assertSingleEntry(entries, "minecraft", "rail");
-        assertEquals(IntSet.of(9), entries.get(0).getMetas());
+        assertEquals(IntSets.singleton(9), entries.get(0).getMetas());
     }
 
     @Test

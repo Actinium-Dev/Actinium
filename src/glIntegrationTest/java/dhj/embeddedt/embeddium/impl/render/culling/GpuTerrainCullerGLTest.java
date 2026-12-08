@@ -606,7 +606,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         final boolean sorted = pass.isSorted();
         final int indicesPerQuad = PRIMITIVE_TYPE.getIndexBufferElementsPerPrimitive();
         final int verticesPerQuad = PRIMITIVE_TYPE.getVerticesPerPrimitive();
-        final int quadsPerFacing = quadsBySection.values().intStream().max().orElseThrow();
+        final int quadsPerFacing = quadsBySection.values().stream().mapToInt(Integer::intValue).max().orElseThrow();
         for (var quadsIterator = quadsBySection.values().iterator(); quadsIterator.hasNext(); ) {
             int quads = quadsIterator.nextInt();
             assertEquals(quadsPerFacing, quads,

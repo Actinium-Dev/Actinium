@@ -56,11 +56,11 @@ class GLSMTextureLifetimeTest {
         framesPass(releaseDelay() - 1);
 
         assertTrue(GLSMTextureLifetime.isDeferredDelete(RELEASED), "the name stays deferred inside the delay window");
-        assertEquals(IntList.of(), released, "storage is kept for the whole delay");
+        assertEquals(new IntArrayList(new int[]{}), released, "storage is kept for the whole delay");
 
         framesPass(1);
 
-        assertEquals(IntList.of(RELEASED), released, "the storage is released once the delay elapses");
+        assertEquals(new IntArrayList(new int[]{RELEASED}), released, "the storage is released once the delay elapses");
         assertTrue(GLSMTextureLifetime.isDeferredDelete(RELEASED), "a released name is still deferred until flushed");
     }
 
@@ -71,7 +71,7 @@ class GLSMTextureLifetimeTest {
 
         framesPass(1);
 
-        assertEquals(IntList.of(RELEASED), released, "a name is released exactly once");
+        assertEquals(new IntArrayList(new int[]{RELEASED}), released, "a name is released exactly once");
     }
 
     @Test
@@ -82,17 +82,17 @@ class GLSMTextureLifetimeTest {
 
         framesPass(releaseDelay() * 2);
 
-        assertEquals(IntList.of(), released, "an attached name keeps its storage however long it is deferred");
+        assertEquals(new IntArrayList(new int[]{}), released, "an attached name keeps its storage however long it is deferred");
         assertTrue(GLSMTextureLifetime.isDeferredDelete(ATTACHED));
 
         GLSMTextureLifetime.setFramebufferSlot(slots, SLOT, 0);
         framesPass(releaseDelay() - 1);
 
-        assertEquals(IntList.of(), released, "detaching starts the delay, it does not release immediately");
+        assertEquals(new IntArrayList(new int[]{}), released, "detaching starts the delay, it does not release immediately");
 
         framesPass(1);
 
-        assertEquals(IntList.of(ATTACHED), released, "the delay counts from the detach");
+        assertEquals(new IntArrayList(new int[]{ATTACHED}), released, "the delay counts from the detach");
     }
 
     @Test
@@ -104,7 +104,7 @@ class GLSMTextureLifetimeTest {
 
         framesPass(releaseDelay());
 
-        assertEquals(IntList.of(DETACHED), released);
+        assertEquals(new IntArrayList(new int[]{DETACHED}), released);
     }
 
     @Test
@@ -117,7 +117,7 @@ class GLSMTextureLifetimeTest {
         assertFalse(GLSMTextureLifetime.isDeferredDelete(RESCUED), "a reclaimed name leaves the state machine");
         framesPass(releaseDelay() * 2);
 
-        assertEquals(IntList.of(), released, "a reclaimed name is never released");
+        assertEquals(new IntArrayList(new int[]{}), released, "a reclaimed name is never released");
         assertEquals(0, GLSMTextureLifetime.deferredTexturesAwaitingRelease());
     }
 
@@ -144,7 +144,7 @@ class GLSMTextureLifetimeTest {
 
         framesPass(releaseDelay());
 
-        assertEquals(IntList.of(), released, "a non-2D name has no 2D storage to shrink");
+        assertEquals(new IntArrayList(new int[]{}), released, "a non-2D name has no 2D storage to shrink");
         assertTrue(GLSMTextureLifetime.isDeferredDelete(NON_2D), "it still enters the released state");
         assertEquals(0, GLSMTextureLifetime.deferredTexturesAwaitingRelease());
     }

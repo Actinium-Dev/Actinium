@@ -82,11 +82,11 @@ class FastLitItemDisplayListCacheGLTest extends GLStateManagerIntegrationFixture
             FastLitItemDisplayListCache.putCached(firstKey, first);
             FastLitItemDisplayListCache.putCached(secondKey, second);
             assertThrows(ConcurrentModificationException.class, FastLitItemDisplayListCache::clear);
-            assertEquals(IntList.of(1), deleted);
+            assertEquals(new IntArrayList(new int[]{1}), deleted);
             assertSame(first, FastLitItemDisplayListCache.getCached(firstKey));
             assertSame(second, FastLitItemDisplayListCache.getCached(secondKey));
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(1, 2), deleted);
+            assertEquals(new IntArrayList(new int[]{1, 2}), deleted);
             assertNull(FastLitItemDisplayListCache.getCached(firstKey));
             assertNull(FastLitItemDisplayListCache.getCached(secondKey));
         }
@@ -105,11 +105,11 @@ class FastLitItemDisplayListCacheGLTest extends GLStateManagerIntegrationFixture
             FastLitItemDisplayListCache.putCached(firstKey, first);
             FastLitItemDisplayListCache.putCached(secondKey, second);
             assertSame(failure, assertThrows(IllegalStateException.class, FastLitItemDisplayListCache::clear));
-            assertEquals(IntList.of(1), deleted);
+            assertEquals(new IntArrayList(new int[]{1}), deleted);
             assertSame(first, FastLitItemDisplayListCache.getCached(firstKey));
             assertSame(second, FastLitItemDisplayListCache.getCached(secondKey));
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(1, 2), deleted);
+            assertEquals(new IntArrayList(new int[]{1, 2}), deleted);
         }
     }
 
@@ -117,10 +117,10 @@ class FastLitItemDisplayListCacheGLTest extends GLStateManagerIntegrationFixture
     void normalClearHandlesZeroSingleAndMultipleListsInAccessOrder() {
         synchronized (FastLitItemDisplayListCache.class) {
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(), deleted);
+            assertEquals(new IntArrayList(new int[]{}), deleted);
             FastLitItemDisplayListCache.putCached(key(1), managed(() -> deleted.add(1)));
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(1), deleted);
+            assertEquals(new IntArrayList(new int[]{1}), deleted);
             deleted.clear();
             CacheKey first = key(1), second = key(2), third = key(3);
             FastLitItemDisplayListCache.putCached(first, managed(() -> deleted.add(1)));
@@ -128,7 +128,7 @@ class FastLitItemDisplayListCacheGLTest extends GLStateManagerIntegrationFixture
             FastLitItemDisplayListCache.putCached(third, managed(() -> deleted.add(3)));
             FastLitItemDisplayListCache.getCached(first);
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(2, 3, 1), deleted);
+            assertEquals(new IntArrayList(new int[]{2, 3, 1}), deleted);
         }
     }
 
@@ -142,7 +142,7 @@ class FastLitItemDisplayListCacheGLTest extends GLStateManagerIntegrationFixture
                 FastLitItemDisplayListCache.getCached(first);
             }));
             FastLitItemDisplayListCache.clear();
-            assertEquals(IntList.of(1, 2), deleted);
+            assertEquals(new IntArrayList(new int[]{1, 2}), deleted);
             assertNull(FastLitItemDisplayListCache.getCached(first));
         }
     }

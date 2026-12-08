@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.glsm;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
-import it.unimi.dsi.fastutil.booleans.BooleanList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,7 +107,7 @@ class UncapturedStateGuardGLTest extends GLStateManagerIntegrationFixture {
             GLSMBlend.setLayerBlending(true);
             GLSMBlend.setLayerBlending(true);
             GLSMBlend.setLayerBlending(false);
-            assertEquals(BooleanList.of(false, true), layerModesAtFlush);
+            assertEquals(new BooleanArrayList(new boolean[]{false, true}), layerModesAtFlush);
         } finally {
             BatchStateGuard.flush = prior;
             GLSMBlend.setLayerBlending(false);

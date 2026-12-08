@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.shaderpack.materialmap.PropertiesTokenizer;
 import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.api.Test;
@@ -19,8 +20,8 @@ class NbtConditionalIdMapTest {
     @Test
     void requiresBothMetadataAndNbtAndContinuesToLaterRules() {
         NbtConditionalIdMap<String> map = new NbtConditionalIdMap<>();
-        map.addCondition("machine", condition("active"), 100, IntSet.of(2));
-        map.addCondition("machine", condition("active"), 200, IntSet.of(3));
+        map.addCondition("machine", condition("active"), 100, IntSets.singleton(2));
+        map.addCondition("machine", condition("active"), 200, IntSets.singleton(3));
 
         assertEquals(100, map.resolve("machine", nbt("active"), 2));
         assertEquals(200, map.resolve("machine", nbt("active"), 3));
@@ -32,8 +33,8 @@ class NbtConditionalIdMapTest {
     @Test
     void emptyMetadataSetMatchesAnyMetadataAndUnrestrictedRulesKeepTheirOrder() {
         NbtConditionalIdMap<String> map = new NbtConditionalIdMap<>();
-        map.addCondition("machine", condition("active"), 100, IntSet.of(2));
-        map.addCondition("machine", condition("active"), 300, IntSet.of());
+        map.addCondition("machine", condition("active"), 100, IntSets.singleton(2));
+        map.addCondition("machine", condition("active"), 300, IntSets.EMPTY_SET);
 
         assertEquals(100, map.resolve("machine", nbt("active"), 2));
         assertEquals(300, map.resolve("machine", nbt("active"), 4096));
@@ -43,7 +44,7 @@ class NbtConditionalIdMapTest {
     @Test
     void entityAndItemNbtOnlyResolutionDoesNotImposeMetadata() {
         NbtConditionalIdMap<String> map = new NbtConditionalIdMap<>();
-        map.addCondition("entity", condition("active"), 100, IntSet.of(2));
+        map.addCondition("entity", condition("active"), 100, IntSets.singleton(2));
         map.addCondition("item", condition("active"), 200);
 
         assertEquals(100, map.resolve("entity", nbt("active")));
@@ -54,7 +55,7 @@ class NbtConditionalIdMapTest {
     @Test
     void metadataSetIsCapturedWhenRuleIsRegistered() {
         NbtConditionalIdMap<String> map = new NbtConditionalIdMap<>();
-        IntSet metadata = new IntOpenHashSet(IntSet.of(2));
+        IntSet metadata = new IntOpenHashSet(IntSets.singleton(2));
         map.addCondition("machine", condition("active"), 100, metadata);
         metadata.clear();
         metadata.add(3);
@@ -101,8 +102,8 @@ class NbtConditionalIdMapTest {
         var iterator = readOnly.intIterator();
         assertEquals(2, iterator.nextInt());
         assertThrows(UnsupportedOperationException.class, iterator::remove);
-        assertEquals(IntSet.of(2, 3), metadata);
-        assertEquals(IntSet.of(2, 3), readOnly);
+        assertEquals(new IntOpenHashSet(new int[]{2, 3}), metadata);
+        assertEquals(new IntOpenHashSet(new int[]{2, 3}), readOnly);
     }
 
     private static Map<String, PropertiesTokenizer.NbtValue> condition(String value) {

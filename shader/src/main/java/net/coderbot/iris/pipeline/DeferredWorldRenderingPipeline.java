@@ -15,7 +15,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
@@ -23,6 +22,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
@@ -45,8 +45,8 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
-import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
@@ -231,6 +231,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private final boolean shouldRenderWeatherParticles;
 	private final boolean shouldWriteRainAndSnowToDepthBuffer;
 	private final boolean shouldRenderParticlesBeforeDeferred;
+	private final boolean shouldRenderPassOneEntitiesBeforeDeferred;
 	private final boolean shouldRenderPrepareBeforeShadow;
 	private final boolean oldLighting;
 	private final boolean allowConcurrentCompute;
@@ -466,6 +467,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         flippedAfterPrepare = flipper.snapshot();
 
         this.deferredRenderer = new CompositeRenderer(programs.getDeferred(), programs.getDeferredCompute(), flipper, deferredBuildContext, programs.getPackDirectives().getExplicitFlips("deferred_pre"), deferredTransformFutures, "deferred", TextureStage.DEFERRED);
+        this.shouldRenderPassOneEntitiesBeforeDeferred = shouldRenderPassOneEntitiesBeforeDeferred(
+            this.deferredRenderer.hasPasses(),
+            programs.getGbuffersEntitiesTrans().isPresent(),
+            packDirectives.shouldUseSeparateEntityDraws()
+        );
 
         flippedAfterTranslucent = flipper.snapshot();
 
@@ -1111,6 +1117,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     @Override
     public boolean shouldRenderParticlesBeforeDeferred() {
         return shouldRenderParticlesBeforeDeferred;
+    }
+
+    @Override
+    public boolean shouldRenderPassOneEntitiesBeforeDeferred() {
+        return shouldRenderPassOneEntitiesBeforeDeferred;
+    }
+
+    static boolean shouldRenderPassOneEntitiesBeforeDeferred(
+        boolean hasDeferredPasses,
+        boolean hasEntitiesTranslucentProgram,
+        boolean separateEntityDraws
+    ) {
+        return hasDeferredPasses && !hasEntitiesTranslucentProgram && !separateEntityDraws;
     }
 
     @Override
@@ -2391,7 +2410,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     public GlFramebuffer createDHFramebufferShadow(ProgramSource sources) {
 
-        return shadowRenderTargets.createDHFramebuffer(IntSets.emptySet(), new int[]{0, 1});
+        return shadowRenderTargets.createDHFramebuffer(IntSets.EMPTY_SET, new int[]{0, 1});
     }
 
     @Nullable
@@ -2516,7 +2535,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
                 this.customUniforms.assignTo(builder);
 
-                IntSet empty = IntSets.emptySet();
+                IntSet empty = IntSets.EMPTY_SET;
                 Supplier<IntSet> flipped = () -> empty;
 
                 ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =

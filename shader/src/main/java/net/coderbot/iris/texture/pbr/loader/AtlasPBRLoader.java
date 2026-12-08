@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import javax.annotation.Nullable;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.PBRDebug;
 import net.coderbot.iris.texture.format.TextureFormat;
@@ -27,7 +28,6 @@ import net.minecraft.client.resources.data.AnimationMetadataSection;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.lang3.tuple.Pair;
 
-import javax.annotation.Nullable;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.List;
@@ -271,7 +271,11 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
                 }
             }
 
-            int maxFrameIndex = frameIndices.intStream().max().orElse(0);
+            var frameIterator = frameIndices.iterator();
+            int maxFrameIndex = frameIterator.hasNext() ? frameIterator.nextInt() : 0;
+            while (frameIterator.hasNext()) {
+                maxFrameIndex = Math.max(maxFrameIndex, frameIterator.nextInt());
+            }
             for (int frame = 0; frame <= maxFrameIndex; frame++) {
                 this.framesTextureData.add(null);
             }

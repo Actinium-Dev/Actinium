@@ -84,12 +84,12 @@ public final class ResourcePackIndex {
                     && type != FMLFolderResourcePack.class && type != FMLFileResourcePack.class) {
                 probeDomains.addAll(domains);
             }
-            IResourcePack unwrapped = source instanceof LegacyV2Adapter adapter ? adapter.getUnadaptedPack() : source;
+            IResourcePack unwrapped = source instanceof LegacyV2Adapter adapter ? adapter.pack : source;
             if (!(unwrapped instanceof AbstractResourcePack filePack)) {
                 continue;
             }
             int priority = i;
-            var file = filePack.getResourcePackFile();
+            var file = filePack.resourcePackFile;
             if (file == null) {
                 continue;
             }
@@ -225,7 +225,7 @@ public final class ResourcePackIndex {
         int priority = priority(id);
         if (priority < 0) return Optional.empty();
         IResourcePack pack = packs.get(priority);
-        return Optional.of(pack instanceof LegacyV2Adapter adapter ? adapter.getUnadaptedPack() : pack);
+        return Optional.of(pack instanceof LegacyV2Adapter adapter ? adapter.pack : pack);
     }
 
     /** Returns the pack's Forge order, with the last loaded pack having the highest value. */

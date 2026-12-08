@@ -214,6 +214,8 @@ SDL 阴影体素化已记录合并前的 section 范围来源、网格代次与�
 
 ## 验收
 
+PR 创建前合并 `main` 的 fastutil、资源包和实体 pass 调度修复，解决冲突并将新增测试改用 fastutil 7.1 支持的 API。合并后完整 `check build` 通过，常规测试 3,079 项中 5 项跳过，其余通过；三组 OpenGL 集成测试 18 项全部通过。Java 21/25 双产物、JGDT、JFR 与 Tracy 验证通过，日志为 `build/debugger-pr-merge-check.log`。根项目、GTNHLib 和 SDL GPU 测试另在 fastutil 8.5.18 下通过，日志为 `build/debugger-pr-fastutil8-test.log`。
+
 - 普通 Jar 可使用性能 HUD；DEBUG 专属实现、JGDT 和相关 native 保持产物隔离。
 - Tracy CPU/GPU 区间、任务关联及断线重连继续有效；JFR 手动录制、停止和导出有效。
 - 抓取一个指定实体，能关联 renderer、阶段、GL 状态和 Java 调用栈；范围外对象不执行昂贵采集。

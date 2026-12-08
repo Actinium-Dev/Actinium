@@ -55,7 +55,7 @@ class GeometryProgramStorageBindingsTest {
                 assertTrue(program.linked, program.infoLog);
                 assertEquals(1, program.vertexReflection.numReadonlyStorageBuffers());
                 assertEquals(2, program.vertexReflection.numReadwriteStorageBuffers());
-                var userSlots = IntOpenHashSet.of(readSlot, writeSlot, atomicSlot);
+                var userSlots = new IntOpenHashSet(new int[]{readSlot, writeSlot, atomicSlot});
                 assertEquals(userSlots, new IntOpenHashSet(program.vertexGraphicsBindingMap.roSsboGlSlots()));
 
                 int gs = attach(shaders, id, GL32.GL_GEOMETRY_SHADER, """
@@ -68,12 +68,12 @@ class GeometryProgramStorageBindingsTest {
                 assertTrue(program.linked, program.infoLog);
                 var geometry = program.geometry;
                 var bindings = geometry.vertexBindings();
-                var internalSlots = IntOpenHashSet.of(bindings.metadataBinding(), bindings.vertexBinding(), bindings.outputBinding());
-                assertTrue(userSlots.intStream().noneMatch(internalSlots::contains));
+                var internalSlots = new IntOpenHashSet(new int[]{bindings.metadataBinding(), bindings.vertexBinding(), bindings.outputBinding()});
+                assertTrue(userSlots.stream().mapToInt(Integer::intValue).noneMatch(internalSlots::contains));
                 var computeMap = shaders.getProgram(geometry.vertexComputeProgram()).computeBindingMap;
-                assertEquals(IntOpenHashSet.of(readSlot, bindings.metadataBinding(), bindings.vertexBinding()),
+                assertEquals(new IntOpenHashSet(new int[]{readSlot, bindings.metadataBinding(), bindings.vertexBinding()}),
                     new IntOpenHashSet(computeMap.roSsboGlSlots()));
-                assertEquals(IntOpenHashSet.of(writeSlot, atomicSlot, bindings.outputBinding()),
+                assertEquals(new IntOpenHashSet(new int[]{writeSlot, atomicSlot, bindings.outputBinding()}),
                     new IntOpenHashSet(computeMap.rwSsboGlSlots()));
 
                 shaders.detachShader(id, gs);

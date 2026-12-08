@@ -5,23 +5,22 @@ import com.dhj.actinium.loading.fml.transformers.EntityDataEntriesTransformer;
 import com.dhj.actinium.loading.fml.transformers.GnetumHudCachingCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.GuiWorldFrameTransformer;
 import com.dhj.actinium.loading.fml.transformers.LateRedirectorInstaller;
+import com.dhj.actinium.loading.fml.transformers.LivingRenderEventsTransformer;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextLifecycleTransformer;
 import com.dhj.actinium.loading.fml.transformers.LwjglContextVersionTransformer;
-import com.dhj.actinium.loading.fml.transformers.LivingRenderEventsTransformer;
 import com.dhj.actinium.loading.fml.transformers.MacDisplayForwardCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.ModelAnimationReuseTransformer;
-import com.dhj.actinium.loading.fml.transformers.FastutilUpgraderTransformer;
 import com.dhj.actinium.loading.fml.transformers.OutlandsExplicitTransformerRegistration;
-import com.dhj.actinium.loading.fml.transformers.StellarCoreHudCachingCompatTransformer;
 import com.dhj.actinium.loading.fml.transformers.SdlGpuHostTransformer;
+import com.dhj.actinium.loading.fml.transformers.StellarCoreHudCachingCompatTransformer;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.dhj.actinium.debug.DebugEntrypoint;
-import zone.rong.mixinbooter.service.ModDiscoverer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import zone.rong.mixinbooter.IEarlyMixinLoader;
+import zone.rong.mixinbooter.service.ModDiscoverer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,11 +55,6 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
     public @Nullable String[] getASMTransformerClass() {
         OutlandsExplicitTransformerRegistration.register();
         List<String> transformers = new ArrayList<>();
-        // Cleanroom puts fastutil 8 on the launch classpath itself; only vanilla Forge needs its
-        // bundled fastutil 7.1.0 classes replaced.
-        if (!OutlandsExplicitTransformerRegistration.isAvailable()) {
-            transformers.add(FastutilUpgraderTransformer.class.getName());
-        }
         transformers.add(MacDisplayForwardCompatTransformer.class.getName());
         transformers.add(ModelAnimationReuseTransformer.class.getName());
         transformers.add(EntityDataEntriesTransformer.class.getName());

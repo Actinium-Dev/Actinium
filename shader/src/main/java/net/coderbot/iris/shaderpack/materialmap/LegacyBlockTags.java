@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack.materialmap;
 
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -49,7 +50,7 @@ public final class LegacyBlockTags {
 			case "flowers" -> List.of(
 				block("yellow_flower"),
 				block("red_flower"),
-                block("double_plant", ReadOnlyIntSets.view(IntSet.of(0, 1, 4, 5, 8, 9, 12, 13)))
+                block("double_plant", ReadOnlyIntSets.view(new IntOpenHashSet(new int[]{0, 1, 4, 5, 8, 9, 12, 13})))
 			);
 			case "saplings" -> List.of(block("sapling"));
 			case "leaves" -> List.of(block("leaves"), block("leaves2"));
@@ -68,7 +69,7 @@ public final class LegacyBlockTags {
 			if (legacy != null && !legacy.isEmpty()) {
 				result.addAll(legacy);
 			} else {
-                result.add(new BlockEntry(new NamespacedId("minecraft", name), IntSets.emptySet(), predicates, Collections.emptyMap()));
+                result.add(new BlockEntry(new NamespacedId("minecraft", name), IntSets.EMPTY_SET, predicates, Collections.emptyMap()));
 			}
 		}
 		return result;
@@ -80,7 +81,7 @@ public final class LegacyBlockTags {
 	}
 
 	private static BlockEntry block(String name) {
-        return new BlockEntry(new NamespacedId("minecraft", name), IntSets.emptySet());
+        return new BlockEntry(new NamespacedId("minecraft", name), IntSets.EMPTY_SET);
 	}
 
     private static BlockEntry block(String name, IntSet metas) {

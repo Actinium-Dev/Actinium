@@ -30,14 +30,14 @@ class GpuCheckpointTrackerTest {
 
         state.closeContext(recorder, first, operations);
         state.closeContext(recorder, first, operations);
-        assertEquals(LongList.of(1L), operations.deletedSyncs);
-        assertEquals(LongList.of(), operations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{1L}), operations.deletedSyncs);
+        assertEquals(new LongArrayList(), operations.polledSyncs);
         assertEquals(false, state.isEmpty());
         assertEquals(List.of(new CheckpointEvent(GpuCheckpointType.CANCELLED, 0L,
             GpuCommandType.CLEAR.code())), recorder.eventsOfType(GpuCheckpointType.CANCELLED));
 
         state.closeContext(recorder, second, operations);
-        assertEquals(LongList.of(1L, 2L), operations.deletedSyncs);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), operations.deletedSyncs);
         assertEquals(true, state.isEmpty());
         state.checkpoint(recorder, GpuCommandType.CLEAR.code(), first, operations);
         assertEquals(2L, recorder.eventsOfType(GpuCheckpointType.ISSUED).getLast().checkpointId());
@@ -55,7 +55,7 @@ class GpuCheckpointTrackerTest {
         assertEquals(false, state.isEmpty());
         operations.deleteFailure = null;
         state.closeContext(recorder, context, operations);
-        assertEquals(LongList.of(1L), operations.deletedSyncs);
+        assertEquals(new LongArrayList(new long[]{1L}), operations.deletedSyncs);
         assertEquals(true, state.isEmpty());
     }
 
@@ -81,7 +81,7 @@ class GpuCheckpointTrackerTest {
             ),
             recorder.lifecycleEvents()
         );
-        assertEquals(LongList.of(1L), syncOperations.deletedSyncs);
+        assertEquals(new LongArrayList(new long[]{1L}), syncOperations.deletedSyncs);
     }
 
     @Test
@@ -276,7 +276,7 @@ class GpuCheckpointTrackerTest {
 
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_2D.code(), context, syncOperations);
 
-        assertEquals(LongList.of(1L), syncOperations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{1L}), syncOperations.polledSyncs);
         assertEquals(List.of(), recorder.eventsOfType(GpuCheckpointType.COMPLETED));
     }
 
@@ -296,8 +296,8 @@ class GpuCheckpointTrackerTest {
 
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_3D.code(), context, syncOperations);
 
-        assertEquals(LongList.of(1L, 2L, 3L), syncOperations.polledSyncs);
-        assertEquals(LongList.of(1L, 2L), syncOperations.deletedSyncs);
+        assertEquals(new LongArrayList(new long[]{1L, 2L, 3L}), syncOperations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), syncOperations.deletedSyncs);
         assertEquals(
             List.of(
                 new CheckpointEvent(GpuCheckpointType.COMPLETED, 0L, GpuCommandType.CLEAR.code()),
@@ -338,7 +338,7 @@ class GpuCheckpointTrackerTest {
         state.checkpoint(recorder, GpuCommandType.GENERATE_MIPMAP.code(), context, syncOperations);
 
         assertEquals(GpuCheckpointTracker.CHECKPOINT_CAPACITY + 1, syncOperations.fenceCount);
-        assertEquals(LongList.of(1L, 2L), syncOperations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), syncOperations.polledSyncs);
         assertEquals(
             GpuCheckpointTracker.CHECKPOINT_CAPACITY,
             recorder.eventsOfType(GpuCheckpointType.ISSUED).getLast().checkpointId()
@@ -346,15 +346,15 @@ class GpuCheckpointTrackerTest {
 
         syncOperations.polledSyncs.clear();
         state.checkpoint(recorder, GpuCommandType.BLIT_FRAMEBUFFER.code(), context, syncOperations);
-        assertEquals(LongList.of(2L), syncOperations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{2L}), syncOperations.polledSyncs);
         assertEquals(2, recorder.eventsOfType(GpuCheckpointType.OVERFLOW).size());
 
         syncOperations.statuses.put(2L, GpuCheckpointTracker.GpuSyncStatus.COMPLETED);
         syncOperations.polledSyncs.clear();
         state.checkpoint(recorder, GpuCommandType.TEX_STORAGE_3D.code(), context, syncOperations);
-        assertEquals(LongList.of(2L, 3L), syncOperations.polledSyncs);
+        assertEquals(new LongArrayList(new long[]{2L, 3L}), syncOperations.polledSyncs);
         assertEquals(GpuCheckpointTracker.CHECKPOINT_CAPACITY + 2, syncOperations.fenceCount);
-        assertEquals(LongList.of(1L, 2L), syncOperations.deletedSyncs);
+        assertEquals(new LongArrayList(new long[]{1L, 2L}), syncOperations.deletedSyncs);
     }
 
     @Test

@@ -166,8 +166,8 @@ public class FinalPassRenderer {
 			swap.target = target;
 			swap.width = target1.getWidth();
 			swap.height = target1.getHeight();
-			// Non-flipped buffers write to ALT, copy ALT鈫扢AIN to preserve data
-            swap.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{target});
+			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
+            swap.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
 			swap.targetTexture = renderTargets.get(target).getMainTexture();
 
 			swapPasses.add(swap);
@@ -451,8 +451,8 @@ public class FinalPassRenderer {
             final RenderTarget target = renderTargets.get(swapPass.target);
             renderTargets.destroyFramebuffer(swapPass.from);
             // Match constructor logic - swap passes are only for non-flipped buffers
-            // Copy ALT鈫扢AIN to preserve data written to ALT
-            swapPass.from = renderTargets.createColorFramebuffer(IntSets.emptySet(), new int[]{swapPass.target});
+            // Copy ALT→MAIN to preserve data written to ALT
+            swapPass.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{swapPass.target});
             swapPass.width = target.getWidth();
             swapPass.height = target.getHeight();
             swapPass.targetTexture = target.getMainTexture();

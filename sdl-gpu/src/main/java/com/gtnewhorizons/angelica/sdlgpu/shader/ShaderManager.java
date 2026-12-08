@@ -26,6 +26,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
+import it.unimi.dsi.fastutil.ints.AbstractIntComparator;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -635,7 +636,12 @@ public final class ShaderManager {
         final int sCount = samplerBindings.size();
         final int[] perm = new int[sCount];
         for (int i = 0; i < sCount; i++) perm[i] = i;
-        IntArrays.quickSort(perm, (a, b) -> Integer.compare(samplerBindings.getInt(a), samplerBindings.getInt(b)));
+        IntArrays.quickSort(perm, new AbstractIntComparator() {
+            @Override
+            public int compare(int a, int b) {
+                return Integer.compare(samplerBindings.getInt(a), samplerBindings.getInt(b));
+            }
+        });
         final List<String> samplerNames = new ObjectArrayList<>(sCount);
         final Object[] samplerNamesRawArray = samplerNamesRaw.elements();
         for (int p : perm) samplerNames.add(((String) samplerNamesRawArray[p]));
@@ -650,7 +656,12 @@ public final class ShaderManager {
         final int siCount = storageImageBindings.size();
         final int[] siPerm = new int[siCount];
         for (int i = 0; i < siCount; i++) siPerm[i] = i;
-        IntArrays.quickSort(siPerm, (a, b) -> Integer.compare(storageImageBindings.getInt(a), storageImageBindings.getInt(b)));
+        IntArrays.quickSort(siPerm, new AbstractIntComparator() {
+            @Override
+            public int compare(int a, int b) {
+                return Integer.compare(storageImageBindings.getInt(a), storageImageBindings.getInt(b));
+            }
+        });
         final List<String> storageImageNames = new ObjectArrayList<>(siCount);
         final Object[] storageImageNamesRawArray = storageImageNamesRaw.elements();
         for (int p : siPerm) storageImageNames.add(((String) storageImageNamesRawArray[p]));

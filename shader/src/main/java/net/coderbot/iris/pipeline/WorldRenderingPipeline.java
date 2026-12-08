@@ -80,6 +80,15 @@ public interface WorldRenderingPipeline {
 	boolean shouldRenderWeatherParticles();
 	boolean shouldWriteRainAndSnowToDepthBuffer();
 	boolean shouldRenderParticlesBeforeDeferred();
+
+	/**
+	 * Returns whether Forge pass 1 entities must render before the deferred stage because the
+	 * active shader pack routes translucent entities through a deferred entity program.
+	 */
+	default boolean shouldRenderPassOneEntitiesBeforeDeferred() {
+		return false;
+	}
+
 	boolean allowConcurrentCompute();
 
 	float getSunPathRotation();

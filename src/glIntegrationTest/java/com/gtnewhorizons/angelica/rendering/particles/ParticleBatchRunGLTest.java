@@ -209,7 +209,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
             assertTrue(submissions.isEmpty());
             render(beam, run);
             assertEquals(deferDraws, DeferredDrawBatcher.isActive());
-            assertEquals(writeBeforeFirstDraw ? IntList.of(4, 4, 4, 4) : IntList.of(4, 4, 4), beamVertices);
+            assertEquals(writeBeforeFirstDraw ? new IntArrayList(new int[]{4, 4, 4, 4}) : new IntArrayList(new int[]{4, 4, 4}), beamVertices);
             render(new CaptureParticle(), run);
             assertEquals(drawsBefore + 1, ParticleInstancer.getDraws(), "the trailing instance waits for the layer end");
             finishLayer(run);

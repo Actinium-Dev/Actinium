@@ -2,7 +2,6 @@ package net.coderbot.iris.layer;
 
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.bytes.ByteList;
-
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -96,7 +95,7 @@ class GbufferProgramsStateStackTest {
 
         GbufferPrograms.endTranslucencyDeclaration(this.pipeline, null);
         assertNull(GbufferPrograms.getDeclaredTranslucency());
-        assertEquals(ByteList.of(OPAQUE, TRANSLUCENT, OPAQUE, UNDECLARED),
+        assertEquals(new ByteArrayList(new byte[]{OPAQUE, TRANSLUCENT, OPAQUE, UNDECLARED}),
             this.pipeline.appliedTranslucencies);
     }
 
@@ -115,7 +114,7 @@ class GbufferProgramsStateStackTest {
         assertEquals(Boolean.FALSE, GbufferPrograms.getDeclaredTranslucency());
         GbufferPrograms.endTranslucencyDeclarationToken(this.pipeline, undeclared);
         assertNull(GbufferPrograms.getDeclaredTranslucency());
-        assertEquals(ByteList.of(OPAQUE, TRANSLUCENT, UNDECLARED, TRANSLUCENT, OPAQUE, UNDECLARED),
+        assertEquals(new ByteArrayList(new byte[]{OPAQUE, TRANSLUCENT, UNDECLARED, TRANSLUCENT, OPAQUE, UNDECLARED}),
             this.pipeline.appliedTranslucencies);
     }
 

@@ -53,7 +53,7 @@ class IndicatorMetricsImplTest {
 
         this.metrics.onFrameEnd(6 * MS, WORLD, true, REFRESH_MILLIS, memoryUsed(0));
 
-        assertEquals(LongList.of(0L, 5 * MS), this.timeline.frameStarts);
+        assertEquals(new LongArrayList(new long[]{0L, 5 * MS}), this.timeline.frameStarts);
         assertEquals(6 * MS, this.timeline.lastSnapshotNanos);
     }
 
@@ -107,7 +107,7 @@ class IndicatorMetricsImplTest {
         IndicatorSnapshot published =
             this.metrics.onFrameEnd(20 * MS, otherWorld, true, REFRESH_MILLIS, memoryUsed(1024 * MIB));
 
-        assertEquals(LongList.of(20 * MS), this.timeline.frameStarts);
+        assertEquals(new LongArrayList(new long[]{20 * MS}), this.timeline.frameStarts);
         assertEquals(30.0, published.fps().current().getAsDouble());
         assertEquals(30.0, published.fps().min().getAsDouble());
         assertEquals(30.0, published.fps().max().getAsDouble());
@@ -122,7 +122,7 @@ class IndicatorMetricsImplTest {
 
         this.metrics.onFrameStart(10 * MS, new String("overworld"), true);
 
-        assertEquals(LongList.of(0L, 10 * MS), this.timeline.frameStarts);
+        assertEquals(new LongArrayList(new long[]{0L, 10 * MS}), this.timeline.frameStarts);
         assertEquals(resetsOfActivation, this.timeline.resetCount);
     }
 
@@ -141,7 +141,7 @@ class IndicatorMetricsImplTest {
         IndicatorSnapshot back =
             this.metrics.onFrameEnd(2 * MS, WORLD, true, REFRESH_MILLIS, memoryUsed(1024 * MIB));
 
-        assertEquals(LongList.of(2 * MS), this.timeline.frameStarts);
+        assertEquals(new LongArrayList(new long[]{2 * MS}), this.timeline.frameStarts);
         assertEquals(30.0, back.fps().min().getAsDouble());
         assertEquals(30.0, back.fps().max().getAsDouble());
         assertEquals(1024.0 * MIB, back.memory().min().getAsDouble());

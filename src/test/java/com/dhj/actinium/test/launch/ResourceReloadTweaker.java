@@ -15,6 +15,7 @@ public final class ResourceReloadTweaker extends MixinTweaker {
     }
 
     public ResourceReloadTweaker() {
+        Launch.classLoader.registerTransformer(LegacyResourcePackTransformer.class.getName());
         MixinExtrasBootstrap.init();
     }
 

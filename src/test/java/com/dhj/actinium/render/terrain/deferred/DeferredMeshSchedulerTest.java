@@ -218,7 +218,7 @@ class DeferredMeshSchedulerTest {
         }
 
         assertTrue(this.mainThreadQueue.isEmpty(), "all three normal captures must be drained");
-        assertEquals(LongList.of(10L, 20L, 30L), captureOrder);
+        assertEquals(new LongArrayList(new long[]{10L, 20L, 30L}), captureOrder);
     }
 
     @Test
@@ -336,8 +336,8 @@ class DeferredMeshSchedulerTest {
 
         assertNotNull(nearestMesh.capture, "the nearest mesh stays capturable");
         assertNotNull(middleMesh.capture, "the second nearest mesh stays capturable");
-        assertEquals(LongList.of(10L), nearest.captureOrder);
-        assertEquals(LongList.of(20L), middle.captureOrder);
+        assertEquals(new LongArrayList(new long[]{10L}), nearest.captureOrder);
+        assertEquals(new LongArrayList(new long[]{20L}), middle.captureOrder);
         assertEquals(2, this.scheduler.finishingCount());
 
         runBuildJobs();

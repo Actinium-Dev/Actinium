@@ -282,7 +282,7 @@ public class CapturedRenderingState {
 			recorder.recordNamedEntity(entity);
 		}
 		final Object2IntFunction<NamespacedId> ids = BlockRenderingSettings.INSTANCE.getEntityIds();
-		applyCurrentEntityAndItem(ids == null ? -1 : ids.applyAsInt(entity), 0);
+		applyCurrentEntityAndItem(ids == null ? -1 : ids.getInt(entity), 0);
 	}
 
 	public void pushCurrentEntityAndItem() {
@@ -427,7 +427,7 @@ public class CapturedRenderingState {
 			recorder.recordNamedItem(item);
 		}
 		final Object2IntFunction<NamespacedId> ids = BlockRenderingSettings.INSTANCE.getItemIds();
-		applyCurrentRenderedItem(ids == null ? 0 : ids.applyAsInt(item));
+		applyCurrentRenderedItem(ids == null ? 0 : ids.getInt(item));
 	}
 
 	/** Sets the material ID of a block rendered outside the terrain pass, {@code 0} when unmapped. */

@@ -222,7 +222,7 @@ public final class PropertiesTokenizer {
 		if (baseEntry.isEmpty()) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId("minecraft", baseEntry),
-                IntSets.emptySet(),
+                IntSets.EMPTY_SET,
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -233,7 +233,7 @@ public final class PropertiesTokenizer {
 		if (splitStates.length == 1) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId("minecraft", baseEntry),
-                IntSets.emptySet(),
+                IntSets.EMPTY_SET,
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -244,7 +244,7 @@ public final class PropertiesTokenizer {
 			&& !splitStates[1].contains("=")) {
 			return new ParsedBlockIdentifier(
 				new NamespacedId(splitStates[0], splitStates[1]),
-                IntSets.emptySet(),
+                IntSets.EMPTY_SET,
 				Collections.emptyMap(),
 				nbtProperties
 			);
@@ -288,7 +288,7 @@ public final class PropertiesTokenizer {
 
 		return new ParsedBlockIdentifier(
 			id,
-            metas.isEmpty() ? IntSets.emptySet() : ReadOnlyIntSets.view(metas),
+            metas.isEmpty() ? IntSets.EMPTY_SET : ReadOnlyIntSets.view(metas),
 			stateProperties.isEmpty() ? Collections.emptyMap() : stateProperties,
 			nbtProperties
 		);

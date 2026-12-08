@@ -1,12 +1,11 @@
 package net.coderbot.iris.util;
 
+import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import it.unimi.dsi.fastutil.ints.Int2BooleanLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
-import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.postprocess.BufferFlipper;
@@ -172,14 +171,47 @@ class ReadOnlyIntMapsTest {
     }
 
     @Test
+    void objectViewReadsDefaultReturnValueAndBoxedMissingKeys() {
+        Int2ObjectMap<String> source = new Int2ObjectLinkedOpenHashMap<>();
+        source.defaultReturnValue("missing");
+        source.put(3, "present");
+        Int2ObjectMap<String> view = ReadOnlyIntMaps.objectView(source);
+        Map<Integer, String> boxed = view;
+        assertEquals("missing", view.defaultReturnValue());
+        assertEquals("missing", view.get(9));
+        assertNull(boxed.get(9));
+        source.defaultReturnValue("changed");
+        assertEquals("changed", view.defaultReturnValue());
+        assertEquals("changed", view.get(9));
+        assertEquals(3, boxed.entrySet().iterator().next().getKey());
+        assertEquals("present", boxed.entrySet().iterator().next().getValue());
+    }
+
+    @Test
+    void entryIteratorsSkipAndKeepRemainingEntriesReadOnly() {
+        var booleans = booleanMap().int2BooleanEntrySet().iterator();
+        assertEquals(1, booleans.skip(1));
+        var booleanEntry = booleans.next();
+        assertEquals(7, booleanEntry.getKey());
+        assertTrue(booleanEntry.getValue());
+        assertThrows(UnsupportedOperationException.class, () -> booleanEntry.setValue(false));
+        assertThrows(UnsupportedOperationException.class, booleans::remove);
+        var objects = objectMap().int2ObjectEntrySet().iterator();
+        assertEquals(2, objects.skip(2));
+        var objectEntry = objects.next();
+        assertEquals(9, objectEntry.getKey());
+        assertEquals("third", objectEntry.getValue());
+        assertThrows(UnsupportedOperationException.class, () -> objectEntry.setValue("changed"));
+        assertThrows(UnsupportedOperationException.class, objects::remove);
+    }
+
+    @Test
     void booleanEntriesRejectWritesFromEveryTraversal() {
         Int2BooleanMap view = booleanMap();
         assertThrows(UnsupportedOperationException.class,
             () -> view.int2BooleanEntrySet().iterator().next().setValue(true));
         assertReadOnlyEntries(view.int2BooleanEntrySet());
-        Int2BooleanMaps.fastIterator(view).forEachRemaining(ReadOnlyIntMapsTest::assertEntry);
-        Int2BooleanMaps.fastForEach(view, ReadOnlyIntMapsTest::assertEntry);
-        Int2BooleanMaps.fastIterable(view).forEach(ReadOnlyIntMapsTest::assertEntry);
+        FastutilIterators.fastIterator(view).forEachRemaining(ReadOnlyIntMapsTest::assertEntry);
         assertReadOnlyEntries(view.entrySet());
         assertFalse(view.get(3));
     }
@@ -188,9 +220,7 @@ class ReadOnlyIntMapsTest {
     void objectEntriesRejectWritesFromEveryTraversal() {
         Int2ObjectMap<String> view = objectMap();
         assertReadOnlyEntries(view.int2ObjectEntrySet());
-        Int2ObjectMaps.fastIterator(view).forEachRemaining(ReadOnlyIntMapsTest::assertEntry);
-        Int2ObjectMaps.fastForEach(view, ReadOnlyIntMapsTest::assertEntry);
-        Int2ObjectMaps.fastIterable(view).forEach(ReadOnlyIntMapsTest::assertEntry);
+        FastutilIterators.fastIterator(view).forEachRemaining(ReadOnlyIntMapsTest::assertEntry);
         assertReadOnlyEntries(view.entrySet());
         assertEquals("before", view.get(3));
     }
@@ -205,12 +235,8 @@ class ReadOnlyIntMapsTest {
         assertThrows(UnsupportedOperationException.class, () -> view.replace(3, true));
         assertThrows(UnsupportedOperationException.class, () -> view.replace(3, false, true));
         assertThrows(UnsupportedOperationException.class, () -> view.defaultReturnValue(true));
+        assertThrows(UnsupportedOperationException.class, () -> view.computeIfAbsent(13, key -> true));
         assertThrows(UnsupportedOperationException.class, () -> view.computeIfAbsent(7, key -> true));
-        assertThrows(UnsupportedOperationException.class, () -> view.computeIfAbsentNullable(7, key -> true));
-        assertThrows(UnsupportedOperationException.class,
-            () -> view.computeIfAbsentPartial(7, new Int2BooleanLinkedOpenHashMap()));
-        assertThrows(UnsupportedOperationException.class,
-            () -> view.computeIfAbsent(7, new Int2BooleanLinkedOpenHashMap()));
         assertThrows(UnsupportedOperationException.class, () -> view.computeIfPresent(3, (key, old) -> true));
         assertThrows(UnsupportedOperationException.class, () -> view.compute(3, (key, old) -> true));
         assertThrows(UnsupportedOperationException.class, () -> view.merge(3, true, (old, value) -> value));
@@ -232,10 +258,6 @@ class ReadOnlyIntMapsTest {
         assertThrows(UnsupportedOperationException.class, () -> view.replace(3, "before", "after"));
         assertThrows(UnsupportedOperationException.class, () -> view.defaultReturnValue("missing"));
         assertThrows(UnsupportedOperationException.class, () -> view.computeIfAbsent(7, key -> "after"));
-        assertThrows(UnsupportedOperationException.class,
-            () -> view.computeIfAbsent(7, new Int2ObjectLinkedOpenHashMap<String>()));
-        assertThrows(UnsupportedOperationException.class,
-            () -> view.computeIfAbsentPartial(7, new Int2ObjectLinkedOpenHashMap<String>()));
         assertThrows(UnsupportedOperationException.class, () -> view.computeIfPresent(3, (key, old) -> "after"));
         assertThrows(UnsupportedOperationException.class, () -> view.compute(3, (key, old) -> "after"));
         assertThrows(UnsupportedOperationException.class, () -> view.merge(3, "after", (old, value) -> value));
@@ -261,7 +283,7 @@ class ReadOnlyIntMapsTest {
         assertThrows(UnsupportedOperationException.class, () -> view.removeAll(source));
         assertThrows(UnsupportedOperationException.class, () -> view.retainAll(source));
         assertThrows(UnsupportedOperationException.class,
-            () -> view.removeIf((int value) -> true));
+            () -> view.removeIf((Integer value) -> true));
     }
 
     @Test
@@ -272,7 +294,7 @@ class ReadOnlyIntMapsTest {
         flipper.flip(3);
         IntSet snapshot = flipper.snapshot();
         IntSet sourceOrder = new IntLinkedOpenHashSet();
-        flipper.getFlippedBuffers().forEachRemaining((int value) -> sourceOrder.add(value));
+        flipper.getFlippedBuffers().forEachRemaining((Integer value) -> sourceOrder.add(value));
         assertArrayEquals(sourceOrder.toIntArray(), snapshot.toIntArray());
         flipper.flip(11);
         flipper.flip(7);

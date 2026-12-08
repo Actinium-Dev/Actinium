@@ -53,7 +53,7 @@ class OcclusionCullerProvisionalVisibilityTest {
             visibleSections.add(sectionIndex);
         }, viewport, 64.0F, 1, true, true, frame);
 
-        return new TraversalResult(IntSet.of(visitedSections.toIntArray()), IntSet.of(visibleSections.toIntArray()));
+        return new TraversalResult(new IntOpenHashSet(visitedSections.toIntArray()), new IntOpenHashSet(visibleSections.toIntArray()));
     }
 
     @Test
@@ -62,11 +62,11 @@ class OcclusionCullerProvisionalVisibilityTest {
 
         TraversalResult result = findVisibleSections(graph, 1);
 
-        IntSet expectedSections = IntSet.of(
+        IntSet expectedSections = new IntOpenHashSet(new int[]{
                 graph.origin.getSectionIndex(),
                 graph.provisional.getSectionIndex(),
                 graph.destination.getSectionIndex()
-        );
+        });
         assertEquals(expectedSections, result.visitedSections());
         assertEquals(expectedSections, result.visibleSections());
     }
@@ -108,10 +108,10 @@ class OcclusionCullerProvisionalVisibilityTest {
 
         TraversalResult result = findVisibleSections(graph, 2);
 
-        IntSet expectedSections = IntSet.of(
+        IntSet expectedSections = new IntOpenHashSet(new int[]{
                 graph.origin.getSectionIndex(),
                 graph.provisional.getSectionIndex()
-        );
+        });
         assertEquals(expectedSections, result.visitedSections());
         assertEquals(expectedSections, result.visibleSections());
         assertFalse(result.visitedSections().contains(graph.destination.getSectionIndex()));

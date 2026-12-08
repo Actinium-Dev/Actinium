@@ -1,6 +1,6 @@
 package net.coderbot.iris.debug.flight;
 
-import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -54,9 +54,9 @@ class GlFlightRecordingTest {
         }
 
         GlFlightTimeline timeline = GlFlightRecordingReader.read(path);
-        assertEquals(LongList.of(3L, 4L, 5L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
-        assertEquals(LongList.of(3L, 4L, 5L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
-        assertEquals(LongList.of(30L, 40L, 50L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::argument0).toArray()));
+        assertEquals(new LongArrayList(new long[]{3L, 4L, 5L}), new LongArrayList(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
+        assertEquals(new LongArrayList(new long[]{3L, 4L, 5L}), new LongArrayList(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
+        assertEquals(new LongArrayList(new long[]{30L, 40L, 50L}), new LongArrayList(timeline.events().stream().mapToLong(GlFlightEvent::argument0).toArray()));
     }
 
     @Test
@@ -121,8 +121,8 @@ class GlFlightRecordingTest {
 
             GlFlightTimeline timeline = GlFlightRecordingReader.read(path);
             assertFalse(timeline.cleanClose());
-            assertEquals(LongList.of(1L, 2L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
-            assertEquals(LongList.of(-1L, 77L), LongList.of(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
+            assertEquals(new LongArrayList(new long[]{1L, 2L}), new LongArrayList(timeline.events().stream().mapToLong(GlFlightEvent::sequence).toArray()));
+            assertEquals(new LongArrayList(new long[]{-1L, 77L}), new LongArrayList(timeline.events().stream().mapToLong(GlFlightEvent::frame).toArray()));
             assertEquals(11L, timeline.events().getFirst().argument0());
         });
     }
