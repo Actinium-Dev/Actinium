@@ -125,6 +125,15 @@ AO 原有的条数限制和 `actinium.aoDebug` 参数已删除。
 实体与方块实体的类型、Java 类、renderer 和位置从手动采集 JSONL 的操作记录读取。
 实体重放保留独立操作；地形按构建任务、网格代次和实际绘制批次关联。
 
+## 性能页 → RENDERING_CULLING 分组
+
+遮挡流体面剔除（`actinium:hidden_fluid_culling`）默认开启，对应
+`SodiumGameOptions.performance.useHiddenFluidCulling`，配置文件字段为
+`performance.use_hidden_fluid_culling`。满格流体表面被不透明方块覆盖，且同高度两格范围内
+没有相连开口时省略该表面；气体按密度方向检查下表面。Fluidlogged 旁存流体从构建快照读取。
+启用时方块变化和区域刷新会把 X/Z 重建范围从一格扩大到两格，Y 保持一格。
+该选项减少生成的流体几何，并增加邻域查询和部分区块重建成本。修改后应用设置会重建地形。
+
 ## 性能页 → CHUNK_UPDATES 分组
 
 | 选项 | 字段 | 实现落点 |
