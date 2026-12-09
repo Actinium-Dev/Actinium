@@ -19,8 +19,8 @@ PR #408 首次 CI 在依赖解析阶段失败：CodeChickenLib 3.3.8 的 POM 对
 
 后续按以下顺序推进：
 
-1. #2387 主视图与阴影视图独立批次缓存键：先测量交替绘制时的重建次数，再适配宿主渲染器。
-2. #2383 满格流体面剔除：先比较省下的 quad 数与邻域查询、区块重建成本。
+1. #2387 主视图与阴影视图独立批次缓存键：第二批已合并，见下方测量记录。
+2. #2383 满格流体面剔除：第三批已实现、构建并部署，用户已完成测试并要求发 PR。
 3. #2387 与 #2388 vertex pulling 和 AMD 编译修复：作为独立大型移植。
 
 #2381 方块材质别名 API 等待实际调用方需求。#2378 世界内菜单模糊由其他模组提供，#2380 的 GTNH NEI、GregTech NEI、ServerUtilities 文字适配由用户明确排除。#2389 保留为同类 CI 故障发生时的处理参考。
@@ -36,6 +36,61 @@ PR #408 首次 CI 在依赖解析阶段失败：CodeChickenLib 3.3.8 的 POM 对
 用户验证场景：启用光影并使用 CPU 地形剔除，先静止观察，再转动视角、移动并修改方块，检查主地形与阴影同步更新；切换光影和维度后检查地形显示。使用 GPU compute 剔除时再检查阴影与主地形显示。
 
 `./gradlew check build --no-daemon --max-workers=1` 通过（4 分 5 秒）。第二批测试包 `Actinium-beta-0.1.1-886cef15e-angelica-sync2-debug.jar` 已部署到同一 `crl_t` 实例，SHA-256 为 `3f4188b192e3e0997af4f9d2db83686adeb2064dcecb8670d8986691e770fb0a`。第一批包备份到实例的 `actinium-backups/angelica-sync2-20261209-085229/`。本批同时按用户要求清理第三方声明中的同步记录与 OptiFine 核对说明。交付后用户明确批准 PR 合并并继续下一批，具体实测环境与逐场景结果待补充。
+
+## 2026-12-09 第三批，已完成实机验证
+
+第二批已由 PR #409 合并到 `1441e641a`，远端构建通过。第三批从该提交移植 #2383
+（`811ce644a29b9ad27f4bc4932d8e3b9153befed4`）的满格流体表面剔除。
+算法来源为 Angelica 的 `rendering/celeritas/HiddenFluidTops.java`。
+
+原版 `BlockLiquid` 和 Forge `BlockFluidBase` 的 `shouldSideBeRendered` 保留原有面判断，
+再对构建快照中的流体表面执行同高度 5×5 四邻接搜索。不透明盖板下的满格流体，
+两格内没有相连开口时省略表面；浅流体、透明盖板与相连开口保留表面。原版流动水和静态水
+按材质相连，Forge 流体按方块身份匹配，满格等级使用 `getMaxRenderHeightMeta()`，
+气体沿 `-densityDir` 检查下表面。两格搜索沿用上游局部启发式，范围外的开口不参与判断。
+
+Fluidlogged 状态读取复用 `ActiniumBlockAccess` 的旁存快照。`WorldSlice` 已有两格邻域，
+`notifyBlockUpdate` 与 `markBlockRangeForRenderUpdate` 在开关开启时扩大 X/Z 重建范围，
+覆盖相邻 section 中受开孔影响的流体。GUI 性能页新增默认开启的「遮挡流体面剔除」，
+应用设置会重建地形。
+
+`HiddenFluidTopsTest` 的数组快照夹具每轮检查 256 个流体格，预热 400 轮、采样 1000 轮。
+一次本地运行结果如下，时间仅包括搜索与夹具读取：
+
+| 场景 | 隐藏表面数 | 状态读取次数 | 每轮搜索耗时 |
+| --- | ---: | ---: | ---: |
+| 连续有盖满格水 | 256 | 12800 | 96.4 μs |
+| 中央盖板开孔 | 231 | 12200 | 92.0 μs |
+| 露天满格水 | 0 | 512 | 3.1 μs |
+| 浅水 | 0 | 0 | 1.9 μs |
+
+真实 Forge `ModelFluid` baked model 探针测得，每格有盖液体与气体的表面均由 2 个 quad
+减为 0。枚举一个 section 内的 4096 个方块更新位置，按区间涉及的 section 数计数，
+原来 X/Y/Z 各扩一格时平均涉及 1.423828 个 section；X/Z 扩两格、Y 扩一格后为
+1.757813 个，增加 23.46%。该计数假设邻接 section 都存在，每次独立调度，实际会受到
+区块加载情况和重建请求合并影响。完整区块构建耗时与游戏帧率待实机测量。
+
+自动化覆盖水与熔岩、搜索窗口各位置的开口、浅流体、透明盖板、隔墙、流动与静态水、
+Forge 液体、气体与有限流体。隔离 JVM 使用实际 Mixin 变换后的原版与 Forge 类，验证
+开关、表面方向、普通世界查询和含水栅栏的旁存读取，并检查两个区块刷新入口均已应用注入。
+用户已反馈测试完成并要求发 PR；具体光影包、流体模组及逐场景结果尚未提供。
+自动化探针覆盖 Fluidlogged 旁存读取，完整 coremod 转换链的逐项实测结果待补充。
+
+`./gradlew check build --no-daemon --max-workers=1 -Pversion=beta-0.1.1-1441e641a-angelica-sync3`
+通过，用时 4 分 6 秒。测试包 `Actinium-beta-0.1.1-1441e641a-angelica-sync3-debug.jar`
+已部署到指定 `crl_t` 实例，源文件与部署文件 SHA-256 一致：
+`53c77b1d237f05e5d8a417353847e256bdb5da354ea74e27cea1bb684af220ed`。
+第二批包已备份到实例的 `actinium-backups/angelica-sync3-20261209-153751/`。
+本批改动提交在 `perf/angelica-fluid-culling`，并通过 PR 提交审阅。
+
+发 PR 前补齐俄文选项名称和说明，英、中、俄三个语言文件的新键均完整且无重复。
+再次执行上述 `check build` 通过，用时 4 分 27 秒，并更新实例中的同名 DEBUG 包。
+更新后的 SHA-256 为 `17a612b8af727fa5308133871e3776ca7bdca46f09d423ebd5915669c00e8caa`，
+原测试包备份于 `actinium-backups/angelica-sync3-ru-20261209-161156/`。
+
+实测时先在有盖满格水池中央开孔，再在 section 边界两格范围内反复开孔、封孔，检查邻区
+液面即时恢复与消失。另测浅水、透明盖板、流动水、Forge 气体和有限流体、Fluidlogged
+含水方块，并分别切换光影与快速流体模型。
 
 ## 2026-12-04 初始源码对照
 

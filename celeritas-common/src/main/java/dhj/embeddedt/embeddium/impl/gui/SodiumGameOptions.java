@@ -125,6 +125,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean useEntityCulling = true;
         public boolean useFogOcclusion = true;
         public boolean useBlockFaceCulling = true;
+        public boolean useHiddenFluidCulling = true;
         public boolean useCompactVertexFormat = true;
         public TranslucencyMode translucencyMode = TranslucencyMode.FAST;
         public boolean blockEntitiesBeforeTranslucentTerrain = true;

@@ -234,3 +234,5 @@ sodium.options.actinium.model_face_culling.tooltip=Cache texture-dependent geome
 
 sodium.options.actinium.gpu_shadow_projection.name=GPU Shadow Projection
 sodium.options.actinium.gpu_shadow_projection.tooltip=Computes entity shadow UVs and opacity on the GPU independently of model data. Uses additional GPU buffers. Requires backend and shader support. Disabled by default. Requires a game restart.
+sodium.options.actinium.hidden_fluid_culling.name=Covered Fluid Surfaces
+sodium.options.actinium.hidden_fluid_culling.tooltip=Skip full-level fluid surfaces covered by opaque blocks when no connected opening exists within two blocks. Reduces fluid geometry and increases chunk build work. Changing this option rebuilds terrain.

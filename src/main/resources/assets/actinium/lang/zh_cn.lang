@@ -234,3 +234,5 @@ sodium.options.actinium.model_face_culling.tooltip=缓存标准静态 cutout 模
 
 sodium.options.actinium.gpu_shadow_projection.name=GPU 阴影投影
 sodium.options.actinium.gpu_shadow_projection.tooltip=独立于模型数据，在 GPU 上计算实体阴影 UV 和透明度。会增加 GPU 缓冲区占用，按后端和程序能力启用，默认关闭。修改后需重启游戏。
+sodium.options.actinium.hidden_fluid_culling.name=遮挡流体面剔除
+sodium.options.actinium.hidden_fluid_culling.tooltip=满格流体表面被不透明方块覆盖，且两格内没有相连开口时，省略该表面。减少流体几何，同时增加区块构建开销。修改后重建地形。
