@@ -15,6 +15,8 @@
 
 测试包 `Actinium-beta-0.1.1-3f3596695-angelica-sync1-debug.jar` 已部署到用户指定的 `crl_t` 实例，SHA-256 为 `44f9725bdb9c1b890cec862b441366bc7fc3d59dbf3b2a90da0bb0f535ef6e3e`。交付后用户明确批准本批 PR 合并并继续下一批；具体光影包、显卡与逐场景实测结果待用户补充。
 
+PR #408 首次 CI 在依赖解析阶段失败：CodeChickenLib 3.3.8 的 POM 对应普通 JAR 缺失。按用户要求统一使用已有的 CurseForge Maven 依赖 `curse.maven:codechicken-lib-cre-1328922:6898525`，删除重复的 `codechicken:CodeChickenLib` 声明。
+
 后续按以下顺序推进：
 
 1. #2387 主视图与阴影视图独立批次缓存键：先测量交替绘制时的重建次数，再适配宿主渲染器。
