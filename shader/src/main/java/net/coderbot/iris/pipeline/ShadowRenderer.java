@@ -1,5 +1,11 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
@@ -26,6 +32,8 @@ import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.compat.rfp2.Rfp2Compat;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.debug.ShaderRenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.gl.MatrixStack;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -507,10 +515,7 @@ public class ShadowRenderer {
 			if (playerIsSpectator && entity == player) continue;
 			if (Rfp2Compat.isPlayerDummy(entity)) continue;
 
-			// Vanilla only reaches renderEntityStatic for entities that pass RenderManager#shouldRender, whose
-			// first clause is Entity#isInRangeToRender3d. An entity that opts out of range rendering there
-			// (placeholder/proxy entities do, while their target is missing) must not be drawn here either:
-			// nothing in this pass stands in front of the lightmap lookup renderEntityStatic starts with.
+			// Proxy entities may reject range rendering until their target becomes available.
 			if (!renderManager.shouldRender(entity, frustum, cameraX, cameraY, cameraZ)) continue;
 
 			renderedEntitiesList.add(entity);
@@ -535,6 +540,7 @@ public class ShadowRenderer {
 		}
 
 		renderedShadowEntities = renderedEntitiesList.size();
+		renderedEntitiesList.clear();
 
 		profiler.endSection();
 	}
@@ -783,13 +789,26 @@ public class ShadowRenderer {
 	}
 
 	public void renderShadows(EntityRenderer levelRenderer, Camera playerCamera) {
+		long view = GpuTimings.beginView(RenderViewKind.SHADOW);
+		long gpuToken = GpuTimings.begin(GpuStage.SHADOW_RENDER);
+		long cpuToken = RenderProfiling.beginCpu(ProfilePoint.SHADOW);
 		final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
 		final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_RENDER) : 0L;
-		try {
+		try (CaptureScope ignored = ShaderRenderCaptures.pass("shadow", "shadow", true)) {
 			renderShadowsInternal(levelRenderer, playerCamera, perfDebugEnabled);
 		} finally {
-			if (perfDebugEnabled) {
-				GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+			try {
+				try {
+					GpuTimings.end(gpuToken);
+				} finally {
+					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_RENDER, perfStart);
+				}
+			} finally {
+				try {
+					GpuTimings.endView(view);
+				} finally {
+					RenderProfiling.endCpu(cpuToken);
+				}
 			}
 		}
 	}

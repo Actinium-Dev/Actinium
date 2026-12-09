@@ -10,11 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pins the texture-target classification the DSA fallback paths rely on: a target without a
- * {@code GL_TEXTURE_BINDING_*} of its own must resolve to the 2D binding, and proxy targets must be
- * recognised so callers do not query a binding for a target that never had one.
- */
+/** Verifies binding target resolution and proxy classification used by texture uploads. */
 class TextureTargetsTest {
 
     @Test
@@ -26,8 +22,11 @@ class TextureTargetsTest {
     }
 
     @Test
-    void targetWithoutItsOwnBindingQueryFallsBackToThe2DBinding() {
-        assertEquals(GL11.GL_TEXTURE_BINDING_2D, TextureTargets.bindingQuery(GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X));
+    void cubeFacesResolveToTheirSharedCubeBinding() {
+        for (int face = GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X; face <= GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z; face++) {
+            assertEquals(GL13.GL_TEXTURE_BINDING_CUBE_MAP, TextureTargets.bindingQuery(face));
+            assertEquals(GL13.GL_TEXTURE_CUBE_MAP, TextureTargets.bindingTarget(face));
+        }
     }
 
     @Test

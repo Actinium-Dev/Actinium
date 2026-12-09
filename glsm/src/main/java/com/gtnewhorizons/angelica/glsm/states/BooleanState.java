@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
 import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
 
@@ -27,6 +28,11 @@ public class BooleanState implements ISettableState<BooleanState> {
 
     public void setUnknownState() {
         stateUnknown = true;
+    }
+
+    /** Allows observations to distinguish an uninitialized cache value from a known state. */
+    public boolean isStateKnown() {
+        return !stateUnknown;
     }
 
     protected boolean tracksStateWhenCacheBypassed() {
@@ -65,6 +71,7 @@ public class BooleanState implements ISettableState<BooleanState> {
                 && glCtx.poppingAttributes
                 && HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.AMD_POP_ATTRIB_BLEND_RESYNC, GLStateManager.vendorIsAMD());
         if (stateUnknown || bypass || enabled != this.enabled || amdBlendResync) {
+            boolean previous = this.enabled;
             if (stateUnknown || enabled != this.enabled) glCtx.invalidateModelDrawInputs();
             GLStateManager.beforeUncapturedCapabilityChange(glCap);
             stateUnknown = false;
@@ -79,6 +86,7 @@ public class BooleanState implements ISettableState<BooleanState> {
                     RENDER_BACKEND.disable(this.glCap);
                 }
             }
+            CaptureChanges.capability(glCap, previous, enabled, forwardsToBackend());
         }
     }
 

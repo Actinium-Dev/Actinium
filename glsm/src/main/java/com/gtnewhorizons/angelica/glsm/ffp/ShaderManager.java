@@ -22,13 +22,11 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL20;
 
-import java.nio.file.Paths;
 import java.util.Arrays;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class ShaderManager {
-    private static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
 
     private ShaderCache cache = new ShaderCache();
     private final Uniforms uniforms = new Uniforms();
@@ -56,16 +54,6 @@ public final class ShaderManager {
     @Getter
     private static boolean enabled;
     private static boolean vertexFormatOverrideRegistered;
-
-    public ShaderManager() {
-        configureCacheDump();
-    }
-
-    private void configureCacheDump() {
-        if (Boolean.parseBoolean(System.getProperty("angelica.dumpShaders", "false"))) {
-            cache.setDumpDir(Paths.get("ffp_shaders"));
-        }
-    }
 
     public static ShaderManager getInstance() {
         return GLStateManager.getFfp();
@@ -141,37 +129,38 @@ public final class ShaderManager {
         if (RenderSystem.isClipDistanceEmulated()) GLSMHooks.resolvePendingProgram();
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.FFP_PREDRAW) : 0L;
-        GLStateManager.flushDeferredVertexAttribs();
-        GLStateManager.flushEntityIds(GLStateManager.ctx());
-        final DeferredBlendHandler bh = GLSMHooks.blendHandler;
-        if (bh != null) bh.flushDeferredBlend();
+        try {
+            GLStateManager.flushDeferredVertexAttribs();
+            GLStateManager.flushEntityIds(GLStateManager.ctx());
+            final DeferredBlendHandler bh = GLSMHooks.blendHandler;
+            if (bh != null) bh.flushDeferredBlend();
 
-        if (!active) {
-            if (enabled) {
-                final int currentProgramId = GLStateManager.getActiveProgram();
-                if (currentProgramId != 0) {
-                    CompatUniformManager.onUseProgram(currentProgramId);
+            if (!active) {
+                if (enabled) {
+                    final int currentProgramId = GLStateManager.getActiveProgram();
+                    if (currentProgramId != 0) {
+                        CompatUniformManager.onUseProgram(currentProgramId);
+                        notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
+                        return;
+                    }
+                    active = true;
+                } else {
                     notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-                    if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
                     return;
                 }
-                active = true;
-            } else {
-                notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-                if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
-                return;
             }
-        }
 
-        final int fkLen = FragmentKey.packFromState(currentFKScratch);
-        final int fragUnitMask = FragmentKey.unitMaskFromPacked(currentFKScratch, fkLen);
-        final long vkPacked = VertexKey.packFromState(hasColor, hasNormal, hasTexCoord, hasLightmap, fragUnitMask);
-        if (!isCurrentVariant(currentVertexKeyPacked, currentFKPacked, currentFKLen, vkPacked, currentFKScratch, fkLen)) {
-            commitVariant(vkPacked, fkLen);
+            final int fkLen = FragmentKey.packFromState(currentFKScratch);
+            final int fragUnitMask = FragmentKey.unitMaskFromPacked(currentFKScratch, fkLen);
+            final long vkPacked = VertexKey.packFromState(hasColor, hasNormal, hasTexCoord, hasLightmap, fragUnitMask);
+            if (!isCurrentVariant(currentVertexKeyPacked, currentFKPacked, currentFKLen, vkPacked, currentFKScratch, fkLen)) {
+                commitVariant(vkPacked, fkLen);
+            }
+            uploadUniforms();
+            notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
+        } finally {
+            GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
         }
-        uploadUniforms();
-        notifyDrawObserver(hasColor, hasNormal, hasTexCoord, hasLightmap);
-        if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_PREDRAW, perfStart);
     }
 
     private static void notifyDrawObserver(boolean hasColor, boolean hasNormal, boolean hasTexCoord, boolean hasLightmap) {
@@ -192,7 +181,7 @@ public final class ShaderManager {
 
     public synchronized void preDraw(int vertexFlags) {
         setCurrentVertexFlags(vertexFlags);
-        if (DEBUG_DRAW_LOGS) GLSMDebug.logFfpPreDraw(vertexFlags);
+        if (GLSMDebug.isEnabled()) GLSMDebug.logFfpPreDraw(vertexFlags);
         preDraw(
             (vertexFlags & VertexFlags.COLOR_BIT) != 0,
             (vertexFlags & VertexFlags.NORMAL_BIT) != 0,
@@ -250,12 +239,15 @@ public final class ShaderManager {
         if (currentProgram == null) return;
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.FFP_UNIFORMS) : 0L;
-        uniforms.upload(currentProgram);
-        if (currentProgram.getFragmentKey().depthPeel()) currentProgram.syncPeelMode(DepthPeel.shaderMode());
-        if (currentProgram.hasCoverMode()) {
-            currentProgram.syncCoverMode(CoverageDiscard.drawMode());
+        try {
+            uniforms.upload(currentProgram);
+            if (currentProgram.getFragmentKey().depthPeel()) currentProgram.syncPeelMode(DepthPeel.shaderMode());
+            if (currentProgram.hasCoverMode()) {
+                currentProgram.syncCoverMode(CoverageDiscard.drawMode());
+            }
+        } finally {
+            GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_UNIFORMS, perfStart);
         }
-        if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.FFP_UNIFORMS, perfStart);
     }
 
     /** Applies coverage discard to an immediate depth echo. The native draw must preserve the bound program. */
@@ -356,7 +348,6 @@ public final class ShaderManager {
 
     public void resetForContextMigration() {
         cache = new ShaderCache();
-        configureCacheDump();
         invalidateProgram();
     }
 

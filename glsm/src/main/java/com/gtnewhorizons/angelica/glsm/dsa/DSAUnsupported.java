@@ -26,34 +26,38 @@ public class DSAUnsupported implements DSAAccess {
 
     @Override
     public void textureImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
-        final int previous = previousBinding(target);
-        RENDER_BACKEND.bindTexture(target, texture);
+        final int bindingTarget = TextureTargets.bindingTarget(target);
+        final int previous = previousBinding(bindingTarget);
+        RENDER_BACKEND.bindTexture(bindingTarget, texture);
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
-        RENDER_BACKEND.bindTexture(target, previous);
+        RENDER_BACKEND.bindTexture(bindingTarget, previous);
     }
 
     @Override
     public void textureImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) {
-        final int previous = previousBinding(target);
-        RENDER_BACKEND.bindTexture(target, texture);
+        final int bindingTarget = TextureTargets.bindingTarget(target);
+        final int previous = previousBinding(bindingTarget);
+        RENDER_BACKEND.bindTexture(bindingTarget, texture);
         RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
-        RENDER_BACKEND.bindTexture(target, previous);
+        RENDER_BACKEND.bindTexture(bindingTarget, previous);
     }
 
     @Override
     public void textureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
-        final int previous = previousBinding(target);
-        RENDER_BACKEND.bindTexture(target, texture);
+        final int bindingTarget = TextureTargets.bindingTarget(target);
+        final int previous = previousBinding(bindingTarget);
+        RENDER_BACKEND.bindTexture(bindingTarget, texture);
         RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
-        RENDER_BACKEND.bindTexture(target, previous);
+        RENDER_BACKEND.bindTexture(bindingTarget, previous);
     }
 
     @Override
     public void textureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
-        final int previous = previousBinding(target);
-        RENDER_BACKEND.bindTexture(target, texture);
+        final int bindingTarget = TextureTargets.bindingTarget(target);
+        final int previous = previousBinding(bindingTarget);
+        RENDER_BACKEND.bindTexture(bindingTarget, texture);
         RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
-        RENDER_BACKEND.bindTexture(target, previous);
+        RENDER_BACKEND.bindTexture(bindingTarget, previous);
     }
 
     @Override

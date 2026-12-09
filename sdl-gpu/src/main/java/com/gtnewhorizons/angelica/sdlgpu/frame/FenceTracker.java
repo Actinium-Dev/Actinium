@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.frame;
 
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -13,7 +14,7 @@ import org.lwjgl.opengl.GL32;
 public final class FenceTracker {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_FENCE_WAIT = Tracy.zoneId("sdlFenceWait", Tracy.COLOR_SWAP);
+    private static final ProfilePoint Z_SDL_FENCE_WAIT = new ProfilePoint("sdlFenceWait");
 
     private final Device device;
     private final FrameManager frameManager;
@@ -94,11 +95,11 @@ public final class FenceTracker {
         if (FenceWait.isSignaled(device, fence)) return GL32.GL_ALREADY_SIGNALED;
         if (timeout == 0) return GL32.GL_TIMEOUT_EXPIRED;
         final boolean signaled;
-        Tracy.beginZone(Z_SDL_FENCE_WAIT);
+        long sdlFenceWaitToken1 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
         try {
             signaled = FenceWait.await(device, fence, timeout);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlFenceWaitToken1);
         }
         return signaled ? GL32.GL_CONDITION_SATISFIED : GL32.GL_TIMEOUT_EXPIRED;
     }
@@ -143,11 +144,11 @@ public final class FenceTracker {
             flushForUnresolved(sync);
             return;
         }
-        Tracy.beginZone(Z_SDL_FENCE_WAIT);
+        long sdlFenceWaitToken2 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
         try {
             FenceWait.await(device, fence, FenceWait.FOREVER);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlFenceWaitToken2);
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.dhj.actinium.mixin.mod.gibbed;
 
-import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
-import com.dhj.actinium.debug.ActiniumDiagnostics;
+import com.dhj.actinium.compat.gibbed.GibbedRenderCalls;
 import fonnymunkey.gibbed.util.IModelRenderer;
 import net.minecraft.client.model.ModelRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,14 +19,7 @@ public abstract class BasicGibMixin {
         )
     )
     private void actinium$renderSingleGibPart(IModelRenderer renderer, float scale) {
-        if (renderer instanceof ActiniumModelRenderer) {
-            ActiniumDiagnostics.recordGibbedRenderPath("single-immediate");
-            ((ActiniumModelRenderer) renderer).actinium$renderGibbedSingleModelPart(scale);
-            return;
-        }
-
-        ActiniumDiagnostics.recordGibbedRenderPath("single-fallback");
-        renderer.gibbed$renderSingular(scale);
+        GibbedRenderCalls.single(renderer, scale);
     }
 
     @Redirect(
@@ -40,13 +32,6 @@ public abstract class BasicGibMixin {
         )
     )
     private void actinium$renderGibPartWithChildren(ModelRenderer renderer, float scale) {
-        if (renderer instanceof ActiniumModelRenderer) {
-            ActiniumDiagnostics.recordGibbedRenderPath("full-immediate");
-            ((ActiniumModelRenderer) renderer).actinium$renderGibbedModel(scale);
-            return;
-        }
-
-        ActiniumDiagnostics.recordGibbedRenderPath("full-fallback");
-        renderer.render(scale);
+        GibbedRenderCalls.full(renderer, scale);
     }
 }

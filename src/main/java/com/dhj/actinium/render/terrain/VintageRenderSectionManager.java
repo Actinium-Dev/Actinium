@@ -45,9 +45,6 @@ import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
 import com.dhj.actinium.compat.fluxloading.FluxLoadingCompat;
-import com.dhj.actinium.compat.ichunutil.PortalRenderState;
-import com.dhj.actinium.debug.TerrainRenderInventory;
-import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.world.WorldSlice;
 import com.dhj.actinium.world.cloned.ChunkRenderContext;
 import com.dhj.actinium.world.cloned.ClonedChunkSectionCache;
@@ -64,7 +61,6 @@ import java.util.Objects;
 
 public class VintageRenderSectionManager extends RenderSectionManager {
     private final WorldClient world;
-    private final @Nullable TerrainRenderInventory terrainInventory;
     @Getter
     private final ClonedChunkSectionCache sectionCache;
     private int shadowSearchSubmissions;
@@ -85,27 +81,14 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     private final VintageChunkBuildContext captureContext;
 
     public VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance, CommandList commandList, int minSection, int maxSection) {
-        this(configuration, world, renderDistance, commandList, minSection, maxSection,
-                ActiniumRuntime.options().debug.enableRenderInventory ? new TerrainRenderInventory() : null);
-    }
-
-    private VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance,
-                                        CommandList commandList, int minSection, int maxSection,
-                                        @Nullable TerrainRenderInventory terrainInventory) {
         super(configuration, () -> new VintageChunkBuildContext(world, configuration),
-                (device, passes) -> new ChunkRenderer(device, passes, terrainInventory),
+                ChunkRenderer::new,
                 renderDistance, commandList, minSection, maxSection, ActiniumRuntime.options().performance.chunkBuilderThreads, true);
         this.world = world;
-        this.terrainInventory = terrainInventory;
         this.sectionCache = new ClonedChunkSectionCache(world);
         this.captureContext = new VintageChunkBuildContext(world, configuration);
         this.deferredScheduler = new DeferredMeshScheduler(configuration, this.getBuilder(), () -> new WorldSlice(world),
                 this::scheduleAsyncTask, this::cancelAsyncTask, this.getBuildResults());
-    }
-
-    /** Returns the session's terrain inventory when capture was enabled at renderer creation. */
-    public @Nullable TerrainRenderInventory terrainRenderInventory() {
-        return this.terrainInventory;
     }
 
     public static VintageRenderSectionManager create(ChunkVertexType vertexType, WorldClient world, int renderDistance, CommandList commandList) {
@@ -118,6 +101,9 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     public FogService getFogService() {
         return GLStateManagerFogService.INSTANCE;
     }
+
+    @Override
+    protected Integer captureDimension() { return this.world.provider.getDimension(); }
 
     @Override
     protected AsyncOcclusionMode getAsyncOcclusionMode() {
@@ -200,7 +186,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         }
 
         ChunkBuilderMeshingTask task = new ChunkBuilderMeshingTask(render, context, frame, this.cameraPosition,
-                this.useRasterOcclusionCulling(), this.captureContext, this.terrainInventory != null);
+                this.useRasterOcclusionCulling(), this.captureContext);
         // submitRebuildTasks keeps the pending update until the job was scheduled, so it is the type
         // this rebuild was queued for.
         task.bindScheduler(this.deferredScheduler,
@@ -266,11 +252,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             retrieveBBForList(mcData.culledBlockEntities);
             retrieveBBForList(mcData.globalBlockEntities);
         }
-        boolean changed = super.updateSectionInfo(render, info);
-        if (this.terrainInventory != null && changed && info instanceof TerrainRenderInventory.SectionData data) {
-            this.terrainInventory.recordInstalled(render, data);
-        }
-        return changed;
+        return super.updateSectionInfo(render, info);
     }
 
     @Override
@@ -349,22 +331,18 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         ((ChunkRenderer) this.chunkRenderer).prepareTerrainPasses(this.getRenderLists(), matrices, occlusionCamera, camera);
     }
 
-    private static class ChunkRenderer extends DefaultChunkRenderer {
+    static class ChunkRenderer extends DefaultChunkRenderer {
         private static final Logger LOGGER = LogManager.getLogger("ActiniumChunkRenderer");
 
         private GlProgram<? extends ChunkShaderInterface> actiniumProgram;
         private boolean usingActiniumProgram;
-        private boolean terrainProgramAvailable;
         private boolean layeredTerrainPass;
         private final GpuTerrainCuller culler = createCuller();
         private final ReusableCachedBatch gpuBatch = new ReusableCachedBatch();
         private final ShadowVoxelizer shadowVoxelizer = ShadowVoxelizer.create();
-        private final @Nullable TerrainRenderInventory terrainInventory;
 
-        public ChunkRenderer(RenderDevice device, RenderPassConfiguration<?> renderPassConfiguration,
-                             @Nullable TerrainRenderInventory terrainInventory) {
+        public ChunkRenderer(RenderDevice device, RenderPassConfiguration<?> renderPassConfiguration) {
             super(device, renderPassConfiguration, GLStateManagerFogService.INSTANCE);
-            this.terrainInventory = terrainInventory;
 
             ShaderProvider provider = ShaderProviderHolder.getProvider();
             if (provider != null) {
@@ -410,16 +388,17 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                     renderPass.vertexType().getVertexFormat(),
                     occlusionCamera, camera, this.useBlockFaceCulling());
                 super.render(matrices, commandList, renderLists, renderPass, occlusionCamera, camera);
-                if (this.terrainInventory != null && this.terrainProgramAvailable
-                        && !ShaderProviderHolder.isShadowPass() && !RenderWorldRecursionGuard.isNested()
-                        && !PortalRenderState.isRenderingPortal() && renderLists.hasPass(renderPass)) {
-                    this.terrainInventory.recordDrawCandidates(renderLists, renderPass);
-                }
             } finally {
                 if (this.culler != null) {
                     this.culler.endPass();
                 }
             }
+        }
+
+        @Override
+        protected SectionRenderDataStorage.BatchCacheParams batchCacheParams(boolean useBlockFaceCulling) {
+            return SectionRenderDataStorage.BatchCacheParams.of(useBlockFaceCulling,
+                ShaderProviderHolder.isShadowPass() ? 1 : 0);
         }
 
         @Override
@@ -461,7 +440,6 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                     this.activeProgram = (GlProgram<ChunkShaderInterface>) override;
                     this.actiniumProgram = override;
                     this.usingActiniumProgram = true;
-                    this.terrainProgramAvailable = true;
                     return;
                 }
             }
@@ -469,8 +447,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             this.usingActiniumProgram = false;
             this.actiniumProgram = null;
             super.begin(pass);
-            this.terrainProgramAvailable = this.activeProgram != null;
-            this.layeredTerrainPass = this.terrainProgramAvailable
+            this.layeredTerrainPass = this.activeProgram != null
                 && pass.extraDefines().containsKey("TRANSLUCENCY_SPLIT")
                 && TranslucencyLayers.INSTANCE.isOpenLayer(TranslucentLayer.TERRAIN);
             if (this.layeredTerrainPass) {

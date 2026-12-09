@@ -8,6 +8,7 @@ package com.gtnewhorizons.angelica.glsm;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.EXTBlendColor;
@@ -21,20 +22,10 @@ import org.lwjgl.opengl.GL43;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public final class GLDebug {
     private static final Logger LOGGER = LogManager.getLogger("GLSM/GLDebug");
 
-    /**
-     * Per-message cap on driver debug output. A defect that fires on every draw produces thousands of
-     * messages per second, and each one carries a stack trace; without a cap the log grows faster than
-     * it can be read and the game stalls on log I/O.
-     */
-    private static final int MESSAGE_LOG_LIMIT = 8;
-    private static final Map<Long, AtomicInteger> MESSAGE_COUNTS = new ConcurrentHashMap<>();
 
     /**
      * Installs the driver debug callback requested by the startup configuration.
@@ -108,16 +99,7 @@ public final class GLDebug {
     }
 
     private static void logDebugMessage(int id, String source, String type, String severity, String message) {
-        final long key = ((long) source.hashCode() << 32) | (id & 0xFFFFFFFFL);
-        final int count = MESSAGE_COUNTS.computeIfAbsent(key, ignored -> new AtomicInteger()).incrementAndGet();
-        if (count > MESSAGE_LOG_LIMIT) {
-            if (count == MESSAGE_LOG_LIMIT + 1) {
-                GLStateManager.LOGGER.error("[GL] {} {} (0x{}) from {} repeats more than {} times; further messages of this kind are suppressed",
-                    severity, type, id, source, MESSAGE_LOG_LIMIT);
-            }
-            return;
-        }
-
+        RenderCaptures.driverMessage(id, source, type, severity, message);
         final String fullMessage = String.format("[GL] %s %s (0x%X) from %s: %s%s", severity, type, id, source, message, buildStackTrace());
 
         if ("HIGH".equals(severity)) {
@@ -622,7 +604,7 @@ public final class GLDebug {
 
     public static void initDebugState() {
         final GLSMInitConfig cfg = GLStateManager.getInitConfig();
-        final boolean userRequested = cfg != null && (cfg.isLwjglDebug() || CaptureGate.enabledAtStartup());
+        final boolean userRequested = cfg != null && cfg.isLwjglDebug();
         if (userRequested && BackendManager.RENDER_BACKEND.supportsDebugOutput()) {
             debugState = new KHRDebugState();
         } else {
@@ -631,44 +613,42 @@ public final class GLDebug {
     }
 
     public static void nameObject(int id, int object, String name) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.nameObject(id, object, name);
         }
     }
 
-    /**
-     * Overload that lets you gate the String concat behind the debugState
-     */
+    /** Defers label concatenation until annotations are enabled on the render thread. */
     public static void pushGroup(String prefix, int value) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.pushGroup(prefix + value);
         }
     }
 
     public static boolean isActive() {
-        return debugState instanceof KHRDebugState && CaptureGate.markersThisFrame && Thread.currentThread() == GLStateManager.getMainThread();
+        return debugState instanceof KHRDebugState && Thread.currentThread() == GLStateManager.getMainThread();
     }
 
     public static void pushGroup(String group) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.pushGroup(group);
         }
     }
 
     public static void popGroup() {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.popGroup();
         }
     }
 
     public static void debugMessage(String message) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             debugState.debugMessage(message);
         }
     }
 
     public static String getObjectLabel(int glProgram, int program) {
-        if (debugState != null && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (isActive()) {
             return debugState.getObjectLabel(glProgram, program);
         }
         return "";

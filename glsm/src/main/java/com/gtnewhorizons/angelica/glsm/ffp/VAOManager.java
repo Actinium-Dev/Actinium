@@ -44,7 +44,6 @@ public final class VAOManager {
 
     public static final int MAX_ATTRIBS = 16;
 
-    private static final boolean DEBUG_DRAW_LOGS = Boolean.getBoolean("actinium.glsm.verboseDrawLogs");
     private static final boolean FULL_CLIENT_ARRAY_UPLOAD = Boolean.getBoolean("actinium.glsmFullClientArrayUpload");
 
     /** Conventional (fixed-function) client array slots. Locations are resolved through {@link #CONV_LOCATION}. */
@@ -889,53 +888,55 @@ public final class VAOManager {
     public void uploadClientArraysToVBO(int first, int count) {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.GL_CLIENT_ARRAY_UPLOAD) : 0L;
-        final boolean fullUpload = FULL_CLIENT_ARRAY_UPLOAD || count < 0;
-        int totalBytes = 0;
-        for (int i = 0; i < MAX_ATTRIBS; i++) {
-            clientArraysVBOOffsets[i] = -1;
-            final Attrib a = currentAttribs[i];
-            if (a == null || !a.enabled || a.clientPointer == null) continue;
-            final int uploadLength = fullUpload ? a.clientPointer.remaining() : computeUploadLength(a, first, count);
-            clientArraysVBOUploadLengths[i] = uploadLength;
-            clientArraysVBOOffsets[i] = totalBytes;
-            totalBytes += uploadLength;
-        }
-        if (totalBytes == 0) {
-            if (perfDebugEnabled) GLSMPerfDebug.end(GLSMPerfDebug.Stage.GL_CLIENT_ARRAY_UPLOAD, perfStart);
-            return;
-        }
-
-        if (clientArraysVBO == 0) clientArraysVBO = RENDER_BACKEND.genBuffers();
-        final int savedVBO = GLStateManager.getBoundVBO();
-        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, clientArraysVBO);
-
-        if (totalBytes > clientArraysVBOCapacity) {
-            int newCapacity = Math.max(4096, clientArraysVBOCapacity);
-            while (newCapacity < totalBytes) newCapacity *= 2;
-            clientArraysVBOCapacity = newCapacity;
-        }
-        RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, clientArraysVBOCapacity, GL15.GL_STREAM_DRAW);
-        if (DEBUG_DRAW_LOGS) {
-            GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
-        }
-
-        for (int i = 0; i < MAX_ATTRIBS; i++) {
-            if (clientArraysVBOOffsets[i] < 0) continue;
-            final Attrib a = currentAttribs[i];
-            final ByteBuffer slice = a.clientPointer.duplicate();
-            slice.limit(slice.position() + clientArraysVBOUploadLengths[i]);
-            RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, clientArraysVBOOffsets[i], slice);
-            if (a.integer) {
-                RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, clientArraysVBOOffsets[i]);
-            } else {
-                RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, clientArraysVBOOffsets[i]);
+        try {
+            final boolean fullUpload = FULL_CLIENT_ARRAY_UPLOAD || count < 0;
+            int totalBytes = 0;
+            for (int i = 0; i < MAX_ATTRIBS; i++) {
+                clientArraysVBOOffsets[i] = -1;
+                final Attrib a = currentAttribs[i];
+                if (a == null || !a.enabled || a.clientPointer == null) continue;
+                final int uploadLength = fullUpload ? a.clientPointer.remaining() : computeUploadLength(a, first, count);
+                clientArraysVBOUploadLengths[i] = uploadLength;
+                clientArraysVBOOffsets[i] = totalBytes;
+                totalBytes += uploadLength;
             }
-        }
+            if (totalBytes == 0) {
+                return;
+            }
 
-        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
-        if (perfDebugEnabled) {
+            if (clientArraysVBO == 0) clientArraysVBO = RENDER_BACKEND.genBuffers();
+            final int savedVBO = GLStateManager.getBoundVBO();
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, clientArraysVBO);
+
+            if (totalBytes > clientArraysVBOCapacity) {
+                int newCapacity = Math.max(4096, clientArraysVBOCapacity);
+                while (newCapacity < totalBytes) newCapacity *= 2;
+                clientArraysVBOCapacity = newCapacity;
+            }
+            RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, clientArraysVBOCapacity, GL15.GL_STREAM_DRAW);
+            if (GLSMDebug.isEnabled()) {
+                GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
+            }
+
+            for (int i = 0; i < MAX_ATTRIBS; i++) {
+                if (clientArraysVBOOffsets[i] < 0) continue;
+                final Attrib a = currentAttribs[i];
+                final ByteBuffer slice = a.clientPointer.duplicate();
+                slice.limit(slice.position() + clientArraysVBOUploadLengths[i]);
+                RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, clientArraysVBOOffsets[i], slice);
+                if (a.integer) {
+                    RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, clientArraysVBOOffsets[i]);
+                } else {
+                    RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, clientArraysVBOOffsets[i]);
+                }
+            }
+
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
+            if (perfDebugEnabled) {
+                GLSMPerfDebug.countClientArrayUpload("VAOManager.uploadClientArrays", totalBytes);
+            }
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.GL_CLIENT_ARRAY_UPLOAD, perfStart);
-            GLSMPerfDebug.countClientArrayUpload(totalBytes);
         }
     }
 

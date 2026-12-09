@@ -1,7 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.GpuDeviceLostException;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
@@ -34,16 +37,15 @@ import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUTexture;
 
 public final class TransferThread {
-    private static final long P_TRANSFER_BUSY_PCT = Tracy.plotHandle("sdl.transferBusyPct");
-    private static final long P_TRANSFER_BYTES = Tracy.plotHandle("sdl.transferBytes");
-    private static final long P_TRANSFER_SUBMITS = Tracy.plotHandle("sdl.transferSubmits");
-    private static final long P_TRANSFER_WAIT_US = Tracy.plotHandle("sdl.transferWaitUs");
-    private static final long P_TRANSFER_UNPARKS_SENT = Tracy.plotHandle("sdl.transferUnparksSent");
-    private static final long P_TRANSFER_UNPARKS_ELIDED = Tracy.plotHandle("sdl.transferUnparksElided");
-    private static final Tracy.ZoneId Z_SDL_UPLOAD = Tracy.zoneId("sdlUpload", Tracy.COLOR_WORKER);
+    private static final ProfileGauge P_TRANSFER_BUSY_PCT = ProfileGauge.SDL_TRANSFER_BUSY_PCT;
+    private static final ProfileGauge P_TRANSFER_BYTES = ProfileGauge.SDL_TRANSFER_BYTES;
+    private static final ProfileGauge P_TRANSFER_SUBMITS = ProfileGauge.SDL_TRANSFER_SUBMITS;
+    private static final ProfileGauge P_TRANSFER_WAIT_US = ProfileGauge.SDL_TRANSFER_WAIT_US;
+    private static final ProfileGauge P_TRANSFER_UNPARKS_SENT = ProfileGauge.SDL_TRANSFER_UNPARKS_SENT;
+    private static final ProfileGauge P_TRANSFER_UNPARKS_ELIDED = ProfileGauge.SDL_TRANSFER_UNPARKS_ELIDED;
+    private static final ProfilePoint Z_SDL_UPLOAD = new ProfilePoint("sdlUpload");
 
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU-Transfer");
-    private boolean warnedNullTextureUpload;
 
     private static final AtomicLong SEQ = new AtomicLong();
 
@@ -58,24 +60,25 @@ public final class TransferThread {
     private volatile long flushRequestedSeq;
     private volatile boolean shutdown;
     private volatile boolean parked;
-    private volatile long unparksSent;
-    private volatile long unparksElided;
+    private final AtomicLong unparksSent = new AtomicLong();
+    private final AtomicLong unparksElided = new AtomicLong();
     private long lastUnparksSent;
     private long lastUnparksElided;
 
     // Debug stats
-    private int frameUploads;
+    private long frameUploads;
     private long frameBytes;
-    private int frameCBSubmits;
-    private long maxWaitNs;
-    private long totalCBSubmits;
-    private long totalBytes;
-    private int pendingFrameUploads;
-    private long pendingFrameBytes;
-    private int pendingFrameCBSubmits;
-    private long pendingActiveNanos;
-    private long lastStatsResetNanos;
-    private volatile long pendingFrameWaitNanos;
+    private long frameCBSubmits;
+    private long frameMaxWaitNs;
+    private final AtomicLong maxWaitNs = new AtomicLong();
+    private volatile long totalCBSubmits;
+    private volatile long totalBytes;
+    private final AtomicLong pendingFrameUploads = new AtomicLong();
+    private final AtomicLong pendingFrameBytes = new AtomicLong();
+    private final AtomicLong pendingFrameCBSubmits = new AtomicLong();
+    private final AtomicLong pendingActiveNanos = new AtomicLong();
+    private long lastStatsResetNanos = System.nanoTime();
+    private final AtomicLong pendingFrameWaitNanos = new AtomicLong();
 
     private static final long FLUSH_COALESCE_BYTES = 8L * 1024 * 1024;
     private static final int FLUSH_COALESCE_COMMANDS = 128;
@@ -113,8 +116,9 @@ public final class TransferThread {
     public long getSubmittedSeq() { return submittedSeq; }
 
     public void enqueue(DeferredUpload upload) {
+        Objects.requireNonNull(upload).captureSubmission();
         synchronized (queue) {
-            queue.enqueue(Objects.requireNonNull(upload));
+            queue.enqueue(upload);
         }
         if (shouldWakeOnEnqueue(upload.seq())) wake();
     }
@@ -135,10 +139,10 @@ public final class TransferThread {
 
     public void wake() {
         if (parked) {
-            unparksSent++;
+            unparksSent.incrementAndGet();
             LockSupport.unpark(thread);
         } else {
-            unparksElided++;
+            unparksElided.incrementAndGet();
         }
     }
 
@@ -198,8 +202,8 @@ public final class TransferThread {
             awaitSubmission(submittedLock, () -> submittedSeq, seq);
         }
         final long waitNs = System.nanoTime() - startNs;
-        if (waitNs > maxWaitNs) maxWaitNs = waitNs;
-        pendingFrameWaitNanos += waitNs;
+        maxWaitNs.accumulateAndGet(waitNs, Math::max);
+        pendingFrameWaitNanos.addAndGet(waitNs);
         DebugCounters.TRANSFER_WAIT_NANOS.add(waitNs);
     }
 
@@ -211,7 +215,7 @@ public final class TransferThread {
                     try {
                         monitor.wait();
                     } catch (InterruptedException failure) {
-                        if (!interrupted) LOG.warn("Interrupted while waiting for SDL GPU upload sequence {}", required, failure);
+                        LOG.warn("Interrupted while waiting for SDL GPU upload sequence {}", required, failure);
                         interrupted = true;
                     }
                 }
@@ -235,29 +239,28 @@ public final class TransferThread {
         LockSupport.unpark(thread);
     }
 
-    public void resetFrameStats() {
-        frameUploads = pendingFrameUploads;
-        frameBytes = pendingFrameBytes;
-        frameCBSubmits = pendingFrameCBSubmits;
-        if (Tracy.ENABLED) {
-            final long now = System.nanoTime();
-            final long wall = now - lastStatsResetNanos;
-            lastStatsResetNanos = now;
-            Tracy.plotInt(P_TRANSFER_BUSY_PCT, wall > 0 ? Math.min(100, pendingActiveNanos * 100 / wall) : 0);
-            Tracy.plotInt(P_TRANSFER_BYTES, pendingFrameBytes);
-            Tracy.plotInt(P_TRANSFER_SUBMITS, pendingFrameCBSubmits);
-            Tracy.plotInt(P_TRANSFER_WAIT_US, pendingFrameWaitNanos / 1000);
-            Tracy.plotInt(P_TRANSFER_UNPARKS_SENT, unparksSent - lastUnparksSent);
-            Tracy.plotInt(P_TRANSFER_UNPARKS_ELIDED, unparksElided - lastUnparksElided);
-            lastUnparksSent = unparksSent;
-            lastUnparksElided = unparksElided;
+    public synchronized void resetFrameStats() {
+        frameUploads = pendingFrameUploads.getAndSet(0);
+        frameBytes = pendingFrameBytes.getAndSet(0);
+        frameCBSubmits = pendingFrameCBSubmits.getAndSet(0);
+        frameMaxWaitNs = maxWaitNs.getAndSet(0);
+        final long activeNanos = pendingActiveNanos.getAndSet(0);
+        final long waitNanos = pendingFrameWaitNanos.getAndSet(0);
+        final long now = System.nanoTime();
+        final long wall = now - lastStatsResetNanos;
+        lastStatsResetNanos = now;
+        final long sent = unparksSent.get();
+        final long elided = unparksElided.get();
+        if (RenderProfiling.isEnabled() && !shutdown) {
+            RenderProfiling.set(P_TRANSFER_BUSY_PCT, this, wall > 0 ? Math.min(100, activeNanos * 100 / wall) : 0);
+            RenderProfiling.set(P_TRANSFER_BYTES, this, frameBytes);
+            RenderProfiling.set(P_TRANSFER_SUBMITS, this, frameCBSubmits);
+            RenderProfiling.set(P_TRANSFER_WAIT_US, this, waitNanos / 1000);
+            RenderProfiling.set(P_TRANSFER_UNPARKS_SENT, this, sent - lastUnparksSent);
+            RenderProfiling.set(P_TRANSFER_UNPARKS_ELIDED, this, elided - lastUnparksElided);
         }
-        pendingFrameWaitNanos = 0;
-        pendingFrameUploads = 0;
-        pendingFrameBytes = 0;
-        pendingFrameCBSubmits = 0;
-        pendingActiveNanos = 0;
-        maxWaitNs = 0;
+        lastUnparksSent = sent;
+        lastUnparksElided = elided;
     }
 
     static boolean shouldFlush(boolean hasOpenCB, long flushRequestedSeq, long submittedSeq, long openBytes, int openCount) {
@@ -282,8 +285,8 @@ public final class TransferThread {
         LOG.info("Transfer thread started");
         try {
             while (!shutdown) {
-                final long workStart = Tracy.ENABLED ? System.nanoTime() : 0L;
-                // Drain all pending uploads
+                final boolean timed = RenderProfiling.isEnabled();
+                final long workStart = timed ? System.nanoTime() : 0L;
                 DeferredUpload upload = pollUpload();
                 if (upload != null) {
                     do {
@@ -299,7 +302,7 @@ public final class TransferThread {
                     openHighestSeq = 0;
                 }
 
-                if (Tracy.ENABLED) pendingActiveNanos += System.nanoTime() - workStart;
+                if (timed) pendingActiveNanos.addAndGet(System.nanoTime() - workStart);
 
                 if (queueEmpty() && !shutdown) {
                     parked = true;
@@ -313,6 +316,10 @@ public final class TransferThread {
         } catch (GpuDeviceLostException e) {
             LOG.error("Transfer thread stopping: {}", e.getMessage());
         } finally {
+            synchronized (this) {
+                shutdown = true;
+                RenderProfiling.removeGaugeOwner(this);
+            }
             synchronized (submittedLock) {
                 submittedSeq = Long.MAX_VALUE;
                 submittedLock.notifyAll();
@@ -329,11 +336,11 @@ public final class TransferThread {
     }
 
     private void processOne(DeferredUpload upload) {
-        Tracy.beginZone(Z_SDL_UPLOAD);
+        long sdlUploadToken1 = RenderProfiling.beginCpu(Z_SDL_UPLOAD, upload.frameId(), upload.queueWaitNanos());
         try {
             processOneInner(upload);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlUploadToken1);
         }
     }
 
@@ -431,10 +438,7 @@ public final class TransferThread {
             return;
         }
         if (texHandle == 0) {
-            if (!warnedNullTextureUpload) {
-                warnedNullTextureUpload = true;
-                LOG.warn("Deferred texture upload with no destination texture; dropped (level={} {}x{} at {},{})", level, w, h, x, y);
-            }
+            LOG.warn("Deferred texture upload with no destination texture; dropped (level={} {}x{} at {},{})", level, w, h, x, y);
             resourceManager.returnTransferBufferThreadSafe(transferBuffer, size);
             retireSeq(seq);
             return;
@@ -474,9 +478,9 @@ public final class TransferThread {
         pendingReturnHandles.clear();
         pendingReturnSizes.clear();
 
-        pendingFrameUploads += openCount;
-        pendingFrameBytes += openBytes;
-        pendingFrameCBSubmits++;
+        pendingFrameUploads.addAndGet(openCount);
+        pendingFrameBytes.addAndGet(openBytes);
+        pendingFrameCBSubmits.incrementAndGet();
         totalCBSubmits++;
         totalBytes += openBytes;
 
@@ -493,11 +497,11 @@ public final class TransferThread {
             frameUploads,
             formatBytes(frameBytes),
             frameCBSubmits,
-            maxWaitNs / 1_000_000.0,
+            frameMaxWaitNs / 1_000_000.0,
             totalCBSubmits,
             formatBytes(totalBytes),
-            unparksSent,
-            unparksElided);
+            unparksSent.get(),
+            unparksElided.get());
     }
 
     private static String formatBytes(long bytes) {
@@ -515,6 +519,12 @@ public final class TransferThread {
     public sealed interface DeferredUpload permits StagingReadUpload, PreCopiedUpload, GpuCopyUpload, TextureRegionUpload {
         /** Returns the sequence retired after the transfer command buffer completes. */
         long seq();
+        /** Captures enqueue-time frame identity and the optional queue timer before publication. */
+        void captureSubmission();
+        /** Returns the captured render frame, including -1 for work outside a frame. */
+        long frameId();
+        /** Returns queue duration or -1 when timing was disabled at enqueue. */
+        long queueWaitNanos();
     }
 
     public static final class StagingReadUpload implements DeferredUpload {
@@ -526,6 +536,9 @@ public final class TransferThread {
         public long dstGpuBuffer;
         public long dstOffset;
         public long seq;
+        private long submittedFrame;
+        private long submittedNanos;
+        private boolean submissionTimed;
 
         private StagingReadUpload() {}
 
@@ -547,6 +560,13 @@ public final class TransferThread {
         }
 
         @Override public long seq() { return seq; }
+        @Override public void captureSubmission() {
+            submittedFrame = RenderFrames.current();
+            submissionTimed = RenderProfiling.isEnabled();
+            submittedNanos = submissionTimed ? System.nanoTime() : 0;
+        }
+        @Override public long frameId() { return submittedFrame; }
+        @Override public long queueWaitNanos() { return submissionTimed ? System.nanoTime() - submittedNanos : -1; }
     }
 
     public static final class PreCopiedUpload implements DeferredUpload {
@@ -557,6 +577,9 @@ public final class TransferThread {
         public long dstGpuBuffer;
         public long dstOffset;
         public long seq;
+        private long submittedFrame;
+        private long submittedNanos;
+        private boolean submissionTimed;
 
         private PreCopiedUpload() {}
 
@@ -576,6 +599,13 @@ public final class TransferThread {
         }
 
         @Override public long seq() { return seq; }
+        @Override public void captureSubmission() {
+            submittedFrame = RenderFrames.current();
+            submissionTimed = RenderProfiling.isEnabled();
+            submittedNanos = submissionTimed ? System.nanoTime() : 0;
+        }
+        @Override public long frameId() { return submittedFrame; }
+        @Override public long queueWaitNanos() { return submissionTimed ? System.nanoTime() - submittedNanos : -1; }
     }
 
     public static final class GpuCopyUpload implements DeferredUpload {
@@ -587,6 +617,9 @@ public final class TransferThread {
         public long writeOffset;
         public long size;
         public long seq;
+        private long submittedFrame;
+        private long submittedNanos;
+        private boolean submissionTimed;
 
         private GpuCopyUpload() {}
 
@@ -608,6 +641,13 @@ public final class TransferThread {
         }
 
         @Override public long seq() { return seq; }
+        @Override public void captureSubmission() {
+            submittedFrame = RenderFrames.current();
+            submissionTimed = RenderProfiling.isEnabled();
+            submittedNanos = submissionTimed ? System.nanoTime() : 0;
+        }
+        @Override public long frameId() { return submittedFrame; }
+        @Override public long queueWaitNanos() { return submissionTimed ? System.nanoTime() - submittedNanos : -1; }
     }
 
     public static final class TextureRegionUpload implements DeferredUpload {
@@ -622,6 +662,9 @@ public final class TransferThread {
         public int level;
         public long size;
         public long seq;
+        private long submittedFrame;
+        private long submittedNanos;
+        private boolean submissionTimed;
 
         private TextureRegionUpload() {}
 
@@ -645,5 +688,12 @@ public final class TransferThread {
         }
 
         @Override public long seq() { return seq; }
+        @Override public void captureSubmission() {
+            submittedFrame = RenderFrames.current();
+            submissionTimed = RenderProfiling.isEnabled();
+            submittedNanos = submissionTimed ? System.nanoTime() : 0;
+        }
+        @Override public long frameId() { return submittedFrame; }
+        @Override public long queueWaitNanos() { return submissionTimed ? System.nanoTime() - submittedNanos : -1; }
     }
 }

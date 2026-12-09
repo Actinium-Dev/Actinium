@@ -35,6 +35,17 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.List;
+import java.util.ArrayList;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch.SectionCommands;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL42;
 
 /**
  * Culls the sections of one frame on the GPU and draws them with indirect multidraw.
@@ -108,12 +119,14 @@ public final class GpuTerrainCuller {
         private int stamp;
         private long[] regionRanges = EMPTY_RANGES;
         private int[] regionStamps = EMPTY_STAMPS;
+        private final Map<Integer, List<SectionCommands>> captureCommands = DebugCapabilities.isAvailable() ? new HashMap<>() : null;
 
         private PassState(TerrainRenderPass pass) {
             this.pass = pass;
         }
 
         private void reset(int indexPointerMask, int entryBase) {
+            if (captureCommands != null) captureCommands.clear();
             this.entryBase = entryBase;
             this.entryCount = 0;
             this.indexPointerMask = indexPointerMask;
@@ -144,6 +157,7 @@ public final class GpuTerrainCuller {
         }
 
         private void releaseRanges() {
+            if (captureCommands != null) captureCommands.clear();
             this.regionRanges = EMPTY_RANGES;
             this.regionStamps = EMPTY_STAMPS;
         }
@@ -236,7 +250,8 @@ public final class GpuTerrainCuller {
         if (this.currentDrawCount == 0) {
             return null;
         }
-        this.batch.prepare(this.currentDrawStart, this.currentDrawCount, this.current.maxElementCount);
+        this.batch.prepare(this.currentDrawStart, this.currentDrawCount, this.current.maxElementCount,
+            this.current.captureCommands == null ? List.of() : this.current.captureCommands.getOrDefault(region.getId(), List.of()));
         return this.batch;
     }
 
@@ -461,6 +476,7 @@ public final class GpuTerrainCuller {
                 final long meshData = rowBase + (sectionIndex * stride);
                 final long runs = BatchAssembler.packRuns(slices & 0x7F);
                 final int sectionDraws = BatchAssembler.runCount(runs);
+                captureSection(region.getId(), sectionIndex, this.passOutputBase - regionDrawStart, sectionDraws);
                 appendSection(slot, slices, this.passOutputBase);
                 this.passOutputBase += sectionDraws;
                 regionDrawCount += sectionDraws;
@@ -539,6 +555,7 @@ public final class GpuTerrainCuller {
 
                 final long meshData = rowBase + (sectionIndex * stride);
                 final int sectionDraws = Integer.bitCount(slices);
+                captureSection(region.getId(), sectionIndex, this.passOutputBase - regionDrawStart, sectionDraws);
                 appendSection(slot, slices, this.passOutputBase);
                 this.passOutputBase += sectionDraws;
                 regionDrawCount += sectionDraws;
@@ -568,6 +585,13 @@ public final class GpuTerrainCuller {
             || this.walkPrimitiveType.getIndexBufferElementsPerPrimitive() != primitiveType.getIndexBufferElementsPerPrimitive()) {
             throw new IllegalStateException("One cull dispatch spans passes with differing primitive ratios: "
                 + this.walkPrimitiveType + " vs " + primitiveType);
+        }
+    }
+
+    private void captureSection(int regionId, int sectionIndex, int firstCommand, int count) {
+        if (this.buildPass.captureCommands != null) {
+            this.buildPass.captureCommands.computeIfAbsent(regionId, ignored -> new ArrayList<>())
+                .add(new SectionCommands(sectionIndex, firstCommand, count));
         }
     }
 
@@ -734,8 +758,44 @@ public final class GpuTerrainCuller {
         }
 
         final long offsetBytes = (long) drawStart * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES;
+        captureCommands(offsetBytes, drawCount);
         try (DrawCommandList ignored = commandList.beginTessellating(tessellation)) {
             GLSMDraws.glMultiDrawElementsIndirect(primitiveType.getId(), GL11.GL_UNSIGNED_INT, offsetBytes, drawCount, 0);
+        }
+    }
+
+    private void captureCommands(long offset, int count) {
+        CaptureEvidence evidence = RenderCaptures.wants(CaptureEvidence.RESOURCES) ? CaptureEvidence.RESOURCES : CaptureEvidence.STATE;
+        if (!RenderCaptures.wants(evidence)) return;
+        try {
+            readCaptureCommands(offset, count, evidence);
+        } catch (RuntimeException failure) {
+            RenderCaptures.failed(failure);
+        }
+    }
+
+    private void readCaptureCommands(long offset, int count, CaptureEvidence evidence) {
+        var backend = BackendManager.RENDER_BACKEND;
+        int previous = backend.getInteger(GL31.GL_COPY_READ_BUFFER);
+        ByteBuffer bytes = MemoryUtilities.memAlloc(Math.multiplyExact(count, GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES))
+            .order(ByteOrder.nativeOrder());
+        try {
+            backend.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            backend.bindBuffer(GL31.GL_COPY_READ_BUFFER, this.indirectSsboGlId);
+            backend.getBufferSubData(GL31.GL_COPY_READ_BUFFER, offset, bytes);
+            List<Map<String, ?>> commands = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                int start = i * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES;
+                commands.add(Map.of("command", i, "elementCount", Integer.toUnsignedLong(bytes.getInt(start)),
+                    "instanceCount", Integer.toUnsignedLong(bytes.getInt(start + 4)),
+                    "firstIndex", Integer.toUnsignedLong(bytes.getInt(start + 8)),
+                    "baseVertex", bytes.getInt(start + 12), "baseInstance", Integer.toUnsignedLong(bytes.getInt(start + 16))));
+            }
+            RenderCaptures.event(evidence, "terrain_gpu_commands", Map.of("buffer", indirectSsboGlId,
+                "offsetBytes", offset, "commands", commands), CaptureStackSite.DETECTION);
+        } finally {
+            try { backend.bindBuffer(GL31.GL_COPY_READ_BUFFER, previous); }
+            finally { MemoryUtilities.memFree(bytes); }
         }
     }
 

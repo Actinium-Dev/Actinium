@@ -26,6 +26,16 @@ public class ChunkBuildOutput extends ChunkTaskOutput {
     }
 
     @Override
+    public long uploadBytes() {
+        long bytes = 0;
+        for (BuiltSectionMeshParts mesh : this.meshes.values()) {
+            bytes += mesh.vertexBuffer().getLength();
+            if (mesh.indexBuffer() != null) bytes += mesh.indexBuffer().getLength();
+        }
+        return bytes;
+    }
+
+    @Override
     public void delete() {
         for (BuiltSectionMeshParts data : this.meshes.values()) {
             data.free();

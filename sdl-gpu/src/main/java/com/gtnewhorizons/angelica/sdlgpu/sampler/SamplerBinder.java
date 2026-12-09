@@ -8,7 +8,6 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL30;
@@ -27,7 +26,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_INVALID;
 public final class SamplerBinder {
 
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final LongOpenHashSet loggedFallbackSubs = new LongOpenHashSet();
 
     private final Device device;
     private final ResourceManager resourceManager;
@@ -188,9 +186,7 @@ public final class SamplerBinder {
             long texHandle = (integerSamplers & 1 << i) != 0 ? fallbackTexture : glTexId != 0 ? textureHandle(glTexId) : 0;
             if (texHandle == 0) {
                 texHandle = fallbackTexture;
-                if (loggedFallbackSubs.add(((long) st.boundProgram << 32) | (glUnit & 0xFFFFFFFFL))) {
-                    LOG.warn("[SamplerBinder] program {} {} sampler slot {} (glUnit={} glTexId={}) has no SDL texture; substituting 2D fallback", st.boundProgram, fragment ? "fragment" : "vertex", i, glUnit, glTexId);
-                }
+                LOG.warn("[SamplerBinder] program {} {} sampler slot {} (glUnit={} glTexId={}) has no SDL texture; substituting 2D fallback", st.boundProgram, fragment ? "fragment" : "vertex", i, glUnit, glTexId);
             }
             final long sampler = getSamplerForUnit(st, glUnit, glTexId);
             if (programChanged || texHandle != lastTex[i] || sampler != lastSmp[i]) {

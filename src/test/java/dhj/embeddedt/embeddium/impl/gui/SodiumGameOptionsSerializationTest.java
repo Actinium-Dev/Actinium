@@ -71,12 +71,48 @@ class SodiumGameOptionsSerializationTest {
     void debugFlagsSurviveASaveAndReload() {
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         options.debug.disableErrorChecks = true;
-        options.debug.enableEntityRenderDiagnostics = true;
         options.save();
 
         SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
         assertTrue(reloaded.debug.disableErrorChecks);
-        assertTrue(reloaded.debug.enableEntityRenderDiagnostics);
+    }
+
+    @Test
+    void manualCaptureSelectionsSurviveSaveAndReload() {
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        options.debug.sceneCapture = true;
+        options.debug.sceneCaptureKind = "BLOCK_ENTITY";
+        options.debug.sceneCaptureFilter = "x=-23;y=64;z=71;dimension=-1";
+        options.debug.sceneCaptureStacks = false;
+        options.debug.sceneCapturePixels = true;
+        options.save();
+
+        SodiumGameOptions loaded = SodiumGameOptions.load(testConfigName);
+        assertTrue(loaded.debug.sceneCapture);
+        assertEquals(options.debug.sceneCaptureKind, loaded.debug.sceneCaptureKind);
+        assertEquals(options.debug.sceneCaptureFilter, loaded.debug.sceneCaptureFilter);
+        assertFalse(loaded.debug.sceneCaptureStacks);
+        assertTrue(loaded.debug.sceneCapturePixels);
+    }
+
+    @Test
+    void olderDiagnosticConfigurationPreservesManualRecordingChoices() throws IOException {
+        Files.writeString(testConfigPath, """
+                {"debug":{"low_frame_monitoring":true,"low_frame_before_seconds":8,
+                "profiler_itt":true,"profiler_nvtx":true,"profiler_signpost":true,"profiler_jfr":true,
+                "jfr_recording":true,"jfr_history_seconds":75,"profiler_tracy":true}}
+                """);
+
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertTrue(options.debug.jfrRecording);
+        assertTrue(options.debug.profilerTracy);
+        assertEquals(75, options.debug.jfrHistorySeconds);
+        options.save();
+
+        SodiumGameOptions restored = SodiumGameOptions.load(testConfigName);
+        assertTrue(restored.debug.jfrRecording);
+        assertTrue(restored.debug.profilerTracy);
+        assertEquals(options.debug.jfrHistorySeconds, restored.debug.jfrHistorySeconds);
     }
 
     @Test

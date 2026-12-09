@@ -74,6 +74,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL31;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,6 +160,8 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     private Target gpuTarget;
     private int commandSlots;
     private MultiDrawMode previousMultiDrawMode;
+    @TempDir Path captureDirectory;
+    private CaptureSession captureSession;
 
     @BeforeAll
     static void requireComputeContext() {
@@ -152,6 +172,11 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeEach
     void buildScene() {
+        DebugCapabilities.install(true);
+        captureSession = CaptureSession.create(captureDirectory);
+        RenderCaptures.install(captureSession);
+        captureSession.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.ANY, ""),
+            EnumSet.of(CaptureEvidence.RESOURCES)));
         // The compute path only publishes sections to the section mirror while it is both selected and available, and
         // availability needs the indirect multidraw mode the compute batches are drawn with.
         this.previousMultiDrawMode = EmbeddiumRuntimeOptions.chunkMultiDrawMode();
@@ -201,6 +226,8 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
+        captureSession.close();
+        DebugCapabilities.install(false);
         try {
             if (this.culler != null) {
                 this.culler.delete();
@@ -243,7 +270,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void computeCulledDrawsOfEveryPassMatchTheCpuAssembledDraws() {
+    void computeCulledDrawsOfEveryPassMatchTheCpuAssembledDraws() throws IOException {
         final ChunkRenderMatrices matrices = new ChunkRenderMatrices(this.projection, this.modelView);
 
         this.culler.prepareAllPasses(matrices, this.renderLists, this.camera, this.camera, false);
@@ -266,11 +293,40 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         GLSMPrograms.glUseProgram(this.program.handle());
 
         for (Map.Entry<TerrainRenderPass, PassScene> entry : this.passScenes.entrySet()) {
+            assertCpuMembershipPaths(entry.getKey(), entry.getValue());
             this.cpuTarget.bind();
             drawCpuPass(entry.getKey(), entry.getValue());
             this.gpuTarget.bind();
             drawGpuPass(matrices, entry.getKey(), entry.getValue());
             assertDepthParity(entry.getKey().name());
+        }
+    }
+
+    private void assertCpuMembershipPaths(TerrainRenderPass pass, PassScene scene) {
+        for (CameraTransform position : List.of(this.camera, new CameraTransform(-1000, -1000, -1000),
+            new CameraTransform(64, 8, 64))) {
+            DirectMultiDrawBatch batch = (DirectMultiDrawBatch) BatchAssembler.fillRegion(this.region, scene.storage,
+                scene.renderList, position, pass, true, MultiDrawMode.DIRECT);
+            assertNotNull(batch);
+            try {
+                int next = 0;
+                for (var member : batch.sectionCommands()) {
+                    assertEquals(next, member.firstCommand());
+                    int vertexStart = scene.vertexOffsets.get(member.sectionIndex());
+                    for (int i = member.firstCommand(); i < member.firstCommand() + member.commandCount(); i++) {
+                        int baseVertex = MemoryUtilities.memGetInt(batch.pBaseVertex + (long) i * 4);
+                        assertTrue(baseVertex >= vertexStart && baseVertex < vertexStart + scene.verticesPerSection);
+                        assertTrue(MemoryUtilities.memGetInt(batch.pElementCount + (long) i * 4) > 0);
+                    }
+                    next += member.commandCount();
+                }
+                assertEquals(batch.size(), next);
+                batch.clear();
+                assertTrue(batch.sectionCommands().isEmpty());
+                assertEquals(0, batch.size());
+            } finally {
+                batch.delete();
+            }
         }
     }
 
@@ -281,6 +337,11 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         final DirectMultiDrawBatch batch = (DirectMultiDrawBatch) assembled;
         try {
             assertCpuCommandsMatchTheFixture(pass, scene, batch);
+            assertEquals(batch.size(), batch.sectionCommands().stream().mapToInt(MultiDrawBatch.SectionCommands::commandCount).sum());
+            for (var member : batch.sectionCommands()) {
+                assertEquals(scene.vertexOffsets.get(member.sectionIndex()),
+                    MemoryUtilities.memGetInt(batch.pBaseVertex + (long) member.firstCommand() * 4));
+            }
             batch.upload(this.commandList);
             // The production redirector rewrites both the direct and the indirect draw into GLSM, so the reference has
             // to enter through the same draw entry; the harness has no redirector, which would otherwise leave the two
@@ -295,7 +356,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private void drawGpuPass(ChunkRenderMatrices matrices, TerrainRenderPass pass, PassScene scene) {
+    private void drawGpuPass(ChunkRenderMatrices matrices, TerrainRenderPass pass, PassScene scene) throws IOException {
         this.culler.beginRenderPass(matrices, this.renderLists, pass, this.camera, this.camera, false);
 
         final MultiDrawBatch batch = this.culler.batchForRegion(this.region);
@@ -304,11 +365,51 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(scene.gpuCommandCount, batch.size(),
                 "the compute culler prepared " + batch.size() + " commands for " + pass.name()
                     + " instead of the " + scene.gpuCommandCount + " its own runs hold");
-            batch.execute(this.commandList, scene.tessellation, GlPrimitiveType.TRIANGLES);
+            assertEquals(batch.size(), batch.sectionCommands().stream().mapToInt(MultiDrawBatch.SectionCommands::commandCount).sum());
+            assertTrue(batch.sectionCommands().stream().allMatch(member -> scene.sections.containsKey(member.sectionIndex())));
+            assertTrue(captureSession.request(CaptureSession.Mode.NEXT_FRAME));
+            captureSession.beginFrame(1, Map::of);
+            int previousRead = GL11.glGetInteger(GL31.GL_COPY_READ_BUFFER);
+            int sentinel = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, sentinel);
+            try (CaptureScope ignored = TerrainCapture.batch(batch, this.region, scene.storage, pass.name(), "indirect", 0, 0, 0)) {
+                batch.execute(this.commandList, scene.tessellation, GlPrimitiveType.TRIANGLES);
+                assertEquals(sentinel, GL11.glGetInteger(GL31.GL_COPY_READ_BUFFER));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, previousRead);
+                GL15.glDeleteBuffers(sentinel);
+                captureSession.endFrame(true);
+            }
+            assertCapturedCommands(batch);
             assertIndirectCommandsMatchTheFrustum(pass, scene);
         } finally {
             this.culler.endPass();
         }
+    }
+
+    private void assertCapturedCommands(MultiDrawBatch batch) throws IOException {
+        List<JsonObject> records = Files.readAllLines(captureSession.status().file()).stream()
+            .map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+        JsonObject event = records.stream().filter(record -> record.get("type").getAsString().equals("terrain_gpu_commands"))
+            .findFirst().orElseThrow().getAsJsonObject("data");
+        var commands = event.getAsJsonArray("commands");
+        assertEquals(batch.size(), commands.size());
+        ByteBuffer actual = ByteBuffer.allocateDirect(batch.size() * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES).order(ByteOrder.nativeOrder());
+        GL15.glGetBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, event.get("offsetBytes").getAsLong(), actual);
+        for (int i = 0; i < batch.size(); i++) {
+            JsonObject command = commands.get(i).getAsJsonObject();
+            int offset = i * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES;
+            assertEquals(Integer.toUnsignedLong(actual.getInt(offset)), command.get("elementCount").getAsLong());
+            assertEquals(Integer.toUnsignedLong(actual.getInt(offset + 4)), command.get("instanceCount").getAsLong());
+            assertEquals(Integer.toUnsignedLong(actual.getInt(offset + 8)), command.get("firstIndex").getAsLong());
+            assertEquals(actual.getInt(offset + 12), command.get("baseVertex").getAsInt());
+            assertEquals(Integer.toUnsignedLong(actual.getInt(offset + 16)), command.get("baseInstance").getAsLong());
+        }
+        JsonObject batchEvent = records.stream().filter(record -> record.get("type").getAsString().equals("terrain_draw_batch"))
+            .findFirst().orElseThrow().getAsJsonObject("data");
+        assertEquals("gpu_output_slots", batchEvent.get("commandMembership").getAsString());
+        assertEquals(batch.sectionCommands().size(), batchEvent.getAsJsonArray("members").size());
     }
 
     /**

@@ -14,6 +14,7 @@ import com.dhj.actinium.loading.fml.transformers.OutlandsExplicitTransformerRegi
 import com.dhj.actinium.loading.fml.transformers.SdlGpuHostTransformer;
 import com.dhj.actinium.loading.fml.transformers.StellarCoreHudCachingCompatTransformer;
 import com.dhj.actinium.startup.SdlGpuBootstrap;
+import com.dhj.actinium.debug.DebugEntrypoint;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 import org.jetbrains.annotations.Nullable;
@@ -39,6 +40,7 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
     );
 
     static {
+        DebugEntrypoint.initializeEarly();
         String specificationVersion = System.getProperty("java.specification.version");
         int featureVersion = specificationVersion.startsWith("1.")
             ? Integer.parseInt(specificationVersion.substring(2))
@@ -96,9 +98,9 @@ public class MixinEarly implements IFMLLoadingPlugin, IEarlyMixinLoader {
     }
 
     public static List<String> getEarlyMixinConfigs() {
-        if (!ModDiscoverer.isModPresent("dragoncore")) return MIXIN_CONFIGS;
         List<String> configs = new ArrayList<>(MIXIN_CONFIGS);
-        configs.add("mixins.actinium.dragoncore.early.json");
+        configs.addAll(DebugEntrypoint.mixinConfigs());
+        if (ModDiscoverer.isModPresent("dragoncore")) configs.add("mixins.actinium.dragoncore.early.json");
         return List.copyOf(configs);
     }
 }

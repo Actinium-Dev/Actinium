@@ -30,6 +30,9 @@ public class ChunkBuilderSortTask extends ChunkBuilderTask<ChunkSortOutput> {
     }
 
     @Override
+    public RenderSection captureSection() { return render; }
+
+    @Override
     public ChunkSortOutput execute(ChunkBuildContext context, CancellationToken cancellationSource) {
         var meshes = new Reference2ReferenceOpenHashMap<TerrainRenderPass, ChunkSortOutput.SortedMesh>();
         for(Map.Entry<TerrainRenderPass, SortState.Resortable> entry : translucentMeshes.entrySet()) {

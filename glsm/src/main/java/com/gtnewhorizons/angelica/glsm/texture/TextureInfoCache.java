@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.texture;
 
+
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;

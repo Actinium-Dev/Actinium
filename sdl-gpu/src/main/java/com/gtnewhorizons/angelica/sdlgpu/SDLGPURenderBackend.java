@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-import com.gtnewhorizons.angelica.glsm.CaptureGate;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -13,10 +12,10 @@ import com.gtnewhorizons.angelica.glsm.backend.MainThreadPump;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
@@ -37,7 +36,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthStencilReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
-import com.gtnewhorizons.angelica.sdlgpu.pipeline.FFPTrace;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FullscreenPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
@@ -86,7 +85,6 @@ import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
@@ -169,7 +167,7 @@ import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_VERTICAL;
 public class SDLGPURenderBackend extends RenderBackend {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
-    private static final Tracy.ZoneId Z_SDL_INDIRECT_DRAW = Tracy.zoneId("sdlIndirectDraw", Tracy.COLOR_TERRAIN);
+    private static final ProfilePoint Z_SDL_INDIRECT_DRAW = new ProfilePoint("sdlIndirectDraw", 256);
 
     private final Device device = SDLGPUGate.device();
     private final FrameManager frameManager = new FrameManager(device);
@@ -222,15 +220,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
-    private final FFPTrace ffpTrace = new FFPTrace(resourceManager);
-
-    private final LongOpenHashSet warnedBufferOps = new LongOpenHashSet();
-
-    private boolean droppedCopyWarned;
-    private boolean droppedSsboWriteWarned;
-    private boolean depthClearSuppressedWarned;
-    private boolean stencilClearSuppressedWarned;
-    private boolean partialClearFallbackWarned;
+    private final SdlDrawCapture drawCapture = new SdlDrawCapture(resourceManager);
 
     private TransferThread transferThread;
 
@@ -335,10 +325,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void init() {
         final boolean lwjglDebugFlag = GLStateManager.getInitConfig() != null && GLStateManager.getInitConfig().isLwjglDebug();
-        final boolean enableMarkers = lwjglDebugFlag || GLSMDebug.isEnabled() || CaptureGate.enabledAtStartup();
+        final boolean enableMarkers = lwjglDebugFlag;
         debugLabels = new DebugLabels(frameManager, enableMarkers);
         if (enableMarkers) {
-            LOG.info("SDL-GPU debug markers enabled (lwjglDebug={}, guiDebug={}, captureTool={})", lwjglDebugFlag, GLSMDebug.isEnabled(), CaptureGate.TOOL_ATTACHED);
+            LOG.info("SDL-GPU debug markers enabled");
         }
         frameManager.setResourceManager(resourceManager);
         samplerBinder.setSampledViews(sampledViews);
@@ -633,10 +623,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         registeredStates.clear();
 
-        drawDispatch.clearWarnedState();
-        synchronized (warnedBufferOps) {
-            warnedBufferOps.clear();
-        }
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
         depthMipmaps.shutdown();
@@ -926,8 +912,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         awaitUploadFlush();
     }
 
-    private static boolean emptyFrameWarned;
-
     @Override
     public void onFrameEnd() {
         if (shutdown) return;
@@ -936,16 +920,12 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         final FrameState f = frameManager.frame();
         if (f.frameActive && !f.fbo0UsedThisFrame) {
-            if (!emptyFrameWarned) {
-                emptyFrameWarned = true;
-                LOG.info("Frame {} ended without drawing to FBO 0; presenting the previous contents (further occurrences counted in sdl.emptyFrames)", f.frameNumber);
-            }
+            LOG.info("Frame {} ended without drawing to FBO 0; presenting the previous contents", f.frameNumber);
             frameManager.markFrameEmpty(f);
         }
 
         if (f.frameActive) fboClearTracker.materializeAllPendingClears(s());
         awaitUploadFlush();
-        if (GLSMDebug.isEnabled()) ffpTrace.frameEnd(f);
         final long frameSync = f.frameActive ? fenceTracker.fenceSync() : 0L;
         frameManager.endFrame();
         frameManager.presentFinalTarget();
@@ -1339,17 +1319,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         boolean wantStencil = (mask & GL11.GL_STENCIL_BUFFER_BIT) != 0;
         if (wantDepth && !st.pipeline.depthWriteEnabled) {
             wantDepth = false;
-            if (!depthClearSuppressedWarned) {
-                depthClearSuppressedWarned = true;
-                LOG.warn("clear: GL_DEPTH_BUFFER_BIT requested with glDepthMask(false); clear suppressed per GL semantics");
-            }
+            LOG.warn("clear: GL_DEPTH_BUFFER_BIT requested with glDepthMask(false); clear suppressed per GL semantics");
         }
         if (wantStencil && st.pipeline.stencilWriteMask == 0) {
             wantStencil = false;
-            if (!stencilClearSuppressedWarned) {
-                stencilClearSuppressedWarned = true;
-                LOG.warn("clear: GL_STENCIL_BUFFER_BIT requested with a zero glStencilMask; clear suppressed per GL semantics");
-            }
+            LOG.warn("clear: GL_STENCIL_BUFFER_BIT requested with a zero glStencilMask; clear suppressed per GL semantics");
         }
         if (wantColor && (st.pipeline.colorWriteMask & 0xF) == 0) {
             wantColor = false;
@@ -1502,10 +1476,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private boolean warnPartialClearFallback() {
-        if (!partialClearFallbackWarned) {
-            partialClearFallbackWarned = true;
-            LOG.error("clear: in-pass partial clear unavailable; falling back to the legacy clear path");
-        }
+        LOG.error("clear: in-pass partial clear unavailable; falling back to the legacy clear path");
         return false;
     }
 
@@ -1648,7 +1619,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 f.droppedDrawsThisFrame++;
                 return;
             }
-            if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arraysFan", mode, count, 0, first, 0);
+            drawCapture.draw(st, "arraysFan", mode, count, 0, first, 0, 1);
             captureVertexWrites(st, first, count, 1, 0, 0, 0);
             return;
         }
@@ -1663,7 +1634,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             f.droppedDrawsThisFrame++;
             return;
         }
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arrays", mode, count, 0, first, 0);
+        drawCapture.draw(st, "arrays", mode, count, 0, first, 0, 1);
         SDL_DrawGPUPrimitives(f.renderPass, count, 1, first, 0);
         captureVertexWrites(st, first, count, 1, 0, 0, 0);
     }
@@ -1678,7 +1649,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElements");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elements", mode, count, type, firstIndex, 0);
+        drawCapture.draw(st, "elements", mode, count, type, firstIndex, 0, 1);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, 1, firstIndex, 0);
         captureVertexWrites(st, 0, count, 1, type, indices, 0);
     }
@@ -1693,7 +1664,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsInstanced");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsInstanced", mode, count, type, firstIndex, 0);
+        drawCapture.draw(st, "elementsInstanced", mode, count, type, firstIndex, 0, primcount);
         pipelineApplier.bindInstancedConstants(st, rp, primcount);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, primcount, firstIndex, 0);
         captureVertexWrites(st, 0, count, primcount, type, indices, 0);
@@ -1710,7 +1681,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long rp = prepareIndexedDrawBind(st, mode, type, "drawElementsBaseVertex");
         if (rp == 0) return;
         final int firstIndex = (int) (indices / FormatMap.indexElementSize(type));
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsBaseVertex", mode, count, type, firstIndex, baseVertex);
+        drawCapture.draw(st, "elementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
         drawDispatch.issueIndexedDraw(st, rp, st.currentVao.elementBuffer, type, count, 1, firstIndex, baseVertex);
         captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
     }
@@ -1754,8 +1725,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             final long indices = MemoryUtil.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE);
             final int firstIndex = (int) (indices / elementSize);
             final int baseVertex = MemoryUtil.memGetInt(pBaseVertex + offset);
-            if (GLSMDebug.isEnabled())
-                ffpTrace.trace(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex);
+            drawCapture.draw(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
             drawDispatch.issueIndexedDraw(st, rp, ebo, type, count, 1, firstIndex, baseVertex);
             captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
         }
@@ -1769,7 +1739,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
             return;
         }
-        Tracy.beginZone(Z_SDL_INDIRECT_DRAW);
+        long sdlIndirectDrawToken1 = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
         try {
             final ContextState st = cs;
             final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
@@ -1782,18 +1752,17 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (stride != 0 && stride != 20) {
                 LOG.warn("multiDrawElementsIndirect: non-standard stride {} (expected 0 or 20)", stride);
             }
-            if (cs.primitiveRestartEnabled && !drawDispatch.restartMultiDrawWarned) {
+            if (cs.primitiveRestartEnabled) {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
-                drawDispatch.restartMultiDrawWarned = true;
             }
-            if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "elementsIndirect", mode, drawcount, type, (int) indirect, 0);
+            drawCapture.indirect(st, mode, type, indirect, drawcount, stride);
             SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
             st.frameUses.add(indirectHandle);
             if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
                 vertexWriteReplayer.noteIndirectDraw();
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlIndirectDrawToken1);
         }
     }
 
@@ -1896,8 +1865,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
         if (frameManager.getCommandBuffer() == 0) {
-            FrameManager.warnDroppedOutsideFrame(droppedCopyWarned, "copyBufferSubData");
-            droppedCopyWarned = true;
+            FrameManager.warnDroppedOutsideFrame("copyBufferSubData");
             return;
         }
         final long cp = frameManager.ensureCopyPass();
@@ -2592,10 +2560,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return;
             }
             if (stencilOnly && fbo.depthGlId != 0 && fbo.depthGlId != texture) {
-                if (!warnedSplitStencilAttachment) {
-                    warnedSplitStencilAttachment = true;
-                    LOG.warn("Separate stencil attachment (tex {}) on an FBO whose depth attachment is tex {}; SDL has no separate stencil aspect, keeping depth", texture, fbo.depthGlId);
-                }
+                LOG.warn("Separate stencil attachment (tex {}) on an FBO whose depth attachment is tex {}; SDL has no separate stencil aspect, keeping depth", texture, fbo.depthGlId);
                 return;
             }
             final long handle = resourceManager.ensureTextureUsage(texture, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
@@ -3934,11 +3899,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void warnInvalidBufferOp(String op, int glId) {
-        synchronized (warnedBufferOps) {
-            if (warnedBufferOps.add(((long) op.hashCode() << 32) | (glId & 0xFFFFFFFFL))) {
-                LOG.warn("{} (buffer {})", op, glId, new Throwable());
-            }
-        }
+        LOG.warn("{} (buffer {})", op, glId, new Throwable());
     }
 
     @Override
@@ -4072,8 +4033,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     resourceManager.uploadToBuffer(frameManager.ensureCopyPass(), data, handle, offset, false);
                     cs.frameUses.add(handle);
                 } else {
-                    FrameManager.warnDroppedOutsideFrame(droppedSsboWriteWarned, "bufferSubData(GL_SHADER_STORAGE_BUFFER)");
-                    droppedSsboWriteWarned = true;
+                    FrameManager.warnDroppedOutsideFrame("bufferSubData(GL_SHADER_STORAGE_BUFFER)");
                 }
                 onBufferContentsWritten(glId);
                 return;
@@ -4103,7 +4063,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (data != null) bufferSubData(target, offset, MemoryUtil.memByteBuffer(data));
     }
 
-    private int getBoundBuffer(int target) {
+    @Override
+    public int getBoundBuffer(int target) {
         return s().getBoundBuffer(target);
     }
 
@@ -4453,13 +4414,13 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getBufferParameteri(int target, int pname) {
         if (BufferParams.isUnknownPname(pname)) {
-            GLStateManager.warnOnce("buffer-param-pname", "getBufferParameteri: unsupported pname 0x{} on target 0x{}",
+            GLStateManager.LOGGER.warn("getBufferParameteri: unsupported pname 0x{} on target 0x{}",
                 Integer.toHexString(pname), Integer.toHexString(target));
             return 0;
         }
         final int glId = getBoundBuffer(target);
         if (glId == 0) {
-            GLStateManager.warnOnce("buffer-param-unbound", "getBufferParameteri: no buffer bound to target 0x{}", Integer.toHexString(target));
+            GLStateManager.LOGGER.warn("getBufferParameteri: no buffer bound to target 0x{}", Integer.toHexString(target));
             return 0;
         }
 
@@ -4573,11 +4534,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         return pname == GL15.GL_QUERY_RESULT_AVAILABLE ? 1 : 0;
     }
 
-    private boolean queriesUnsupportedWarned;
-
     private void warnQueriesUnsupported() {
-        if (queriesUnsupportedWarned) return;
-        queriesUnsupportedWarned = true;
         LOG.warn("GL query objects are unsupported on the SDL GPU backend: SDL_gpu exposes no timestamp or occlusion query API.");
     }
 
@@ -6277,7 +6234,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineApplier.ensureDrawRenderPass(st);
         if (!frameManager.isRenderPassActive()) return;
         if (!pipelineApplier.applyPipelineAndState(st)) return;
-        if (GLSMDebug.isEnabled()) ffpTrace.trace(st, "arraysInstanced", mode, count, 0, first, 0);
+        drawCapture.draw(st, "arraysInstanced", mode, count, 0, first, 0, primcount);
         final long rp = frameManager.getRenderPass();
         pipelineApplier.bindInstancedConstants(st, rp, primcount);
         SDL_DrawGPUPrimitives(rp, count, primcount, first, 0);
@@ -6369,13 +6326,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         texStorageImpl(s(), boundRenderbufferId, GL11.GL_TEXTURE_2D, internalformat, width, height, 1, 1);
     }
 
-    private boolean warnedMSAARenderbuffer = false;
-    private boolean warnedSplitStencilAttachment = false;
-
     @Override
     public void renderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) {
-        if (samples > 1 && !warnedMSAARenderbuffer) {
-            warnedMSAARenderbuffer = true;
+        if (samples > 1) {
             LOG.warn("SDL backend: MSAA renderbuffer requested (samples={}) but unsupported; falling back to 1-sample.", samples);
         }
         renderbufferStorage(target, internalformat, width, height);

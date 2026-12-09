@@ -1,5 +1,7 @@
 package net.coderbot.iris.debug;
 
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+
 /**
  * Debug/regression switches consumed by the shader pipeline.
  *
@@ -11,13 +13,9 @@ public final class IrisDebugOptions {
 
     /** Bridge implemented by the host mod; reads its own config live. */
     public interface Bridge {
-        boolean pbrDebugEnabled();
-        boolean enableActiniumGlDebug();
-        boolean enableCloudControlDebug();
         boolean enableFrameGlErrorCheck();
         boolean enablePostRenderGlErrorCheck();
-        boolean enableActiniumPerfDebug();
-        boolean enableActiniumGpuPerfDebug();
+        boolean collectGpuProfiles();
         boolean ignoreFramebufferErrors();
         boolean enableIris();
         boolean enableCeleritas();
@@ -37,39 +35,22 @@ public final class IrisDebugOptions {
         bridge = newBridge;
     }
 
-    public static boolean pbrDebugEnabled() {
-        Bridge b = bridge;
-        return b != null && b.pbrDebugEnabled();
-    }
 
-    public static boolean enableActiniumGlDebug() {
-        Bridge b = bridge;
-        return b != null && b.enableActiniumGlDebug();
-    }
 
-    public static boolean enableCloudControlDebug() {
-        Bridge b = bridge;
-        return b != null && b.enableCloudControlDebug();
-    }
 
     public static boolean enableFrameGlErrorCheck() {
         Bridge b = bridge;
-        return b != null && b.enableFrameGlErrorCheck();
+        return DebugCapabilities.isAvailable() && b != null && b.enableFrameGlErrorCheck();
     }
 
     public static boolean enablePostRenderGlErrorCheck() {
         Bridge b = bridge;
-        return b != null && b.enablePostRenderGlErrorCheck();
+        return DebugCapabilities.isAvailable() && b != null && b.enablePostRenderGlErrorCheck();
     }
 
-    public static boolean enableActiniumPerfDebug() {
+    public static boolean collectGpuProfiles() {
         Bridge b = bridge;
-        return b != null && b.enableActiniumPerfDebug();
-    }
-
-    public static boolean enableActiniumGpuPerfDebug() {
-        Bridge b = bridge;
-        return b != null && b.enableActiniumGpuPerfDebug();
+        return DebugCapabilities.isAvailable() && b != null && b.collectGpuProfiles();
     }
 
     public static boolean ignoreFramebufferErrors() {

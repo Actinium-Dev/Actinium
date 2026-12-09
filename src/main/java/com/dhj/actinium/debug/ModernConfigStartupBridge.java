@@ -29,7 +29,10 @@ final class ModernConfigStartupBridge {
                 file.getBoolean("debug.enable_redirector_debug", false),
                 file.getBoolean("debug.enable_redirector_log_spam", false),
                 file.getBoolean("debug.enable_redirector_class_dump", false),
-                file.getBoolean("debug.enable_lwjgl_debug", false)
+                file.getBoolean("debug.enable_lwjgl_debug", false),
+                file.getBoolean("debug.render_doc", false),
+                file.getBoolean("debug.render_doc_vulkan_layer", false),
+                file.getString("debug.render_doc_path", "")
             );
         }
     }

@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-12-02。
+最后更新：2026-12-07。
 
 ## 概述
 
@@ -17,6 +17,30 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
 - `GTNHLib/`：渲染原语库（tessellator / VBO / VAO / 后处理 / 顶点格式）。
 - `sdl-gpu/`：SDL GPU device、资源、管线、材质与交换链后端。
 - `lwjgl2-backend/`：原版 Forge LWJGL 2 启动路径的渲染后端。
+- `debugger/`：DEBUG 产物专属的诊断实现，依赖 glsm 公共接口；根项目 `src/debug/` 负责页面、配置与 Minecraft 装配。普通入口位于 `src/normal/`。
+  自动基准测试的预热、采样状态、帧间隔缓冲和 CSV 导出由 `BenchmarkSession` 负责；
+  世界选择、截图、场景准备和客户端退出位于 `src/debug`。普通变体的启动动作入口为空。
+  手动渲染现场由 `CaptureSession` 管理请求、帧边界、线程上下文、筛选与 JSONL 输出。
+  公共入口位于 glsm 的 `debug.capture`；根项目读取 GUI 配置、处理热键与世界卸载事件。
+  会话冻结请求时的筛选条件，按 session、frame、view、operation 关联证据；异步任务显式复制并绑定提交上下文。
+  过期与空任务上下文抑制采集，线程退出作用域时恢复原上下文。写入失败结束会话，文件路径和失败状态保留供界面展示。
+  调用栈定义按内容共享，每次事件保留独立序号；输出持续写入文件，未设置记录条数上限。
+  世界、实体与方块实体入口建立嵌套操作；GLSM 在状态修改位置记录缓存旧值、请求新值及修改栈。
+  入口和出口快照直接复制 GLSM 缓存，通过后端查询实际 GL 状态，避免查询触发延迟纹理绑定。
+  已知缓存与驱动值分别保存，未知 capability、混合因子和延迟纹理绑定跳过差异判定；SDL 后端标明未执行驱动查询。
+  驱动回调保留每次消息，关联回调线程上的当前操作，无法关联时省略操作身份并标明来源。
+  资源身份按会话、图形上下文、类型和 native 名称管理，创建分配新身份，存储更新增加代次，删除请求独立记录。
+  上下文销毁时移除其资源身份；同号重建与已删除但仍被 GL 引用的对象分别处理。
+  program 链接和二进制加载成功后更新可执行资源代次，失败事件保留原代次。
+  buffer 可变、不可变及 DSA 存储分配记录提交参数与后端绑定对象，`phase=submitted` 表示分配调用已提交；
+  sub-data 写入保留存储代次。手动采集关闭时跳过额外绑定和链接状态查询，证据读取失败结束采集并记录错误。
+  纹理分配在实际提交入口记录 mip 层、立方体面、尺寸和格式，DSA 使用显式对象编号；
+  绑定式分配查询后端对应目标，proxy 查询跳过记录，缓存更新不重复增加存储代次。
+  像素证据只在手动会话选中对象且启用 `PIXELS` 时采集。pass 读取已分配的颜色、深度目标与活跃 2D sampler，
+  同次采集的纹理别名共用读取；不同采集事件分别保存。framebuffer 采样使用当前绘制目标，保留 viewport 偏移。
+  像素读取直接调用后端并恢复临时绑定，避免产生额外的游戏状态变化事件；整数颜色保留完整 32 位取值。
+  PBR 图集上传时按需导出各 mip 的 PNG，保存到会话旁的 `.images` 目录，JSONL 记录相对路径和资源身份。
+  读取、保存或恢复失败结束会话；SDL GPU 暂无同步像素读取，事件记录 `backend_readback_unavailable`。
 - `moltenvk/`：macOS MoltenVK 原生库与独立 core plugin 分发 jar，不并入主 jar。
 
 ## 构建模型
@@ -37,9 +61,85 @@ moltenvk（独立分发，不参与主 jar 合并）
 - `celeritas-common`：`api project(':glsm')`，无 resources。
 - `shader`：`api project(':glsm') + project(':GTNHLib') + project(':celeritas-common')`，无 resources。
 - `lwjgl2-backend`、`sdl-gpu`：渲染后端，依赖 `glsm`。
+- CPU 计时经 `RenderProfiling` 进入 debugger 的 `JgdtRenderProfilerImpl`，由 JGDT 分发
+  区间、标记、帧和数值指标。每线程仅保存关联帧号、任务编号与 scope 所需的嵌套状态，
+  关闭开关后仍结束已有区间。业务计数器累计快照供各消费者独立计算增量。
+  区块任务同时记录排队与执行耗时，上传记录顶点和索引字节及去重后的 section 数。
+  `TaskTrace` 保存提交编号、帧号与时间，随构建结果进入上传队列；执行区间及其嵌套区间保留任务编号。
+  debugger 通过 JGDT 标记发送带任务与帧关联的排队、执行、取消、失败、结果丢弃与上传事件。上传结果关联共享批次 CPU 区间，
+  每个结果分别记录提交字节数；批次结束时记录提交成功或批次失败，GPU 完成时间由 GPU 证据提供。
+  关闭采集后已有任务继续记录终态，新任务停止分配编号；世界退出时待上传结果记录为丢弃。
+  队列长度与忙碌 worker 数按 builder 分别保存并求和，builder 销毁时删除对应记录。
+  云网格、TESR、实体重放和 SDL 后端沿同一接口提交区间与指标；异步云任务和 SDL 上传
+  在入队时保存帧号与可选时间戳，子区间继承父任务帧号。动态对象说明仅写入采样区间的 detail。
+  SDL 帧指标按 FrameState 分别保存，传输指标按线程对象保存，生命周期结束时移除。
+  `GLSMPerfDebug` 经 `GlPerfDiagnostics` 委托 debugger 中的 GL 诊断实现，FFP、流式绘制、
+  客户端数组上传与 fence 时间进入同一个 CPU collector。已测量的起止时间直接录入，
+  保留执行线程和父区间帧号。辅助来源计数按线程汇总，使用独立的全局计数器基线；
+  来源由调用方显式提供，辅助计数、缓存与调度器数据发送为 JGDT 数值指标。不同 provider 使用稳定编号，
+  线程计数在空闲时归零，退出线程在最后一次归零后移除。遮挡搜索在执行线程结束区间，并记录提交帧和排队耗时。
+- PBR 资源和 shader 状态经 `PbrDiagnostics`、`ShaderDiagnostics` 写入手动现场采集。
+  shader 复制颜色、坐标、阶段和材质 ID，事件继承当前对象与异步任务的操作身份。
+  PBR 加载、缺失、失败、图集上传与关闭使用资源名称和类型筛选，异常保留完整异常栈。
+  每次事件独立保存，共用会话序号；普通产物未安装接收器，关闭采集时跳过对象读取。
+  阴影视图与 composite、shadow composite、final 操作按实际执行范围建立作用域，纯 compute pass 同样记录。
+  程序选择关联资源身份与输出附件，选中操作在支持的 GL 后端发出包含 session、frame、view、operation 的 marker，
+  JSONL 保存相同标签及发送结果，供外部抓帧对照。异常退出恢复父操作。
+- 地形现场证据经 `TerrainCapture` 关联任务提交、worker 执行、延迟捕获、网格安装和绘制批次。
+  异步操作保存提交时的帧与对象，通过父操作编号关联；旧会话任务进入新会话时停止采集。
+  DEBUG 产物为 section 生命周期及每个 pass 的网格分配身份；透明排序更新索引代次并保留构建来源。
+  批次缓存保存实际命令对应的 section，筛选匹配任一成员时记录整批状态，字段标明 `shared_batch`。
+  GPU 裁剪分别保存输出槽位归属和实际间接命令；按需读取后恢复原 buffer 绑定。
+  SDL 阴影体素化记录 section 提供的顶点范围和 region 内调用偏移，随后在同一操作中记录程序与实际 compute 提交。
+  相邻范围合并后仍保留每个 section 的贡献，按成员筛选时状态归属为整个共享批次。
+  可选 GPU 命令读取抛出异常时，采集写入失败事件与终态并输出日志，渲染继续执行。
+  普通产物跳过诊断编号分配、网格来源数组与批次成员列表。
+  地形资源证据在模型 quad 和 vanilla 缓冲编码前复制材质、位置、UV、颜色、光照与法线，
+  AO 决策、光照缓存和面插值按发生次数写入同一构建操作。记录分别标明世界与 section 局部坐标。
+  shader 源码、兼容变换和 SDL 交叉编译结果通过 `ShaderCapture` 写入资源事件，二进制使用 Base64。
+  重定向器的启动配置由 DEBUG 入口传入；Celeritas 的 GL 对象名称和阶段分组统一调用 GLSM `GLDebug`。
+- Iris 阶段计时经 `RenderStageDiagnostics` 进入统一 CPU collector。世界 pass 按线程保存嵌套状态，
+  finally 结束内层 pass 后恢复外层阶段。RenderGlobal 保留原始起止时间；实体与地形的分段累计时间
+  作为独立工作量，按线程、阶段和 pass 向 JGDT 输出总量、最大值、样本数及帧范围。
+  主循环细分阶段由 debugger 保存时间戳，在帧区间结束前清理未结束阶段；任务队列计时保留首次
+  条件检查的开始时间，并在 tick 之前结束。跳过世界渲染时，渲染准备阶段仍正常结束。
+- GL 状态诊断经 `RenderStateDiagnostics` 进入 debugger，shader 复制主 framebuffer、
+  顶点属性名和 fullscreen 历史纹理等数据。debugger 保存阶段和事件计数，使用 GLSM 查询状态，
+  临时纹理单元在 finally 中恢复。实时开关关闭时跳过查询，重复事件逐条输出。
+- 像素探针经 `RenderPixelDiagnostics` 进入 debugger，shader 复制纹理编号、尺寸和 DH 状态。
+  每个同步探针通过 `PixelReadSession` 管理临时 framebuffer，并在同一次调用结束时删除，
+  恢复读写 framebuffer、read buffer、纹理绑定和 pixel-pack 状态。颜色、深度读取分别选择
+  对应附件，当前 framebuffer 采样包含 viewport 偏移；不完整附件与读取异常持续记录。
+- GPU 计时调用经 glsm/profiling/GpuTimings 进入 debugger 的 OpenGlGpuProfilerImpl。
+  查询按原生上下文生命周期保存，以起止查询均可用作为读取条件。结果携带原始帧号、视图、阶段、
+  地形通道名称、线程与上下文代次。完成结果发送到 Tracy，失败、取消和容量不足逐次记录日志。
+  普通变体未安装实现时直接返回关闭状态。
+  上下文销毁前删除当前查询；原生销毁已完成时取消对应记录，禁止访问其他上下文的同号查询。
+  `TracyGpuTimelineImpl` 通过 JGDT 发布同一组查询结果，独立分配 16 位查询编号，
+  结果发布后释放编号。每个真实上下文首次连接 Tracy GPU 时读取一次驱动时间进行校准。
+  GPU 区间必须属于当前 Tracy 连接，重连后丢弃旧连接的延迟结果并重置查询编号。
+- 调试通过手动启用工具复现问题。自动掉帧监测、报告和专用会话日志已移除；
+  诊断消息逐条进入游戏日志。呈现事件直接交给崩溃记录，保留帧号与提交会话关联。
+  性能 HUD 的 FPS、1% low 与轻量统计位于公共模块，普通 Jar 可独立使用。
+- `RecordingExports` 管理 JDK Recording 生命周期，JGDT 负责 JFR 事件。`FrameCapture`
+  通过 JGDT 加载 RenderDoc、触发抓帧并读取文件结果；根项目负责启动配置和帧边界。
+  DEBUG 变体在客户端初始化时注册抓帧与 JFR 导出热键，世界内按键复用上述接口。
 - `moltenvk`：只打包 core plugin 与 macOS 原生库，输出独立 jar。
 
 ### 打包
+
+JGDT 全部模块使用官方 Maven 仓库 `https://repo.morphismmc.net/releases`，group 为
+`net.morphismmc.jgdt`。八个模块固定为 `0.1.0`，Tracy 固定为 `0.15.0-0.1.0`，
+连接生命周期与验证方式见 [Tracy 连接修复](compat/tracy.md)。
+依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
+Tracy 的六个平台 native 分类器在业务字节码降级后并入 DEBUG Jar。保留 JGDT 原包名、
+service 注册、Java 11/25 版本化类和 native 校验文件，JFR 录制实现放在 Java 21 目录。
+早期入口将 JGDT 和 JFR 包排除出 LaunchClassLoader 转换，将 `jdk.jfr` 委托给平台类加载器，
+确保版本化类通过 URLClassLoader 加载。`verifyJgdtArtifacts` 在 Java 21/25 验证实际
+Tracy native、JGDT JFR 事件和完整资源；普通包同时检查依赖隔离。
+九个模块的代表类型必须从同一个 DEBUG Jar 加载；验证进程的 classpath 只提供最终产物和宿主依赖。
+
+普通版与 DEBUG 版共用一次 remap。`debugJar` 合并公共输出、DEBUG 入口和 debugger，`remapDebugJar` 生成完整映射结果；`remapJar` 按 DEBUG 实际编译输出移除专属类、资源和 refmap 条目，再放入普通入口。两种变体独立执行 relocation 和降级，最终输出普通 Jar 与 `-debug.jar`。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
 
 - 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
@@ -362,11 +462,9 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
   CTM/emissive 类处理）与 `BlockQuadTransformerHolder`（注册与分发）。
 - **`celeritas/`**：`Shaders` —— 注册/清除 Embeddium 的 `ShaderProvider` 挂载点。
 - **`command/`**：`TogglePassCommand` —— dev 环境调试命令，切换渲染 pass。
-- **`debug/`**：`ActiniumDiagnostics`（生产诊断日志）、`ActiniumStartupDebugConfig`、
+- **`debug/`**：`MinecraftRenderCaptures`（游戏对象身份）、`ActiniumStartupDebugConfig`、
   `CoreProfileContextAttributes`、`OpenGlVersion`（GL 版本检测）。
-  世界渲染清单启用后，区块任务将贡献网格的方块位置随构建结果交给渲染线程。
-  `TerrainRenderInventory` 按区块节累计已安装网格与主视图绘制候选，
-  `WorldRenderInventory` 记录实体渲染回调并将会话快照交给后台线程写入 TSV。
+  手动采集将构建任务、网格代次、实际绘制批次与实体渲染操作写入同一会话。
 - **`gui/`**：`ActiniumVideoOptionsScreen`（自绘视频选项屏）、`ActiniumGameOptionPages`、
   `ActiniumWindowModeController` / `FullscreenMode`、`MinecraftOptionsStorage` /
   `VanillaBooleanOptionBinding`、`VintageDrawContext` / `VintageInteractionContext`。
@@ -471,7 +569,7 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
   - `gl.*`：GL 设备抽象与状态管理 —— `device.RenderDevice`/`DrawCommandList`（命令列表
     架构）、`arena.GlBufferArena` + `staging.*`（缓冲竞技场与映射暂存）、`buffer.*`
     （immutable/mutable buffer）、`state.GlStateTracker`、`shader.*`/`shader.uniform.*`、
-    `tessellation.*`、`sync.GlFence`、`profiling.TimerQueryManager`、`debug.GLDebug`、
+    `tessellation.*`、`sync.GlFence`、`profiling.GpuTimings`、`debug.GLDebug`、
     `attribute/array/functions/util`。
   - `render.chunk.*`：区块渲染核心 —— `region.RenderRegionManager`（区域管理）、
     `compile.executor.ChunkBuilder`（异步编译线程池）、`compile.buffers.ChunkModelBuilder`、
@@ -624,9 +722,9 @@ SSBO 缓存同时保存 generic 绑定和 indexed range 的 offset、size；base
 - **`backend/`**：渲染后端抽象，包括 `RenderBackend`、`BackendManager`、`DebugMessageHandler`。
 - **`compat/`**：`FogHelper`（雾色状态捕获）；`compat/lwjgl/`：`AngelicaCylinder/Disk/
   PartialDisk/Sphere`（替代 LWJGL2 GLU quadric 形状）。
-- **`debug/`**：`GLSMDebug`（详细 draw 日志）、`GLSMPerfDebug` + `GLSMPerfDebugHooks`
-  （周期性能采样；stats provider 列表扩展点允许 celeritas-common 注册调度器/遮挡剔除
-  统计段，主模组注册 fastLit/shadow 段）、`GpuCheckpointTracker`（GPU fence 环形检查点）。
+- **`debug/`**：`GLSMDebug` 和 `GLSMPerfDebug` 向 debugger 提交诊断事件；
+  `GLSMPerfDebugHooks` 的 stats provider 允许 celeritas-common 注册调度器和遮挡剔除统计，
+  主模组注册 fastLit/shadow 统计。`GpuCheckpointTracker` 管理 GPU fence 环形检查点。
 - **`dsa/`**：`DSAAccess` 接口 + `DSACore/DSAARB/DSAEXT/DSAUnsupported` —— Direct State
   Access 分层实现。
 - **`ffp/`**（固定管线模拟）：`ShaderManager`、`Program`/`ProgramUniformState`、

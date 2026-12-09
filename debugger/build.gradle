@@ -1,0 +1,85 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { url = uri('https://repo.morphismmc.net/releases') } }
+        filter { includeGroup('net.morphismmc.jgdt') }
+    }
+}
+
+configurations {
+    jgdtLibraries {
+        canBeConsumed = false
+        transitive = false
+    }
+    implementation.extendsFrom(jgdtLibraries)
+}
+
+dependencies {
+    api project(':glsm')
+    compileOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
+    def jgdtVersion = '0.1.0'
+    ['profiler', 'itt', 'jfr', 'renderdoc', 'nvtx', 'signpost', 'pix', 'aftermath'].each { module ->
+        jgdtLibraries "net.morphismmc.jgdt:jgdt-${module}:${jgdtVersion}"
+    }
+    def tracyVersion = '0.15.0-0.1.0'
+    jgdtLibraries "net.morphismmc.jgdt:jgdt-tracy:${tracyVersion}"
+    ['windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64'].each { target ->
+        jgdtLibraries "net.morphismmc.jgdt:jgdt-tracy:${tracyVersion}:natives-${target}"
+    }
+}
+
+def verifyJgdt = tasks.register('verifyJgdtDependencies') {
+    group = 'verification'
+    def checksums = layout.projectDirectory.file('jgdt-checksums.sha256')
+    inputs.file(checksums)
+    inputs.files(configurations.jgdtLibraries)
+    doLast {
+        def expected = checksums.asFile.readLines('UTF-8').collectEntries { line ->
+            def fields = line.split('  ', 2)
+            [(fields[1]): fields[0]]
+        }
+        def artifacts = configurations.jgdtLibraries.files
+        if (artifacts.collect { it.name }.toSet() != expected.keySet()) {
+            throw new GradleException('JGDT artifact set differs from the pinned checksums')
+        }
+        artifacts.each { artifact ->
+            def digest = MessageDigest.getInstance('SHA-256')
+            artifact.withInputStream { input ->
+                byte[] buffer = new byte[65536]
+                int length
+                while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length)
+            }
+            if (digest.digest().encodeHex().toString() != expected[artifact.name]) {
+                throw new GradleException("JGDT checksum mismatch: ${artifact.name}")
+            }
+        }
+    }
+}
+
+tasks.named('compileJava') { dependsOn verifyJgdt }
+tasks.named('check') { dependsOn verifyJgdt }
+
+sourceSets {
+    jfr {
+        compileClasspath += sourceSets.main.output
+    }
+}
+
+tasks.named('compileJfrJava', JavaCompile) {
+    options.release.set(21)
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('compileRuntimeJava', JavaCompile) {
+    source = fileTree('src/main/java') { include 'com/gtnewhorizons/angelica/debugger/runtime/**/*.java' }
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir('classes/java/runtime'))
+    options.release.set(21)
+    options.encoding = 'UTF-8'
+}

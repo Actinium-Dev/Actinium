@@ -91,7 +91,7 @@ GL 标量的 `getFlag`、`HashMap.getNode`、fair read lock 判定、`ThreadLoca
 
 部件提交已有 `ModelSubmission`、plain/atlas `ModelTarget`、group 和提交标志复用。`queueAndRecord(ModelTarget, ...)` 已直接使用这些结果，后续停止新增目标或 group 缓存。现有 pose 栈也已预分配，GPU local pose 继续按已有条件工作。
 
-当前 `storeModel/addCubes` 的剩余工作集中在逐部件 `selectTemplateInput` 与逐 cube 写 pose、属性和 UV。工作树已有紧凑输入与 `MultiCubeInputPolicy`。先沿 `enableEntityRenderDiagnostics` 统计 template、packed cube、compact cube 的部件量与字节数，复用已有 CPU 矩阵、上传、复制、draw 和 prepare 计数。OpenGL 核对其真实 mesh/run 下的多 cube 路由；Vulkan 核对自身 compact 分支的实际命中。若策略判断继续占显著 CPU 时间，再复用相同 group/pass generation 下的决策，mesh/run 变化时更新。禁止把 GL 阈值直接用于 Vulkan。
+当前 `storeModel/addCubes` 的剩余工作集中在逐部件 `selectTemplateInput` 与逐 cube 写 pose、属性和 UV。已有紧凑输入与 `MultiCubeInputPolicy`。手动采集的 `model_input` 事件记录 template、packed cube、compact cube 的部件量与序列化字节数；CPU 矩阵、上传、复制、draw 和 prepare 使用已有性能计数。OpenGL 核对其真实 mesh/run 下的多 cube 路由；Vulkan 核对自身 compact 分支的实际命中。若策略判断继续占显著 CPU 时间，再复用相同 group/pass generation 下的决策，mesh/run 变化时更新。禁止把 GL 阈值直接用于 Vulkan。
 
 ### 4. 两后端的材质处理
 

@@ -1,6 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.culling;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
@@ -80,6 +83,7 @@ class SectionRenderDataStorageMetaGLTest extends GLStateManagerIntegrationFixtur
     private SectionRenderDataStorage sortedStorage;
     private GpuCullingMode previousMode;
     private MultiDrawMode previousMultiDrawMode;
+    private boolean previousDebug;
 
     @BeforeAll
     static void requireComputeContext() {
@@ -89,6 +93,8 @@ class SectionRenderDataStorageMetaGLTest extends GLStateManagerIntegrationFixtur
 
     @BeforeEach
     void setUp() {
+        previousDebug = DebugCapabilities.isAvailable();
+        DebugCapabilities.install(true);
         // Publishing to the section mirror requires the compute path, and the compute path needs the indirect multidraw
         // mode, so both switches are saved and restored.
         this.previousMode = GpuCulling.mode();
@@ -117,8 +123,41 @@ class SectionRenderDataStorageMetaGLTest extends GLStateManagerIntegrationFixtur
             } finally {
                 EmbeddiumRuntimeOptions.setChunkMultiDrawMode(() -> this.previousMultiDrawMode);
                 GpuCulling.setMode(this.previousMode);
+                DebugCapabilities.install(previousDebug);
             }
         }
+    }
+
+    @Test
+    void meshGenerationPreservesBuildThroughSortingAndChangesOnReplacement() {
+        int section = LocalSectionIndex.pack(1, 2, 3);
+        Map<ModelQuadFacing, VertexRange> ranges = Map.of(ModelQuadFacing.UNASSIGNED, new VertexRange(0, 4));
+        GlBufferArena indices = this.resources.getOrCreateIndexArena(this.commandList);
+        CaptureContext build = new CaptureContext("build-session", 12, 1, 8, 0,
+            new RenderSubject(RenderSubject.Kind.SECTION, Map.of("x", "9", "y", "6", "z", "3")), true);
+        CaptureContext sort = new CaptureContext("sort-session", 16, 1, 4, 0, build.subject(), true);
+        sortedStorage.setMeshes(section, upload(resources.getGeometryArena(), 64), upload(indices, 24), ranges);
+        sortedStorage.attachCapture(section, build, false);
+        var first = sortedStorage.captureMesh(section);
+        assertNotNull(first);
+        assertSame(build, first.build());
+        sortedStorage.replaceIndexBuffer(section, upload(indices, 24));
+        sortedStorage.attachCapture(section, sort, true);
+        var sorted = sortedStorage.captureMesh(section);
+        assertEquals(first.generation(), sorted.generation());
+        assertNotEquals(first.indexGeneration(), sorted.indexGeneration());
+        assertSame(build, sorted.build());
+        assertSame(sort, sorted.sort());
+        sortedStorage.onBufferResized();
+        assertSame(sorted, sortedStorage.captureMesh(section));
+        sortedStorage.removeMeshes(section);
+        assertNull(sortedStorage.captureMesh(section));
+        sortedStorage.setMeshes(section, upload(resources.getGeometryArena(), 64), upload(indices, 24), ranges);
+        var replacement = sortedStorage.captureMesh(section);
+        assertNotEquals(first.generation(), replacement.generation());
+        assertNotEquals(sorted.indexGeneration(), replacement.indexGeneration());
+        assertNull(replacement.build());
+        assertNull(replacement.sort());
     }
 
     @Test

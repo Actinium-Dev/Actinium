@@ -16,6 +16,13 @@ public class ChunkSortOutput extends ChunkTaskOutput {
     }
 
     @Override
+    public long uploadBytes() {
+        long bytes = 0;
+        for (SortedMesh mesh : this.meshes.values()) bytes += mesh.indexData().getLength();
+        return bytes;
+    }
+
+    @Override
     public void delete() {
         for (SortedMesh data : this.meshes.values()) {
             data.indexData().free();

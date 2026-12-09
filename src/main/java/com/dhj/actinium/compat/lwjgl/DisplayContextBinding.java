@@ -4,6 +4,7 @@ import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.context.NativeContextHandle;
+import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import org.lwjgl.opengl.ContextGL;
 import org.lwjgl.opengl.DrawableGL;
 
@@ -34,7 +35,11 @@ public final class DisplayContextBinding {
 
     public static ContextGL captureDisplayContextBeforeDestroy(DrawableGL drawable, boolean displayCreated) {
         if (SdlGpuBootstrap.isActive()) return null;
-        return displayCreated && drawable != null ? drawable.getContext() : null;
+        ContextGL context = displayCreated && drawable != null ? drawable.getContext() : null;
+        if (context != null) {
+            abortBeforeContextDestroy(context, false, ((NativeContextHandle) (Object) context).actinium$nativeHandle());
+        }
+        return context;
     }
 
     public static void bindIfNativeCurrent(Object contextToken, long contextHandle) {
@@ -67,16 +72,22 @@ public final class DisplayContextBinding {
     }
 
     public static void abortBeforeContextDestroy(Object contextToken, boolean shared, long nativeHandle) {
+        if (!SdlGpuBootstrap.isActive() && nativeHandle != 0L
+            && WindowBackends.get().currentContextHandle() == nativeHandle) {
+            GpuTimings.closeCurrentContext();
+        }
     }
 
     public static void retireDestroyedContext(Object contextToken, long nativeHandle) {
         if (nativeHandle <= 0L) {
+            GpuTimings.retireContext(contextToken);
             GLStateManager.retireDrawableContext(contextToken);
         }
     }
 
     public static void retireDestroyedDisplayContext(Object contextToken) {
         if (contextToken != null) {
+            GpuTimings.retireContext(contextToken);
             GLStateManager.retireDisplayContext(contextToken);
         }
     }

@@ -4,12 +4,12 @@ import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizon.gtnhlib.util.font.IFontParameters;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
+import com.gtnewhorizons.angelica.client.font.FontRenderCapture;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
@@ -23,9 +23,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-
-import java.awt.image.BufferedImage;
-import java.io.InputStream;
+import java.util.Map;
 
 @Mixin(FontRenderer.class)
 public abstract class MixinFontRenderer implements FontRendererAccessor, IFontParameters {
@@ -68,21 +66,6 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     private void actinium$injectBatcher(GameSettings settings, ResourceLocation fontLocation, TextureManager texManager,
         boolean unicodeMode, CallbackInfo ci) {
         actinium$textureManager = texManager;
-        if (Boolean.getBoolean("actinium.fontDebug")) {
-            Logger log = LogManager.getLogger("ActiniumFontDebug");
-            log.info("charWidth-probe renderer={} unicode={} space={} A={} a={} m={} M={} W={}",
-                getClass().getName(), unicodeMode,
-                this.charWidth[32], this.charWidth[65], this.charWidth[97], this.charWidth[109], this.charWidth[77], this.charWidth[87]);
-            try (InputStream in = Minecraft.getMinecraft().getResourceManager()
-                    .getResource(this.locationFontTexture).getInputStream()) {
-                BufferedImage img = TextureUtil.readBufferedImage(in);
-                log.info("fontimg-probe renderer={} loc={} img={}x{} px(8,8)={} px(40,40)={}",
-                    getClass().getName(), this.locationFontTexture, img.getWidth(), img.getHeight(),
-                    Integer.toHexString(img.getRGB(8, 8)), Integer.toHexString(img.getRGB(40, 40)));
-            } catch (Exception e) {
-                log.info("fontimg-probe renderer={} loc={} FAILED {}", getClass().getName(), this.locationFontTexture, e);
-            }
-        }
     }
 
     @Inject(method = "drawString(Ljava/lang/String;FFIZ)I", at = @At("HEAD"), cancellable = true)
@@ -123,10 +106,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             if (splash) {
                 argb = currentArgb;
             }
-            if (Boolean.getBoolean("actinium.fontDebug")) {
-                actinium$LOGGER.info("font-draw-zero text='{}' splash={} glColor=0x{} argbOut=0x{}",
-                    text, splash, Integer.toHexString(currentArgb), Integer.toHexString(argb));
-            }
+            FontRenderCapture.color(splash, currentArgb, argb);
         }
 
         this.red = (argb >> 16 & 255) / 255.0F;
@@ -155,10 +135,9 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             }
         }
         if (actinium$batcher == null) {
-            if (Boolean.getBoolean("actinium.fontDebug")) {
-                actinium$LOGGER.info("font-batcher-lazy-create renderer={} textureManager={}",
-                    ((Object) this).getClass().getName(), this.actinium$textureManager);
-            }
+            FontRenderCapture.event("font_batcher_create", () -> Map.of(
+                "renderer", ((Object) this).getClass().getName(),
+                "textureManager", this.actinium$textureManager == null ? "none" : this.actinium$textureManager.getClass().getName()));
             actinium$batcher = new BatchingFontRenderer(
                 (FontRenderer) (Object) this,
                 this.charWidth,

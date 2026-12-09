@@ -3,6 +3,8 @@ package com.dhj.actinium.render.terrain.voxelization;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
@@ -17,6 +19,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.debug.ShaderRenderCaptures;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -46,8 +49,12 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         try {
             compute.use();
             pipeline.prepareShadowVoxelizationCompute(matrices.modelView(), format);
-            walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink);
-            this.sink.flush();
+            VoxelizationCapture capture = RenderCaptures.isActive() ? new VoxelizationCapture() : null;
+            walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture);
+            try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name())) {
+                ShaderRenderCaptures.program("compute", compute.getProgramId());
+                this.sink.flush();
+            }
         } finally {
             this.sink.discard();
             ProgramUniforms.clearActiveUniforms();
@@ -58,15 +65,20 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
 
     static void walkPass(ChunkRenderListIterable lists, TerrainRenderPass pass, CameraTransform occlusionCamera,
                          CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink) {
+        walkPass(lists, pass, occlusionCamera, camera, useBlockFaceCulling, sink, null);
+    }
+
+    static void walkPass(ChunkRenderListIterable lists, TerrainRenderPass pass, CameraTransform occlusionCamera,
+                         CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink, VoxelizationCapture capture) {
         int regions = lists.getNumRegions();
         for (int index = 0; index < regions; index++) {
             ChunkRenderList list = lists.getRegion(pass.isReverseOrder() ? regions - index - 1 : index);
-            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(), sink);
+            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(), sink, capture);
         }
     }
 
     private static void walkRegion(ChunkRenderList list, TerrainRenderPass pass, CameraTransform occlusionCamera,
-                                   CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink) {
+                                   CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink, VoxelizationCapture capture) {
         RenderRegion region = list.getRegion();
         SectionRenderDataStorage storage = region.getStorage(pass);
         if (storage == null) {
@@ -100,8 +112,10 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
                         return;
                     }
                     bound = true;
+                    if (capture != null) capture.region();
                 }
                 sink.range(start, end - start);
+                if (capture != null) capture.range(region, storage, section, start, end - start);
             }
         }
     }

@@ -3,6 +3,22 @@ package com.dhj.actinium.render.terrain.voxelization;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureOptions;
+import com.gtnewhorizons.angelica.debugger.scene.CaptureSession;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureFilter;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import org.junit.jupiter.api.io.TempDir;
 import dhj.embeddedt.embeddium.impl.common.util.NativeBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
@@ -55,6 +71,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
@@ -66,6 +84,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     private CommandList commands;
     private RenderRegionManager regions;
     private GpuCullingMode previousCullingMode;
+    @TempDir Path captureDirectory;
 
     @BeforeEach
     void setUp() {
@@ -90,6 +109,101 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void compactRangesMatchTheTerrainBatchWithFaceCulling() {
         this.assertRangesMatch(SOLID, true);
+    }
+
+    @Test
+    void selectedSectionRetainsSharedVoxelRangesAndInvocationOffsets() throws Exception {
+        boolean previousDebug = DebugCapabilities.isAvailable();
+        DebugCapabilities.install(true);
+        try (CaptureSession session = CaptureSession.create(captureDirectory)) {
+            RenderCaptures.install(session);
+            session.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.SECTION, "x=0;y=0;z=0"),
+                EnumSet.of(CaptureEvidence.RESOURCES)));
+            assertTrue(session.request(CaptureSession.Mode.NEXT_FRAME));
+            session.beginFrame(1, Map::of);
+            List<ChunkRenderList> lists = List.of(populate(0, SOLID), populate(8, SOLID));
+            for (var list : lists) {
+                RenderRegion region = list.getRegion();
+                for (int x = 0; x < 2; x++) region.addSection(new RenderSection(region, region.getChunkX() + x, 0, 0, 0));
+            }
+            RangeCollector sink = new RangeCollector();
+            VoxelizationCapture capture = new VoxelizationCapture();
+            ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture);
+            try (CaptureScope scope = capture.open(SOLID.name())) {
+                assertTrue(scope.selected());
+                assertEquals(RenderSubject.Kind.PASS, session.context().subject().kind());
+            }
+            session.endFrame(true);
+            JsonObject event = Files.readAllLines(session.status().file()).stream()
+                .map(line -> JsonParser.parseString(line).getAsJsonObject())
+                .filter(record -> record.get("type").getAsString().equals("terrain_voxel_batch"))
+                .findFirst().orElseThrow().getAsJsonObject("data");
+            assertEquals("shared_batch", event.get("stateScope").getAsString());
+            assertEquals(lists.size(), event.get("regionCount").getAsInt());
+            List<IntSet> observed = List.of(new IntAVLTreeSet(), new IntAVLTreeSet());
+            int[] invocations = new int[lists.size()];
+            for (var value : event.getAsJsonArray("inputRanges")) {
+                JsonObject range = value.getAsJsonObject();
+                int region = range.get("regionIndex").getAsInt();
+                int first = range.get("firstVertex").getAsInt();
+                int count = range.get("vertexCount").getAsInt();
+                assertEquals(invocations[region], range.get("firstInvocation").getAsInt());
+                invocations[region] += count;
+                for (int vertex = first; vertex < first + count; vertex++) observed.get(region).add(vertex);
+                assertTrue(range.get("sectionId").getAsLong() > 0);
+                assertTrue(range.getAsJsonObject("mesh").get("meshGeneration").getAsLong() > 0);
+            }
+            assertEquals(sink.vertices, observed);
+            captureAnimatedAndEmptySections(session, lists.getFirst());
+        } finally {
+            DebugCapabilities.install(previousDebug);
+        }
+    }
+
+    private void captureAnimatedAndEmptySections(CaptureSession session, ChunkRenderList list) throws Exception {
+        assertTrue(session.request(CaptureSession.Mode.NEXT_FRAME));
+        session.beginFrame(2, Map::of);
+        RenderRegion region = list.getRegion();
+        SectionRenderDataStorage storage = region.getStorage(SOLID);
+        DirectMultiDrawBatch batch = new DirectMultiDrawBatch(16);
+        float[] translation = { 1.5f, -7.25f, 2.0f };
+        try {
+            BatchAssembler.fillRegion(batch, region, storage, list, CAMERA, SOLID, false, (section, offset) -> {
+                if (section.getChunkX() != 0) return false;
+                System.arraycopy(translation, 0, offset, 0, 3);
+                return true;
+            }, new float[3], (selectedStorage, section, slices, x, y, z) -> {
+                DirectMultiDrawBatch animated = new DirectMultiDrawBatch(ModelQuadFacing.COUNT);
+                try {
+                    BatchAssembler.fillSection(animated, selectedStorage, section, slices);
+                    try (CaptureScope scope = TerrainCapture.batch(animated, region, selectedStorage, SOLID.name(),
+                            "animated_individual", x, y, z)) {
+                        assertTrue(scope.selected());
+                        assertEquals(section, animated.sectionCommands().getFirst().sectionIndex());
+                    }
+                } finally {
+                    animated.delete();
+                }
+            });
+            assertEquals(1, batch.sectionCommands().size());
+            assertEquals(LocalSectionIndex.pack(1, 0, 0), batch.sectionCommands().getFirst().sectionIndex());
+            int before = batch.size();
+            BatchAssembler.fillSection(batch, storage, LocalSectionIndex.pack(2, 0, 0), ModelQuadFacing.ALL);
+            assertEquals(before, batch.size());
+            assertEquals(1, batch.sectionCommands().size());
+            try (CaptureScope scope = TerrainCapture.batch(batch, region, storage, SOLID.name(), "direct", 0, 0, 0)) {
+                assertFalse(scope.selected());
+            }
+        } finally {
+            batch.delete();
+            session.endFrame(true);
+        }
+        List<JsonObject> draws = Files.readAllLines(session.status().file()).stream()
+            .map(line -> JsonParser.parseString(line).getAsJsonObject())
+            .filter(record -> record.get("type").getAsString().equals("terrain_draw_batch")).toList();
+        assertEquals(1, draws.size());
+        var offset = draws.getFirst().getAsJsonObject("data").getAsJsonArray("animationOffset");
+        for (int i = 0; i < translation.length; i++) assertEquals(translation[i], offset.get(i).getAsFloat());
     }
 
     @Test

@@ -134,8 +134,9 @@ final class GlStreamingRing {
         if (pendingBytes > 0) {
             final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
             final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE) : 0L;
-            fences.enqueue(GLSMBuffers.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), pendingBytes);
-            if (perfDebugEnabled) {
+            try {
+                fences.enqueue(GLSMBuffers.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), pendingBytes);
+            } finally {
                 GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE, perfStart);
             }
             pendingBytes = 0;
@@ -181,12 +182,13 @@ final class GlStreamingRing {
         final long deadline = System.nanoTime() + SYNC_WAIT_TOTAL_NANOS;
         long remainingNanos = SYNC_WAIT_TOTAL_NANOS;
         int status;
-        do {
-            status = GLSMBuffers.glClientWaitSync(fenceId, GL32.GL_SYNC_FLUSH_COMMANDS_BIT,
-                Math.min(SYNC_WAIT_SLICE_NANOS, remainingNanos));
-            remainingNanos = deadline - System.nanoTime();
-        } while (status == GL32.GL_TIMEOUT_EXPIRED && remainingNanos > 0);
-        if (perfDebugEnabled) {
+        try {
+            do {
+                status = GLSMBuffers.glClientWaitSync(fenceId, GL32.GL_SYNC_FLUSH_COMMANDS_BIT,
+                    Math.min(SYNC_WAIT_SLICE_NANOS, remainingNanos));
+                remainingNanos = deadline - System.nanoTime();
+            } while (status == GL32.GL_TIMEOUT_EXPIRED && remainingNanos > 0);
+        } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_WAIT, perfStart);
         }
         if (!signaled(status)) {

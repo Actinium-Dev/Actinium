@@ -6,6 +6,9 @@ import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import org.jetbrains.annotations.Nullable;
+import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A fixed-size queue for building a draw-command list, usable with either direct or indirect multidraw.
@@ -19,6 +22,27 @@ public abstract class MultiDrawBatch {
     protected int size;
 
     protected int maxElementCount;
+    private List<SectionCommands> sectionCommands;
+
+    /** Identifies commands that the assembler actually emitted for one section. */
+    public record SectionCommands(int sectionIndex, int firstCommand, int commandCount) {}
+
+    /** Retains assembled membership in DEBUG artifacts, including batches cached before recording begins. */
+    public final void recordSection(int sectionIndex, int firstCommand) {
+        if (!DebugCapabilities.isAvailable() || size == firstCommand) return;
+        if (sectionCommands == null) sectionCommands = new ArrayList<>();
+        sectionCommands.add(new SectionCommands(sectionIndex, firstCommand, size - firstCommand));
+    }
+
+    /** Returns actual command membership without exposing mutable diagnostic storage. */
+    public final List<SectionCommands> sectionCommands() {
+        return sectionCommands == null ? List.of() : List.copyOf(sectionCommands);
+    }
+
+    /** Copies a GPU-generated batch's section-to-command-slot mapping. */
+    protected final void replaceSectionCommands(List<SectionCommands> commands) {
+        sectionCommands = commands.isEmpty() ? null : new ArrayList<>(commands);
+    }
 
     protected MultiDrawBatch(int capacity) {
         // Always allow room for one extra command, to allow branchless tricks
@@ -36,6 +60,7 @@ public abstract class MultiDrawBatch {
     public void clear() {
         this.size = 0;
         this.maxElementCount = 0;
+        if (sectionCommands != null) sectionCommands.clear();
     }
 
     public abstract void delete();

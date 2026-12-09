@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DebugCountersTest {
 
@@ -39,38 +38,4 @@ class DebugCountersTest {
         assertEquals(500L, afterSecondSample.since(afterFirstSample).transferWaitNanos());
     }
 
-    @Test
-    void dumpReportsTheWindowAndKeepsCumulativeSums() {
-        DebugCounters.advanceReportBaseline();
-        final long updatesBefore = DebugCounters.PBR_ANIM_UPDATES.sum();
-        DebugCounters.PBR_ANIM_UPDATES.add(4L);
-
-        assertEquals("debugCounters[pbrAnimUpdates=4]", DebugCounters.dumpDeltaAndAdvance());
-        assertEquals(updatesBefore + 4L, DebugCounters.PBR_ANIM_UPDATES.sum());
-        assertEquals("", DebugCounters.dumpDeltaAndAdvance());
-    }
-
-    @Test
-    void advanceReportBaselineDropsCountersCollectedBeforeIt() {
-        DebugCounters.PBR_ANIM_DRY_RUNS.add(9L);
-        DebugCounters.advanceReportBaseline();
-        DebugCounters.PBR_ANIM_DRY_RUNS.add(2L);
-
-        assertEquals("debugCounters[pbrAnimDryRuns=2]", DebugCounters.dumpDeltaAndAdvance());
-    }
-
-    @Test
-    void describeOmitsCountersThatDidNotMove() {
-        final DebugCounters.Delta delta = new DebugCounters.Delta(0L, 0L, 0L, 12L, 5L, 0L);
-
-        assertEquals("debugCounters[pbrAnimUpdates=12,pbrAnimDryRuns=5]", delta.describe());
-    }
-
-    @Test
-    void emptyDeltaDescribesNothing() {
-        final DebugCounters.Delta delta = new DebugCounters.Delta(0L, 0L, 0L, 0L, 0L, 0L);
-
-        assertTrue(delta.isEmpty());
-        assertEquals("", delta.describe());
-    }
 }

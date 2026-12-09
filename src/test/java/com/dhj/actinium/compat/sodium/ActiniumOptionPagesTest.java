@@ -20,11 +20,11 @@ class ActiniumOptionPagesTest {
     }
 
     @Test
-    void debugPageIsKeptWhileEnabled() {
+    void ordinaryArtifactIgnoresLegacyPageVisibilityChoice() {
         SodiumGameOptions options = new SodiumGameOptions();
         options.enableDebugTab = true;
 
-        assertEquals(List.of(StandardOptions.Pages.GRAPHICS, StandardOptions.Pages.DEBUG),
+        assertEquals(List.of(StandardOptions.Pages.GRAPHICS),
                 appendedPageIds(options));
     }
 

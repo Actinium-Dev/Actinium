@@ -71,6 +71,7 @@ public final class SdlGpuBootstrap {
             }
         }
         BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.glVersion);
+        GLSMConfig.sdlGpuDebug = options.debug.enableLwjglDebug();
         GLSMConfig.sdlGpuFramesInFlight = advanced.sdlGpuFramesInFlight;
         GLSMConfig.sdlGpuPresenterThread = advanced.sdlGpuPresenterThread;
         GLSMConfig.sdlGpuInitializeFragmentOutputs = advanced.sdlGpuInitializeFragmentOutputs;

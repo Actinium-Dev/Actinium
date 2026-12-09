@@ -2,8 +2,7 @@ package com.dhj.actinium.mixin.vintage.core.terrain;
 
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
-import com.dhj.actinium.debug.GlStateDiffProbe;
-import com.dhj.actinium.debug.WorldRenderInventory;
+import com.dhj.actinium.debug.TerrainPassCapture;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
 import com.dhj.actinium.render.ManagedCodeBoundary;
@@ -21,6 +20,7 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
@@ -211,18 +211,13 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         GlStateManager.bindTexture(this.mc.getTextureMapBlocks().getGlTextureId());
         GlStateManager.enableTexture2D();
 
-        GlStateDiffProbe.Snapshot beforeDhInjection = null;
-        GlStateDiffProbe.Snapshot afterDhInjection = null;
         if (blockLayerIn == BlockRenderLayer.TRANSLUCENT) {
             // Run vanilla's overload so third-party injections anchored inside it stay reachable (its
             // enableLightmap call is one such anchor). Its renderContainer pass draws nothing, since
             // Celeritas owns chunk rendering and never populates that container.
-            // Distant Horizons anchors its deferred transparent LOD pass inside that overload, so the
-            // state is sampled across it: a difference here belongs to DH, one across the draw below
-            // belongs to Celeritas. Both captures are no-ops while the GL debug option is off.
-            beforeDhInjection = GlStateDiffProbe.capture();
-            this.renderBlockLayer(blockLayerIn);
-            afterDhInjection = GlStateDiffProbe.capture();
+            try (CaptureScope ignored = TerrainPassCapture.open("vanilla_translucent", pass)) {
+                this.renderBlockLayer(blockLayerIn);
+            }
         }
 
         this.mc.entityRenderer.enableLightmap();
@@ -232,13 +227,10 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         double d5 = entityIn.lastTickPosZ + (entityIn.posZ - entityIn.lastTickPosZ) * partialTicks;
 
         long drawStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-        GlStateDiffProbe.Snapshot beforeTerrainDraw = GlStateDiffProbe.capture();
-        try {
+        try (CaptureScope ignored = TerrainPassCapture.open(blockLayerIn, pass)) {
             this.renderer.drawChunkLayer(blockLayerIn, d3, d4, d5);
         } finally {
             String layerName = blockLayerIn.name().toLowerCase(Locale.ROOT);
-            GlStateDiffProbe.diffAndPrint("dh-injection-" + layerName + "-pass" + pass, beforeDhInjection, afterDhInjection);
-            GlStateDiffProbe.diffAndPrint("celeritas-draw-" + layerName + "-pass" + pass, beforeTerrainDraw, GlStateDiffProbe.capture());
             RenderDebugHooksHolder.recordRenderGlobalStageTiming("terrain-" + layerName, pass, drawStartNanos);
             ManagedCodeBoundary.exit();
         }
@@ -585,9 +577,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     {
                         ++this.countEntitiesRendered;
                         long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                        if (EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
-                            WorldRenderInventory.recordReplayedEntity(entity, this.renderManager);
-                        } else {
+                        if (!EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
                             EntityRenderCalls.renderStatic(this.renderManager, entity, partialTicks, false);
                         }
                         if (renderCallStartNanos != 0L) {

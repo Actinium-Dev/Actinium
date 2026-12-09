@@ -3,7 +3,8 @@ package com.dhj.actinium.render;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -33,9 +34,9 @@ final class CloudFaceMesh {
     private static final int BUCKET_ALWAYS_DRAWN = 0;
     private static final int BUCKET_WALL_WEDGE = 1;
 
-    private static final Tracy.ZoneId Z_STAMP_WALLS = Tracy.zoneId("cloudFaceStampWalls", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_UPLOAD = Tracy.zoneId("cloudFaceUpload", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_REORDER = Tracy.zoneId("cloudFaceReorder", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_STAMP_WALLS = new ProfilePoint("cloudFaceStampWalls");
+    private static final ProfilePoint Z_UPLOAD = new ProfilePoint("cloudFaceUpload");
+    private static final ProfilePoint Z_REORDER = new ProfilePoint("cloudFaceReorder");
     private final int[] wallStart = new int[WEDGE_COUNT + 1];
     private final int[] plateStart = new int[WEDGE_COUNT + 1];
     private int vao = -1;
@@ -105,13 +106,19 @@ final class CloudFaceMesh {
         orderAnchorX = anchorX;
         orderAnchorZ = anchorZ;
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_STAMP_WALLS);
-        addWalls(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, wallCutCells);
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long stampWallsToken = RenderProfiling.beginCpu(Z_STAMP_WALLS);
+        try {
+            addWalls(shape, anchorX, anchorZ, radiusCells, radiusCellsSq, wallCutCells);
+        } finally {
+            RenderProfiling.endCpu(stampWallsToken);
+        }
 
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_UPLOAD);
-        finishBuild();
-        if (Tracy.FINE_ZONES) Tracy.endZone();
+        long uploadToken = RenderProfiling.beginCpu(Z_UPLOAD);
+        try {
+            finishBuild();
+        } finally {
+            RenderProfiling.endCpu(uploadToken);
+        }
     }
 
     private static int packFace(int cellX, int cellZ, int dir, int flags) {
@@ -198,7 +205,7 @@ final class CloudFaceMesh {
     }
 
     void reorder(int anchorX, int anchorZ) {
-        if (Tracy.FINE_ZONES) Tracy.beginZone(Z_REORDER);
+        long reorderToken = RenderProfiling.beginCpu(Z_REORDER);
         try {
             final int driftX = anchorX - buildAnchorX;
             final int driftZ = anchorZ - buildAnchorZ;
@@ -217,7 +224,7 @@ final class CloudFaceMesh {
             orderAnchorX = anchorX;
             orderAnchorZ = anchorZ;
         } finally {
-            if (Tracy.FINE_ZONES) Tracy.endZone();
+            RenderProfiling.endCpu(reorderToken);
         }
     }
 

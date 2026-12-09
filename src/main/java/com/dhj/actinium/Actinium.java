@@ -1,5 +1,8 @@
 package com.dhj.actinium;
 
+import java.util.Map;
+import java.util.LinkedHashMap;
+
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
@@ -9,8 +12,7 @@ import com.dhj.actinium.compat.neofontrender.NeoFontRenderCompat;
 import com.dhj.actinium.compat.neverenoughanimations.NeverEnoughAnimationsAlphaOverride;
 import com.dhj.actinium.config.ActiniumConfig;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
-import com.dhj.actinium.debug.ActiniumDiagnostics;
-import com.dhj.actinium.debug.AutoEnterRecentWorldDebug;
+import com.dhj.actinium.debug.DebugEntrypoint;
 import com.dhj.actinium.hud.runtime.PerformanceIndicators;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderer;
@@ -147,45 +149,30 @@ public class Actinium {
             }
         });
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
+        DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
-            @Override
-            public boolean pbrDebugEnabled() {
-                return ActiniumRuntimeOptions.pbrDebugEnabled();
-            }
 
-            @Override
-            public boolean enableActiniumGlDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGlDebug;
-            }
 
-            @Override
-            public boolean enableCloudControlDebug() {
-                return ActiniumRuntime.options().debug.enableCloudControlDebug;
-            }
+
 
             @Override
             public boolean enableFrameGlErrorCheck() {
-                return ActiniumRuntime.options().debug.enableFrameGlErrorCheck;
+                return ActiniumRuntime.options().debug.enableFrameGlErrorCheck();
             }
 
             @Override
             public boolean enablePostRenderGlErrorCheck() {
-                return ActiniumRuntime.options().debug.enablePostRenderGlErrorCheck;
+                return ActiniumRuntime.options().debug.enablePostRenderGlErrorCheck();
             }
 
             @Override
-            public boolean enableActiniumPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumPerfDebug;
-            }
-
-            @Override
-            public boolean enableActiniumGpuPerfDebug() {
-                return ActiniumRuntime.options().debug.enableActiniumGpuPerfDebug;
+            public boolean collectGpuProfiles() {
+                return ActiniumRuntime.options().debug.collectGpuProfiles();
             }
 
             @Override
             public boolean ignoreFramebufferErrors() {
-                return ActiniumRuntime.options().debug.ignoreFramebufferErrors;
+                return ActiniumRuntime.options().advanced.ignoreFramebufferErrors;
             }
 
             @Override
@@ -223,16 +210,12 @@ public class Actinium {
                 ClientProxy.animationsMode.next();
             }
         });
-        GLSMPerfDebugHooks.addStatsProvider(Actinium::dumpExtraPerfStats);
-        GLSMPerfDebugHooks.setConfiguredEnabled(
-            ActiniumRuntimeOptions.resolvePerfDebugEnabled(ActiniumRuntime.options().debug.enableActiniumPerfDebug)
-        );
+        GLSMPerfDebugHooks.addStatsProvider(Actinium::collectExtraPerfStats);
         GLSMPerfDebugHooks.setEnabledChangeListener(Actinium::reloadShaderPipelineForPerfDebug);
 
         GLSMHooks.textureBindSyncCallback = VanillaTextureMirrorCompat.createCallback();
         LivingRenderEvents.setBeforeDispatch(DeferredTextureBinding::consumeNow);
 
-        ActiniumDiagnostics.logConstruction();
         initializeDistantHorizonsCompat();
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -248,6 +231,7 @@ public class Actinium {
         NeverEnoughAnimationsAlphaOverride.install();
         ClientProxy.configureShaderDiskCache();
         FpsReducer.init();
+        DebugEntrypoint.registerKeyBindings();
         DynamicLights.initialize((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager());
 
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
@@ -270,7 +254,6 @@ public class Actinium {
             MinecraftForge.EVENT_BUS.register(Iris.INSTANCE);
         }
 
-        ActiniumDiagnostics.logInitialization(ActiniumRuntime.version());
     }
 
     /**
@@ -293,16 +276,10 @@ public class Actinium {
         }
     }
 
-    private static String dumpExtraPerfStats() {
-        String fastLitStats = FastLitItemDisplayListCache.dumpStatsAndReset();
-        String shadowStats = AdaptiveShadowBoundsStats.dumpStatsAndReset();
-        if (shadowStats.isEmpty()) {
-            return fastLitStats;
-        }
-        if (fastLitStats.isEmpty()) {
-            return shadowStats;
-        }
-        return fastLitStats + " " + shadowStats;
+    private static Map<String, Number> collectExtraPerfStats() {
+        Map<String, Number> values = new LinkedHashMap<>(FastLitItemDisplayListCache.collectStatsAndReset());
+        values.putAll(AdaptiveShadowBoundsStats.collectStatsAndReset());
+        return values;
     }
 
     private static void reloadShaderPipelineForPerfDebug() {
@@ -330,15 +307,9 @@ public class Actinium {
         if (Iris.enabled) {
             ShaderWarmup.start();
         }
-        AutoEnterRecentWorldDebug.registerIfEnabled();
+        DebugEntrypoint.registerStartupActions();
     }
 
-    /**
-     * Hands every render tick to the per-frame parts of the mod. The perf debug report clock runs so a
-     * window with no timed stage still reports the {@code DebugCounters} deltas, which the periodic
-     * stage timer alone would never reach when shaders are off and the PBR animation counters are the
-     * only thing moving; the performance indicator records and draws on the same tick.
-     */
     @SubscribeEvent
     public void onRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase == TickEvent.Phase.END && GLSMPerfDebug.isEnabled()) {

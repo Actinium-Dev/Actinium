@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
@@ -75,6 +77,7 @@ public final class GLSMPrograms {
             }
             recordGpuCommand(GpuCommandType.PROGRAM_USE, program, 0);
             ffp.activate();
+            CaptureChanges.integer("requested_program", prev, 0);
             if (GLSMHooks.hasActiveConsumers() && GLSMHooks.PROGRAM_CHANGE.hasListeners()) {
                 GLSMHooks.programChangeEvent.previousProgram = prev;
                 GLSMHooks.programChangeEvent.newProgram = 0;
@@ -110,6 +113,7 @@ public final class GLSMPrograms {
             }
             recordGpuCommand(GpuCommandType.PROGRAM_USE, program, 0);
             RENDER_BACKEND.useProgram(program);
+            CaptureChanges.integer("program", prev, program);
             CompatUniformManager.onUseProgram(program);
             if (GLSMHooks.hasActiveConsumers() && GLSMHooks.PROGRAM_CHANGE.hasListeners()) {
                 GLSMHooks.programChangeEvent.previousProgram = prev;
@@ -158,6 +162,7 @@ public final class GLSMPrograms {
         }
         long linkEpoch = CompatUniformManager.beforeLinkProgram(program);
         RENDER_BACKEND.linkProgram(program);
+        CaptureResources.programLinked(program, "link_program");
         CompatUniformManager.onLinkProgram(program, linkEpoch);
     }
 
@@ -173,6 +178,7 @@ public final class GLSMPrograms {
             GLSMHooks.PROGRAM_DELETE.post(GLSMHooks.programDeleteEvent);
         }
         RENDER_BACKEND.deleteProgram(program);
+        CaptureResources.deleted("program", program);
         programLifetimeGeneration++;
     }
 
@@ -187,6 +193,7 @@ public final class GLSMPrograms {
 
     public static int glCreateProgram() {
         final int program = RENDER_BACKEND.createProgram();
+        CaptureResources.created("program", program);
         programLifetimeGeneration++;
         return program;
     }
@@ -629,6 +636,7 @@ public final class GLSMPrograms {
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
         rejectExitCapture();
         RENDER_BACKEND.programBinary(program, binaryFormat, binary);
+        CaptureResources.programLinked(program, "program_binary");
         if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
             CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
         }

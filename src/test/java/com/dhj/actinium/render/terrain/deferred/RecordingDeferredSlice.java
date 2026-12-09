@@ -22,12 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>The block access methods are neutral stubs: the scheduler never reads blocks, and the test
  * handlers here never render, so no state has to be reproduced behind them.</p>
  */
-final class RecordingDeferredSlice implements DeferredSlice {
+public final class RecordingDeferredSlice implements DeferredSlice {
     private final AtomicInteger releaseCount = new AtomicInteger();
     private boolean ownsSnapshot;
     private RuntimeException releaseFailure;
 
-    RecordingDeferredSlice attachSnapshot() {
+    public RecordingDeferredSlice attachSnapshot() {
         this.ownsSnapshot = true;
         return this;
     }

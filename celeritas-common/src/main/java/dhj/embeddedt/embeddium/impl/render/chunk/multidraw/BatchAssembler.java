@@ -109,6 +109,7 @@ public final class BatchAssembler {
         ChunkPrimitiveType primitiveType = storage.getPrimitiveType();
         SectionRenderDataUnsafe.Strategy strategy = storage.getStrategy();
         long meshData = storage.getDataPointer(sectionIndex);
+        int firstCommand = batch.size();
 
         if (strategy == SectionRenderDataUnsafe.Strategy.FULL) {
             for (int facing = 0; facing < ModelQuadFacing.COUNT; facing++) {
@@ -119,6 +120,7 @@ public final class BatchAssembler {
                             strategy.getIndexOffset(meshData, facing));
                 }
             }
+            batch.recordSection(sectionIndex, firstCommand);
             return;
         }
 
@@ -132,6 +134,7 @@ public final class BatchAssembler {
             batch.appendDrawCommand(start, SectionRenderDataUnsafe.elementsForVertices(end - start, primitiveType), 0L);
             slices &= ~(((1 << runLength) - 1) << firstFacing);
         }
+        batch.recordSection(sectionIndex, firstCommand);
     }
 
     /**
@@ -477,7 +480,9 @@ public final class BatchAssembler {
             int start = SectionRenderDataUnsafe.Strategy.COMPACT.getVertexOffset(meshData, firstFacing);
             int end = SectionRenderDataUnsafe.Strategy.COMPACT.getRunVertexEnd(meshData, lastFacing, primitiveType);
 
+            int firstCommand = batch.size();
             batch.appendDrawCommand(start, SectionRenderDataUnsafe.elementsForVertices(end - start, primitiveType), 0L);
+            batch.recordSection(sectionIndex, firstCommand);
         }
     }
 
@@ -508,6 +513,7 @@ public final class BatchAssembler {
 
                 previousEnd = writeUnsorted(batch, start, end, primitiveType, sectionStart, previousEnd);
             }
+            batch.recordSection(sectionIndex, sectionStart);
         }
     }
 
@@ -546,6 +552,7 @@ public final class BatchAssembler {
                 previousEnd = writeUnsorted(batch, start, end, primitiveType, sectionStart, previousEnd);
                 mask &= -1 << (lastFacing + 1);
             } while (mask != 0);
+            batch.recordSection(sectionIndex, sectionStart);
         }
     }
 
@@ -564,13 +571,14 @@ public final class BatchAssembler {
             cursor += step;
             long meshData = rowBase + (long) sectionIndex * stride;
 
+            int firstCommand = batch.size();
             for (int facing = 0; facing < ModelQuadFacing.COUNT; facing++) {
-                // Unconditionally append; it skips empty commands automatically.
                 batch.appendDrawCommand(
                         SectionRenderDataUnsafe.Strategy.FULL.getVertexOffset(meshData, facing),
                         SectionRenderDataUnsafe.Strategy.FULL.getElementCount(meshData, facing, primitiveType),
                         SectionRenderDataUnsafe.Strategy.FULL.getIndexOffset(meshData, facing));
             }
+            batch.recordSection(sectionIndex, firstCommand);
         }
     }
 

@@ -2,7 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
@@ -601,7 +601,7 @@ public final class ResourceManager {
             wLock.unlock();
         }
         if (live) {
-            if (Tracy.ENABLED) bufferDeletes.incrementAndGet();
+            if (RenderProfiling.isEnabled()) bufferDeletes.incrementAndGet();
             SDL_ReleaseGPUBuffer(device.getDevice(), handle);
         } else {
             LOG.error("Double release of GPU buffer handle {} - skipped", handle, new Throwable("double-release call site"));
@@ -685,12 +685,7 @@ public final class ResourceManager {
         return reconciled;
     }
 
-    private final IntOpenHashSet loggedUsageConflict = new IntOpenHashSet();
-
     private void warnUsageConflict(int glId, int illegal, int reconciled) {
-        synchronized (loggedUsageConflict) {
-            if (!loggedUsageConflict.add(glId)) return;
-        }
         LOG.warn("[ResourceManager] texture {} requested SAMPLER together with storage usage 0x{}; SDL cannot resolve a default layout for that combination, dropping to 0x{}. The texture stays sampleable; image-load/store on it may lose coherence.", glId, Integer.toHexString(illegal), Integer.toHexString(reconciled));
     }
 
@@ -973,7 +968,7 @@ public final class ResourceManager {
         try {
             final long pooled = exact ? 0 : acquirePooledBuffer(usage, size);
             if (pooled != 0) {
-                if (Tracy.ENABLED) bufferPoolHits.incrementAndGet();
+                if (RenderProfiling.isEnabled()) bufferPoolHits.incrementAndGet();
                 bufferHandles.put(glId, pooled);
                 bufferSizes.put(glId, size);
                 bufferUsages.put(glId, usage);
@@ -993,7 +988,7 @@ public final class ResourceManager {
                     LOG.error("Failed to create buffer size={} usage={}: {}", allocSize, usage, SDLError.SDL_GetError());
                     return 0;
                 }
-                if (Tracy.ENABLED) bufferCreates.incrementAndGet();
+                if (RenderProfiling.isEnabled()) bufferCreates.incrementAndGet();
                 if (exact) exactStorageBuffers.add(glId);
                 bufferHandles.put(glId, handle);
                 liveBufferHandles.add(handle);
@@ -1124,7 +1119,7 @@ public final class ResourceManager {
 
     private boolean fastRead() {
         if (singleThreadedReads && !workersActive) return true;
-        if (Tracy.ENABLED) lockedReads.incrementAndGet();
+        if (RenderProfiling.isEnabled()) lockedReads.incrementAndGet();
         return false;
     }
 
@@ -1936,7 +1931,7 @@ public final class ResourceManager {
         int at = f.arena.reserve(size);
         if (at < 0) {
             f.arena.requestGrow(f.arena.usedBytes() + size);
-            if (Tracy.ENABLED) f.arenaOverflowFlushesThisFrame++;
+            if (RenderProfiling.isEnabled()) f.arenaOverflowFlushesThisFrame++;
             flushUploadArena(f);
             if (!beginArenaBatch(f)) return -1;
             at = f.arena.reserve(size);
@@ -2020,7 +2015,7 @@ public final class ResourceManager {
                 device.reportGpuFailure("submit arena upload command buffer");
             }
             f.arenaCommandBuffer = 0;
-            if (Tracy.ENABLED) f.arenaSubmitsThisFrame++;
+            if (RenderProfiling.isEnabled()) f.arenaSubmitsThisFrame++;
         }
         f.arenaWrites.clear();
         f.arena.reset();

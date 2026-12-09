@@ -8,7 +8,9 @@ import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshBuilder;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfileCounter;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -34,10 +36,6 @@ public final class AngelicaTesrMeshCache {
     private static final BatchRendererSink SINK = new BatchRendererSink();
     public static final AngelicaTesrMeshCache INSTANCE = new AngelicaTesrMeshCache(new GtnhMeshBackend(), System::currentTimeMillis);
     private static final Logger LOG = LogManager.getLogger("ActiniumTesrMeshCache");
-
-    public static long cacheHits;
-    public static long cacheMisses;
-
     private final MeshBackend backend;
     private final LongSupplier clock;
     private final ReplaySink replaySink;
@@ -107,7 +105,7 @@ public final class AngelicaTesrMeshCache {
         }
     }
 
-    private static final Tracy.ZoneId Z_TESR_CAPTURE = Tracy.zoneId("tesrCapture", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_TESR_CAPTURE = new ProfilePoint("tesrCapture");
 
     AngelicaTesrMeshCache(MeshBackend backend, LongSupplier clock) {
         this(backend, clock, SINK);
@@ -122,10 +120,10 @@ public final class AngelicaTesrMeshCache {
     public void renderCached(Object key, boolean dirty, TesrMeshProvider provider, TileEntity te) {
         Entry entry = entries.get(key);
         if (entry == null || dirty) {
-            if (Tracy.ENABLED) cacheMisses++;
+            RenderProfiling.add(ProfileCounter.TESR_MESH_CACHE_MISSES, 1);
             entry = capture(key, entry, sink -> provider.angelica$build(sink, te));
         } else {
-            if (Tracy.ENABLED) cacheHits++;
+            RenderProfiling.add(ProfileCounter.TESR_MESH_CACHE_HITS, 1);
         }
         replay(entry);
         entry.lastUsedMs = clock.getAsLong();
@@ -134,10 +132,10 @@ public final class AngelicaTesrMeshCache {
     public void renderCached(Object key, TesrMeshBuilder builder) {
         Entry entry = entries.get(key);
         if (entry == null) {
-            if (Tracy.ENABLED) cacheMisses++;
+            RenderProfiling.add(ProfileCounter.TESR_MESH_CACHE_MISSES, 1);
             entry = capture(key, null, builder);
         } else {
-            if (Tracy.ENABLED) cacheHits++;
+            RenderProfiling.add(ProfileCounter.TESR_MESH_CACHE_HITS, 1);
         }
         replay(entry);
         entry.lastUsedMs = clock.getAsLong();
@@ -161,11 +159,11 @@ public final class AngelicaTesrMeshCache {
     }
 
     private Entry capture(Object key, Entry existing, TesrMeshBuilder builder) {
-        if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_CAPTURE);
+        long tesrCaptureToken = RenderProfiling.beginCpu(Z_TESR_CAPTURE);
         try {
             return captureInner(key, existing, builder);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrCaptureToken);
         }
     }
 

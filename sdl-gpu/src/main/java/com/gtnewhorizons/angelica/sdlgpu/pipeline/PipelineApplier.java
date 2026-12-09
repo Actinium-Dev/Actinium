@@ -4,8 +4,11 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
@@ -24,9 +27,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.Std140Writer;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDL_FColor;
@@ -40,6 +40,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -63,8 +64,8 @@ public final class PipelineApplier {
 
     private static final int PERSISTENT_DRAIN_INTERVAL = 16;
 
-    private static final Tracy.ZoneId Z_SDL_APPLY_STATE = Tracy.zoneId("sdlApplyState", Tracy.COLOR_CLIENT);
-    private static final Tracy.ZoneId Z_SDL_PUSH_UNIFORMS = Tracy.zoneId("sdlPushUniforms", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_SDL_APPLY_STATE = new ProfilePoint("sdlApplyState", 256);
+    private static final ProfilePoint Z_SDL_PUSH_UNIFORMS = new ProfilePoint("sdlPushUniforms", 256);
 
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
@@ -81,16 +82,6 @@ public final class PipelineApplier {
     private DrawDispatch.FanUploadSink deferredUploadSink;
     public void setDeferredUploadSink(DrawDispatch.FanUploadSink sink) { this.deferredUploadSink = sink; }
     private final InstancedConstantBuffers instancedConstants;
-    private boolean ringOverflowWarned;
-
-    private final IntOpenHashSet pipelineZeroWarned        = new IntOpenHashSet();
-    private final IntOpenHashSet noRpWarned                = new IntOpenHashSet();
-    private final IntOpenHashSet cullAllWarned             = new IntOpenHashSet();
-    private final IntOpenHashSet dummyVboZeroWarned        = new IntOpenHashSet();
-    private final IntOpenHashSet staleFboWarned            = new IntOpenHashSet();
-    private final LongOpenHashSet bogusScissorWarned       = new LongOpenHashSet();
-    private final LongOpenHashSet clampedScissorWarned     = new LongOpenHashSet();
-    private final IntOpenHashSet pushUniformsNullCbWarned  = new IntOpenHashSet();
 
     private final int[] scissorRect = new int[4];
 
@@ -171,7 +162,7 @@ public final class PipelineApplier {
 
         if (f.renderPass != 0 && st.anyUniformBlockDirty()) {
             frameManager.endRenderPassIfActive(f, FrameManager.PASS_END_UNIFORM_BLOCK);
-            if (Tracy.ENABLED) frameManager.notePerFrameBlockPassBreak();
+            if (RenderProfiling.isEnabled()) frameManager.notePerFrameBlockPassBreak();
         }
 
         if (st.boundFboId == 0) {
@@ -397,8 +388,7 @@ public final class PipelineApplier {
         }
         st.attribDefaultsDirtyMask = 0;
         st.bumpAttribStateGen();
-        if (++st.ringAdvancesThisFrame >= ResourceManager.ATTRIB_RING_BLOCKS - 2 * ResourceManager.ATTRIB_RING_CHUNK_BLOCKS && !ringOverflowWarned) {
-            ringOverflowWarned = true;
+        if (++st.ringAdvancesThisFrame >= ResourceManager.ATTRIB_RING_BLOCKS - 2 * ResourceManager.ATTRIB_RING_CHUNK_BLOCKS) {
             LOG.warn("Attrib-defaults ring wrapped within one frame ({} advances); earlier draws may read overwritten blocks", st.ringAdvancesThisFrame);
         }
     }
@@ -428,21 +418,21 @@ public final class PipelineApplier {
     }
 
     public boolean applyPipelineAndState(ContextState st, FrameState f) {
-        if (!Tracy.FINE_ZONES) {
+        if (!RenderProfiling.isEnabled()) {
             return applyPipelineAndStateImpl(st, f);
         }
-        Tracy.beginZone(Z_SDL_APPLY_STATE);
+        long sdlApplyStateToken1 = RenderProfiling.beginCpu(Z_SDL_APPLY_STATE);
         try {
             return applyPipelineAndStateImpl(st, f);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlApplyStateToken1);
         }
     }
 
 
     private boolean applyPipelineAndStateImpl(ContextState st, FrameState f) {
-        if (Tracy.ENABLED) frameManager.noteStateApply();
-        if (GLSMDebug.isEnabled() && Thread.currentThread() == GLStateManager.getMainThread()) {
+        if (RenderProfiling.isEnabled()) frameManager.noteStateApply();
+        if (RenderCaptures.wants(CaptureEvidence.STATE) && Thread.currentThread() == GLStateManager.getMainThread()) {
             StateSyncVerifier.verify(
                 GLSMVertexInput.getBoundVAO(), st.boundVAO,
                 GLSMFramebuffer.getDrawFramebuffer(), st.boundFboId,
@@ -452,15 +442,11 @@ public final class PipelineApplier {
         final long rp = f.renderPass;
         final long rpGeneration = f.renderPassGeneration;
         if (rp == 0) {
-            if (noRpWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: rp==0 for boundProgram={} boundFbo={}; draw skipped", st.boundProgram, st.boundFboId);
-            }
+            LOG.warn("applyPipelineAndState: rp==0 for boundProgram={} boundFbo={}; draw skipped", st.boundProgram, st.boundFboId);
             return false;
         }
         if (st.pipeline.cullEnabled && st.pipeline.cullAll) {
-            if (cullAllWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: cullAll for boundProgram={} cullFaceMode=0x{}; draw skipped", st.boundProgram, Integer.toHexString(st.pipeline.cullFaceMode));
-            }
+            LOG.warn("applyPipelineAndState: cullAll for boundProgram={} cullFaceMode=0x{}; draw skipped", st.boundProgram, Integer.toHexString(st.pipeline.cullFaceMode));
             return false;
         }
 
@@ -497,20 +483,18 @@ public final class PipelineApplier {
 
         final boolean renderingToFbo = st.boundFboId != 0;
         final FboState fboState = renderingToFbo ? resourceManager.getFbo(st.boundFboId) : null;
-        if (renderingToFbo && fboState == null && staleFboWarned.add(st.boundFboId)) {
+        if (renderingToFbo && fboState == null) {
             LOG.warn("applyPipelineAndState: boundFboId={} but FboState is null - bound FBO was deleted; draws will use viewport-derived fallback height", st.boundFboId);
         }
         final long pipeline = st.pipeline.getOrCreatePipeline(pipelineStore, st, renderingToFbo);
         if (pipeline == 0) {
-            if (pipelineZeroWarned.add(st.boundProgram)) {
-                LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
-                    st.boundProgram, st.pipeline.vertexShader, st.pipeline.fragmentShader,
-                    Integer.toHexString(st.pipeline.shaderInputMask));
-            }
+            LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
+                st.boundProgram, st.pipeline.vertexShader, st.pipeline.fragmentShader,
+                Integer.toHexString(st.pipeline.shaderInputMask));
             return false;
         }
         if (pipeline != st.lastBoundPipeline) {
-            if (Tracy.ENABLED) frameManager.noteBatchBreakPipeline();
+            if (RenderProfiling.isEnabled()) frameManager.noteBatchBreakPipeline();
             SDL_BindGPUGraphicsPipeline(rp, pipeline);
             st.lastBoundPipeline = pipeline;
             st.lastAppliedSamplerProgram = 0;
@@ -549,7 +533,7 @@ public final class PipelineApplier {
                 sy = renderingToFbo ? st.scissorY : (fbo0Height(st) - st.scissorY - st.scissorH);
                 sw = st.scissorW;
                 sh = st.scissorH;
-                if ((sw <= 0 || sh <= 0) && bogusScissorWarned.add(Hashing.packHiLo(sw, sh))) {
+                if ((sw <= 0 || sh <= 0)) {
                     LOG.warn("applyPipelineAndState: scissor degenerate (x={} y={} w={} h={}) - all fragments clipped; boundProgram={} boundFbo={} scissorEn={} src=[{},{},{},{}]", sx, sy, sw, sh, st.boundProgram, st.boundFboId, st.scissorEnabled, st.scissorX, st.scissorY, st.scissorW, st.scissorH);
                 }
             } else {
@@ -567,7 +551,7 @@ public final class PipelineApplier {
             final int cy = scissorRect[ScissorClamp.Y];
             final int cw = scissorRect[ScissorClamp.W];
             final int ch = scissorRect[ScissorClamp.H];
-            if ((cx != sx || cy != sy || cw != sw || ch != sh) && clampedScissorWarned.add(Hashing.packHiLo(st.boundProgram, st.boundFboId))) {
+            if ((cx != sx || cy != sy || cw != sw || ch != sh)) {
                 LOG.warn("applyPipelineAndState: scissor (x={} y={} w={} h={}) is outside the {}x{} target - clamped to (x={} y={} w={} h={}); boundProgram={} boundFbo={} scissorEn={}", sx, sy, sw, sh, targetW, targetH, cx, cy, cw, ch, st.boundProgram, st.boundFboId, st.scissorEnabled);
             }
             if (!nonEmpty) return false;
@@ -606,9 +590,7 @@ public final class PipelineApplier {
             final int maxSlot = 31 - Integer.numberOfLeadingZeros(usedMask);
             final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
             if (dummyVBO == 0) {
-                if (dummyVboZeroWarned.add(st.boundProgram)) {
-                    LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
-                }
+                LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
                 return false;
             }
             final int bindingSize = SDL_GPUBufferBinding.SIZEOF;
@@ -656,7 +638,7 @@ public final class PipelineApplier {
             st.lastAppliedVboBindCb = applyCb;
         }
 
-        if (Tracy.ENABLED && st.boundProgram != 0
+        if (RenderProfiling.isEnabled() && st.boundProgram != 0
             && (st.boundProgram != st.lastAppliedSamplerProgram || st.samplerBindGen != st.lastAppliedSamplerBindGen || applyCb != st.lastAppliedSamplerCb)) {
             frameManager.noteBatchBreakSampler();
         }
@@ -666,7 +648,7 @@ public final class PipelineApplier {
 
         if (st.boundProgram != 0) pushUniforms(rp, st, f);
 
-        if (GLSMDebug.isEnabled() && f.renderPassGeneration != rpGeneration) {
+        if (RenderCaptures.wants(CaptureEvidence.STATE) && f.renderPassGeneration != rpGeneration) {
             final String msg = "render pass ended during applyPipelineAndState (generation " + rpGeneration + " -> " + f.renderPassGeneration + "); the captured pass handle is dead";
             LOG.error(msg);
             throw new IllegalStateException(msg);
@@ -680,15 +662,15 @@ public final class PipelineApplier {
     }
 
     public void pushUniforms(long renderPass, ContextState st, FrameState f) {
-        if (!Tracy.FINE_ZONES) {
+        if (!RenderProfiling.isEnabled()) {
             pushUniformsImpl(renderPass, st, f);
             return;
         }
-        Tracy.beginZone(Z_SDL_PUSH_UNIFORMS);
+        long sdlPushUniformsToken2 = RenderProfiling.beginCpu(Z_SDL_PUSH_UNIFORMS);
         try {
             pushUniformsImpl(renderPass, st, f);
         } finally {
-            Tracy.endZone();
+            RenderProfiling.endCpu(sdlPushUniformsToken2);
         }
     }
 
@@ -697,9 +679,7 @@ public final class PipelineApplier {
         if (prog == null) return;
         final long cb = frameManager.getCommandBuffer(f);
         if (cb == 0) {
-            if (pushUniformsNullCbWarned.add(st.boundProgram)) {
-                LOG.warn("pushUniforms: getCommandBuffer()==0 for boundProgram={}; uniforms not pushed", st.boundProgram);
-            }
+            LOG.warn("pushUniforms: getCommandBuffer()==0 for boundProgram={}; uniforms not pushed", st.boundProgram);
             return;
         }
         final int program = st.boundProgram;
@@ -711,7 +691,7 @@ public final class PipelineApplier {
         final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
         final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
         if (!vsNeeds && !fsNeeds) {
-            if (Tracy.ENABLED) frameManager.noteUniformPushSkipped();
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushSkipped();
             return;
         }
         if (vsNeeds) {
@@ -720,7 +700,7 @@ public final class PipelineApplier {
             us.vsUniformDirty = false;
             st.lastPushedCbVs = cb;
             st.lastPushedProgramVs = program;
-            if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.vertexUboSize);
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
         }
         if (fsNeeds) {
             us.fsUniformBuf.position(0).limit(prog.fragmentUboSize);
@@ -728,7 +708,7 @@ public final class PipelineApplier {
             us.fsUniformDirty = false;
             st.lastPushedCbFs = cb;
             st.lastPushedProgramFs = program;
-            if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
+            if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
         }
     }
 
@@ -739,29 +719,29 @@ public final class PipelineApplier {
         final boolean vsNeeds = prog.vertexUboSize > 0 && (gen != st.lastPushedUboGenVs || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
         final boolean fsNeeds = prog.fragmentUboSize > 0 && (gen != st.lastPushedUboGenFs || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
         if (!vsNeeds && !fsNeeds) {
-            if (Tracy.ENABLED) frameManager.noteExternalUboPushSkipped();
+            if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
             return;
         }
         if (vsNeeds) {
             final long addr = uboRangeAddress(st, binding, prog.vertexUboSize);
             if (addr != 0L) {
-                if (Tracy.ENABLED) frameManager.noteExternalUboPush();
+                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
                 nSDL_PushGPUVertexUniformData(cb, 0, addr, prog.vertexUboSize);
                 st.lastPushedCbVs = cb;
                 st.lastPushedProgramVs = program;
                 st.lastPushedUboGenVs = gen;
-                if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.vertexUboSize);
+                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
             }
         }
         if (fsNeeds) {
             final long addr = uboRangeAddress(st, binding, prog.fragmentUboSize);
             if (addr != 0L) {
-                if (Tracy.ENABLED) frameManager.noteExternalUboPush();
+                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
                 nSDL_PushGPUFragmentUniformData(cb, 0, addr, prog.fragmentUboSize);
                 st.lastPushedCbFs = cb;
                 st.lastPushedProgramFs = program;
                 st.lastPushedUboGenFs = gen;
-                if (Tracy.ENABLED) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
+                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
             }
         }
     }
@@ -770,11 +750,6 @@ public final class PipelineApplier {
         final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
         return view != null && view.remaining() == size ? MemoryUtil.memAddress(view) : 0L;
     }
-
-    private final ObjectOpenHashSet<String> perFrameBlockDriftWarned = new ObjectOpenHashSet<>();
-
-
-
 
     public float[] reuseOrAlloc(ContextState st, int location, int length) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
@@ -854,7 +829,7 @@ public final class PipelineApplier {
         resourceManager.uploadToBuffer(copyPass, bytes, handle, 0, true);
         block.dirty = false;
         block.flushedThisFrame = true;
-        if (Tracy.ENABLED) frameManager.noteUniformBlockFlush(b, size);
+        if (RenderProfiling.isEnabled()) frameManager.noteUniformBlockFlush(b, size);
     }
 
     private static final long ARRAY_HASH_SEED = 0x9E3779B97F4A7C15L;
@@ -862,9 +837,8 @@ public final class PipelineApplier {
 
     private void notePerFrameBlockDrift(ShaderManager.ProgramObject prog, int location) {
         final String name = prog.locationToName.getOrDefault(location, "?");
-        if (perFrameBlockDriftWarned.add(name)) {
-            LOG.warn("per-frame block member '{}' changed after this frame's upload; it is not frame-global and must be excluded from the block", name);
-        }
+        RenderCaptures.event(CaptureEvidence.STATE, "sdl_uniform_after_upload",
+            () -> Map.of("name", name, "location", location), CaptureStackSite.CHANGE);
     }
 
     public void putUniform(ContextState st, int location, float[] data) {
@@ -884,7 +858,7 @@ public final class PipelineApplier {
         } else {
             valueKey = Hashing.hashFloats(data);
         }
-        if (Tracy.ENABLED) st.slotWrites++;
+        if (RenderProfiling.isEnabled()) st.slotWrites++;
         final float[] existing = us.uniformDataBySlot[location];
         final boolean unchanged = us.uniformValueHashBySlot[location] == valueKey
             && (existing == data || Arrays.equals(existing, data));
@@ -901,19 +875,19 @@ public final class PipelineApplier {
 
             final long blockKey = sharedUniformKey(info, valueKey);
             if (block.matches(info.offset(), info.size(), blockKey)) {
-                if (Tracy.ENABLED) st.slotWritesElided++;
+                if (RenderProfiling.isEnabled()) st.slotWritesElided++;
                 return;
             }
             writeMember(st, prog, blockFb, prog.blockSize[b], info, data, location, false);
             block.cacheWrite(info.offset(), info.size(), blockKey);
             block.dirty = true;
-            if (GLSMDebug.isEnabled() && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, location);
             }
             return;
         }
         if (unchanged) {
-            if (Tracy.ENABLED) st.slotWritesElided++;
+            if (RenderProfiling.isEnabled()) st.slotWritesElided++;
             return;
         }
         writeStages(st, prog, us, location, data);
@@ -927,7 +901,7 @@ public final class PipelineApplier {
         final int floatsPerElement = baseInfo.wordsPerElement();
         final int count = Math.min(data.length / floatsPerElement, len - index);
         if (count <= 0) return;
-        if (Tracy.ENABLED) st.slotWrites++;
+        if (RenderProfiling.isEnabled()) st.slotWrites++;
         final UniformStaging us = st.uniformStaging(prog);
         final int start = index * floatsPerElement;
         final int floats = count * floatsPerElement;
@@ -971,13 +945,13 @@ public final class PipelineApplier {
             block.cacheWrite(offset, size, valueKey);
             sharedBlockChanged = true;
             block.dirty = true;
-            if (GLSMDebug.isEnabled() && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, base);
             }
         }
         if (changed) {
             writeStages(st, prog, us, location, data);
-        } else if (!sharedBlockChanged && Tracy.ENABLED) {
+        } else if (!sharedBlockChanged && RenderProfiling.isEnabled()) {
             st.slotWritesElided++;
         }
     }

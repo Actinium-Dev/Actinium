@@ -1,7 +1,10 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.render.model.ModelPoseBatch;
-import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import java.util.Map;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
@@ -21,7 +24,8 @@ import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
-import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
+import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
@@ -59,7 +63,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     static final long GROUP_TTL_MS = AngelicaTesrMeshCache.LRU_TIMEOUT_MS;
     static final int MERGE_SCAN = 4;
 
-    private static final Tracy.ZoneId Z_TESR_REBAKE = Tracy.zoneId("tesrRebake", Tracy.COLOR_CLIENT);
+    private static final ProfilePoint Z_TESR_REBAKE = new ProfilePoint("tesrRebake");
 
     private final AngelicaBufferSource source;
     private final LongSupplier clock;
@@ -97,12 +101,6 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     long redrawnInstances;
     long texMatrixRuns;
 
-    // Serialized input sizes describe selected routes; backend counters report actual upload traffic.
-    boolean submissionDiagnostics;
-    long templateParts, templateInputBytes;
-    long packedCubeParts, packedCubeInputBytes;
-    long compactCubeParts, compactCubeInputBytes;
-    long columnCubeParts, columnCubeInputBytes;
 
     private InstancedTemplateRenderer instanced;
     private final Reference2ObjectOpenHashMap<RenderLayer, ShadowInstanceStream> shadowInstances = new Reference2ObjectOpenHashMap<>();
@@ -421,11 +419,6 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     void beginPass(Matrix4f base, double camX, double camY, double camZ, InstancedTemplateRenderer instancedRenderer, TesrInstancingPipeline deferred) {
-        submissionDiagnostics = ActiniumRuntime.options().debug.enableEntityRenderDiagnostics;
-        templateParts = templateInputBytes = 0;
-        packedCubeParts = packedCubeInputBytes = 0;
-        compactCubeParts = compactCubeInputBytes = 0;
-        columnCubeParts = columnCubeInputBytes = 0;
         if (localPoses != null) localPoses.clear();
         startSegment(base, camX, camY, camZ, instancedRenderer, deferred);
         passMark++;
@@ -798,10 +791,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                     recordCompactCubeInput(cubes.length);
                 } else if (packed) {
                     group.cubeColumns.addPackedCubes(cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo, atlasSlot);
-                    if (submissionDiagnostics) {
-                        packedCubeParts++;
-                        packedCubeInputBytes += (long) cubes.length * CubeInstancedAttribs.STRIDE;
-                    }
+                    recordInput("packed_cube", 1, (long) cubes.length * CubeInstancedAttribs.STRIDE);
                 } else {
                     group.cubeColumns.addCubes(deferred != null ? template : null, cubes, scale, currentMV, packedLight,
                         colorABGR, overlayABGR, entityInfo, atlasSlot, geometry);
@@ -877,22 +867,22 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     }
 
     private void recordTemplateInput(int parts, boolean atlas) {
-        if (!submissionDiagnostics) return;
-        templateParts += parts;
-        templateInputBytes += (long) parts * (atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE);
+        recordInput(atlas ? "atlas_template" : "template", parts,
+            (long) parts * (atlas ? TemplateAtlasInstancedAttribs.STRIDE : InstancedAttribs.STRIDE));
     }
 
     private void recordCompactCubeInput(int cubes) {
-        if (!submissionDiagnostics) return;
-        compactCubeParts++;
-        compactCubeInputBytes += GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE;
+        recordInput("compact_cube", 1, GpuCubeLayout.PART_STRIDE + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE);
     }
 
     private void recordColumnCubeInput(int parts, int cubes, boolean gpu) {
-        if (!submissionDiagnostics) return;
-        columnCubeParts += parts;
-        columnCubeInputBytes += gpu ? (long) parts * GpuCubeLayout.PART_STRIDE
-            + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE : (long) cubes * CubeInstancedAttribs.STRIDE;
+        recordInput(gpu ? "gpu_cube_columns" : "cube_columns", parts, gpu ? (long) parts * GpuCubeLayout.PART_STRIDE
+            + (long) cubes * GpuCubeLayout.REFERENCE_STRIDE : (long) cubes * CubeInstancedAttribs.STRIDE);
+    }
+
+    private static void recordInput(String route, int parts, long serializedBytes) {
+        RenderCaptures.event(CaptureEvidence.STATE, "model_input", () -> Map.of(
+            "route", route, "parts", parts, "serializedBytes", serializedBytes), CaptureStackSite.DETECTION);
     }
 
     private boolean templateInputAvailable(Group group, boolean atlas) {
@@ -2492,14 +2482,12 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     private void rebake(Group group, long hashSum) {
         rebakes++;
         group.rebakesWindow++;
-        if (Tracy.ENABLED) {
-            Tracy.beginZone(Z_TESR_REBAKE);
-            Tracy.zoneText(attribution(group));
-        }
+        long tesrRebakeToken = RenderProfiling.beginCpu(Z_TESR_REBAKE);
         try {
+            if (tesrRebakeToken != 0) RenderProfiling.detail(tesrRebakeToken, attribution(group));
             rebakeInner(group, hashSum);
         } finally {
-            if (Tracy.ENABLED) Tracy.endZone();
+            RenderProfiling.endCpu(tesrRebakeToken);
         }
     }
 

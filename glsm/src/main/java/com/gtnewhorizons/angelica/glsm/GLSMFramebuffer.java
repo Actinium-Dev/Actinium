@@ -1,5 +1,8 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
@@ -135,6 +138,8 @@ public final class GLSMFramebuffer {
 
     public static void glBindFramebuffer(int target, int framebuffer) {
         rejectExitCapture();
+        int previousDraw = ctx().drawFramebuffer;
+        int previousRead = ctx().readFramebuffer;
         if (target == GL30.GL_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer && ctx().readFramebuffer == framebuffer) return;
             if (ctx().drawFramebuffer != framebuffer) {
@@ -154,6 +159,10 @@ public final class GLSMFramebuffer {
         }
         recordGpuCommand(GpuCommandType.FRAMEBUFFER_BIND, target, framebuffer);
         RENDER_BACKEND.bindFramebuffer(target, framebuffer);
+        if (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_DRAW_FRAMEBUFFER)
+            CaptureChanges.integer("framebuffer_draw", previousDraw, framebuffer);
+        if (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_READ_FRAMEBUFFER)
+            CaptureChanges.integer("framebuffer_read", previousRead, framebuffer);
     }
 
     public static void glDeleteFramebuffers(int framebuffer) {
@@ -169,6 +178,7 @@ public final class GLSMFramebuffer {
             for (int slot = 0; slot < slots.length; slot++) GLSMTextureLifetime.setFramebufferSlot(slots, slot, 0);
         }
         RENDER_BACKEND.deleteFramebuffers(framebuffer);
+        CaptureResources.deleted("framebuffer", framebuffer);
     }
 
     public static void glDeleteFramebuffers(IntBuffer framebuffers) {
@@ -180,17 +190,17 @@ public final class GLSMFramebuffer {
     }
 
     public static int glGenFramebuffers() {
-        return RENDER_BACKEND.genFramebuffers();
+        return CaptureResources.created("framebuffer", RENDER_BACKEND.genFramebuffers());
     }
 
     public static void glGenFramebuffers(IntBuffer framebuffers) {
         requireContext("glGenFramebuffers");
-        for (int i = framebuffers.position(); i < framebuffers.limit(); i++) framebuffers.put(i, RENDER_BACKEND.genFramebuffers());
+        for (int i = framebuffers.position(); i < framebuffers.limit(); i++) framebuffers.put(i, glGenFramebuffers());
     }
 
     public static void glGenFramebuffers(int[] framebuffers) {
         requireContext("glGenFramebuffers");
-        for (int i = 0; i < framebuffers.length; i++) framebuffers[i] = RENDER_BACKEND.genFramebuffers();
+        for (int i = 0; i < framebuffers.length; i++) framebuffers[i] = glGenFramebuffers();
     }
 
     public static int glCheckFramebufferStatus(int target) {

@@ -10,7 +10,6 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -56,7 +55,6 @@ public final class MovedSamplerCopies {
     private final SampledTextureViews views;
     private final Long2ObjectOpenHashMap<Copy> bySource = new Long2ObjectOpenHashMap<>();
     private final LongArrayList stale = new LongArrayList();
-    private final IntOpenHashSet unsupportedWarned = new IntOpenHashSet();
     private long frameNumber;
 
     public MovedSamplerCopies(Device device, FrameManager frameManager, ResourceManager resourceManager, MovedSamplerConversion conversion, SampledTextureViews views) {
@@ -189,10 +187,8 @@ public final class MovedSamplerCopies {
         }
         if (texture == 0) {
             bySource.remove(source);
-            if (unsupportedWarned.add(meta.sdlFormat())) {
-                LOG.error("SDL_GPU cannot make a read-only texture-slot copy of format 0x{} (GL target 0x{}); samplers moved off the 16 sampler slots read black from it",
-                    Integer.toHexString(meta.sdlFormat()), Integer.toHexString(meta.glTarget()));
-            }
+            LOG.error("SDL_GPU cannot make a read-only texture-slot copy of format 0x{} (GL target 0x{}); samplers moved off the 16 sampler slots read black from it",
+                Integer.toHexString(meta.sdlFormat()), Integer.toHexString(meta.glTarget()));
             return null;
         }
         copy = new Copy(texture, meta, convertedFormat);

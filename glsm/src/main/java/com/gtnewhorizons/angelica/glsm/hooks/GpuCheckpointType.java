@@ -27,7 +27,9 @@ public enum GpuCheckpointType {
     /** Marks exposure immediately before entering {@code glDeleteSync}; it does not identify the root cause. */
     DELETE_CALL_BEGIN(11),
     /** Confirms that {@code glDeleteSync} returned to Java. */
-    DELETE_CALL_RETURNED(12);
+    DELETE_CALL_RETURNED(12),
+    /** The recording released a pending fence without waiting for GPU completion. */
+    CANCELLED(13);
 
     /**
      * Shared declaration-order values; callers must not modify this array.

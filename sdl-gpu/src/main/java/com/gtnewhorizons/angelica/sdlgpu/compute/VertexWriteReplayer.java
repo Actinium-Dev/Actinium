@@ -10,7 +10,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -21,7 +20,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -51,7 +49,6 @@ public final class VertexWriteReplayer {
     private final PipelineApplier pipelineApplier;
     private final ComputeBinder computeBinder;
     private final Supplier<ContextState> state;
-    private final Set<String> warned = new ObjectOpenHashSet<>();
     private final long[] handlesByGlSlot = new long[ContextState.MAX_INDEXED_BUFFERS];
     private final long[] rwHandlesByGlSlot = new long[ContextState.MAX_INDEXED_BUFFERS];
     private final long[] samplerOverrides = new long[TEXTURE_UNITS];
@@ -181,7 +178,7 @@ public final class VertexWriteReplayer {
             return;
         }
         if (setup.images().length > ContextState.MAX_IMAGE_UNITS) {
-            warnOnce("images:" + setup.replayProgram(), "Vertex write replay program " + setup.replayProgram() + " uses " + setup.images().length + " images, more than the " + ContextState.MAX_IMAGE_UNITS + " image units; its writes are dropped");
+            LOG.warn("Vertex write replay program " + setup.replayProgram() + " uses " + setup.images().length + " images, more than the " + ContextState.MAX_IMAGE_UNITS + " image units; its writes are dropped");
             prog.vertexWriteReplay = null;
             return;
         }
@@ -205,7 +202,7 @@ public final class VertexWriteReplayer {
         if (!replay.resolve(graphics, twin)) return;
         if (count <= 0 || instances <= 0) return;
         if (pending == MAX_CAPTURES) {
-            warnOnce("captures", "More than " + MAX_CAPTURES + " draws to replay vertex image writes for in one render pass; the rest are dropped");
+            LOG.warn("More than " + MAX_CAPTURES + " draws to replay vertex image writes for in one render pass; the rest are dropped");
             return;
         }
 
@@ -284,11 +281,11 @@ public final class VertexWriteReplayer {
                     final int binding = vao.attribBinding[loc];
                     final int buffer = vao.bindingBuffer[binding];
                     final long handle = type >= 0 ? resourceManager.getBufferHandle(buffer) : 0;
-                    if (type < 0) warnOnce("type:" + vao.attribType[loc], "Vertex write replay cannot read vertex attribute type 0x" + Integer.toHexString(vao.attribType[loc]) + "; that input reads its default value");
+                    if (type < 0) LOG.warn("Vertex write replay cannot read vertex attribute type 0x" + Integer.toHexString(vao.attribType[loc]) + "; that input reads its default value");
                     if (handle != 0) {
                         final int slot = bufferSlot(c, handle);
                         if (slot < 0) {
-                            warnOnce("buffers", "A draw reads more than " + c.buffers.length + " vertex buffers; its vertex image writes are dropped");
+                            LOG.warn("A draw reads more than " + c.buffers.length + " vertex buffers; its vertex image writes are dropped");
                             return false;
                         }
                         final boolean bgra = vao.attribSize[loc] == GL12.GL_BGRA;
@@ -380,7 +377,7 @@ public final class VertexWriteReplayer {
     }
 
     public void noteIndirectDraw() {
-        warnOnce("indirect", "An indirect draw used a program whose vertex shader writes images; those writes are dropped");
+        LOG.warn("An indirect draw used a program whose vertex shader writes images; those writes are dropped");
     }
 
     private Capture acquire() {
@@ -619,7 +616,4 @@ public final class VertexWriteReplayer {
         pipelineApplier.putUniform(st, location, value);
     }
 
-    private void warnOnce(String key, String message) {
-        if (warned.add(key)) LOG.warn(message);
-    }
 }

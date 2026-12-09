@@ -1,25 +1,16 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.item.EntityItem;
-import net.minecraft.item.ItemStack;
-import net.minecraft.tileentity.TileEntity;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /** Excludes renderers that mix batched model parts with their own draws, which reorders their geometry. */
 public final class BatchEligibility {
-
-    private static final Logger LOGGER = LogManager.getLogger("BatchEligibility");
-    private static final Set<String> loggedDiagnosticKeys = new ObjectOpenHashSet<>();
 
     public static final byte UNKNOWN = 0;
     public static final byte SAFE = 1;
@@ -206,44 +197,16 @@ public final class BatchEligibility {
         expectedDraws += (drawCount - bracketDrawsAtStart) - alreadyExpected;
     }
 
-    public static void onStateChange(Object renderer, Object subject, byte state) {
-        if (!ActiniumRuntime.options().debug.enableEntityRenderDiagnostics
-            || (state != DENIED && !(state == UNKNOWN && uncapturedState))) return;
-        final String name = renderer.getClass().getName();
-        final String reason = state == UNKNOWN ? "scope_state_change" : "mixed_renderer";
-        final String target = describeSubject(subject);
-        final String key = name + '|' + reason + '|' + describeSubjectType(subject);
-        if (loggedDiagnosticKeys.add(key)) {
-            LOGGER.warn("[ACTINIUM-ENTITY-DIAGNOSTICS] renderer={} reason={} target={} foreignDraws={} expectedDraws={} parts={} firstAllowedBail={}",
-                name, reason, target, foreignDraws, expectedDraws, parts, allowedBail);
-        }
-        if (state == UNKNOWN) return;
-        GLStateManager.warnOnce("tesr-mixed:" + name, "{} draws its own geometry alongside model parts ({} foreign draws, first allowed bail: {}) - excluding it from model part batching", name, foreignDraws, allowedBail);
+    /** Records eligibility changes within the selected renderer operation. */
+    public static void onStateChange(Object renderer, byte state) {
+        if (state != DENIED && !(state == UNKNOWN && uncapturedState)) return;
+        RenderCaptures.event(CaptureEvidence.STATE, "batch_eligibility", () -> Map.of(
+            "renderer", renderer.getClass().getName(),
+            "reason", state == UNKNOWN ? "scope_state_change" : "mixed_renderer",
+            "foreignDraws", foreignDraws,
+            "expectedDraws", expectedDraws,
+            "parts", parts,
+            "firstAllowedBail", allowedBail == null ? "none" : allowedBail.name()), CaptureStackSite.DETECTION);
     }
 
-    private static String describeSubject(Object subject) {
-        if (subject instanceof Entity entity) {
-            String description = entity.getClass().getName() + "#" + entity.getEntityId() + "@"
-                + entity.posX + "," + entity.posY + "," + entity.posZ;
-            if (entity instanceof EntityItem droppedItem) {
-                final ItemStack stack = droppedItem.getItem();
-                return description + " item=" + (stack.isEmpty() ? "empty" : stack.getItem().getClass().getName())
-                    + " count=" + stack.getCount();
-            }
-            return description;
-        }
-        if (subject instanceof TileEntity tileEntity) {
-            return tileEntity.getClass().getName() + "@" + tileEntity.getPos();
-        }
-        return subject == null ? "unknown" : subject.getClass().getName();
-    }
-
-    private static String describeSubjectType(Object subject) {
-        if (subject instanceof EntityItem droppedItem) {
-            final ItemStack stack = droppedItem.getItem();
-            return subject.getClass().getName() + ':'
-                + (stack.isEmpty() ? "empty" : stack.getItem().getClass().getName());
-        }
-        return subject == null ? "unknown" : subject.getClass().getName();
-    }
 }

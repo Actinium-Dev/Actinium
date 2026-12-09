@@ -7,7 +7,7 @@ import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureType;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
-import dhj.embeddedt.embeddium.impl.gl.debug.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;

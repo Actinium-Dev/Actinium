@@ -69,5 +69,8 @@ public final class GLSMConfig {
     /** Enables shader pack fragment color initialization on SDL GPU for this client session. */
     public static boolean sdlGpuInitializeFragmentOutputs;
 
+    /** Requests SDL validation before device creation, using the saved DEBUG choice. */
+    public static boolean sdlGpuDebug;
+
     private GLSMConfig() {}
 }

@@ -1,6 +1,6 @@
-# 渲染选项与实现落点
+# 渲染选项与实现位置
 
-记录 Actinium 自有 GUI 选项的落点，方便定位与做取舍。选项模型与页面框架来自
+记录 Actinium 自有 GUI 选项及其实现位置。选项模型与页面框架来自
 `celeritas-common`，页面以 `OptionIdentifier` 绑定到 `SodiumGameOptions` 的持久化字段。
 
 ## 选项的组织方式
@@ -10,56 +10,129 @@
 - 选项 ID：`dhj.embeddedt.embeddium.api.options.structure.StandardOptions`。
   Actinium 自有选项使用 `actinium` 命名空间（`ACTINIUM_MOD_NAME`）。
 - 页面与分组：`src/main/java/com/dhj/actinium/gui/ActiniumGameOptionPages.java`
-  （`general` / `quality` / `advanced` / `debug`）与
-  `celeritas-common` 的 `...gui.options.CommonOptionPages`（`performance`）。
-- 标签：`src/main/resources/assets/celeritas/lang/{en_us,zh_cn}.lang`。
+  （`general` / `quality` / `advanced`）、`src/debug/java/com/dhj/actinium/debug/DebugOptionPage.java`
+  （`debug`）与 `celeritas-common` 的 `...gui.options.CommonOptionPages`（`performance`）。
+- 标签：`src/main/resources/assets/{actinium,celeritas}/lang/{en_us,zh_cn,ru_ru}.lang`。
 - 构建期守卫：`MixinConfigurationTest` 要求每个已编译 Mixin 恰好在配置文件中声明一次，
   新增 Mixin 类必须同步 `src/main/resources/mixins.actinium.vintage.json`。
 
-## DEBUG 页开关（`enable_debug_tab`）
+## DEBUG 页与构建变体
 
-视频设置 GUI 的 DEBUG 页默认不显示。`config/actinium-options.json` 顶层字段
-`enable_debug_tab`（默认 `false`，持久化在 `SodiumGameOptions.enableDebugTab`）为 `true`
-时才暴露该页。开关只存在于配置文件，GUI 内没有入口——页面隐藏后无法从自身重新打开；
-配置在启动装载时读取，改动需重启游戏生效。已有配置文件不会自动补写该字段，需要手工加在顶层：
+安装 `Actinium-<version>-debug.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，
+由用户手动启用；后续启动恢复已保存的选择。普通 Jar 的诊断有效值始终关闭，
+即使配置来自已启用诊断的 DEBUG 版也如此。旧 `enable_debug_tab` 字段不再决定页面可见性。
 
-```json
-{
-  "enable_debug_tab": true,
-  "quality": { }
-}
-```
-
-`ActiniumOptionPages.retainEnabledPages(List, SodiumGameOptions)` 在关闭时按
-`StandardOptions.Pages.DEBUG` 把该页从候选页面里剔除，因此该页既不出现在标签栏，也不进入
-搜索索引，也不参与 `ActiniumOptionHost` 的 apply/undo 扫描。判定步骤与页面构建分离，页面构建
-依赖客户端 locale 与 GL 上下文，单测只覆盖判定。
+`DebugEntrypoint` 由构建变体选择实现，DEBUG 版注册页面与专属 Mixin；
+`DebugCapabilities` 向底层模块提供产物能力，`DebugSettings` 的访问方法将能力与用户选择合并。
+新增诊断调用必须使用有效值访问方法，禁止直接读取持久化布尔字段绕过能力检查。
 
 DEBUG 页原先与高级/性能页重复的 5 项（模型渲染器批处理、模型渲染器显示列表、快速光照物品
 渲染、快速光照物品显示列表、渲染通道优化）已移除；这些开关继续在高级页（前四项）与性能页
 （渲染通道优化）调整，对应的 `sodium.options.actinium.shader_debug.*` tooltip 键已删除。
 
-隐藏该页只影响 GUI 呈现，不改变任何开关的生效路径：`ActiniumStartupDebugConfig` 与
-`RedirectorDebugOptions` 在启动期直接解析 JSON 的 `debug` 段（LWJGL/重定向器开关），
-`Actinium.onConstruct` 把 `enable_actinium_perf_debug` 推给 `GLSMPerfDebugHooks`，其余经
-`IrisDebugOptions.Bridge`、`GlStateDiffProbe`、`ActiniumDiagnostics` 热读配置字段。因此
-`enable_debug_tab=false` 时仍可用配置文件开启任一 DEBUG 开关（需要重启的项除外）。
+崩溃前记录通过 `debug.enable_crash_recording` 单独开启，记录器实现在 `debugger` 子项目。
+日志由对应诊断开关控制，已生成消息持续输出，禁止按条数或重复内容停止记录。
 
-## 世界渲染清单（`debug.enable_render_inventory`）
+GL 绘制、纹理单元、末地传送门和字体诊断统一使用手动渲染现场的状态证据。
+事件保存对象关联、绘制参数、顶点属性、shader 选择与字体纹理信息，按当前对象筛选采集。
+旧 GL、纹理单元和传送门独立开关已删除。字体事件逐次保存，已删除条数上限与 `actinium.fontDebug` JVM 开关。
+实体批处理诊断使用同一手动会话，记录资格变化、提前提交、模型输入格式与序列化字节数、
+材质拒绝、阴影重放拒绝、物品即时绘制和延迟纹理绑定。状态变化位置与检测位置分别标记调用栈，
+相同事件逐次保存。原实体诊断开关与定时汇总已删除。
+采集启动时保存环境、模组版本、图形设备、光影包、配置和满足加载条件的 Mixin 配置列表；
+`eligibleMixinConfigs` 表示配置选择结果。Gibbed 绘制路径进入当前实体操作的事件流。
+原生产诊断开关与重复启动日志已删除。
+SDL 管线、顶点输入、FFP uniform、实例数和间接绘制参数进入同一会话。
+`sdl_state_difference` 记录 GLSM 缓存与 SDL ContextState 的差异，调用栈标记检测位置。
+这些诊断统一使用 GUI 保存值，旧 `actinium.debug.textureUnitLogs`、`actinium.debug.portalRenderLogs`
+和 `actinium.productionDiagnostics` JVM 参数已移除。
 
-在视频设置的 DEBUG 页开启「世界渲染清单」（World Render Inventory）。选项默认关闭，
-启用或关闭后应用设置都会重载渲染器并重建地形网格。启用期间，每次进入世界或重载地形都会开始一次新会话。
-记录和写文件会增加 CPU、内存和磁盘 I/O 开销，建议只在排查问题时启用。
+LWJGL 调试上下文（`debug.enable_lwjgl_debug`）在启动时读取保存值，控制 OpenGL 驱动回调、
+对象名称、阶段分组和事件标记，修改后需要重启。SDL 设备验证与标记初始化读取该开关。
+普通产物的启动诊断配置始终关闭；标记初始化不再扫描环境变量和 Linux 进程映射。
+重定向器的日志和 class 导出读取同一份启动配置，修改后需要重启；未映射调用按发生次数记录。
 
-- 普通方块按方块注册 ID 汇总，分别统计生成地形网格的位置，以及所在区块节进入过主视图绘制候选列表的位置。
-  两项均按方块注册 ID 和位置去重，保留会话内曾经记录的方块。绘制候选只精确到区块节，区块节内的单个方块即使被遮挡也可能计入。
-- 方块实体和实体由世界渲染回调记录，清单包含类型及渲染器类名。方块实体按方块位置去重，
-  实体按实体 ID 去重。清单排除阴影、GUI 和 iChunUtil 传送门内的实体绘制。
+自动进世界和有限时长基准测试仅包含在 DEBUG 产物中，由 `DebugEntrypoint.registerStartupActions()`
+按 GUI 选择注册。世界启动、截图和场景准备位于 `src/debug`；`debugger` 的 `BenchmarkSession`
+保存预热状态、截图完成后的采样起点与完整帧间隔，并在结束后生成 UTF-8 CSV。
+采样包含达到时限的最后一帧，完成后固定帧数和耗时，重复导出创建独立文件。
 
-每次会话使用游戏目录下的 `logs/actinium-render-inventory/render-inventory-*.tsv`。
-清单有变化时约每 5 秒在后台写入一次，用完整的累计快照覆盖本次会话的文件。
-退出世界、退出游戏或关闭选项时会做最后一次刷新。对照两张地图时，可分别进世界重现同一渲染场景，
-再比较两份 TSV 中的方块 ID、方块实体和实体渲染器。
+启用可用的 Tracy 或 JFR 后记录主帧、tick、世界渲染、阴影、合成、帧输出、呈现和限帧等待，
+以及区块构建、排序和上传。JGDT 事件保留区间编号、父区间、任务编号、提交帧和排队耗时；入队时未开启诊断的任务
+将排队耗时标为未采集。上传字节包含顶点和索引，每个区域的同一上传批次按 section 去重计数。
+CPU 区间交给 JGDT，工作量和辅助计数通过数值曲线输出；关闭后结束已开始的区间。
+累计快照不清空其它消费者的数据，高频采样点的总耗时只累计实际样本，不外推为全部调用耗时。
+云网格、TESR、实体重放及 SDL 的管线创建、状态提交、上传和等待使用相同的工具选择。
+异步云任务与 SDL 上传保留提交帧号和排队时间；提交时采样关闭则将排队时间标为缺失。
+SDL 状态提交、uniform 提交和实体重放每 256 次调用采样一次。
+
+Tracy GPU 开关控制 timestamp，并要求启用 Tracy。
+DEBUG 页显示打开页面时的能力状态。OpenGL 时间线保留原始帧号、视图、阶段和地形通道名称；
+SDL GPU 显示不支持。关闭开关后停止创建区间，已提交查询继续非阻塞读取，完成后释放查询对象。
+每个上下文最多保留 256 对查询，耗尽时记录缺失证据；该预算只限制待处理查询，日志持续输出。
+
+## 性能分析与手动抓帧
+
+DEBUG 页的性能分析组提供 Tracy、Tracy GPU、JFR 录制与导出、JVM 指标。
+Tracy GPU 时间线需要同时选择 Tracy 输出，使用现有 OpenGL 查询结果。SDL GPU 当前报告 timestamp 不可用。
+JFR 录制同时启用 JGDT 游戏事件。工具状态显示启用、关闭、不可用或失败。
+DEBUG Jar 内置全部 JGDT 库模块及其原生桥接库，使用者无需另装 JGDT。
+RenderDoc 等外部工具及其运行库由对应工具安装提供。
+
+JFR 手动开启，页面设置历史时长及容量，导出按钮保存当前快照，关闭录制时保存保留历史至
+`diagnostics/jfr/`。JVM 指标每 250 毫秒采样一次，输出到已启用且可用的工具；关闭全部工具时停止采样。
+诊断事件逐条进入游戏日志，无条数限制。
+
+RenderDoc 开关、Vulkan 层及库路径在重启后生效，库在图形设备创建前通过 JGDT 加载。
+抓帧按钮提交单帧请求，帧边界调用 RenderDoc，结果写入 `diagnostics/captures/`。
+抓帧过程中重复请求返回未接受，失败状态包含错误，界面状态和路径可在重新打开页面时查看。
+
+诊断功能统一在视频设置的 DEBUG 页启用；控制设置绑定 RenderDoc 单帧抓取、JFR 快照导出、
+渲染现场单帧抓取和连续记录按键。四项热键仅在 DEBUG 版注册，默认未绑定。进入世界、关闭菜单后按键，
+RenderDoc 请求在下一帧处理，JFR 快照异步写入。
+按键复用已启用的诊断功能；RenderDoc 需先启用并重启，JFR 需先开启录制。
+屏幕显示简短请求状态，完成后的文件路径记入日志。
+
+渲染现场抓取页保存对象类型、精确字段筛选和证据选择。筛选采用 `id=42;dimension=0` 格式，
+多个条件同时匹配；地形坐标使用 section 坐标。启用后需要手动抓下一帧或开始连续记录。
+记录期间修改筛选与证据选择只影响下一次请求；关闭采集会结束当前记录。
+输出位于 `diagnostics/render/render-<sessionId>.jsonl`，采用 UTF-8 和英文结构化字段，每个事件独立保存。
+连续记录在每帧结束时刷新文件，手动停止、退出世界和关闭游戏时结束会话。
+记录失败会停止采集并显示错误；完成后显示文件路径及记录数。像素读取和调用栈须按需要选择。
+对象、GL 与资源证据的调用点接入进度见 [调试工具精简计划](debugger-tool-consolidation-plan.md)。
+
+选择实体后，状态证据包含颜色、受伤状态和当前光影材质 ID。选择 pass 时，名称使用光影源程序名，
+例如 `name=composite5`；阴影视图名称为 `shadow`。程序选择与输出附件使用资源证据记录。
+PBR 生命周期使用资源证据，可先用 `type=NORMAL` 抓取法线资源，再按事件中的实际名称追加 `name` 条件。
+记录开始后执行资源重载才能捕获加载过程。GL marker 与 JSONL 共用会话、帧、视图和操作编号。
+资源证据还包含 FFP 源码、兼容变换前后源码、SDL 链接与程序变体、SPIR-V、HLSL、MSL 和 DXBC 编译结果。
+这些数据使用 `shader_source` 事件，二进制结果标记 `encoding=base64`；相同输入重复编译分别记录。
+源码抓取依赖实际编译或转换调用，使用已缓存程序的单帧抓取保留现有程序身份。
+原 `angelica.dumpShaders` JVM 参数和独立 shader dump 目录已移除。
+
+地形筛选使用 section 坐标，例如 `x=3;y=4;z=5;dimension=0`。构建与上传过程需在连续记录期间触发重建；
+单帧抓取记录已安装网格的代次和绘制命令范围。构建未被采集会话记录时，`buildObserved` 为 `false`；
+已有来源通过 `sessionId` 引用对应记录文件。
+共享批次记录全部成员并标明 `stateScope=shared_batch`；GPU 裁剪保留输出槽位与实际命令，
+通过 `elementCount` 和 `instanceCount` 检查该槽位是否产生绘制。
+SDL 阴影体素化使用 `terrain_voxel_batch` 记录输入范围，`terrain_voxel_dispatch` 记录实际提交；
+两者使用同一操作编号，`regionIndex` 与 `firstInvocation` 标识 section 对应的 compute 调用范围。
+地形资源证据包含 `terrain_quad` 和 `ao_*`。前者保存编码前的材质、pass、位置、UV、颜色、光照与法线，
+覆盖模型 quad 和 vanilla 缓冲转换；后者保存 AO 决策、邻居光照、面插值与顶点颜色。
+位置字段标明世界坐标或 section 局部坐标，事件关联所属构建任务，光影关闭时仍可采集。
+AO 原有的条数限制和 `actinium.aoDebug` 参数已删除。
+
+实体与方块实体的类型、Java 类、renderer 和位置从手动采集 JSONL 的操作记录读取。
+实体重放保留独立操作；地形按构建任务、网格代次和实际绘制批次关联。
+
+## 性能页 → RENDERING_CULLING 分组
+
+遮挡流体面剔除（`actinium:hidden_fluid_culling`）默认开启，对应
+`SodiumGameOptions.performance.useHiddenFluidCulling`，配置文件字段为
+`performance.use_hidden_fluid_culling`。满格流体表面被不透明方块覆盖，且同高度两格范围内
+没有相连开口时省略该表面；气体按密度方向检查下表面。Fluidlogged 旁存流体从构建快照读取。
+启用时方块变化和区域刷新会把 X/Z 重建范围从一格扩大到两格，Y 保持一格。
+该选项减少生成的流体几何，并增加邻域查询和部分区块重建成本。修改后应用设置会重建地形。
 
 ## 性能页 → CHUNK_UPDATES 分组
 

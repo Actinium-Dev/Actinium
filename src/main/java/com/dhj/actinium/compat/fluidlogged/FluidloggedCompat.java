@@ -21,6 +21,12 @@ public class FluidloggedCompat {
         return FluidState.EMPTY;
     }
 
+    /** Resolves the captured fluid for covered-surface checks without querying the live world. */
+    public static IBlockState getStoredFluidOrReal(ActiniumBlockAccess access, BlockPos pos, IBlockState actual) {
+        FluidState fluid = access.getFluidState(pos);
+        return fluid == FluidState.EMPTY ? actual : fluid.getState();
+    }
+
     /** Looks up the stored fluid's render block without invoking rendering hooks. */
     public static @Nullable Block getStoredFluidBlock(ActiniumBlockAccess blockAccess, int x, int y, int z) {
         FluidState fluid = blockAccess.getFluidState(x, y, z);
