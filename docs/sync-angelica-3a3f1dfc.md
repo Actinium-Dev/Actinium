@@ -25,6 +25,18 @@ PR #408 首次 CI 在依赖解析阶段失败：CodeChickenLib 3.3.8 的 POM 对
 
 #2381 方块材质别名 API 等待实际调用方需求。#2378 世界内菜单模糊由其他模组提供，#2380 的 GTNH NEI、GregTech NEI、ServerUtilities 文字适配由用户明确排除。#2389 保留为同类 CI 故障发生时的处理参考。
 
+## 2026-12-09 第二批，用户批准合并
+
+第一批已由 PR #408 合并到 `886cef15e`，包括 CurseForge Maven 依赖修正，远端构建通过。第二批从该提交开始处理 #2387 的主视图与阴影视图批次缓存分离。
+
+`SectionRenderDataStorage` 已有两个缓存槽，但宿主 `VintageRenderSectionManager.ChunkRenderer` 继承的键始终选择视图 0。主视图和阴影视图交替访问同一区域、使用不同 section 列表时，后一视图会使前一批次失效并重新上传。宿主现在根据 `ShaderProviderHolder.isShadowPass()` 选择视图 0 或 1，继续使用现有列表、相机与面剔除有效性判断。
+
+`ShadowBatchCacheGLTest` 通过实际宿主渲染器，在真实 GL 上下文中固定相机和两组不同列表，交替执行 60 帧。修改前 120 次请求重建 120 次；修改后重建 2 次、命中 118 次。该夹具的 section 没有 mesh，计量覆盖批次重建与 indirect buffer 上传，游戏帧率和实际命令缓冲内存占用由实机验证。三项宿主测试同时覆盖单侧列表更新、整体缓存失效、缓冲区释放以及移除光影 provider 后复用主视图；已有 `BatchBufferRecyclingGLTest` 六项测试也通过。
+
+用户验证场景：启用光影并使用 CPU 地形剔除，先静止观察，再转动视角、移动并修改方块，检查主地形与阴影同步更新；切换光影和维度后检查地形显示。使用 GPU compute 剔除时再检查阴影与主地形显示。
+
+`./gradlew check build --no-daemon --max-workers=1` 通过（4 分 5 秒）。第二批测试包 `Actinium-beta-0.1.1-886cef15e-angelica-sync2-debug.jar` 已部署到同一 `crl_t` 实例，SHA-256 为 `3f4188b192e3e0997af4f9d2db83686adeb2064dcecb8670d8986691e770fb0a`。第一批包备份到实例的 `actinium-backups/angelica-sync2-20261209-085229/`。本批同时按用户要求清理第三方声明中的同步记录与 OptiFine 核对说明。交付后用户明确批准 PR 合并并继续下一批，具体实测环境与逐场景结果待补充。
+
 ## 2026-12-04 初始源码对照
 
 以下保留初次评估时的触发机制与验证建议，完成状态以本页上方的同步进度为准。
