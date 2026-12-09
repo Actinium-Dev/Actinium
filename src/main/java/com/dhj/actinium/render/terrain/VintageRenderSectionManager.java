@@ -331,7 +331,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         ((ChunkRenderer) this.chunkRenderer).prepareTerrainPasses(this.getRenderLists(), matrices, occlusionCamera, camera);
     }
 
-    private static class ChunkRenderer extends DefaultChunkRenderer {
+    static class ChunkRenderer extends DefaultChunkRenderer {
         private static final Logger LOGGER = LogManager.getLogger("ActiniumChunkRenderer");
 
         private GlProgram<? extends ChunkShaderInterface> actiniumProgram;
@@ -393,6 +393,12 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                     this.culler.endPass();
                 }
             }
+        }
+
+        @Override
+        protected SectionRenderDataStorage.BatchCacheParams batchCacheParams(boolean useBlockFaceCulling) {
+            return SectionRenderDataStorage.BatchCacheParams.of(useBlockFaceCulling,
+                ShaderProviderHolder.isShadowPass() ? 1 : 0);
         }
 
         @Override
