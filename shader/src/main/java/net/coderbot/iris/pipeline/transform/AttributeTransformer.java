@@ -46,7 +46,7 @@ class AttributeTransformer {
 		final boolean shadowVertex = instancedVertex && parameters.instancing.isShadow();
 		final boolean projectedShadowVertex = instancedVertex && parameters.instancing == Instancing.PROJECTED_SHADOW;
 		// Later declarations keep midpoint replacement from removing the transformer's insertion anchor.
-		if (parameters.type == ShaderType.VERTEX) patchMidTexCoordAlias(transformer);
+		ShaderTransformer.patchMultiTexCoord3(transformer, parameters);
 		CoreTransformHelper.injectMatrixUniforms(transformer, instancedVertex ? parameters.instancing : Instancing.NONE);
 
 		if (parameters.type == ShaderType.VERTEX) {
@@ -165,23 +165,6 @@ class AttributeTransformer {
 				transformer.prependMain(init.toString());
 			}
 		}
-	}
-
-	private static void patchMidTexCoordAlias(Transformer transformer) {
-		if (!transformer.containsCall("gl_MultiTexCoord3")) return;
-		final int midType = transformer.findType("mc_midTexCoord");
-		if (midType == 0) {
-			transformer.rename("gl_MultiTexCoord3", "mc_midTexCoord");
-			transformer.injectVariable("in vec4 mc_midTexCoord;");
-			return;
-		}
-		final String alias = switch (midType) {
-			case GLSLLexer.VEC2 -> "vec4(mc_midTexCoord, 0.0, 1.0)";
-			case GLSLLexer.VEC3 -> "vec4(mc_midTexCoord, 1.0)";
-			case GLSLLexer.VEC4 -> "mc_midTexCoord";
-			default -> throw new IllegalStateException("Unsupported mc_midTexCoord type token " + midType + " for its legacy alias");
-		};
-		transformer.replaceExpression("gl_MultiTexCoord3", alias);
 	}
 
 	private static void appendTemplateAtlasTexCoords(Transformer transformer, StringBuilder init) {

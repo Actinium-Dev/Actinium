@@ -1,5 +1,34 @@
 # Angelica 上游增量台账（fbfcafc7 → 3a3f1dfc）
 
+## 2026-12-09 同步进度
+
+第一批完成 #2382 的 SDL `precise gl_Position` 声明，以及 #2387 的阴影实体引用释放、地形 `gl_MultiTexCoord3` 适配。位置精度声明插入首个函数定义前，覆盖辅助函数的位置计算。阴影绘制保存调试计数后立即清空实体列表，释放对旧世界的引用。地形变换在处理顶点输入前识别旧坐标引用，与普通属性路径共用类型转换，并保留 vec2、vec3、vec4 扩展规则。
+
+#2387 的 SDL 写入顺序、缓冲区重分配与 DSA 局部更新已由 PR #398（`b45e4107a`）合入。地形体素化预处理已由 PR #401（`6cd8d14e7`）实现，本批补充宏和条件编译的 GPU 回归覆盖；输出仍为 GLSL 460。
+
+自动验证通过：
+
+- `:sdl-gpu:test --tests com.gtnewhorizons.angelica.sdlgpu.shader.ClipZRemapTest`：四种 shader 结构经过生产转译链与 shaderc 编译，位置矩阵乘法具有 SPIR-V `NoContraction`，无关输出仍允许收缩。
+- `:test --tests net.coderbot.iris.pipeline.transform.TerrainMidTexCoordTest --tests net.coderbot.iris.pipeline.transform.AttributeTransformerInstancedTest`：旧坐标引用与三种显式向量声明经过完整地形变换、AST 类型检查与 shaderc 编译。
+- `glIntegrationTest --tests com.dhj.actinium.render.terrain.voxelization.ChunkVoxelizationInputsGLTest`：六组 GPU 场景覆盖三种顶点布局及宏、条件编译输入，原 vertex shader 与提取 compute 的实际 image 写入一致。
+- `./gradlew check build --no-daemon --max-workers=1`：完整检查与构建通过。
+
+测试包 `Actinium-beta-0.1.1-3f3596695-angelica-sync1-debug.jar` 已部署到用户指定的 `crl_t` 实例，SHA-256 为 `44f9725bdb9c1b890cec862b441366bc7fc3d59dbf3b2a90da0bb0f535ef6e3e`。交付后用户明确批准本批 PR 合并并继续下一批；具体光影包、显卡与逐场景实测结果待用户补充。
+
+PR #408 首次 CI 在依赖解析阶段失败：CodeChickenLib 3.3.8 的 POM 对应普通 JAR 缺失。按用户要求统一使用已有的 CurseForge Maven 依赖 `curse.maven:codechicken-lib-cre-1328922:6898525`，删除重复的 `codechicken:CodeChickenLib` 声明。
+
+后续按以下顺序推进：
+
+1. #2387 主视图与阴影视图独立批次缓存键：先测量交替绘制时的重建次数，再适配宿主渲染器。
+2. #2383 满格流体面剔除：先比较省下的 quad 数与邻域查询、区块重建成本。
+3. #2387 与 #2388 vertex pulling 和 AMD 编译修复：作为独立大型移植。
+
+#2381 方块材质别名 API 等待实际调用方需求。#2378 世界内菜单模糊由其他模组提供，#2380 的 GTNH NEI、GregTech NEI、ServerUtilities 文字适配由用户明确排除。#2389 保留为同类 CI 故障发生时的处理参考。
+
+## 2026-12-04 初始源码对照
+
+以下保留初次评估时的触发机制与验证建议，完成状态以本页上方的同步进度为准。
+
 2026-12-04 核对 Angelica 官方 `master`。上次记录到 `fbfcafc7b579b9054ddaca1e9888ba244bf4549d`，本次截至 `3a3f1dfc79e25e446b9a1bb1a22a62fae5dcf5ed`，GitHub Compare 与本地 Git 均列出 9 个新增提交。Actinium 对照版本为 `origin/main` 的 `2e75b085243d0a4d9491e795ca780f308fbe9fec`。下文记录源码对照与建议验证场景。[前次台账](sync-angelica-fbfcafc7.md) · [上游比较](https://github.com/GTNewHorizons/Angelica/compare/fbfcafc7...3a3f1dfc)
 
 | 上游提交 | 同步判断 | 对 Actinium 的影响 |

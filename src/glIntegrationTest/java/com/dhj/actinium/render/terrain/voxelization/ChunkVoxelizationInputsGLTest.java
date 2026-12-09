@@ -26,18 +26,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ChunkVoxelizationInputsGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
-    @CsvSource({"vec3,at_midBlock", "vec4,at_midBlock", "vec4,sampleValue"})
-    void computeFetchMatchesTheVertexStageAcrossLayouts(String type, String name) {
+    @CsvSource({"vec3,at_midBlock,false", "vec4,at_midBlock,false", "vec4,sampleValue,false",
+        "vec3,at_midBlock,true", "vec4,at_midBlock,true", "vec4,sampleValue,true"})
+    void computeFetchMatchesTheVertexStageAcrossLayouts(String type, String name, boolean macros) {
         String source = """
             #version 430 core
+            %s
             in %s %s;
             layout(rgba32f, binding = 0) uniform image2D resultImage;
             void main() {
-                imageStore(resultImage, ivec2(0), %s);
+                %s;
                 gl_Position = vec4(0, 0, 0, 1);
             }
-            """.formatted(type, name,
-                type.equals("vec3") ? "vec4(vec3(2.0) + " + name + " / 64, 1.0)" : name);
+            """.formatted(macros ? """
+                #define STORE_VOXEL(value) imageStore(resultImage, ivec2(0), value)
+                #if 0
+                in mat4 unusedMatrix;
+                #endif
+                """ : "", type, name,
+                (macros ? "STORE_VOXEL(" : "imageStore(resultImage, ivec2(0), ")
+                    + (type.equals("vec3") ? "vec4(vec3(2.0) + " + name + " / 64, 1.0)" : name) + ")");
         var extracted = RwImageStoreExtractor.tryExtract(source, PatchShaderType.VERTEX, "shadow", RwImageStoreExtractor.RwExtractMode.CHUNK);
         int compute = link(GL43.GL_COMPUTE_SHADER, extracted.computeSource());
         ChunkVoxelizationLayout layout = new ChunkVoxelizationLayout(compute, extracted.computeSource());

@@ -515,10 +515,7 @@ public class ShadowRenderer {
 			if (playerIsSpectator && entity == player) continue;
 			if (Rfp2Compat.isPlayerDummy(entity)) continue;
 
-			// Vanilla only reaches renderEntityStatic for entities that pass RenderManager#shouldRender, whose
-			// first clause is Entity#isInRangeToRender3d. An entity that opts out of range rendering there
-			// (placeholder/proxy entities do, while their target is missing) must not be drawn here either:
-			// nothing in this pass stands in front of the lightmap lookup renderEntityStatic starts with.
+			// Proxy entities may reject range rendering until their target becomes available.
 			if (!renderManager.shouldRender(entity, frustum, cameraX, cameraY, cameraZ)) continue;
 
 			renderedEntitiesList.add(entity);
@@ -543,6 +540,7 @@ public class ShadowRenderer {
 		}
 
 		renderedShadowEntities = renderedEntitiesList.size();
+		renderedEntitiesList.clear();
 
 		profiler.endSection();
 	}
