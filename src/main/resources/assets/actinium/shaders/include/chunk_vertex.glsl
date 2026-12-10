@@ -32,7 +32,9 @@ vec3 _get_draw_translation(uint pos) {
     return _get_relative_chunk_coord(pos) * vec3(16.0);
 }
 
-#ifdef USE_VERTEX_COMPRESSION
+#if defined(USE_QUAD_RELATIVE)
+#import <actinium:include/vertex_format/quad_relative.glsl>
+#elif defined(USE_VERTEX_COMPRESSION)
 in uvec4 a_PosId;
 in vec4 a_Color;
 in uvec2 a_TexCoord;

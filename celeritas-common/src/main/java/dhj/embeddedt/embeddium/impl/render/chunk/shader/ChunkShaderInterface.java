@@ -13,6 +13,11 @@ public interface ChunkShaderInterface {
     void setRegionOffset(float x, float y, float z);
     void setTextureSlot(ChunkShaderTextureSlot slot, int val);
 
+    /** Returns the sampler unit assigned to the vertex buffer texture for this program. */
+    default int getVertexDataTextureUnit() {
+        throw new IllegalStateException("Program has no vertex data sampler");
+    }
+
     default void setSectionAges(long timestamp, long[] loadTimes) {
 
     }

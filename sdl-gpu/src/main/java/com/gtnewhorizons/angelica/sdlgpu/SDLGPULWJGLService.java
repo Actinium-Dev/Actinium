@@ -80,7 +80,9 @@ public final class SDLGPULWJGLService implements LWJGLService {
                  ARB_compatibility,
                  ARB_direct_state_access,
                  ARB_texture_storage,
-                 ARB_base_instance
+                 ARB_base_instance,
+                 ARB_texture_buffer_object,
+                 EXT_texture_buffer_object
                  -> false;
         };
     }

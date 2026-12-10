@@ -26,6 +26,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.CachedBatch;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.IndividualDrawEmitter;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.TerrainVertexBufferBinding;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
@@ -130,15 +132,23 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
         }
 
         this.begin(renderPass);
-        try {
-            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera);
+        try (var vertexBinding = this.activeProgram != null && renderPass.vertexFetchMode().isPulled()
+                ? this.bindTerrainVertexBuffer(renderPass) : null) {
+            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, vertexBinding);
         } finally {
             this.end(renderPass);
         }
     }
 
+    private TerrainVertexBufferBinding bindTerrainVertexBuffer(TerrainRenderPass pass) {
+        var mode = pass.vertexFetchMode();
+        int samplerUnit = mode == VertexFetchMode.PULLED ? this.activeProgram.getInterface().getVertexDataTextureUnit() : -1;
+        return new TerrainVertexBufferBinding(mode, this.device, samplerUnit);
+    }
+
     private void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
-                          TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera) {
+                          TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
+                          TerrainVertexBufferBinding vertexBinding) {
         // If there is no active program, shader compilation probably failed, and we can't render anything.
         if (this.activeProgram != null) {
             boolean checkDrawErrors = RenderDebugHooksHolder.shouldCaptureGlState();
@@ -223,6 +233,11 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
 
                 if (fillStartNanos != 0L) {
                     fillNanos += System.nanoTime() - fillStartNanos;
+                }
+
+                if (vertexBinding != null && ((batch != null && !batch.isEmpty())
+                        || (animatedSections != null && !animatedSections.isEmpty()))) {
+                    vertexBinding.bind(region.getResources());
                 }
 
                 if (batch != null && !batch.isEmpty()) {
@@ -438,9 +453,15 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     }
 
     protected TessellationBinding[] makeTessellationBindingArray(CommandList commandList, RenderRegion.DeviceResources resources) {
+        var indexBuffer = this.currentRenderPass.isSorted() ? resources.getIndexBuffer()
+                : this.getSharedIndexBuffer(this.currentRenderPass.primitiveType(), commandList).getBufferObject();
+        var elements = TessellationBinding.forElementBuffer(indexBuffer);
+        if (this.currentRenderPass.vertexFetchMode().isPulled()) {
+            return new TessellationBinding[] { elements };
+        }
         return new TessellationBinding[] {
                 TessellationBinding.forVertexBuffer(resources.getVertexBuffer(), this.generateVertexAttributeBindings()),
-                TessellationBinding.forElementBuffer(this.currentRenderPass.isSorted() ? resources.getIndexBuffer() : this.getSharedIndexBuffer(this.renderPassConfiguration.getPrimitiveTypeForPass(this.currentRenderPass), commandList).getBufferObject())
+                elements
         };
     }
 

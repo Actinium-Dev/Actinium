@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
+import dhj.embeddedt.embeddium.impl.gl.texture.GlBufferTexture;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
@@ -168,16 +169,18 @@ public class RenderRegion {
         var storage = this.sectionRenderData.get(pass);
 
         if (storage == null) {
-            int stride = pass.vertexType().getVertexFormat().getStride();
+            boolean pulled = pass.vertexFetchMode().isPulled();
+            int stride = pulled ? pass.bytesPerPrimitive() : pass.vertexType().getVertexFormat().getStride();
 
             if (this.commonVertexStride % stride != 0) {
-                throw new IllegalStateException("Pass " + pass + " uses a vertex stride of " + stride
-                        + ", which does not divide the region's common vertex stride of " + this.commonVertexStride
-                        + "; its vertex format was not declared by the render pass configuration");
+                throw new IllegalStateException("Pass " + pass + " record size " + stride
+                        + " does not divide the region geometry stride " + this.commonVertexStride);
             }
 
-            storage = new SectionRenderDataStorage(renderPassConfiguration.getPrimitiveTypeForPass(pass), pass.isSorted(),
-                    this.commonVertexStride / stride);
+            var primitiveType = renderPassConfiguration.getPrimitiveTypeForPass(pass);
+            int verticesPerRecord = pulled ? primitiveType.getVerticesPerPrimitive() : 1;
+            storage = new SectionRenderDataStorage(primitiveType, pass.isSorted(),
+                    this.commonVertexStride / stride * verticesPerRecord);
             storage.attachRegion(this, RenderPassIndex.indexOf(pass));
             this.sectionRenderData.put(pass, storage);
             this.passSetUpdateCount++;
@@ -225,6 +228,7 @@ public class RenderRegion {
     public void refresh(CommandList commandList) {
         if (this.resources != null) {
             this.resources.deleteTessellations(commandList);
+            this.resources.deleteGeometryTexture();
         }
 
         for (var storage : this.sectionRenderData.values()) {
@@ -323,6 +327,7 @@ public class RenderRegion {
         private final GlBufferArena geometryArena;
         private final StagingBuffer stagingBuffer;
         private GlBufferArena indexArena;
+        private GlBufferTexture geometryTexture;
 
         /**
          * Tessellations of the vertex arrays the region is drawn with, keyed by {@link TerrainRenderPass.TessellationKey}.
@@ -361,6 +366,21 @@ public class RenderRegion {
             return this.geometryArena.getBufferObject();
         }
 
+        /** Returns the texture view of this region's current geometry buffer. */
+        public GlBufferTexture getOrCreateGeometryTexture() {
+            if (this.geometryTexture == null) {
+                this.geometryTexture = new GlBufferTexture();
+            }
+            return this.geometryTexture;
+        }
+
+        private void deleteGeometryTexture() {
+            if (this.geometryTexture != null) {
+                this.geometryTexture.delete();
+                this.geometryTexture = null;
+            }
+        }
+
         public GlBuffer getIndexBuffer() {
             if (this.indexArena == null) {
                 throw new IllegalStateException("Attempted to retrieve index buffer for a non-indexed region");
@@ -370,6 +390,7 @@ public class RenderRegion {
 
         public void delete(CommandList commandList) {
             this.deleteTessellations(commandList);
+            this.deleteGeometryTexture();
             this.geometryArena.delete(commandList);
             if (this.indexArena != null) {
                 this.indexArena.delete(commandList);

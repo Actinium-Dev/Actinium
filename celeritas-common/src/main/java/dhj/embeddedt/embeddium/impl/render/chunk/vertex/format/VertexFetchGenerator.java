@@ -21,12 +21,13 @@ import java.util.TreeSet;
  * differ.
  */
 public final class VertexFetchGenerator {
-    public static final String IMPORT_NAME = "sodium:generated/vertex_fetch.glsl";
+    public static final String IMPORT_NAME = "actinium:generated/vertex_fetch.glsl";
 
     /**
      * The {@code usamplerBuffer} that pulled vertex data is read from.
      */
     public static final String VERTEX_DATA_SAMPLER = "u_VertexData";
+    public static final int VERTEX_DATA_TEXTURE_UNIT = 2;
     public static final int VERTEX_DATA_STORAGE_BINDING = 15;
 
     /** Returns shader extensions that must precede generated declarations. */
@@ -244,13 +245,22 @@ public final class VertexFetchGenerator {
                 .anyMatch(c -> c.conversion() == Conversion.FLOAT_BITS);
 
         out.append("#define VERT_CAN_FETCH_CORNERS\n\n");
-        out.append("uniform usamplerBuffer ").append(VERTEX_DATA_SAMPLER).append(";\n\n");
+        if (mode == VertexFetchMode.PULLED_STORAGE) {
+            out.append("layout(std430, binding = ").append(VERTEX_DATA_STORAGE_BINDING)
+                    .append(") readonly buffer _VertexData { uint _vf_words[]; };\n\n");
+        } else {
+            out.append("uniform usamplerBuffer ").append(VERTEX_DATA_SAMPLER).append(";\n\n");
+        }
 
         if (needsFloatHelper) {
             appendFloatHelper(out);
         }
 
-        String fetch = legacyGlsl ? "texelFetchBuffer" : "texelFetch";
+        String fetch = switch (mode) {
+            case PULLED_STORAGE -> "_vf_words[%s]";
+            case PULLED -> (legacyGlsl ? "texelFetchBuffer" : "texelFetch") + "(" + VERTEX_DATA_SAMPLER + ", %s).r";
+            case ATTRIBUTES -> throw new IllegalStateException("Attribute mode does not read words from a buffer");
+        };
         int vertexWords = layout.vertex().getStride() / 4;
         int headerWords = layout.header() != null ? layout.header().format().getStride() / 4 : 0;
         int recordWords = headerWords + (verticesPerRecord * vertexWords);
@@ -321,8 +331,8 @@ public final class VertexFetchGenerator {
 
         for (int word : words) {
             Scope scope = elements.get(0).components().get(0).scope();
-            out.append("    uint ").append(wordName(scope, word)).append(" = ").append(fetch).append('(').append(VERTEX_DATA_SAMPLER)
-                    .append(", ").append(base).append(" + ").append(word).append(").r;\n");
+            out.append("    uint ").append(wordName(scope, word)).append(" = ")
+                    .append(fetch.formatted(base + " + " + word)).append(";\n");
         }
     }
 

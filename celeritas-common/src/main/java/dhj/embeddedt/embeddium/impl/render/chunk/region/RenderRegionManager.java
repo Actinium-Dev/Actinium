@@ -60,7 +60,7 @@ public class RenderRegionManager {
      */
     private static int computeCommonVertexStride(RenderPassConfiguration<?> renderPassConfiguration) {
         return renderPassConfiguration.getAllKnownRenderPasses()
-                .mapToInt(pass -> pass.vertexType().getVertexFormat().getStride() * pass.primitiveType().getVerticesPerPrimitive())
+                .mapToInt(TerrainRenderPass::bytesPerPrimitive)
                 .reduce(1, MathUtil::lcm);
     }
 

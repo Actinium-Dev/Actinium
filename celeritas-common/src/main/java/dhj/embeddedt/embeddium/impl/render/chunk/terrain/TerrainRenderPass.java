@@ -6,6 +6,7 @@ import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -80,12 +81,15 @@ public class TerrainRenderPass {
 
     private final @NotNull ChunkPrimitiveType primitiveType;
     private final @NotNull ChunkVertexType vertexType;
+    private final VertexFetchMode vertexFetchMode;
+    private final int bytesPerPrimitive;
 
     /**
      * Identifies the vertex array one tessellation is built from. Passes that agree on it reuse the same tessellation
      * even though they draw different materials.
      */
-    public record TessellationKey(GlVertexFormat vertexFormat, ChunkPrimitiveType primitiveType, boolean sorted) {}
+    public record TessellationKey(GlVertexFormat vertexFormat, ChunkPrimitiveType primitiveType, boolean sorted,
+                                   VertexFetchMode vertexFetchMode) {}
 
     @EqualsAndHashCode.Exclude
     private final TessellationKey tessellationKey;
@@ -184,7 +188,11 @@ public class TerrainRenderPass {
         this.hasNoLightmap = hasNoLightmap;
         this.primitiveType = primitiveType;
         this.vertexType = vertexType;
-        this.tessellationKey = new TessellationKey(vertexType.getVertexFormat(), primitiveType, useTranslucencySorting);
+        var layout = vertexType.getLayout();
+        this.vertexFetchMode = VertexFetchMode.select(layout);
+        this.bytesPerPrimitive = layout.bytesPerPrimitive(primitiveType);
+        this.tessellationKey = new TessellationKey(vertexType.getVertexFormat(), primitiveType, useTranslucencySorting,
+                this.vertexFetchMode);
         this.extraDefines = extraDefines != null ? Map.copyOf(extraDefines) : Map.of();
     }
 
@@ -255,6 +263,15 @@ public class TerrainRenderPass {
 
     public ChunkVertexType vertexType() {
         return this.vertexType;
+    }
+
+    /** Returns the number of bytes occupied by one primitive, including shared data. */
+    public int bytesPerPrimitive() {
+        return this.bytesPerPrimitive;
+    }
+
+    public VertexFetchMode vertexFetchMode() {
+        return this.vertexFetchMode;
     }
 
     public TessellationKey tessellationKey() {

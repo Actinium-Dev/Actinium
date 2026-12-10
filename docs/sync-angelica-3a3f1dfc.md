@@ -1,5 +1,15 @@
 # Angelica 上游增量台账（fbfcafc7 → 3a3f1dfc）
 
+## 2026-12-10 第四批，vertex pulling 移植中
+
+第三批已由 PR #411 合并到 `9d3e046a9`。第四批在 `feat/angelica-vertex-pulling` 上移植 #2387 的地形 vertex pulling 和 #2388 的 AMD 编译修复。`bde3b5c33` 已提交顶点布局、GLSL 生成器和 buffer texture 接口。
+
+内置地形 shader 已接入四边形解码。区块按图元写入几何数据，透明排序和 draw command 继续使用顶点编号。SSBO 顶点着色器在版本声明后写入 #2388 所需的三条扩展指令。
+
+内置地形改动通过 `gradlew check glIntegrationTest --tests '*PulledTerrainGLTest' --no-daemon --max-workers=1`。两项 OpenGL 像素读回测试均已运行，SSBO 和 buffer texture 使用同一条 `baseVertex = 4` 的绘制命令，都读到了第二个四边形的预期颜色。
+
+当前游戏入口仍选用旧布局。还需接入 Iris 的动态顶点属性、几何缓冲区分页及其绘制和体素化路径，再构建测试包交付实测。
+
 ## 2026-12-09 同步进度
 
 第一批完成 #2382 的 SDL `precise gl_Position` 声明，以及 #2387 的阴影实体引用释放、地形 `gl_MultiTexCoord3` 适配。位置精度声明插入首个函数定义前，覆盖辅助函数的位置计算。阴影绘制保存调试计数后立即清空实体列表，释放对旧世界的引用。地形变换在处理顶点输入前识别旧坐标引用，与普通属性路径共用类型转换，并保留 vec2、vec3、vec4 扩展规则。

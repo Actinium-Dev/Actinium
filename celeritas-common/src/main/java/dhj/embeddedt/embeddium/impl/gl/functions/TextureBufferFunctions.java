@@ -42,7 +42,7 @@ public enum TextureBufferFunctions {
         return this != NONE;
     }
 
-    int queryMaxTexels() {
+    public int queryMaxTexels() {
         return this.isSupported() ? LWJGL.glGetInteger(GL31.GL_MAX_TEXTURE_BUFFER_SIZE) : 0;
     }
 
