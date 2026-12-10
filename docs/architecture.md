@@ -540,11 +540,13 @@ fence。环绕刷新按实际复制字节数计算，避免满环时起止位置
 环绕复制使用源 buffer 当前 position 加相对偏移，不创建 slice；连续复制在入队时合并，
 累计字节数同时维护。fallback storage 仅实际使用后释放，空刷新不再重新分配。
 
-每个 `RenderRegion` 的不同顶点格式共用一份 geometry/index arena。公共元素大小取各 pass
-`stride * verticesPerPrimitive` 的最小公倍数，保证 base vertex 位于完整图元边界；保留 512 KiB
-geometry arena 最小容量。tessellation 按 `TerrainRenderPass.TessellationKey` 缓存并随批次保存，
-arena 刷新、空 index arena 释放或 region 资源销毁时同步失效。`RenderSectionManager` 的
-`DeviceMemoryStats` 按 region 汇总共享资源，方块实体经 `renderSectionBlockEntities` 分派，
+每个 `RenderRegion` 的地形 pass 共享顶点缓冲页和一个索引缓冲。页的公共元素大小取各 pass
+图元字节数的最小公倍数，保证 base vertex 位于完整图元边界。页容量取各 pass 读取方式允许的
+最小上限。每个 section 在同一 pass 的顶点连续存放在一页内，排序更新只替换索引。
+tessellation 按页和 `TerrainRenderPass.TessellationKey` 缓存。缓冲重分配时重算偏移并使批次失效；
+空页和空索引缓冲释放时一并丢弃相关视图。绘制按 section 顺序连续分段，因此透明批次可以反复切换同一页。
+GPU 裁剪处理单页区域，多页区域由 CPU 组装命令。阴影体素化每次切页时重新选择顶点缓冲。
+`DeviceMemoryStats` 累计所有页和共享索引缓冲的字节。方块实体经 `renderSectionBlockEntities` 分派，
 阴影收集复用该入口但不执行 TESR 绘制。
 
 `NativeBuffer` 的显式 free 同时撤销 phantom 回收登记，未显式释放的分配仍由回收队列处理；
@@ -587,6 +589,14 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
     `SodiumGameOptions`。
   - 其它：`asm.ProxyClassGenerator`、`biome.BiomeColorCache`、`runtime.EmbeddiumRuntimeOptions`、
     `texture.MipmapHelper`、`util.*`（集合、颜色、迭代器、随机、排序、任务）。
+
+### 地形顶点读取
+
+地形 pass 记录顶点布局和读取方式。四边形布局把公用数据写入图元头，其余值写入四个顶点记录。绘制命令继续使用顶点编号；顶点着色器用 `gl_VertexID` 定位图元头和对应顶点。区域绘制结束后恢复原有 SSBO 或 buffer texture 绑定。
+
+Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局生成顶点读取代码。采样器只在使用 buffer texture 读取顶点的程序中预留对应单元。程序二进制缓存使用实际编译的源码，以区分顶点布局和读取方式。
+
+OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方式的可用容量均低于 32 MiB 时使用逐顶点属性，SDL GPU 始终使用逐顶点属性。内置地形还需开启紧凑顶点格式选项，Iris 根据光影包的属性需求选择布局。
 
 ### GPU 地形剔除
 

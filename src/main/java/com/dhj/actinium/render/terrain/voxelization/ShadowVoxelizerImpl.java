@@ -7,9 +7,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
-import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
-import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
@@ -81,21 +79,19 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
                                    CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink, VoxelizationCapture capture) {
         RenderRegion region = list.getRegion();
         SectionRenderDataStorage storage = region.getStorage(pass);
-        if (storage == null) {
+        var resources = region.getResources();
+        if (storage == null || resources == null) {
             return;
         }
         SectionRenderDataUnsafe.Strategy strategy = storage.getStrategy();
         byte[] sections = list.getSectionsWithGeometry();
-        boolean bound = false;
+        RenderRegion.GeometryPage bound = null;
         for (int index = 0; index < list.getSectionsWithGeometryCount(); index++) {
             int section = sections[index] & 0xFF;
-            int slices = useBlockFaceCulling
-                ? BatchAssembler.getVisibleFaces(occlusionCamera.intX, occlusionCamera.intY, occlusionCamera.intZ,
-                    region.getChunkX() + LocalSectionIndex.unpackX(section),
-                    region.getChunkY() + LocalSectionIndex.unpackY(section),
-                    region.getChunkZ() + LocalSectionIndex.unpackZ(section))
-                : ModelQuadFacing.ALL;
-            slices &= storage.getSliceMask(section);
+            int slices = BatchAssembler.facingMask(region, occlusionCamera, section, useBlockFaceCulling)
+                    & storage.getSliceMask(section);
+            if (slices == 0) continue;
+            var page = resources.getGeometryPage(storage.getGeometryArena(section));
             long row = storage.getDataPointer(section);
             long runs = BatchAssembler.packRuns(slices);
             for (int run = 0; run < BatchAssembler.runCount(runs); run++) {
@@ -104,14 +100,12 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
                 if (end <= start) {
                     continue;
                 }
-                if (!bound) {
-                    if (!sink.region(region,
+                if (page != bound) {
+                    sink.region(region, page,
                         (region.getOriginX() - camera.intX) - camera.fracX,
                         (region.getOriginY() - camera.intY) - camera.fracY,
-                        (region.getOriginZ() - camera.intZ) - camera.fracZ)) {
-                        return;
-                    }
-                    bound = true;
+                        (region.getOriginZ() - camera.intZ) - camera.fracZ);
+                    bound = page;
                     if (capture != null) capture.region();
                 }
                 sink.range(start, end - start);

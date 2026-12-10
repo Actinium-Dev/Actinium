@@ -1357,10 +1357,12 @@ public abstract class RenderSectionManager {
                 continue;
             }
 
-            var buffer = resources.getGeometryArena();
-
-            stats.deviceUsed += buffer.getDeviceUsedMemoryL();
-            stats.deviceAllocated += buffer.getDeviceAllocatedMemoryL();
+            for (int i = 0; i < resources.getGeometryPageCount(); i++) {
+                var buffer = resources.getGeometryPage(i).getArena();
+                stats.deviceUsed += buffer.getDeviceUsedMemoryL();
+                stats.deviceAllocated += buffer.getDeviceAllocatedMemoryL();
+                stats.bufferCount++;
+            }
 
             var indexBuffer = resources.getIndexArena();
 
@@ -1369,7 +1371,6 @@ public abstract class RenderSectionManager {
                 stats.indexAllocated += indexBuffer.getDeviceAllocatedMemoryL();
             }
 
-            stats.bufferCount++;
         }
 
         return stats;

@@ -21,6 +21,11 @@ public class GlBufferSegment {
         this.arena.free(this);
     }
 
+    /** Returns the arena that owns this segment's buffer and offset. */
+    public GlBufferArena getArena() {
+        return this.arena;
+    }
+
     protected int getEnd() {
         return this.offset + this.length;
     }

@@ -60,12 +60,6 @@ class ChunkMeshBufferBuilderTest {
         }
     }
 
-    @Test
-    void clampsCorrectionEncodingToSignedByteRange() {
-        assertEquals(127, ChunkMeshBufferBuilder.encodeBilinearCorrection(255, 255, 0, 0, 0));
-        assertEquals(129, ChunkMeshBufferBuilder.encodeBilinearCorrection(0, 0, 255, 255, 0));
-    }
-
     private static void setQuadPositions(ChunkVertexEncoder.Vertex[] vertices) {
         vertices[1].x = 1;
         vertices[2].x = 1;

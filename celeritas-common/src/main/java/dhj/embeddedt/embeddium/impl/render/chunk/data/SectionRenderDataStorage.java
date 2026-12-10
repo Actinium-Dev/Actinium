@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.data;
 
+import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
@@ -257,6 +258,12 @@ public class SectionRenderDataStorage {
         this.pushSectionMeta(localSectionIndex);
     }
 
+    /** Returns the arena whose buffer contains this section's vertex data. */
+    public @Nullable GlBufferArena getGeometryArena(int sectionIndex) {
+        var allocation = this.allocations[sectionIndex];
+        return allocation == null ? null : allocation.getArena();
+    }
+
     public void onBufferResized() {
         for (int sectionIndex = 0; sectionIndex < RenderRegion.REGION_SIZE; sectionIndex++) {
             this.updateMeshes(sectionIndex);
@@ -438,7 +445,7 @@ public class SectionRenderDataStorage {
 
     private void discardCachedBatch(CachedBatch batch) {
         if (EmbeddiumRuntimeOptions.reuseIndirectTerrainBuffers()) {
-            this.batchBufferRecycler.retire(batch.detachBuffer(), GlMutableBuffer::delete);
+            batch.detachBuffers(buffer -> this.batchBufferRecycler.retire(buffer, GlMutableBuffer::delete));
         }
         batch.delete();
     }

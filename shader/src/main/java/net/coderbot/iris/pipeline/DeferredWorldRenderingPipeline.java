@@ -614,7 +614,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
 
         IntFunction<ProgramSamplers> createTerrainSamplers = (programId) -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.builder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
@@ -649,7 +649,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         };
 
         IntFunction<ProgramSamplers> createShadowTerrainSamplers = (programId) -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.builder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flippedAfterPrepare, renderTargets, false, this);

@@ -14,6 +14,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderOptions;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.DefaultChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -71,32 +72,34 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     protected GlProgram<ChunkShaderInterface> createShader(String path, ChunkShaderOptions options) {
         ShaderConstants constants = options.constants(!this.enableLegacyGLPatches);
 
-        ObjectArrayList<GlShader> loadedShaders = new ObjectArrayList<>();
-
-        loadedShaders.add(ShaderLoader.loadShader(ShaderType.VERTEX,
-                "actinium:" + path + ".vsh", constants));
-
-        loadedShaders.add(ShaderLoader.loadShader(ShaderType.FRAGMENT,
-                "actinium:" + path + ".fsh", constants));
-
-        final var shaderCount = loadedShaders.size();
-        final Object[] shaderArray = loadedShaders.elements();
+        var pass = options.pass();
+        var mode = pass.vertexFetchMode();
+        var vertexSources = mode.isPulled()
+                ? VertexFetchGenerator.sources(pass.vertexType().getLayout(), pass.primitiveType().getVerticesPerPrimitive(),
+                        mode, this.enableLegacyGLPatches)
+                : Map.of(VertexFetchGenerator.IMPORT_NAME, "");
+        GlShader vertex = ShaderLoader.loadShader(ShaderType.VERTEX, "actinium:" + path + ".vsh", constants,
+                vertexSources, VertexFetchGenerator.requiredExtensions(mode));
+        GlShader fragment = null;
         try {
+            fragment = ShaderLoader.loadShader(ShaderType.FRAGMENT, "actinium:" + path + ".fsh", constants);
             var builder = GlProgram.builder("sodium:chunk_shader");
-            for (int shaderIndex = 0; shaderIndex < shaderCount; shaderIndex++) {
-                builder.attachShader((GlShader) shaderArray[shaderIndex]);
-            }
-            int i = 0;
-            for (var attr : options.pass().vertexType().getVertexFormat().getAttributes()) {
-                builder.bindAttribute(attr.getName(), i++);
+            builder.attachShader(vertex);
+            builder.attachShader(fragment);
+            if (!mode.isPulled()) {
+                int i = 0;
+                for (var attr : pass.vertexType().getVertexFormat().getAttributes()) {
+                    builder.bindAttribute(attr.getName(), i++);
+                }
             }
             if (!this.enableLegacyGLPatches) {
                 builder.bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR);
             }
             return builder.link((shader) -> new DefaultChunkShaderInterface(shader, options, this.environment));
         } finally {
-            for (int shaderIndex = 0; shaderIndex < shaderCount; shaderIndex++) {
-                ((GlShader) shaderArray[shaderIndex]).delete();
+            vertex.delete();
+            if (fragment != null) {
+                fragment.delete();
             }
         }
     }

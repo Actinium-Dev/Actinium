@@ -5,6 +5,13 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 public interface ChunkVertexEncoder {
     long write(long ptr, Material material, Vertex vertex, int sectionIndex);
 
+    /** Writes the vertices and any shared data for a single primitive. */
+    default void writePrimitive(long ptr, Material material, Vertex[] vertices, int sectionIndex) {
+        for (Vertex vertex : vertices) {
+            ptr = this.write(ptr, material, vertex, sectionIndex);
+        }
+    }
+
     /**
      * Returns whether the encoder's vertex format contains the built-in bilinear AO correction attribute.
      */

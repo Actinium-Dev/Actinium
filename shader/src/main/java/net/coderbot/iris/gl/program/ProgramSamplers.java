@@ -6,6 +6,7 @@ import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
@@ -38,6 +39,21 @@ public class ProgramSamplers {
 
     public static Builder builder(int program, IntSet reservedTextureUnits) {
         return new Builder(program, reservedTextureUnits);
+    }
+
+    /** Reserves the geometry texture only for terrain programs that fetch vertices from a buffer texture. */
+    public static Builder terrainBuilder(int program, IntSet reservedTextureUnits) {
+        String vertexData = VertexFetchGenerator.VERTEX_DATA_SAMPLER;
+        if (RenderSystem.getUniformLocation(program, vertexData) == -1) {
+            return builder(program, reservedTextureUnits);
+        }
+
+        var reserved = new IntLinkedOpenHashSet(reservedTextureUnits);
+        int vertexDataUnit = VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
+        reserved.add(vertexDataUnit);
+        var builder = builder(program, reserved);
+        builder.addExternalSampler(vertexDataUnit, vertexData);
+        return builder;
     }
 
     public static void clearActiveSamplers() {

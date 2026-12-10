@@ -8,6 +8,8 @@ import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import org.joml.Matrix4fc;
 import com.mitchej123.lwjgl.MemoryStack;
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -30,6 +32,7 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformMatrix4f uniformProjectionMatrix;
     private final GlUniformFloat3v uniformRegionOffset;
     private final GlUniformFloatArray uniformChunkAges;
+    private final GlUniformInt uniformVertexData;
 
     // The additional shader components used by this program in order to setup the appropriate GL state
     private final List<? extends ChunkShaderComponent> components;
@@ -41,6 +44,8 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         this.uniformProjectionMatrix = context.bindUniform("u_ProjectionMatrix", GlUniformMatrix4f::new);
         this.uniformRegionOffset = context.bindUniform("u_RegionOffset", GlUniformFloat3v::new);
         this.uniformChunkAges = context.bindUniformIfPresent("celeritas_ChunkAges", GlUniformFloatArray::new);
+        this.uniformVertexData = options.pass().vertexFetchMode() == VertexFetchMode.PULLED
+                ? context.bindUniform(VertexFetchGenerator.VERTEX_DATA_SAMPLER, GlUniformInt::new) : null;
 
         this.uniformTextures = new EnumMap<>(ChunkShaderTextureSlot.class);
         this.uniformTextures.put(ChunkShaderTextureSlot.BLOCK, context.bindUniform("u_BlockTex", GlUniformInt::new));
@@ -64,6 +69,14 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         for (var c : this.components) {
             c.setup();
         }
+        if (this.uniformVertexData != null) {
+            this.uniformVertexData.setInt(VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT);
+        }
+    }
+
+    @Override
+    public int getVertexDataTextureUnit() {
+        return VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
     }
 
     @Override

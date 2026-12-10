@@ -30,11 +30,13 @@ import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 public class RenderRegionManager {
     private final Long2ReferenceOpenHashMap<RenderRegion> regions = new Long2ReferenceOpenHashMap<>();
@@ -46,11 +48,15 @@ public class RenderRegionManager {
     private final RenderPassConfiguration<?> renderPassConfiguration;
 
     private final int commonVertexStride;
+    private final long maxGeometryBytes;
 
     public RenderRegionManager(CommandList commandList, RenderPassConfiguration<?> renderPassConfiguration) {
         this.stagingBuffer = createStagingBuffer(commandList);
         this.renderPassConfiguration = renderPassConfiguration;
         this.commonVertexStride = computeCommonVertexStride(renderPassConfiguration);
+        this.maxGeometryBytes = renderPassConfiguration.getAllKnownRenderPasses()
+                .mapToLong(pass -> pass.vertexFetchMode().maxGeometryBufferBytes())
+                .min().orElse(Long.MAX_VALUE);
     }
 
     /**
@@ -60,7 +66,7 @@ public class RenderRegionManager {
      */
     private static int computeCommonVertexStride(RenderPassConfiguration<?> renderPassConfiguration) {
         return renderPassConfiguration.getAllKnownRenderPasses()
-                .mapToInt(pass -> pass.vertexType().getVertexFormat().getStride() * pass.primitiveType().getVerticesPerPrimitive())
+                .mapToInt(TerrainRenderPass::bytesPerPrimitive)
                 .reduce(1, MathUtil::lcm);
     }
 
@@ -208,9 +214,10 @@ public class RenderRegionManager {
 
             final var uploadCount = uploads.size();
             final Object[] uploadArray = uploads.elements();
-            boolean bufferChanged = resources.getGeometryArena().upload(commandList,
+            boolean bufferChanged = resources.uploadGeometry(commandList,
                 Arrays.stream(uploadArray, 0, uploadCount)
-                      .map(upload -> ((PendingSectionUpload) upload).vertexUpload()).filter(Objects::nonNull));
+                      .map(upload -> ((PendingSectionUpload) upload).vertexUpload()).filter(Objects::nonNull)
+                      .collect(Collectors.toCollection(ArrayList::new)));
 
             if (needIndexBuffer) {
                 bufferChanged |= resources.getOrCreateIndexArena(commandList).upload(commandList,
@@ -299,7 +306,7 @@ public class RenderRegionManager {
 
         if (instance == null) {
             this.regions.put(key, instance = new RenderRegion(x, y, z, this.getNextId(), this.stagingBuffer,
-                    this.commonVertexStride));
+                    this.commonVertexStride, this.maxGeometryBytes));
         }
 
         return instance;

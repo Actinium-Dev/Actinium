@@ -1,5 +1,32 @@
 # Angelica 上游增量台账（fbfcafc7 → 3a3f1dfc）
 
+## 2026-12-10 第四批，vertex pulling 已完成实测
+
+第三批已由 PR #411 合并到 `9d3e046a9`。第四批在 `feat/angelica-vertex-pulling` 上移植 #2387 的地形 vertex pulling 和 #2388 的 AMD 编译修复。`bde3b5c33` 已提交顶点布局、GLSL 生成器和 buffer texture 接口。
+
+内置地形 shader 已接入四边形解码。区块按图元写入几何数据，透明排序和 draw command 继续使用顶点编号。SSBO 顶点着色器在版本声明后写入 #2388 所需的三条扩展指令。
+
+内置地形改动通过 `gradlew check glIntegrationTest --tests '*PulledTerrainGLTest' --no-daemon --max-workers=1`。两项 OpenGL 像素读回测试均已运行，SSBO 和 buffer texture 使用同一条 `baseVertex = 4` 的绘制命令，都读到了第二个四边形的预期颜色。
+
+Iris 的主视图和阴影地形程序按实际 pass 的布局生成顶点读取代码，程序二进制缓存使用生成后的源码。方块 ID 保留现有编码，`at_midBlock` 逐顶点保存；顶点数据读取完成后再计算属性别名和光影包的全局变量。`PulledIrisTerrainGLTest` 分别通过 SSBO 和 buffer texture 验证了方块 ID、纹理中点、`at_midBlock` 与自定义采样器分配。
+
+`5e17ac162` 加入设备容量限制。SSBO 按最大块字节数分配，buffer texture 按 R32UI 的最大 texel 数换算；两种路径的可用容量均低于 32 MiB 时使用原属性格式。
+
+区域顶点缓冲已支持分页，透明绘制按 section 顺序切换页，重新排序只更新共享索引。单页区域继续使用原有 GPU 裁剪批次，多页区域由 CPU 组装命令。阴影体素化随顶点范围切换缓冲。
+
+`check` 及六组 OpenGL 回归测试通过。跨页透明用三层颜色读回验证了 A、B、A 的绘制顺序及排序更新后的顶点读取。新增的阴影体素化测试核对了同一区域两页间切换时的缓冲编号和顶点范围。
+
+游戏入口已启用 vertex pulling。内置地形随紧凑顶点格式选项启用，Iris 按光影包所需属性构造四边形布局，并用同一布局预编译程序。SDL GPU 和设备容量不足时使用原属性格式。紧凑顶点格式的说明同步更新了英、中、俄三个语言文件。
+
+`gradlew.bat check build glIntegrationTest --tests '*PulledTerrainGLTest' --tests '*PulledIrisTerrainGLTest' --no-daemon --max-workers=1 -Pversion=beta-0.1.1-angelica-sync4` 通过，五项 OpenGL 测试全部运行。主包和调试插件已部署至 `crl_t` 实例的 `versions/1.12.2-Forge/mods`，SHA-256 与构建产物一致：
+
+- `Actinium-beta-0.1.1-angelica-sync4.jar`：`49fc765cde57c92cd553bd0e11bf5cec727efbd0af3e72caddab252cc151f153`
+- `actinium-debugger-beta-0.1.1-angelica-sync4.jar`：`1316f0175700281bfee2dd6888805056c92ea026794b6e9f4b071a6479c001e0`
+
+旧包备份于 `actinium-backups/angelica-sync4-20261210-213057/`。实测先用 OpenGL 开启紧凑顶点格式，检查无光影时的地形、玻璃与水面；启用常用光影包后检查地形和阴影，再热切换光影包并移动、修改区块。若有 SDL GPU 环境，可复查其原顶点格式和阴影体素化。
+
+用户已确认第四批实测完成。
+
 ## 2026-12-09 同步进度
 
 第一批完成 #2382 的 SDL `precise gl_Position` 声明，以及 #2387 的阴影实体引用释放、地形 `gl_MultiTexCoord3` 适配。位置精度声明插入首个函数定义前，覆盖辅助函数的位置计算。阴影绘制保存调试计数后立即清空实体列表，释放对旧世界的引用。地形变换在处理顶点输入前识别旧坐标引用，与普通属性路径共用类型转换，并保留 vec2、vec3、vec4 扩展规则。

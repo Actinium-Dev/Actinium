@@ -208,7 +208,7 @@ class SharedGeometryArenaGLTest extends GLStateManagerIntegrationFixture {
         SectionRenderDataStorage.BatchCacheParams params = SectionRenderDataStorage.BatchCacheParams.of(false, 0);
         CachedBatch cached = BatchAssembler.createCachedBatch(this.region, storage, renderList(sectionIndex), CAMERA,
                 VANILLA_LIKE_PASS, false, this.commandList, MultiDrawMode.DIRECT,
-                (commandList, region, pass) -> tessellation);
+                (commandList, region, pass, page) -> tessellation);
         storage.storeCachedMultiDrawBatch(params, cached);
 
         assertSame(cached, storage.getCachedMultiDrawBatch(params), "the assembled batch is cached under its key");
@@ -236,7 +236,7 @@ class SharedGeometryArenaGLTest extends GLStateManagerIntegrationFixture {
 
         CachedBatch cached = BatchAssembler.createCachedBatch(this.region, storage,
                 renderList(LocalSectionIndex.pack(0, 0, 0)), CAMERA, VANILLA_LIKE_PASS, false, this.commandList,
-                MultiDrawMode.DIRECT, (commandList, region, pass) -> {
+                MultiDrawMode.DIRECT, (commandList, region, pass, page) -> {
                     throw new AssertionError("a batch without commands must not ask for a tessellation");
                 });
         storage.storeCachedMultiDrawBatch(params, cached);

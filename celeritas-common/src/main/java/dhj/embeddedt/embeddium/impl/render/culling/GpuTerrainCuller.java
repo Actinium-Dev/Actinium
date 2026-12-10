@@ -423,7 +423,7 @@ public final class GpuTerrainCuller {
             final ChunkRenderList list = renderLists.getRegion(reverse ? regionCount - 1 - regionIndex : regionIndex);
             final RenderRegion region = list.getRegion();
             final SectionRenderDataStorage storage = region.getStorage(renderPass);
-            if (storage == null) {
+            if (storage == null || region.hasMultipleGeometryPages()) {
                 continue;
             }
             final byte[] sections = list.getSectionsWithGeometry();
@@ -515,7 +515,7 @@ public final class GpuTerrainCuller {
             final ChunkRenderList list = renderLists.getRegion(reverse ? regionCount - 1 - regionIndex : regionIndex);
             final RenderRegion region = list.getRegion();
             final SectionRenderDataStorage storage = region.getStorage(renderPass);
-            if (storage == null) {
+            if (storage == null || region.hasMultipleGeometryPages()) {
                 continue;
             }
             final byte[] sections = list.getSectionsWithGeometry();

@@ -409,7 +409,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                                                        CameraTransform occlusionCamera,
                                                        TerrainRenderPass renderPass,
                                                        SectionRenderDataStorage.BatchCacheParams cacheParams) {
-            if (this.culler != null && this.culler.isComputeActiveThisPass()) {
+            if (this.culler != null && this.culler.isComputeActiveThisPass() && !region.hasMultipleGeometryPages()) {
                 return this.gpuBatch.wrap(this.culler.batchForRegion(region));
             }
 

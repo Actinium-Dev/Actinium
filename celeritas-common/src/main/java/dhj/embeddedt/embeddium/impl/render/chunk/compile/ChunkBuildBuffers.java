@@ -56,8 +56,7 @@ public final class ChunkBuildBuffers {
     }
 
     private ChunkModelBuilder createBuilder(TerrainRenderPass pass) {
-        var vertexType = this.renderPassConfiguration.getVertexTypeForPass(pass);
-        var builder = new BakedChunkModelBuilder(vertexType.createEncoder(), vertexType.getVertexFormat().getStride(), pass);
+        var builder = new BakedChunkModelBuilder(pass.vertexType().createEncoder(), pass);
         Objects.requireNonNull(renderData, "Buffers have not been started");
         builder.begin(renderData, sectionIndex);
         this.builders.put(pass, builder);
@@ -110,10 +109,10 @@ public final class ChunkBuildBuffers {
             return null;
         }
 
-        var vertexType = renderPassConfiguration.getVertexTypeForPass(pass);
-        var primitiveType = renderPassConfiguration.getPrimitiveTypeForPass(pass);
+        var primitiveType = pass.primitiveType();
+        int numPrimitives = vertexCount / primitiveType.getVerticesPerPrimitive();
 
-        var mergedBuffer = new NativeBuffer(vertexCount * vertexType.getVertexFormat().getStride());
+        var mergedBuffer = new NativeBuffer(numPrimitives * pass.bytesPerPrimitive());
         var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
 
         final var bufferCount = vertexBuffers.size();
@@ -128,7 +127,6 @@ public final class ChunkBuildBuffers {
         NativeBuffer mergedIndexBuffer;
 
         if (pass.isSorted()) {
-            int numPrimitives = vertexCount / primitiveType.getVerticesPerPrimitive();
             mergedIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(numPrimitives));
 
             primitiveType.generateSortedIndexBuffer(mergedIndexBuffer.getDirectBuffer(), numPrimitives, sortState, camX, camY, camZ);

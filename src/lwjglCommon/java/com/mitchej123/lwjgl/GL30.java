@@ -7,5 +7,6 @@ public class GL30 extends GL21 {
     public static final int GL_MAP_INVALIDATE_BUFFER_BIT = org.lwjgl.opengl.GL30.GL_MAP_INVALIDATE_BUFFER_BIT;
     public static final int GL_MAP_FLUSH_EXPLICIT_BIT = org.lwjgl.opengl.GL30.GL_MAP_FLUSH_EXPLICIT_BIT;
     public static final int GL_QUADS = org.lwjgl.opengl.GL30.GL_QUADS;
+    public static final int GL_R32UI = org.lwjgl.opengl.GL30.GL_R32UI;
 }
 

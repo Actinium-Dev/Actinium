@@ -40,6 +40,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionManager;
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionTestFactory;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
@@ -109,6 +110,40 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void compactRangesMatchTheTerrainBatchWithFaceCulling() {
         this.assertRangesMatch(SOLID, true);
+    }
+
+    @Test
+    void selectsTheGeometryPageBeforeSubmittingItsRanges() {
+        int stride = SOLID.bytesPerPrimitive();
+        var region = RenderRegionTestFactory.paged(this.regions.getStagingBuffer(), stride, stride * 2L);
+        try {
+            var storage = region.createStorage(SOLID, CONFIGURATION);
+            var resources = region.createResources(this.commands);
+            var list = new ChunkRenderList(region);
+            for (int section : new int[] { 0, 2, 1 }) {
+                var vertices = NativeBuffer.copy(ByteBuffer.allocateDirect(section == 1 ? stride * 2 : stride));
+                try {
+                    var upload = PendingUpload.of(vertices);
+                    if (resources.uploadGeometry(this.commands, new ArrayList<>(List.of(upload)))) region.refresh(this.commands);
+                    storage.setMeshes(section, upload.getResult(), null,
+                            Map.of(ModelQuadFacing.UNASSIGNED, new VertexRange(0, 4)));
+                } finally {
+                    vertices.free();
+                }
+            }
+            for (int section = 0; section < 3; section++) {
+                list.add(section, 1 << RenderVisualsService.HAS_BLOCK_GEOMETRY);
+            }
+            var sink = new RangeCollector();
+            ShadowVoxelizerImpl.walkPass(new RenderLists(List.of(list)), SOLID, CAMERA, CAMERA, false, sink);
+            int firstBuffer = resources.getGeometryPage(0).getVertexBuffer().handle();
+            int secondBuffer = resources.getGeometryPage(1).getVertexBuffer().handle();
+            assertEquals(List.of(firstBuffer, secondBuffer, firstBuffer), sink.buffers);
+            assertEquals(List.of(new IntAVLTreeSet(new int[] { 4, 5, 6, 7 }),
+                    new IntAVLTreeSet(new int[] { 0, 1, 2, 3 }), new IntAVLTreeSet(new int[] { 0, 1, 2, 3 })), sink.vertices);
+        } finally {
+            region.delete(this.commands);
+        }
     }
 
     @Test
@@ -249,7 +284,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             long[] vertexBinding = binding(vertexSlot);
             long[] rangeBinding = binding(rangeSlot);
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, genericBuffer);
-            sink.region(region, 0, 0, 0);
+            sink.region(region, region.getResources().getGeometryPage(0), 0, 0, 0);
             sink.range(0, 4);
 
             assertThrows(IllegalStateException.class, sink::flush,
@@ -370,14 +405,15 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
 
     private static final class RangeCollector implements ShadowVoxelizationSink {
         private final List<RenderRegion> regions = new ArrayList<>();
+        private final List<Integer> buffers = new ArrayList<>();
         private final List<float[]> offsets = new ArrayList<>();
         private final List<IntSet> vertices = new ArrayList<>();
 
-        @Override public boolean region(RenderRegion region, float x, float y, float z) {
+        @Override public void region(RenderRegion region, RenderRegion.GeometryPage page, float x, float y, float z) {
             this.regions.add(region);
+            this.buffers.add(page.getVertexBuffer().handle());
             this.offsets.add(new float[] { x, y, z });
             this.vertices.add(new IntAVLTreeSet());
-            return true;
         }
         @Override public void range(int start, int count) {
             IntSet regionVertices = this.vertices.getLast();

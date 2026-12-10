@@ -1,6 +1,7 @@
 #version 330 core
 
 #import <actinium:include/fog.glsl>
+#import <actinium:generated/vertex_fetch.glsl>
 #import <actinium:include/chunk_vertex.glsl>
 #import <actinium:include/chunk_matrices.glsl>
 #import <actinium:include/chunk_material.glsl>

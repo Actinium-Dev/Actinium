@@ -29,17 +29,19 @@ public record ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> component
             constants.add("CELERITAS_NO_LIGHTMAP");
         }
 
-        if (includeBilinearCorrection && this.pass.vertexType().getVertexFormat().getAttributes().stream()
-                .anyMatch(attribute -> RDH_FACTOR_ATTRIBUTE.equals(attribute.getName()))) {
+        var vertexType = pass.vertexType();
+        var vertexDefines = vertexType.getDefines();
+        if (includeBilinearCorrection && (vertexDefines.containsKey("VERT_QUAD_RDH_FACTOR")
+                || vertexType.getVertexFormat().getAttributes().stream()
+                        .anyMatch(attribute -> RDH_FACTOR_ATTRIBUTE.equals(attribute.getName())))) {
             constants.add("USE_BILINEAR_CORRECTION");
         }
 
         constants.addAll(pass.extraDefines());
 
-        var vertexType = pass.vertexType();
         var primitiveType = pass.primitiveType();
 
-        vertexType.getDefines().forEach(constants::add);
+        vertexDefines.forEach(constants::add);
         constants.addAll(primitiveType.getDefines());
 
         return constants.build();

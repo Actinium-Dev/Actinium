@@ -25,6 +25,17 @@ public interface ChunkVertexType {
     GlVertexFormat getVertexFormat();
 
     /**
+     * Describes the record layout used when the vertex shader fetches terrain data.
+     *
+     * <p>Attribute based formats contain one vertex record and therefore use the
+     * same layout for both fetch paths. Formats with a per primitive header
+     * override this method.</p>
+     */
+    default ChunkVertexLayout getLayout() {
+        return ChunkVertexLayout.of(this.getVertexFormat());
+    }
+
+    /**
      * {@return a newly constructed instance of a vertex encoder for the given vertex type}
      */
     ChunkVertexEncoder createEncoder();

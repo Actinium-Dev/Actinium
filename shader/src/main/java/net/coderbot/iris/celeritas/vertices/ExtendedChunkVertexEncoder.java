@@ -2,23 +2,17 @@ package net.coderbot.iris.celeritas.vertices;
 
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.vertices.NormalHelper;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockDynamicLiquid;
-import net.minecraft.block.BlockStaticLiquid;
 import dhj.embeddedt.embeddium.api.util.NormI8;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.VanillaLikeChunkVertex;
 import org.joml.Vector3f;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
-import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.api.shader.vertex.BlockRenderContext;
-import dhj.embeddedt.embeddium.api.shader.vertex.ContextAwareChunkVertexEncoder;
 import dhj.embeddedt.embeddium.api.shader.vertex.ExtendedDataHelper;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
-public class ExtendedChunkVertexEncoder implements ContextAwareChunkVertexEncoder {
+public class ExtendedChunkVertexEncoder extends IrisChunkVertexEncoder {
     private static final float TEX_CENTROID_BIAS = 1.0f / 32768.0f;
 
     private final ExtendedChunkVertexType vertexType;
@@ -33,12 +27,13 @@ public class ExtendedChunkVertexEncoder implements ContextAwareChunkVertexEncode
     private final int texCoordOffset;
     private final int stride;
 
-    private BlockRenderContext context;
     private int vertexCount;
     private float uSum;
     private float vSum;
 
     public ExtendedChunkVertexEncoder(ExtendedChunkVertexType vertexType) {
+        super(vertexType.requires(TerrainVertexFormatRequirements.Attribute.MC_ENTITY),
+                vertexType.requires(TerrainVertexFormatRequirements.Attribute.MID_BLOCK));
         this.vertexType = vertexType;
         this.midTexOffset = getOffset(TerrainVertexFormatRequirements.Attribute.MID_TEX_COORD, "mc_midTexCoord");
         this.tangentOffset = getOffset(TerrainVertexFormatRequirements.Attribute.TANGENT, "at_tangent");
@@ -50,53 +45,8 @@ public class ExtendedChunkVertexEncoder implements ContextAwareChunkVertexEncode
     }
 
     @Override
-    public boolean supportsBilinearCorrection() {
-        return false;
-    }
-
-    @Override
-    public void prepareToRenderBlock(BlockRenderContext ctx, Block block, int metadata, short renderType, byte lightValue) {
-        if (!requiresBlockContext()) {
-            return;
-        }
-        this.context = ctx;
-        if (this.mcEntityOffset >= 0) {
-            ctx.blockId = resolveBlockStateId(block, metadata);
-            ctx.renderType = renderType;
-        }
-        if (this.midBlockOffset >= 0) {
-            ctx.lightValue = lightValue;
-        }
-    }
-
-    @Override
-    public void prepareToRenderFluid(BlockRenderContext ctx, Block block, int metadata, byte lightValue) {
-        if (!requiresBlockContext()) {
-            return;
-        }
-        this.context = ctx;
-        if (this.mcEntityOffset >= 0) {
-            ctx.blockId = resolveFluidBlockStateId(block, metadata);
-            ctx.renderType = ExtendedDataHelper.FLUID_RENDER_TYPE;
-        }
-        if (this.midBlockOffset >= 0) {
-            ctx.lightValue = lightValue;
-        }
-    }
-
-    @Override
-    public void prepareToRenderVanilla(BlockRenderContext ctx) {
-        if (requiresBlockContext()) {
-            this.context = ctx;
-        }
-    }
-
-    @Override
     public void finishRenderingBlock() {
-        if (this.context != null) {
-            this.context.reset();
-            this.context = null;
-        }
+        super.finishRenderingBlock();
         this.vertexCount = 0;
         this.uSum = 0.0f;
         this.vSum = 0.0f;
@@ -213,10 +163,6 @@ public class ExtendedChunkVertexEncoder implements ContextAwareChunkVertexEncode
         return this.vertexType.requires(attribute) ? this.vertexType.getVertexFormat().getAttribute(name).getPointer() : -1;
     }
 
-    private boolean requiresBlockContext() {
-        return this.mcEntityOffset >= 0 || this.midBlockOffset >= 0;
-    }
-
     private boolean needsQuadData() {
         return this.midTexOffset >= 0 || this.normalOffset >= 0 || this.tangentOffset >= 0;
     }
@@ -227,31 +173,5 @@ public class ExtendedChunkVertexEncoder implements ContextAwareChunkVertexEncode
         }
     }
 
-    private static int resolveBlockStateId(Block block, int metadata) {
-        ShaderProvider provider = ShaderProviderHolder.getProvider();
-        return provider != null ? provider.getBlockStateId(block, metadata) : Block.getIdFromBlock(block);
-    }
-
-    private static int resolveFluidBlockStateId(Block block, int metadata) {
-        int blockStateId = resolveBlockStateId(block, metadata);
-        if (blockStateId != -1) {
-            return blockStateId;
-        }
-
-        Block counterpart = liquidCounterpart(block);
-        return counterpart != null ? resolveBlockStateId(counterpart, metadata) : -1;
-    }
-
-    private static Block liquidCounterpart(Block block) {
-        if (block instanceof BlockStaticLiquid) {
-            return Block.getBlockById(Block.getIdFromBlock(block) - 1);
-        }
-
-        if (block instanceof BlockDynamicLiquid) {
-            return Block.getBlockById(Block.getIdFromBlock(block) + 1);
-        }
-
-        return null;
-    }
 }
 

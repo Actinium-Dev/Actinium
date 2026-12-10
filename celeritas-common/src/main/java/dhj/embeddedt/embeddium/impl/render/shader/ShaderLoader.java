@@ -3,6 +3,8 @@ package dhj.embeddedt.embeddium.impl.render.shader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
@@ -18,7 +20,22 @@ public class ShaderLoader {
      * after the version header, allowing for conditional compilation with macro code.
      */
     public static GlShader loadShader(ShaderType type, String name, ShaderConstants constants) {
-        return new GlShader(type, name, downgradeIfNeeded(type, ShaderParser.parseShader(getShaderSource(name), ShaderLoader::getShaderSource, constants)));
+        return loadShader(type, name, constants, Map.of(), List.of());
+    }
+
+    /** Loads a shader with generated imports and the extensions they require. */
+    public static GlShader loadShader(ShaderType type, String name, ShaderConstants constants,
+                                      Map<String, String> generatedSources, List<String> requiredExtensions) {
+        String source = ShaderParser.parseShader(getShaderSource(name), path -> {
+            String generated = generatedSources.get(path);
+            return generated != null ? generated : getShaderSource(path);
+        }, constants);
+        if (!requiredExtensions.isEmpty()) {
+            int insert = source.indexOf('\n') + 1;
+            String directives = String.join("\n", requiredExtensions.stream().map(e -> "#extension " + e + " : require").toList());
+            source = source.substring(0, insert) + directives + "\n" + source.substring(insert);
+        }
+        return new GlShader(type, name, downgradeIfNeeded(type, source));
     }
 
     private static final Pattern VERSION_DIRECTIVE = Pattern.compile("^#version.*$", Pattern.MULTILINE);

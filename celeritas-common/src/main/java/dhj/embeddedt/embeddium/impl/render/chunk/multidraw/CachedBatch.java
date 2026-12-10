@@ -3,14 +3,18 @@ package dhj.embeddedt.embeddium.impl.render.chunk.multidraw;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
 
 public class CachedBatch {
     private final @Nullable MultiDrawBatch batch;
 
     private final @Nullable GlTessellation tessellation;
+    private final List<PageBatch> pageBatches;
 
     private final byte[] sections;
 
@@ -24,8 +28,16 @@ public class CachedBatch {
                        int cameraMinX, int cameraMaxX,
                        int cameraMinY, int cameraMaxY,
                        int cameraMinZ, int cameraMaxZ) {
+        this(batch, tessellation, List.of(), sections, sectionCount,
+                cameraMinX, cameraMaxX, cameraMinY, cameraMaxY, cameraMinZ, cameraMaxZ);
+    }
+
+    CachedBatch(@Nullable MultiDrawBatch batch, @Nullable GlTessellation tessellation,
+                List<PageBatch> pageBatches, byte[] sections, int sectionCount,
+                int cameraMinX, int cameraMaxX, int cameraMinY, int cameraMaxY, int cameraMinZ, int cameraMaxZ) {
         this.batch = batch;
         this.tessellation = tessellation;
+        this.pageBatches = pageBatches;
         this.sections = Arrays.copyOf(sections, sectionCount);
         this.cameraMinX = cameraMinX;
         this.cameraMaxX = cameraMaxX;
@@ -64,9 +76,27 @@ public class CachedBatch {
         return this.batch != null ? this.batch.detachBuffer() : null;
     }
 
+    /** Returns the ordered draws for a region that uses multiple vertex buffers. */
+    public List<PageBatch> getPageBatches() {
+        return this.pageBatches;
+    }
+
+    public void detachBuffers(Consumer<GlMutableBuffer> consumer) {
+        var buffer = this.detachBuffer();
+        if (buffer != null) consumer.accept(buffer);
+        for (var draw : this.pageBatches) {
+            buffer = draw.batch().detachBuffer();
+            if (buffer != null) consumer.accept(buffer);
+        }
+    }
+
     public void delete() {
         if (this.batch != null) {
             this.batch.delete();
         }
+        for (var draw : this.pageBatches) draw.batch().delete();
     }
+
+    /** Draws a consecutive set of sections using the same geometry page. */
+    public record PageBatch(MultiDrawBatch batch, GlTessellation tessellation, RenderRegion.GeometryPage page) {}
 }
