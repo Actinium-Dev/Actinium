@@ -1,6 +1,6 @@
 # 调试工具精简与渲染现场抓取计划
 
-日期：2026-12-08。状态：代码完成，自动化验证通过，待实机验证。
+日期：2026-12-08。状态：诊断功能代码完成，自动化验证通过，待实机验证。2026-12-10 起诊断产物改为独立的 `actinium-debugger-<version>.jar` 附属包，原 DEBUG 合并 Jar 只保留为构建验证中间产物。
 
 本计划接续 [JGDT 调试重构方案](jgdt-debugger-refactor-plan.md)，工具取舍与交互以本文为准。
 
@@ -17,19 +17,19 @@
 
 | 功能 | 用途 | 产物归属 |
 |---|---|---|
-| 性能 HUD 与轻量统计 | 日常观察 FPS、1% low 等指标 | 普通 Jar、DEBUG Jar |
-| RenderDoc | 手动抓取出错帧，检查绘制与资源 | DEBUG Jar |
-| 渲染现场抓取 | 关联游戏对象、GL 状态、状态变化和 Java 调用栈 | DEBUG Jar |
-| 驱动与图形 API 诊断 | 记录驱动消息、错误及调用位置 | DEBUG Jar |
-| 崩溃现场记录 | 保存复现崩溃时最后执行的操作和完成情况 | DEBUG Jar |
-| Tracy | 分析 CPU/GPU 时间线、任务排队和上传 | DEBUG Jar |
-| JFR | 分析 JVM 热点、对象分配、GC 和线程等待 | DEBUG Jar |
-| JVM 内存与 GC 指标 | 为性能分析提供堆、非堆、DirectBuffer 等曲线 | DEBUG Jar |
-| 基准测试 | 在固定场景比较修改前后的性能 | DEBUG Jar |
+| 性能 HUD 与轻量统计 | 日常观察 FPS、1% low 等指标 | 普通 Jar |
+| RenderDoc | 手动抓取出错帧，检查绘制与资源 | debugger 附属 Jar |
+| 渲染现场抓取 | 关联游戏对象、GL 状态、状态变化和 Java 调用栈 | debugger 附属 Jar |
+| 驱动与图形 API 诊断 | 记录驱动消息、错误及调用位置 | debugger 附属 Jar |
+| 崩溃现场记录 | 保存复现崩溃时最后执行的操作和完成情况 | debugger 附属 Jar |
+| Tracy | 分析 CPU/GPU 时间线、任务排队和上传 | debugger 附属 Jar |
+| JFR | 分析 JVM 热点、对象分配、GC 和线程等待 | debugger 附属 Jar |
+| JVM 内存与 GC 指标 | 为性能分析提供堆、非堆、DirectBuffer 等曲线 | debugger 附属 Jar |
+| 基准测试 | 在固定场景比较修改前后的性能 | debugger 附属 Jar |
 
 性能 HUD 使用公共模块中的实现、统计和设置，必须在普通 Jar 中独立工作。禁止依赖 debugger、JGDT 或 DEBUG 开关。
 
-DEBUG Jar 继续包含完整 JGDT Java 模块与所需 native。DEBUG 页自动出现，诊断手动启用。视频设置控制诊断，控制设置只绑定抓取与导出热键。
+debugger 附属 Jar 包含完整 JGDT Java 模块与所需 native。安装后 DEBUG 页自动出现，诊断手动启用。视频设置控制诊断，控制设置只绑定抓取与导出热键。
 
 JVM 指标并入性能分析设置，JFR 合并为开始、停止和导出的一套入口。当前 JVM 指标范围必须准确标明；堆、非堆和 DirectBuffer 数值不得标注为进程全部内存或显存。
 

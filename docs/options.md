@@ -18,11 +18,11 @@
 
 ## DEBUG 页与构建变体
 
-安装 `Actinium-<version>-debug.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，
-由用户手动启用；后续启动恢复已保存的选择。普通 Jar 的诊断有效值始终关闭，
-即使配置来自已启用诊断的 DEBUG 版也如此。旧 `enable_debug_tab` 字段不再决定页面可见性。
+在普通 Actinium Jar 旁安装 `actinium-debugger-<version>.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，
+由用户手动启用；后续启动恢复已保存的选择。未安装附属包时，诊断能力关闭，已保存的选择不会启动诊断。
+旧 `enable_debug_tab` 字段不再决定页面可见性。
 
-`DebugEntrypoint` 由构建变体选择实现，DEBUG 版注册页面与专属 Mixin；
+主包通过 `DebugExtension` 加载附属包提供的诊断实现；debugger core plugin 注册专属 Mixin，
 `DebugCapabilities` 向底层模块提供产物能力，`DebugSettings` 的访问方法将能力与用户选择合并。
 新增诊断调用必须使用有效值访问方法，禁止直接读取持久化布尔字段绕过能力检查。
 

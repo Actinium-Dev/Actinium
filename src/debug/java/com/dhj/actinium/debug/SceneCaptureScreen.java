@@ -79,7 +79,7 @@ public final class SceneCaptureScreen extends GuiScreen {
                 CaptureEvidence value = CaptureEvidence.values()[button.id - 10];
                 button.displayString = I18n.format("actinium.debug.scene.evidence." + name(value)) + ": "
                     + I18n.format(evidence.contains(value) ? "options.on" : "options.off");
-            } else if (button.id == 5) button.displayString = I18n.format(DebugEntrypoint.scene().needsFrame()
+            } else if (button.id == 5) button.displayString = I18n.format(DebuggerExtensionImpl.scene().needsFrame()
                 ? "actinium.debug.scene.stop" : "actinium.debug.scene.continuous");
         }
     }
@@ -91,7 +91,7 @@ public final class SceneCaptureScreen extends GuiScreen {
         filter.drawTextBox();
         String hint = I18n.format("actinium.debug.scene.filter." + name(kind));
         fontRenderer.drawStringWithShadow(fontRenderer.trimStringToWidth(hint, panelWidth), left, top + 77, 0xBBBBBB);
-        CaptureStatus status = DebugEntrypoint.scene().status();
+        CaptureStatus status = DebuggerExtensionImpl.scene().status();
         String state = error.isEmpty() ? I18n.format("actinium.debug.scene.status." + name(status.state()))
             + " | " + status.records() : error;
         fontRenderer.drawStringWithShadow(fontRenderer.trimStringToWidth(state, panelWidth), left, top + 158, error.isEmpty() ? 0xFFFFFF : 0xFF7777);
@@ -126,11 +126,11 @@ public final class SceneCaptureScreen extends GuiScreen {
         } else if (button.id >= 10) {
             CaptureEvidence value = CaptureEvidence.values()[button.id - 10];
             if (!evidence.remove(value)) evidence.add(value);
-        } else if (button.id == 5 && DebugEntrypoint.scene().needsFrame()) {
-            DebugEntrypoint.scene().stop("manual");
+        } else if (button.id == 5 && DebuggerExtensionImpl.scene().needsFrame()) {
+            DebuggerExtensionImpl.scene().stop("manual");
         } else if (save()) {
             if (button.id == 0) mc.displayGuiScreen(parent);
-            else if (DebugEntrypoint.requestScene(button.id == 4 ? CaptureSession.Mode.NEXT_FRAME : CaptureSession.Mode.CONTINUOUS)) {
+            else if (DebuggerExtensionImpl.requestScene(button.id == 4 ? CaptureSession.Mode.NEXT_FRAME : CaptureSession.Mode.CONTINUOUS)) {
                 mc.displayGuiScreen(null);
             } else error = I18n.format("actinium.debug.scene_unavailable");
         }
@@ -155,7 +155,7 @@ public final class SceneCaptureScreen extends GuiScreen {
         settings.sceneCapturePixels = evidence.contains(CaptureEvidence.PIXELS);
         ActiniumRuntime.options().save();
         error = "";
-        return DebugEntrypoint.configureScene();
+        return DebuggerExtensionImpl.configureScene();
     }
 
     private static String name(Enum<?> value) { return value.name().toLowerCase(Locale.ROOT); }

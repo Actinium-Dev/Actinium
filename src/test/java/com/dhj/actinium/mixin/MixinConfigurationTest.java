@@ -90,7 +90,7 @@ class MixinConfigurationTest {
             assertEquals(EXPECTED_REFMAP, config.get("refmap").getAsString());
             assertEquals("JAVA_8", config.get("compatibilityLevel").getAsString());
             assertTrue(config.get("required").getAsBoolean());
-            assertEquals(Set.of(name), compiledMixinConfigs(loader, "com/dhj/actinium/debug/DebugEntrypoint.class"));
+            assertEquals(Set.of(name), compiledMixinConfigs(loader, "com/dhj/actinium/debug/DebuggerCorePlugin.class"));
             Map<String, String> declarations = new HashMap<>();
             String packageName = config.get("package").getAsString();
             for (String side : List.of("mixins", "client", "server")) {

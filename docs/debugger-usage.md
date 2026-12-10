@@ -1,6 +1,8 @@
 # 调试工具使用
 
-普通 Jar 和 DEBUG Jar 均可使用性能 HUD。诊断设置位于 DEBUG Jar 的视频设置 DEBUG 页，诊断需要手动启用。
+普通 Actinium Jar 和性能 HUD 可独立使用。将 `actinium-debugger-<version>.jar` 与主包一同安装后，视频设置显示 DEBUG 页；诊断需要手动启用。
+
+执行 `./gradlew build` 后，主包 `Actinium-<version>.jar` 与附属包 `actinium-debugger-<version>.jar` 均生成在 `build/libs`。CI 构建上传这两份 Jar，GitHub Release 和 CurseForge/Modrinth 发布流程也包含 debugger 附属包。
 
 ## 手动渲染现场
 
@@ -32,4 +34,4 @@
 - JFR：在视频设置开始和停止录制，通过绑定的导出按键保存。
 - 崩溃记录：在复现前启用，保存最后提交的渲染操作及完成情况。
 
-DEBUG Jar 已包含 JGDT Java 模块和对应 native，分析器客户端单独运行。
+debugger 附属 Jar 已包含 JGDT Java 模块和对应 native，分析器客户端单独运行。

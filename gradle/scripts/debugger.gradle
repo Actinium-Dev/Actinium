@@ -9,6 +9,13 @@ def downgradeType = rootProject.ext.debugDowngradeTaskType
 def variantEntry = 'com/dhj/actinium/debug/DebugEntrypoint.class'
 def debuggerOutput = project(':debugger').sourceSets.main.output
 def debugJar = tasks.named('debugJar')
+def debuggerEntries = provider {
+    def names = new HashSet<String>()
+    files(sourceSets.debug.output, debuggerOutput).asFileTree.visit { entry ->
+        if (!entry.directory) names.add(entry.relativePath.pathString)
+    }
+    names
+}
 
 def jgdtBundle = tasks.register('jgdtBundleJar', shadowType) {
     dependsOn ':debugger:verifyJgdtDependencies'
@@ -52,10 +59,10 @@ def debugJava8 = tasks.register('debugDowngradeJar', downgradeType) {
 
 def debugDistribution = tasks.register('debugDistributionJar', Jar) {
     group = 'build'
-    description = 'Builds the installable DEBUG mod, including ordinary gameplay.'
+    description = 'Builds the combined DEBUG probe artifact used by build verification.'
     dependsOn debugJava8, tasks.named('vector25ShadowJar'), jgdtBundle, ':debugger:jfrClasses', ':debugger:compileRuntimeJava'
-    archiveClassifier.set('debug')
-    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    archiveClassifier.set('debug-probe')
+    destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/distribution'))
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(debugJava8.map { zipTree(it.archiveFile) }) {
         exclude 'META-INF/MANIFEST.MF'
@@ -80,6 +87,35 @@ def debugDistribution = tasks.register('debugDistributionJar', Jar) {
         zipTree(debugJava8.get().archiveFile).matching { include 'META-INF/MANIFEST.MF' }.singleFile
     })
     manifest.attributes('Multi-Release': 'true', 'Actinium-Debug': 'true')
+}
+
+def debuggerAddon = tasks.register('debuggerAddonJar', Jar) {
+    group = 'build'
+    description = 'Builds the optional Actinium debugger add-on.'
+    dependsOn debugJava8, jgdtBundle, ':debugger:jfrClasses', ':debugger:compileRuntimeJava'
+    archiveBaseName.set('actinium-debugger')
+    archiveVersion.set(project.version)
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(debugJava8.map { zipTree(it.archiveFile) }) {
+        include { entry -> debuggerEntries.get().contains(entry.path) }
+        exclude variantEntry, 'META-INF/MANIFEST.MF', 'com/gtnewhorizons/angelica/debugger/runtime/**'
+    }
+    from(project(':debugger').tasks.named('compileRuntimeJava').flatMap { it.destinationDirectory })
+    from(jgdtBundle.map { zipTree(it.archiveFile) }) {
+        exclude 'META-INF/MANIFEST.MF'
+        filesMatching(['META-INF/LICENSE', 'META-INF/NOTICE']) {
+            path = 'META-INF/licenses/jgdt/' + name
+        }
+    }
+    into('META-INF/versions/21') { from(project(':debugger').sourceSets.jfr.output) }
+    manifest.attributes(
+        'FMLCorePlugin': 'com.dhj.actinium.debug.DebuggerCorePlugin',
+        'FMLCorePluginContainsFMLMod': 'true',
+        'Implementation-Version': project.version,
+        'Actinium-Debugger': 'true',
+        'Multi-Release': 'true'
+    )
 }
 
 def debugDev = tasks.register('debugDevShadowJar', shadowType) {
@@ -127,23 +163,24 @@ tasks.register('runDebugClient', JavaExec) {
     }
 }
 
-tasks.named('assemble') { dependsOn debugDistribution }
+tasks.named('assemble') { dependsOn debuggerAddon }
 
 tasks.register('reportDistributionSizes') {
     group = 'verification'
-    dependsOn tasks.named('distributionJar'), debugDistribution
+    dependsOn tasks.named('distributionJar'), debuggerAddon
     def report = layout.buildDirectory.file('reports/debugger/distribution-sizes.json')
     outputs.file(report)
-    inputs.files(tasks.named('distributionJar').flatMap { it.archiveFile }, debugDistribution.flatMap { it.archiveFile })
+    inputs.files(tasks.named('distributionJar').flatMap { it.archiveFile }, debuggerAddon.flatMap { it.archiveFile })
     doLast {
         def normal = tasks.named('distributionJar').get().archiveFile.get().asFile
-        def debug = debugDistribution.get().archiveFile.get().asFile
+        def addon = debuggerAddon.get().archiveFile.get().asFile
         def data = [normal: [name: normal.name, bytes: normal.length()],
-            debug: [name: debug.name, bytes: debug.length()], deltaBytes: debug.length() - normal.length()]
+            debuggerAddon: [name: addon.name, bytes: addon.length()],
+            incrementalBytes: addon.length(), installedTogetherBytes: normal.length() + addon.length()]
         def categories = [:].withDefault { [entries: 0L, compressedBytes: 0L, uncompressedBytes: 0L] }
         def ordinaryNames = new HashSet<String>()
         new JarFile(normal).withCloseable { jar -> jar.entries().each { ordinaryNames.add(it.name) } }
-        new JarFile(debug).withCloseable { jar ->
+        new JarFile(addon).withCloseable { jar ->
             jar.entries().each { entry ->
                 if (entry.directory) return
                 def name = entry.name
@@ -157,11 +194,11 @@ tasks.register('reportDistributionSizes') {
                 values.uncompressedBytes += entry.size
             }
         }
-        data.debug.categories = categories
+        data.debuggerAddon.categories = categories
         report.get().asFile.parentFile.mkdirs()
         report.get().asFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(data)), 'UTF-8')
-        logger.lifecycle('Distribution sizes: normal={} bytes, DEBUG={} bytes, delta={} bytes',
-            normal.length(), debug.length(), debug.length() - normal.length())
+        logger.lifecycle('Distribution sizes: normal={} bytes, debugger addon={} bytes, installed together={} bytes',
+            normal.length(), addon.length(), normal.length() + addon.length())
     }
 }
 
@@ -307,6 +344,68 @@ def verifyJgdtArtifacts = tasks.register('verifyJgdtArtifacts') {
 }
 
 tasks.named('check') { dependsOn verifyJgdtArtifacts }
+
+def verifyDebuggerAddon = tasks.register('verifyDebuggerAddon') {
+    group = 'verification'
+    dependsOn debuggerAddon, tasks.named('distributionJar')
+    def normalArtifact = tasks.named('distributionJar').flatMap { it.archiveFile }
+    def addonArtifact = debuggerAddon.flatMap { it.archiveFile }
+    def fixture = layout.projectDirectory.file('gradle/fixtures/DebuggerAddonProbe.java')
+    inputs.files(normalArtifact, addonArtifact, fixture)
+    doLast {
+        new JarFile(addonArtifact.get().asFile).withCloseable { archive ->
+            def manifest = archive.manifest.mainAttributes
+            if (manifest.getValue('FMLCorePlugin') != 'com.dhj.actinium.debug.DebuggerCorePlugin'
+                || manifest.getValue('FMLCorePluginContainsFMLMod') != 'true'
+                || manifest.getValue('Actinium-Debugger') != 'true') {
+                throw new GradleException('Invalid Actinium debugger add-on manifest')
+            }
+            ['com/dhj/actinium/debug/DebuggerCorePlugin.class',
+             'com/dhj/actinium/debug/DebuggerMod.class',
+             'com/dhj/actinium/debug/DebuggerExtensionImpl.class',
+             'com/gtnewhorizons/angelica/debugger/runtime/',
+             'mixins.actinium.debug.json',
+             'META-INF/services/com.dhj.actinium.debug.DebugExtension',
+             'META-INF/services/com.gtnewhorizons.angelica.debugger.jfr.JvmRecording',
+             'META-INF/services/net.morphismmc.jgdt.profiler.ProfilerBackend',
+             'META-INF/versions/21/com/gtnewhorizons/angelica/debugger/jfr/JvmRecordingImpl.class'].each { name ->
+                boolean present = name.endsWith('/')
+                    ? archive.entries().any { it.name.startsWith(name) }
+                    : archive.getJarEntry(name) != null
+                if (!present) throw new GradleException('Missing debugger add-on entry: ' + name)
+            }
+            if (archive.getJarEntry('com/dhj/actinium/debug/DebugEntrypoint.class') != null
+                || archive.getJarEntry('com/dhj/actinium/Actinium.class') != null) {
+                throw new GradleException('The debugger add-on contains a main-mod class')
+            }
+            def provider = archive.getInputStream(archive.getJarEntry(
+                'META-INF/services/com.dhj.actinium.debug.DebugExtension')).getText('UTF-8').trim()
+            if (provider != 'com.dhj.actinium.debug.DebuggerExtensionProvider') {
+                throw new GradleException('Invalid debugger extension provider registration')
+            }
+        }
+        def probeRoot = layout.buildDirectory.dir('debugger-addon-probe').get().asFile
+        def classes = new File(probeRoot, 'classes')
+        classes.mkdirs()
+        def classpath = [classes, normalArtifact.get().asFile, addonArtifact.get().asFile]
+            .collect { it.absolutePath }.join(File.pathSeparator)
+        def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+            .get().executablePath.asFile
+        def compile = new ProcessBuilder(compiler.absolutePath, '--release', '21', '-encoding', 'UTF-8',
+            '-cp', classpath, '-d', classes.absolutePath, fixture.asFile.absolutePath)
+            .directory(probeRoot).redirectErrorStream(true).start()
+        def compileOutput = compile.inputStream.getText('UTF-8')
+        if (compile.waitFor() != 0) throw new GradleException('Debugger add-on probe compilation failed:' + System.lineSeparator() + compileOutput)
+        def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+            .get().executablePath.asFile
+        def run = new ProcessBuilder(launcher.absolutePath, '-cp', classpath, 'DebuggerAddonProbe')
+            .directory(probeRoot).redirectErrorStream(true).start()
+        def output = run.inputStream.getText('UTF-8')
+        if (run.waitFor() != 0) throw new GradleException('Debugger add-on provider probe failed:' + System.lineSeparator() + output)
+    }
+}
+
+tasks.named('check') { dependsOn verifyDebuggerAddon }
 
 def tracyCapture = providers.gradleProperty('tracyCaptureExecutable')
 def verifyTracyCapture = tasks.register('verifyTracyCapture') {
