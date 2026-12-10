@@ -5,6 +5,7 @@ import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.block.Block;
@@ -14,20 +15,17 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveTy
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.Objects;
 
 public class IrisCeleritasShaderProvider implements ShaderProvider {
-    /** Format used when compiling terrain programs ahead of the first draw, before the renderer picks its own. */
-    private static final TerrainRenderPass TERRAIN_WARMUP_PASS = TerrainRenderPass.builder()
-            .name("iris_terrain_warmup").vertexType(new ExtendedChunkVertexType())
-            .primitiveType(QuadPrimitiveType.TRIANGULATED).build();
-
     private final IrisCeleritasChunkProgramOverrides overrides = new IrisCeleritasChunkProgramOverrides();
     private TerrainVertexFormatRequirements vertexFormatRequirements = TerrainVertexFormatRequirements.all();
-    private ChunkVertexType vertexType = new ExtendedChunkVertexType(this.vertexFormatRequirements);
+    private ChunkVertexType attributeVertexType = new ExtendedChunkVertexType(this.vertexFormatRequirements);
+    private ChunkVertexType pulledVertexType = new QuadRelativeIrisVertexType(this.vertexFormatRequirements);
     private RenderPassConfiguration<?> renderPassConfiguration;
 
     @Override
@@ -57,9 +55,13 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     @Override
     public ChunkVertexType getVertexType(ChunkVertexType defaultType) {
         if (isShadersEnabled() && BlockRenderingSettings.INSTANCE.shouldUseExtendedVertexFormat()) {
-            return this.vertexType;
+            return this.extendedVertexType();
         }
         return defaultType;
+    }
+
+    private ChunkVertexType extendedVertexType() {
+        return VertexFetchMode.isPullingSupported() ? this.pulledVertexType : this.attributeVertexType;
     }
 
     @Override
@@ -89,7 +91,9 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     public void compileTerrainPrograms(CeleritasTerrainPipeline pipeline) {
         if (pipeline == null) return;
         final IrisCeleritasChunkProgramOverrides scratch = new IrisCeleritasChunkProgramOverrides();
-        for (GlProgram<?> program : scratch.createShaders(pipeline, TERRAIN_WARMUP_PASS).values()) {
+        var warmupPass = TerrainRenderPass.builder().name("iris_terrain_warmup")
+                .vertexType(this.extendedVertexType()).primitiveType(QuadPrimitiveType.TRIANGULATED).build();
+        for (GlProgram<?> program : scratch.createShaders(pipeline, warmupPass).values()) {
             if (program != null) program.delete();
         }
     }
@@ -106,8 +110,11 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
         }
 
         this.vertexFormatRequirements = requirements;
-        this.vertexType = new ExtendedChunkVertexType(requirements);
+        this.attributeVertexType = new ExtendedChunkVertexType(requirements);
+        this.pulledVertexType = new QuadRelativeIrisVertexType(requirements);
         BlockRenderingSettings.INSTANCE.requestRendererReload();
-        Iris.logger.info("Celeritas terrain vertex format changed to {} bytes; scheduling renderer reload", this.vertexType.getVertexFormat().getStride());
+        Iris.logger.info("Celeritas terrain vertex format changed ({} bytes per quad with attributes, {} with vertex pulling)",
+                this.attributeVertexType.getLayout().bytesPerPrimitive(QuadPrimitiveType.TRIANGULATED),
+                this.pulledVertexType.getLayout().bytesPerPrimitive(QuadPrimitiveType.TRIANGULATED));
     }
 }

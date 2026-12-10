@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.vertex.format;
 
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import org.lwjgl.opengl.GL43;
 
@@ -55,6 +56,9 @@ public enum VertexFetchMode {
     }
 
     private static VertexFetchMode supportedPullingMode() {
+        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+            return ATTRIBUTES;
+        }
         if (PULLED_STORAGE.maxGeometryBufferBytes() >= MINIMUM_PULLING_BUFFER_BYTES) {
             return PULLED_STORAGE;
         }

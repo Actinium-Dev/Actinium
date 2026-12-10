@@ -58,6 +58,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
@@ -622,6 +623,6 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             return ChunkMeshFormats.VANILLA_LIKE;
         }
 
-        return ChunkMeshFormats.COMPACT;
+        return VertexFetchMode.isPullingSupported() ? ChunkMeshFormats.QUAD_RELATIVE : ChunkMeshFormats.COMPACT;
     }
 }
