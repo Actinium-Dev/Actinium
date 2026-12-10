@@ -1,6 +1,8 @@
 # 调试工具使用
 
-普通 Actinium Jar 和性能 HUD 可独立使用。将 actinium-debugger-<version>.jar 与主包一同安装后，视频设置显示 DEBUG 页；诊断需要手动启用。
+普通 Actinium Jar 和性能 HUD 可独立使用。将 `actinium-debugger-<version>.jar` 与主包一同安装后，视频设置显示 DEBUG 页；诊断需要手动启用。
+
+执行 `./gradlew build` 后，主包 `Actinium-<version>.jar` 与附属包 `actinium-debugger-<version>.jar` 均生成在 `build/libs`。CI 构建上传这两份 Jar，GitHub Release 和 CurseForge/Modrinth 发布流程也包含 debugger 附属包。
 
 ## 手动渲染现场
 

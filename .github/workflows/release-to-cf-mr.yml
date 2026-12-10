@@ -50,6 +50,7 @@ jobs:
           files: |
             build/libs/Actinium-!(*-@(dev|sources|javadoc)).jar
             build/libs/Actinium-*-@(dev|sources|javadoc).jar
+            build/libs/actinium-debugger-*.jar
           loaders: forge
           game-versions: 1.12.2
           java: |

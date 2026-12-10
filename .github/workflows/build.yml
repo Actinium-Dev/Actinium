@@ -34,16 +34,15 @@ jobs:
       with:
         path: |
           build/libs/Actinium-*.jar
-          !build/libs/Actinium-*-debug.jar
           !build/libs/Actinium-*-thin.jar
           !build/libs/Actinium-*-sources.jar
           !build/libs/Actinium-*-javadoc.jar
         archive: false
         if-no-files-found: error
-    - name: Upload Actinium DEBUG JAR
+    - name: Upload Actinium debugger JAR
       uses: actions/upload-artifact@v7
       with:
-        path: build/libs/Actinium-*-debug.jar
+        path: build/libs/actinium-debugger-*.jar
         archive: false
         if-no-files-found: error
     - name: Upload thin JAR
