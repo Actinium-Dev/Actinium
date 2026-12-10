@@ -57,12 +57,12 @@ public final class FontBatcherCompat {
         return Mods.DRAGONCORE;
     }
 
-    /** Reads NeoFontRender presence once. */
     private static boolean resolveNeoFontRenderLoaded() {
-        return Mods.NEOFONTRENDER;
+        final ClassLoader loader = FontBatcherCompat.class.getClassLoader();
+        return Mods.NEOFONTRENDER
+                || (loader != null && loader.getResource("neofontrender/NeoFontRender.class") != null);
     }
 
-    /** Reads Goslingcord/Emojicord presence once. */
     private static boolean resolveEmojicordLoaded() {
         return Mods.EMOJICORD;
     }

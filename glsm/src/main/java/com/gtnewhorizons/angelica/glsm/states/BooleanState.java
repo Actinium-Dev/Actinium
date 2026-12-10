@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm.states;
 
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
@@ -65,7 +67,10 @@ public class BooleanState implements ISettableState<BooleanState> {
 
     /** Applies a capability write using its owning context and the caller's cache decision. */
     protected void setEnabled(GLContextState glCtx, boolean enabled, boolean bypass) {
-        if (stateUnknown || bypass || enabled != this.enabled || (this.glCap == GL11.GL_BLEND && GLStateManager.vendorIsAMD() && glCtx.poppingAttributes)) {
+        boolean amdBlendResync = this.glCap == GL11.GL_BLEND
+                && glCtx.poppingAttributes
+                && HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.AMD_POP_ATTRIB_BLEND_RESYNC, GLStateManager.vendorIsAMD());
+        if (stateUnknown || bypass || enabled != this.enabled || amdBlendResync) {
             boolean previous = this.enabled;
             if (stateUnknown || enabled != this.enabled) glCtx.invalidateModelDrawInputs();
             GLStateManager.beforeUncapturedCapabilityChange(glCap);

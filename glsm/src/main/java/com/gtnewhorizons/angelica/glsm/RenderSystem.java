@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.dsa.DSAARB;
 import com.gtnewhorizons.angelica.glsm.dsa.DSAAccess;
@@ -494,8 +496,11 @@ public class RenderSystem {
     }
 
     public static boolean isLTW() {
+        if (Boolean.getBoolean("angelica.disableLtwWorkaround")) {
+            return false;
+        }
         if (!ltwDetected) detectLTW();
-        return isLTW;
+        return HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.LTW_BGRA_TEXIMAGE_WORKAROUND, isLTW);
     }
 
     private static synchronized void detectLTW() {

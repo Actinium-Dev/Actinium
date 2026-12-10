@@ -72,9 +72,13 @@ public final class RevoScreenEffectsGradient {
     static Gradient poll(Object world, Object screen, int width, int height) {
         PendingGradient deferred = pending;
         pending = null;
-        if (deferred == null
-            || deferred.world != world
-            || deferred.screen != screen
+        if (deferred == null) {
+            return null;
+        }
+        boolean screenCompatible = deferred.screen == screen
+            || (deferred.screen != null && screen != null);
+        if (deferred.world != world
+            || !screenCompatible
             || deferred.width != width
             || deferred.height != height) {
             return null;

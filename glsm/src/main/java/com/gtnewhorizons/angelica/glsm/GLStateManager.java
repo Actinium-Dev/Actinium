@@ -23,6 +23,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareSnapshot;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandRecorder;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
@@ -759,7 +761,30 @@ public class GLStateManager {
         DEFAULT_DRAW_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
 
         final String glVendor = RENDER_BACKEND.getString(GL11.GL_VENDOR);
-        VENDOR = Vendor.getVendor(glVendor.toLowerCase());
+        final String glRenderer = RENDER_BACKEND.getString(GL11.GL_RENDERER);
+        final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
+        VENDOR = Vendor.getVendor(glVendor != null ? glVendor.toLowerCase() : "");
+        final String pojavRenderer = System.getenv("POJAV_RENDERER");
+        final int[] parsedVersion = HardwareSnapshot.parseMajorMinor(glVersion);
+        final String backendName = RENDER_BACKEND.isSDLGPU() ? "sdl_gpu" : (RenderSystem.isGLES() ? "gles" : "opengl");
+        HardwareDiscoveryBridge.setSnapshot(HardwareSnapshot.builder()
+                .osName(System.getProperty("os.name", ""))
+                .osArch(System.getProperty("os.arch", ""))
+                .backend(backendName)
+                .glVendor(glVendor)
+                .glRenderer(glRenderer)
+                .glVersion(glVersion)
+                .vendor(VENDOR)
+                .glMajor(parsedVersion[0])
+                .glMinor(parsedVersion[1])
+                .gles(RenderSystem.isGLES())
+                .ltw(LTWWorkaround.isLtwVersionString(glVersion))
+                .mobileGlues(HardwareSnapshot.detectMobileGlues(glRenderer, glVersion, pojavRenderer))
+                .pojavRenderer(pojavRenderer)
+                .supportsCompute(RenderSystem.supportsCompute())
+                .supportsSsbo(RenderSystem.supportsSSBO())
+                .supportsBufferStorage(RenderSystem.supportsBufferStorage())
+                .build());
 
         // Keep the driver aligned with the cached all-ones defaults. The driver clamps these masks to the
         // stencil width of whichever framebuffer is current when a draw occurs.

@@ -93,7 +93,7 @@ import java.lang.management.ManagementFactory;
         clientSideOnly = true,
         acceptableRemoteVersions = "*",
         guiFactory = "com.dhj.actinium.gui.ActiniumGuiFactory",
-        dependencies = "required-after:mixinbooter"
+        dependencies = "required-after:mixinbooter;required-after:modularui@[3.3.0,)"
 )
 public class Actinium {
     public static final String MODID = ActiniumRuntime.MODID;

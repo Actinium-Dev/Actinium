@@ -1,0 +1,107 @@
+{
+  // Actinium unified hardware preset and driver quirk manifest.
+  //
+  // Resolution order (later layers override earlier entries by matching profile `id`):
+  //   1. Built-in defaults (this file, embedded in the Actinium JAR)
+  //   2. System layer: <systemConfigDir>/actinium-hardware.json5
+  //   3. Pack layer:   config/pack-actinium-hardware.json5
+  //   4. User layer:   config/actinium-hardware.json5
+  //
+  // To disable a built-in profile in your pack or user file, declare an entry with the
+  // same `id` and `enabled: false`. Options apply in memory at startup without overwriting
+  // config/actinium-options.json; set `force: true` for crash-preventing overrides.
+  schemaVersion: 1,
+  profiles: [
+    {
+      id: "intel-iris-xe-7092-indirect-buffer",
+      description: "Disable indirect terrain command buffer reuse on Windows Intel Iris Xe driver 32.0.101.7092 to avoid GL_INVALID_OPERATION terrain holes",
+      enabled: true,
+      priority: 100,
+      force: true,
+      match: {
+        os: "windows",
+        backend: "opengl",
+        rendererExact: "Intel(R) Iris(R) Xe Graphics",
+        versionRegex: ".* - Build 32\\.0\\.101\\.7092$",
+      },
+      options: {
+        "advanced.reuse_indirect_terrain_buffers": false,
+      },
+      quirks: {
+        intel_indirect_terrain_buffer_no_reuse: true,
+      },
+    },
+    {
+      id: "openltw-bgra-teximage",
+      description: "Force a 1x1 RGBA texel upload after null-pixel BGRA glTexImage2D on OpenLTW mobile wrapper",
+      enabled: true,
+      priority: 100,
+      force: true,
+      match: {
+        ltw: true,
+      },
+      options: {},
+      quirks: {
+        ltw_bgra_teximage_workaround: true,
+      },
+    },
+    {
+      id: "amd-pop-attrib-blend-resync",
+      description: "Resynchronize GL_BLEND during attribute stack pops on AMD OpenGL drivers",
+      enabled: true,
+      priority: 100,
+      force: true,
+      match: {
+        vendor: "amd",
+      },
+      options: {},
+      quirks: {
+        amd_pop_attrib_blend_resync: true,
+      },
+    },
+    {
+      id: "nvidia-color-indexes-yz-swap",
+      description: "Track NVIDIA GL_COLOR_INDEXES Y/Z component swap in GLSM material state",
+      enabled: true,
+      priority: 100,
+      force: true,
+      match: {
+        vendor: "nvidia",
+      },
+      options: {},
+      quirks: {
+        nvidia_color_indexes_yz_swap: true,
+      },
+    },
+    {
+      id: "mobileglues-compat",
+      description: "Use direct multi-draw and CPU-only culling on MobileGlues translation layer",
+      enabled: true,
+      priority: 80,
+      force: false,
+      match: {
+        mobileGlues: true,
+      },
+      options: {
+        "advanced.multi_draw_mode": "DIRECT",
+        "performance.gpu_culling_mode": "CPU_ONLY",
+      },
+      quirks: {},
+    },
+    {
+      id: "gles-compat",
+      description: "Use direct multi-draw and CPU-only culling on OpenGL ES backends",
+      enabled: true,
+      priority: 70,
+      force: false,
+      match: {
+        backend: "gles",
+      },
+      options: {
+        "advanced.multi_draw_mode": "DIRECT",
+        "performance.gpu_culling_mode": "CPU_ONLY",
+      },
+      quirks: {},
+    },
+  ],
+}

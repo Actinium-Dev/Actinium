@@ -61,4 +61,18 @@ class RevoScreenEffectsGradientTest {
 
         assertNull(RevoScreenEffectsGradient.poll(new Object(), screen, 1280, 720));
     }
+
+    @Test
+    void preservesGradientAcrossScreenTransitions() {
+        Object world = new Object();
+        Object firstScreen = new Object();
+        Object secondScreen = new Object();
+        RevoScreenEffectsGradient.defer(1280, 720, 0.75F, world, firstScreen);
+
+        RevoScreenEffectsGradient.Gradient gradient =
+            RevoScreenEffectsGradient.poll(world, secondScreen, 1280, 720);
+
+        assertNotNull(gradient);
+        assertEquals(0.75F, gradient.progress());
+    }
 }
