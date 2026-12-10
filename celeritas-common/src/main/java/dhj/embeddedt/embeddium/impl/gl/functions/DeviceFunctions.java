@@ -5,13 +5,15 @@ import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 public record DeviceFunctions(BufferStorageFunctions bufferStorageFunctions,
                               MultidrawFunctions multidrawFunctions,
                               BufferCopyFunctions bufferCopyFunctions,
-                              BufferMapRangeFunctions bufferMapRangeFunctions) {
+                              BufferMapRangeFunctions bufferMapRangeFunctions,
+                              TextureBufferFunctions textureBufferFunctions) {
     public DeviceFunctions(RenderDevice device) {
         this(
                 BufferStorageFunctions.pickBest(device),
                 MultidrawFunctions.pickBest(device),
                 BufferCopyFunctions.pickBest(device),
-                BufferMapRangeFunctions.pickBest(device)
+                BufferMapRangeFunctions.pickBest(device),
+                TextureBufferFunctions.pickBest(device)
         );
     }
 }

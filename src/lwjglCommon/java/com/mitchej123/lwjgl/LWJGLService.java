@@ -110,6 +110,15 @@ public interface LWJGLService {
     void glDeleteTextures(int texture);
     void glDeleteTextures(int[] textures);
     void glBindTexture(int target, int texture);
+    default void glTexBuffer(int target, int internalFormat, int buffer) {
+        throw new UnsupportedOperationException("texture buffers unsupported");
+    }
+    default void glTexBufferARB(int target, int internalFormat, int buffer) {
+        throw new UnsupportedOperationException("ARB texture buffers unsupported");
+    }
+    default void glTexBufferEXT(int target, int internalFormat, int buffer) {
+        throw new UnsupportedOperationException("EXT texture buffers unsupported");
+    }
     void glActiveTexture(int texture);
     int glGetTexLevelParameteri(int target, int level, int pname);
     void glCopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height);
