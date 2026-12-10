@@ -50,32 +50,32 @@ public final class DiagnosticKeyBindings {
         reportSceneStatus(minecraft);
         if (minecraft.world == null || minecraft.player == null || minecraft.currentScreen != null
             || !minecraft.inGameHasFocus) return;
-        if (sceneContinuousRequested && DebugEntrypoint.scene().needsFrame()) {
-            DebugEntrypoint.scene().stop("manual");
+        if (sceneContinuousRequested && DebuggerExtensionImpl.scene().needsFrame()) {
+            DebuggerExtensionImpl.scene().stop("manual");
         } else if (sceneFrameRequested || sceneContinuousRequested) {
-            boolean accepted = DebugEntrypoint.requestScene(sceneContinuousRequested
+            boolean accepted = DebuggerExtensionImpl.requestScene(sceneContinuousRequested
                 ? CaptureSession.Mode.CONTINUOUS : CaptureSession.Mode.NEXT_FRAME);
             if (!accepted) LogManager.getLogger("Actinium diagnostics").warn("Render capture request rejected: status={}",
-                DebugEntrypoint.scene().status());
+                DebuggerExtensionImpl.scene().status());
             minecraft.player.sendStatusMessage(new TextComponentTranslation(accepted
                 ? "actinium.debug.scene_requested" : "actinium.debug.scene_unavailable"), true);
         }
         if (captureRequested) {
-            boolean accepted = DebugEntrypoint.capture().request();
+            boolean accepted = DebuggerExtensionImpl.capture().request();
             if (!accepted) {
                 LogManager.getLogger("Actinium diagnostics").warn("RenderDoc request rejected: status={}",
-                    DebugEntrypoint.capture().status());
+                    DebuggerExtensionImpl.capture().status());
             }
             minecraft.player.sendStatusMessage(new TextComponentTranslation(accepted
                 ? "actinium.debug.capture_requested" : "actinium.debug.capture_unavailable"), true);
         }
         if (exportRequested) {
-            boolean active = DebugEntrypoint.recordings().status().state() == ToolStatus.State.ACTIVE;
+            boolean active = DebuggerExtensionImpl.recordings().status().state() == ToolStatus.State.ACTIVE;
             if (active) {
-                DebugEntrypoint.recordings().export();
+                DebuggerExtensionImpl.recordings().export();
             } else {
                 LogManager.getLogger("Actinium diagnostics").warn("JFR export rejected: status={}",
-                    DebugEntrypoint.recordings().status());
+                    DebuggerExtensionImpl.recordings().status());
             }
             minecraft.player.sendStatusMessage(new TextComponentTranslation(active
                 ? "actinium.debug.export_requested" : "actinium.debug.export_unavailable"), true);
@@ -85,11 +85,11 @@ public final class DiagnosticKeyBindings {
     /** Stops before objects from an unloaded client world can enter another frame. */
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
-        if (event.getWorld().isRemote) DebugEntrypoint.scene().stop("world_exit");
+        if (event.getWorld().isRemote) DebuggerExtensionImpl.scene().stop("world_exit");
     }
 
     private void reportSceneStatus(Minecraft minecraft) {
-        CaptureStatus status = DebugEntrypoint.scene().status();
+        CaptureStatus status = DebuggerExtensionImpl.scene().status();
         if (lastSceneStatus != null && lastSceneStatus.state() == status.state()
             && Objects.equals(lastSceneStatus.file(), status.file())) return;
         lastSceneStatus = status;

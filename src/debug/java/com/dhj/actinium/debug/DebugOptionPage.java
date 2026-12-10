@@ -58,8 +58,8 @@ public final class DebugOptionPage {
             .add(OptionImpl.createBuilder(Void.class, sodiumOpts)
                 .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "jfr_export", Void.class))
                 .setName(TextComponent.translatable("sodium.options.actinium.jfr_export.name"))
-                .setTooltip(statusText(DebugEntrypoint.recordings().status()))
-                .setControl(option -> new ExternalButtonControl(option, screen -> DebugEntrypoint.recordings().export(),
+                .setTooltip(statusText(DebuggerExtensionImpl.recordings().status()))
+                .setControl(option -> new ExternalButtonControl(option, screen -> DebuggerExtensionImpl.recordings().export(),
                     TextComponent.translatable("sodium.options.actinium.jfr_export.button")))
                 .setBinding((opts, value) -> {}, opts -> null)
                 .build())
@@ -93,8 +93,8 @@ public final class DebugOptionPage {
             .add(OptionImpl.createBuilder(Void.class, sodiumOpts)
                 .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "render_doc_capture", Void.class))
                 .setName(TextComponent.translatable("sodium.options.actinium.render_doc_capture.name"))
-                .setTooltip(statusText(DebugEntrypoint.capture().status()))
-                .setControl(option -> new ExternalButtonControl(option, screen -> DebugEntrypoint.capture().request(),
+                .setTooltip(statusText(DebuggerExtensionImpl.capture().status()))
+                .setControl(option -> new ExternalButtonControl(option, screen -> DebuggerExtensionImpl.capture().request(),
                     TextComponent.translatable("sodium.options.actinium.render_doc_capture.button")))
                 .setBinding((opts, value) -> {}, opts -> null)
                 .build())
@@ -273,7 +273,7 @@ public final class DebugOptionPage {
             BiConsumer<SodiumGameOptions.DebugSettings, Boolean> setter,
             Predicate<SodiumGameOptions.DebugSettings> getter) {
         String id = "profiler_" + tool.name().toLowerCase(Locale.ROOT);
-        ToolStatus status = DebugEntrypoint.profilerTools().status().get(tool);
+        ToolStatus status = DebuggerExtensionImpl.profilerTools().status().get(tool);
         return OptionImpl.createBuilder(boolean.class, sodiumOpts)
             .setId(OptionIdentifier.create(ActiniumRuntime.MODID, id, boolean.class))
             .setName(TextComponent.translatable("sodium.options.actinium." + id + ".name"))

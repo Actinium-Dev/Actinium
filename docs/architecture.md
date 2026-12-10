@@ -123,7 +123,8 @@ moltenvk（独立分发，不参与主 jar 合并）
   性能 HUD 的 FPS、1% low 与轻量统计位于公共模块，普通 Jar 可独立使用。
 - `RecordingExports` 管理 JDK Recording 生命周期，JGDT 负责 JFR 事件。`FrameCapture`
   通过 JGDT 加载 RenderDoc、触发抓帧并读取文件结果；根项目负责启动配置和帧边界。
-  DEBUG 变体在客户端初始化时注册抓帧与 JFR 导出热键，世界内按键复用上述接口。
+- `debuggerAddonJar` 将诊断实现、JGDT 和专属 Mixin 打成可选附属包。Forge core plugin 注册早期 Mixin，
+  主包通过 `DebugExtension` 和 `ServiceLoader` 接入页面、帧回调与热键；未安装附属包时主包不加载诊断实现。
 - `moltenvk`：只打包 core plugin 与 macOS 原生库，输出独立 jar。
 
 ### 打包
@@ -132,14 +133,14 @@ JGDT 全部模块使用官方 Maven 仓库 `https://repo.morphismmc.net/releases
 `net.morphismmc.jgdt`。八个模块固定为 `0.1.0`，Tracy 固定为 `0.15.0-0.1.0`，
 连接生命周期与验证方式见 [Tracy 连接修复](compat/tracy.md)。
 依赖的 SHA-256 在构建时校验。全部九个 Java 模块和
-Tracy 的六个平台 native 分类器在业务字节码降级后并入 DEBUG Jar。保留 JGDT 原包名、
+Tracy 的六个平台 native 分类器在业务字节码降级后并入 debugger 附属 Jar。保留 JGDT 原包名、
 service 注册、Java 11/25 版本化类和 native 校验文件，JFR 录制实现放在 Java 21 目录。
 早期入口将 JGDT 和 JFR 包排除出 LaunchClassLoader 转换，将 `jdk.jfr` 委托给平台类加载器，
 确保版本化类通过 URLClassLoader 加载。`verifyJgdtArtifacts` 在 Java 21/25 验证实际
-Tracy native、JGDT JFR 事件和完整资源；普通包同时检查依赖隔离。
-九个模块的代表类型必须从同一个 DEBUG Jar 加载；验证进程的 classpath 只提供最终产物和宿主依赖。
+Tracy native、JGDT JFR 事件和完整资源；普通包同时检查依赖隔离。`verifyDebuggerAddon` 使用普通主包和
+debugger 附属包验证扩展发现，并检查 addon 不包含主模组类。
 
-普通版与 DEBUG 版共用一次 remap。`debugJar` 合并公共输出、DEBUG 入口和 debugger，`remapDebugJar` 生成完整映射结果；`remapJar` 按 DEBUG 实际编译输出移除专属类、资源和 refmap 条目，再放入普通入口。两种变体独立执行 relocation 和降级，最终输出普通 Jar 与 `-debug.jar`。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
+`remapDebugJar` 为诊断源码生成映射输出，`remapJar` 按诊断编译输出移除专属类、资源和 refmap 条目，再放入普通入口。正式分发产物为普通主 Jar 与 `actinium-debugger-<version>.jar`；完整合并的 DEBUG Jar 仅输出到构建中间目录，供变体验证使用。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
 
 - 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
