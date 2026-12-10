@@ -10,6 +10,7 @@ import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.block.Block;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
@@ -20,7 +21,9 @@ import java.util.Objects;
 
 public class IrisCeleritasShaderProvider implements ShaderProvider {
     /** Format used when compiling terrain programs ahead of the first draw, before the renderer picks its own. */
-    private static final ChunkVertexType TERRAIN_VERTEX_TYPE = new ExtendedChunkVertexType();
+    private static final TerrainRenderPass TERRAIN_WARMUP_PASS = TerrainRenderPass.builder()
+            .name("iris_terrain_warmup").vertexType(new ExtendedChunkVertexType())
+            .primitiveType(QuadPrimitiveType.TRIANGULATED).build();
 
     private final IrisCeleritasChunkProgramOverrides overrides = new IrisCeleritasChunkProgramOverrides();
     private TerrainVertexFormatRequirements vertexFormatRequirements = TerrainVertexFormatRequirements.all();
@@ -86,10 +89,8 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     public void compileTerrainPrograms(CeleritasTerrainPipeline pipeline) {
         if (pipeline == null) return;
         final IrisCeleritasChunkProgramOverrides scratch = new IrisCeleritasChunkProgramOverrides();
-        try {
-            scratch.createShaders(pipeline, TERRAIN_VERTEX_TYPE);
-        } finally {
-            scratch.deleteShaders();
+        for (GlProgram<?> program : scratch.createShaders(pipeline, TERRAIN_WARMUP_PASS).values()) {
+            if (program != null) program.delete();
         }
     }
 

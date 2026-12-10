@@ -6,6 +6,11 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -20,14 +25,18 @@ import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
+import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import static dhj.embeddedt.embeddium.impl.gl.shader.ShaderParser.parseShader;
 
 public class ShaderTransformer {
     private static final Pattern versionPattern = Pattern.compile("#version\\s+(\\d+)(?:\\s+(\\w+))?");
@@ -586,13 +595,80 @@ public class ShaderTransformer {
             .add("VERT_TEX_SCALE", "1.0")
             .build();
 
-        final String chunkVertexHeader = dhj.embeddedt.embeddium.impl.gl.shader.ShaderParser.parseShader(
-            ShaderLoader.getShaderSource("actinium:include/chunk_vertex.glsl"), ShaderLoader::getShaderSource, constants)
-            .replace("_get_relative_chunk_coord(pos) * vec3(16.0)", "vec3(_get_relative_chunk_coord(pos)) * 16.0");
-
-
-        return "\n\n" + chunkVertexHeader + "\n\n";
+        return "\n\n" + loadCeleritasHeader(constants) + "\n\n";
     }
 
+    private static String loadCeleritasHeader(ShaderConstants constants) {
+        return parseShader(
+                ShaderLoader.getShaderSource("actinium:include/chunk_vertex.glsl"), ShaderLoader::getShaderSource, constants)
+                .replace("_get_relative_chunk_coord(pos) * vec3(16.0)", "vec3(_get_relative_chunk_coord(pos)) * 16.0");
+    }
 
+    /**
+     * Specializes the transformed terrain source for the layout shared by the active render passes.
+     * Layout selection follows the attribute analysis of the transformed source.
+     */
+    public static String useTerrainVertexPulling(String source, TerrainRenderPass pass) {
+        return useTerrainVertexPulling(source, pass.vertexType(), pass.primitiveType(), pass.vertexFetchMode());
+    }
+
+    static String useTerrainVertexPulling(String source, ChunkVertexType vertexType,
+                                          ChunkPrimitiveType primitiveType, VertexFetchMode mode) {
+        if (!mode.isPulled()) {
+            return source;
+        }
+
+        String attributeHeader = computeCeleritasHeader();
+        int headerStart = source.indexOf(attributeHeader);
+        if (headerStart < 0) {
+            throw new IllegalStateException("Celeritas terrain source is missing its vertex header");
+        }
+        var parsed = ShaderParser.parseShader(source.substring(0, headerStart)
+                + "\n" + source.substring(headerStart + attributeHeader.length()));
+        var transformer = new Transformer(parsed.full());
+        var inputs = new HashMap<>(transformer.findQualifiers(GLSLLexer.IN));
+        inputs.putAll(transformer.findQualifiers(GLSLLexer.ATTRIBUTE));
+        var layout = vertexType.getLayout();
+        var declaredTypes = new HashMap<String, VertexFetchGenerator.GlslType>();
+        for (var element : VertexFetchGenerator.plan(layout)) {
+            var input = inputs.get(element.name());
+            if (input != null) {
+                declaredTypes.put(element.name(), VertexFetchGenerator.GlslType.parse(input.fully_specified_type().type_specifier().getText()));
+                transformer.removeVariable(element.name());
+            }
+        }
+
+        moveTerrainInitializersAfterFetch(transformer);
+        int versionEnd = source.indexOf('\n') + 1;
+        var header = new StringBuilder(source.substring(0, versionEnd));
+        for (String extension : VertexFetchGenerator.requiredExtensions(mode)) {
+            header.append("#extension ").append(extension).append(" : require\n");
+        }
+        header.append(source, versionEnd, headerStart).append('\n');
+        header.append(VertexFetchGenerator.generate(layout, primitiveType.getVerticesPerPrimitive(),
+                mode, false, declaredTypes));
+        header.append(loadCeleritasHeader(ShaderConstants.builder().addAll(vertexType.getDefines()).build())).append('\n');
+
+        var result = new StringBuilder();
+        transformer.mutateTree(tree -> result.append(GlslTransformUtils.getFormattedShader(tree, header.toString())));
+        return result.toString();
+    }
+
+    private static void moveTerrainInitializersAfterFetch(Transformer transformer) {
+        String initializers = RwImageStoreExtractor.takeNonConstGlobalInitializers(transformer,
+                Set.of("iris_Entity", "iris_MidTex"));
+        if (initializers.isEmpty()) return;
+
+        var replacement = ShaderParser.parseSnippet("{ _celeritas_init();\n" + initializers + "}", GLSLParser::statement);
+        transformer.mutateTree(tree -> {
+            for (var expression : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+                if ("_celeritas_init".equals(GlslAstHelpers.extractCallName(expression))) {
+                    var statement = GlslAstHelpers.enclosingOfType(expression, GLSLParser.StatementContext.class);
+                    GlslAstHelpers.replaceNode(statement, replacement);
+                    return;
+                }
+            }
+            throw new IllegalStateException("Celeritas terrain source is missing its vertex initialization");
+        });
+    }
 }

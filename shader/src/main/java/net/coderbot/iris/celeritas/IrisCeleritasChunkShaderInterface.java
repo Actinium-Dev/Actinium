@@ -1,5 +1,6 @@
 package net.coderbot.iris.celeritas;
 
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
@@ -103,6 +104,11 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.irisProgramUniforms = builder.buildUniforms();
         this.irisProgramSamplers = isShadowPass ? pipeline.initShadowSamplers(handle) : pipeline.initTerrainSamplers(handle);
         this.irisProgramImages = isShadowPass ? pipeline.initShadowImages(handle) : pipeline.initTerrainImages(handle);
+    }
+
+    @Override
+    public int getVertexDataTextureUnit() {
+        return VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
     }
 
     @Override

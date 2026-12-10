@@ -474,7 +474,8 @@ public final class RwImageStoreExtractor {
     }
 
     private static void applyComputeMutations(Transformer tc, Set<String> writtenImages, Map<String, ImageDecl> declared, Set<String> chunkAttrsUsed, RwExtractMode mode, Set<String> nonWriteonlyImages) {
-        hoistNonConstGlobalInitializers(tc);
+        String initializers = takeNonConstGlobalInitializers(tc, Set.of());
+        if (!initializers.isEmpty()) tc.prependMain("{\n" + initializers + "}\n");
         prepareComputeBody(tc, mode);
         if (mode != RwExtractMode.VERTEX_REPLAY) rewriteImageAtomicsToNonAtomic(tc, declared, writtenImages, nonWriteonlyImages);
         for (String name : writtenImages) tc.removeVariable(name);
@@ -776,7 +777,8 @@ public final class RwImageStoreExtractor {
         if (tn.getSymbol() instanceof CommonToken ct) ct.setText("");
     }
 
-    private static void hoistNonConstGlobalInitializers(Transformer t) {
+    static String takeNonConstGlobalInitializers(Transformer t, Set<String> vertexAliases) {
+        final StringBuilder aliases = new StringBuilder();
         final StringBuilder assigns = new StringBuilder();
         t.mutateTree(tree -> {
             for (var ed : ((GLSLParser.Translation_unitContext) tree).external_declaration()) {
@@ -793,13 +795,15 @@ public final class RwImageStoreExtractor {
                 for (int tdIndex = 0; tdIndex < tdNodes9Size; tdIndex++) {
                     GLSLParser.Typeless_declarationContext td = (GLSLParser.Typeless_declarationContext) tdNodes9Array[tdIndex];
                     if (td.IDENTIFIER() == null || td.EQUAL() == null || td.initializer() == null) continue;
-                    assigns.append(td.IDENTIFIER().getText()).append(" = ").append(joinTerminals(td.initializer())).append(";\n");
+                    String name = td.IDENTIFIER().getText();
+                    (vertexAliases.contains(name) ? aliases : assigns)
+                            .append(name).append(" = ").append(joinTerminals(td.initializer())).append(";\n");
                     if (td.EQUAL().getSymbol() instanceof CommonToken ct) ct.setText("");
                     blankAllTerminals(td.initializer());
                 }
             }
         });
-        if (assigns.length() > 0) t.prependMain("{\n" + assigns + "}\n");
+        return aliases.append(assigns).toString();
     }
 
     private static boolean hasUnsizedArraySpecifierOutsideInitializer(ParserRuleContext decl) {

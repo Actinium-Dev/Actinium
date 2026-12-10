@@ -8,7 +8,9 @@
 
 内置地形改动通过 `gradlew check glIntegrationTest --tests '*PulledTerrainGLTest' --no-daemon --max-workers=1`。两项 OpenGL 像素读回测试均已运行，SSBO 和 buffer texture 使用同一条 `baseVertex = 4` 的绘制命令，都读到了第二个四边形的预期颜色。
 
-当前游戏入口仍选用旧布局。还需接入 Iris 的动态顶点属性、几何缓冲区分页及其绘制和体素化路径，再构建测试包交付实测。
+Iris 的主视图和阴影地形程序按实际 pass 的布局生成顶点读取代码，程序二进制缓存使用生成后的源码。方块 ID 保留现有编码，`at_midBlock` 逐顶点保存；顶点数据读取完成后再计算属性别名和光影包的全局变量。`PulledIrisTerrainGLTest` 分别通过 SSBO 和 buffer texture 验证了方块 ID、纹理中点、`at_midBlock` 与自定义采样器分配。
+
+当前游戏入口仍选用旧布局。下一批处理设备缓冲区限制、区域分页及其绘制和体素化路径，再启用新布局并构建测试包。
 
 ## 2026-12-09 同步进度
 

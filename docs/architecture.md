@@ -588,6 +588,12 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
   - 其它：`asm.ProxyClassGenerator`、`biome.BiomeColorCache`、`runtime.EmbeddiumRuntimeOptions`、
     `texture.MipmapHelper`、`util.*`（集合、颜色、迭代器、随机、排序、任务）。
 
+### 地形顶点读取
+
+地形 pass 记录顶点布局和读取方式。四边形布局把公用数据写入图元头，其余值写入四个顶点记录。绘制命令继续使用顶点编号；顶点着色器用 `gl_VertexID` 定位图元头和对应顶点。区域绘制结束后恢复原有 SSBO 或 buffer texture 绑定。
+
+Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局生成顶点读取代码。采样器只在使用 buffer texture 读取顶点的程序中预留对应单元。程序二进制缓存使用实际编译的源码，以区分顶点布局和读取方式。游戏入口当前仍使用逐顶点属性布局。
+
 ### GPU 地形剔除
 
 `RenderSystem.supportsCompute()` 在 GLSM 初始化前后都按同一规则检测计算着色器：OpenGL 4.3 及以上提供核心支持，较低版本可通过 `ARB_compute_shader` 提供支持。
