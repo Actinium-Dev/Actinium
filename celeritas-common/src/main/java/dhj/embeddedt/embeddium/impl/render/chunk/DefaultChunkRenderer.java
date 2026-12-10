@@ -38,6 +38,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.Iterator;
+import java.util.List;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
 
@@ -198,16 +199,19 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                 regions++;
                 long fillStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
 
-                MultiDrawBatch batch;
-                GlTessellation tessellation;
+                MultiDrawBatch batch = null;
+                GlTessellation tessellation = null;
+                List<CachedBatch.PageBatch> pageBatches = List.of();
                 boolean ephemeralBatch = false;
                 ObjectArrayList<AnimatedSectionDraw> animatedSections = null;
 
-                if (animationProvider != null) {
+                if (animationProvider != null && region.hasMultipleGeometryPages()) {
+                    animatedSections = collectSectionDraws(region, storage, renderList, occlusionCamera, renderPass,
+                            useBlockFaceCulling, animationProvider, animationOffsetBuffer);
+                } else if (animationProvider != null) {
                     // Animated sections are diverted every frame, so the region batch cannot be cached.
                     ObjectArrayList<AnimatedSectionDraw> diverted = new ObjectArrayList<>();
                     animatedSections = diverted;
-                    tessellation = null;
                     if (this.multiDrawMode == MultiDrawMode.INDIRECT) {
                         // Indirect batches are one-shot: upload() releases the CPU-side command storage,
                         // so each per-frame rebuild needs a fresh batch.
@@ -229,18 +233,34 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                             renderPass, cacheParams);
                     batch = cached.getBatch();
                     tessellation = cached.getTessellation();
+                    pageBatches = cached.getPageBatches();
                 }
 
                 if (fillStartNanos != 0L) {
                     fillNanos += System.nanoTime() - fillStartNanos;
                 }
 
-                if (vertexBinding != null && ((batch != null && !batch.isEmpty())
-                        || (animatedSections != null && !animatedSections.isEmpty()))) {
-                    vertexBinding.bind(region.getResources());
+                MultiDrawBatch singleBatch = batch;
+                GlTessellation singleTessellation = tessellation;
+                if (singleBatch != null && !singleBatch.isEmpty() || !pageBatches.isEmpty()
+                        || animatedSections != null && !animatedSections.isEmpty()) {
+                    long uniformsStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
+                    setModelMatrixUniforms(shader, region, camera);
+                    shader.setSectionAges(timestamp, region.getSectionLoadTimes());
+                    if (uniformsStartNanos != 0L) {
+                        uniformsNanos += System.nanoTime() - uniformsStartNanos;
+                    }
                 }
 
-                if (batch != null && !batch.isEmpty()) {
+                int drawCount = pageBatches.isEmpty() ? (singleBatch != null && !singleBatch.isEmpty() ? 1 : 0)
+                        : pageBatches.size();
+                for (int drawIndex = 0; drawIndex < drawCount; drawIndex++) {
+                    var pageDraw = pageBatches.isEmpty() ? null : pageBatches.get(drawIndex);
+                    batch = pageDraw == null ? singleBatch : pageDraw.batch();
+                    tessellation = pageDraw == null ? singleTessellation : pageDraw.tessellation();
+                    if (vertexBinding != null) {
+                        vertexBinding.bind(pageDraw == null ? region.getResources().getGeometryPage(0) : pageDraw.page());
+                    }
                     batches++;
                     commands += batch.size();
 
@@ -254,13 +274,6 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                         if (tessellationStartNanos != 0L) {
                             tessellationNanos += System.nanoTime() - tessellationStartNanos;
                         }
-                    }
-
-                    long uniformsStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                    setModelMatrixUniforms(shader, region, camera);
-                    shader.setSectionAges(timestamp, region.getSectionLoadTimes());
-                    if (uniformsStartNanos != 0L) {
-                        uniformsNanos += System.nanoTime() - uniformsStartNanos;
                     }
 
                     long drawStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
@@ -277,19 +290,15 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                 }
 
                 if (ephemeralBatch) {
-                    batch.delete();
+                    singleBatch.delete();
                 }
 
                 // Sections currently playing an animation were excluded from the region batch and
                 // must be drawn individually with their per-section offset applied.
                 if (animatedSections != null && !animatedSections.isEmpty()) {
                     long animatedStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                    if (tessellation == null) {
-                        tessellation = this.prepareTessellation(commandList, region, renderPass);
-                    }
-                    setModelMatrixUniforms(shader, region, camera);
-                    shader.setSectionAges(timestamp, region.getSectionLoadTimes());
-                    drawAnimatedSections(animatedSections, shader, region, camera, commandList, tessellation, primitiveType, renderPass, checkDrawErrors);
+                    drawAnimatedSections(animatedSections, shader, region, camera, commandList,
+                            primitiveType, renderPass, checkDrawErrors, vertexBinding);
                     if (animatedStartNanos != 0L) {
                         drawNanos += System.nanoTime() - animatedStartNanos;
                     }
@@ -315,6 +324,31 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             }
         }
 
+    }
+
+    private static ObjectArrayList<AnimatedSectionDraw> collectSectionDraws(RenderRegion region,
+                                                                           SectionRenderDataStorage storage,
+                                                                           ChunkRenderList list,
+                                                                           CameraTransform camera,
+                                                                           TerrainRenderPass pass,
+                                                                           boolean cullFaces,
+                                                                           ChunkAnimationProvider provider,
+                                                                           float[] offsets) {
+        var draws = new ObjectArrayList<AnimatedSectionDraw>();
+        byte[] sections = list.getSectionsWithGeometry();
+        int count = list.getSectionsWithGeometryCount();
+        int cursor = pass.isReverseOrder() ? count - 1 : 0;
+        int step = pass.isReverseOrder() ? -1 : 1;
+        for (int i = 0; i < count; i++, cursor += step) {
+            int index = Byte.toUnsignedInt(sections[cursor]);
+            int slices = BatchAssembler.facingMask(region, camera, index, cullFaces) & storage.getSliceMask(index);
+            if (slices == 0) continue;
+            var section = region.getSection(index);
+            boolean animated = section != null && provider.getSectionOffset(section, offsets);
+            draws.add(new AnimatedSectionDraw(storage, index, slices,
+                    animated ? offsets[0] : 0, animated ? offsets[1] : 0, animated ? offsets[2] : 0));
+        }
+        return draws;
     }
 
     /**
@@ -376,18 +410,27 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                                       RenderRegion region,
                                       CameraTransform camera,
                                       CommandList commandList,
-                                      GlTessellation tessellation,
                                       GlPrimitiveType primitiveType,
                                       TerrainRenderPass pass,
-                                      boolean checkDrawErrors) {
+                                      boolean checkDrawErrors,
+                                      TerrainVertexBufferBinding vertexBinding) {
         float baseX = getCameraTranslation(region.getOriginX(), camera.intX, camera.fracX);
         float baseY = getCameraTranslation(region.getOriginY(), camera.intY, camera.fracY);
         float baseZ = getCameraTranslation(region.getOriginZ(), camera.intZ, camera.fracZ);
 
         final var drawCount = animatedSections.size();
         final Object[] drawArray = animatedSections.elements();
+        var resources = region.getResources();
+        RenderRegion.GeometryPage boundPage = null;
+        GlTessellation tessellation = null;
         for (int i = 0; i < drawCount; i++) {
             AnimatedSectionDraw draw = (AnimatedSectionDraw) drawArray[i];
+            var page = resources.getGeometryPage(draw.storage().getGeometryArena(draw.sectionIndex()));
+            if (page != boundPage) {
+                if (vertexBinding != null) vertexBinding.bind(page);
+                tessellation = this.prepareTessellation(commandList, region, pass, page);
+                boundPage = page;
+            }
             shader.setRegionOffset(baseX + draw.offsetX(), baseY + draw.offsetY(), baseZ + draw.offsetZ());
             this.batch.clear();
             BatchAssembler.fillSection(this.batch, draw.storage(), draw.sectionIndex(), draw.slices());
@@ -441,6 +484,21 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
         return tessellation;
     }
 
+    private GlTessellation prepareTessellation(CommandList commands, RenderRegion region, TerrainRenderPass pass,
+                                               RenderRegion.GeometryPage page) {
+        var resources = region.getResources();
+        if (page == null || page == resources.getGeometryPage(0)) {
+            return this.prepareTessellation(commands, region, pass);
+        }
+        var key = pass.tessellationKey();
+        var tessellation = page.getTessellation(key);
+        if (tessellation == null) {
+            tessellation = this.createTessellation(commands, this.makeTessellationBindings(commands, resources, page));
+            page.updateTessellation(commands, key, tessellation);
+        }
+        return tessellation;
+    }
+
     private GlVertexAttributeBinding[] generateVertexAttributeBindings() {
         var attributes = this.currentVertexFormat.getAttributes();
         var bindings = new GlVertexAttributeBinding[attributes.size()];
@@ -453,6 +511,11 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     }
 
     protected TessellationBinding[] makeTessellationBindingArray(CommandList commandList, RenderRegion.DeviceResources resources) {
+        return this.makeTessellationBindings(commandList, resources, resources.getGeometryPage(0));
+    }
+
+    private TessellationBinding[] makeTessellationBindings(CommandList commandList, RenderRegion.DeviceResources resources,
+                                                            RenderRegion.GeometryPage page) {
         var indexBuffer = this.currentRenderPass.isSorted() ? resources.getIndexBuffer()
                 : this.getSharedIndexBuffer(this.currentRenderPass.primitiveType(), commandList).getBufferObject();
         var elements = TessellationBinding.forElementBuffer(indexBuffer);
@@ -460,13 +523,16 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             return new TessellationBinding[] { elements };
         }
         return new TessellationBinding[] {
-                TessellationBinding.forVertexBuffer(resources.getVertexBuffer(), this.generateVertexAttributeBindings()),
+                TessellationBinding.forVertexBuffer(page.getVertexBuffer(), this.generateVertexAttributeBindings()),
                 elements
         };
     }
 
     protected GlTessellation createRegionTessellation(CommandList commandList, RenderRegion.DeviceResources resources) {
-        var bindings = makeTessellationBindingArray(commandList, resources);
+        return this.createTessellation(commandList, this.makeTessellationBindingArray(commandList, resources));
+    }
+
+    private GlTessellation createTessellation(CommandList commandList, TessellationBinding[] bindings) {
         GlVertexArrayTessellation tessellation = new GlVertexArrayTessellation(new GlVertexArray(), bindings);
         tessellation.init(commandList);
 

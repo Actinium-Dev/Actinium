@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import lombok.Getter;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
+import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
@@ -51,10 +52,10 @@ public class RenderRegion {
     private final StagingBuffer stagingBuffer;
 
     /**
-     * Element size of this region's geometry arena. Every pass of the region allocates from the one arena in elements
-     * of this size, so an element holds a whole number of primitives of every pass.
+     * Element size shared by the region's geometry pages. Each element holds whole primitives for every pass.
      */
     private final int commonVertexStride;
+    private final long maxGeometryBytes;
 
     private final int x, y, z;
 
@@ -88,6 +89,10 @@ public class RenderRegion {
     private int dataRevision = 0;
 
     RenderRegion(int x, int y, int z, int id, StagingBuffer stagingBuffer, int commonVertexStride) {
+        this(x, y, z, id, stagingBuffer, commonVertexStride, Long.MAX_VALUE);
+    }
+
+    RenderRegion(int x, int y, int z, int id, StagingBuffer stagingBuffer, int commonVertexStride, long maxGeometryBytes) {
         this.x = x;
         this.y = y;
         this.z = z;
@@ -95,6 +100,7 @@ public class RenderRegion {
         this.id = id;
         this.stagingBuffer = stagingBuffer;
         this.commonVertexStride = commonVertexStride;
+        this.maxGeometryBytes = maxGeometryBytes;
     }
 
     public static long key(int x, int y, int z) {
@@ -228,7 +234,7 @@ public class RenderRegion {
     public void refresh(CommandList commandList) {
         if (this.resources != null) {
             this.resources.deleteTessellations(commandList);
-            this.resources.deleteGeometryTexture();
+            this.resources.deleteGeometryTextures();
         }
 
         for (var storage : this.sectionRenderData.values()) {
@@ -299,9 +305,13 @@ public class RenderRegion {
         return this.resources;
     }
 
+    public boolean hasMultipleGeometryPages() {
+        return this.resources != null && this.resources.getGeometryPageCount() > 1;
+    }
+
     public DeviceResources createResources(CommandList commandList) {
         if (this.resources == null) {
-            this.resources = new DeviceResources(commandList, this.stagingBuffer, this.commonVertexStride);
+            this.resources = new DeviceResources(commandList, this.stagingBuffer, this.commonVertexStride, this.maxGeometryBytes);
         }
 
         return this.resources;
@@ -318,67 +328,87 @@ public class RenderRegion {
             resources.delete(commandList);
             this.resources = null;
             this.invalidateCachedBatches();
-        } else if (resources.deleteIndexArenaIfPossible(commandList)) {
+        } else if (resources.deleteEmptyGeometryPages(commandList) | resources.deleteIndexArenaIfPossible(commandList)) {
             this.invalidateCachedBatches();
         }
     }
 
     public static class DeviceResources {
-        private final GlBufferArena geometryArena;
+        private final List<GeometryPage> geometryPages = new ArrayList<>(1);
         private final StagingBuffer stagingBuffer;
+        private final int stride;
+        private final long maxGeometryBytes;
         private GlBufferArena indexArena;
-        private GlBufferTexture geometryTexture;
 
-        /**
-         * Tessellations of the vertex arrays the region is drawn with, keyed by {@link TerrainRenderPass.TessellationKey}.
-         */
-        private final Map<TerrainRenderPass.TessellationKey, GlTessellation> tessellations = new Object2ReferenceOpenHashMap<>();
+        public DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int stride) {
+            this(commandList, stagingBuffer, stride, Long.MAX_VALUE);
+        }
 
-        public DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int commonVertexStride) {
-            this.geometryArena = new GlBufferArena(commandList, commonVertexStride, MINIMUM_GEOMETRY_ARENA_BYTES, stagingBuffer);
+        private DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int stride, long maxGeometryBytes) {
             this.stagingBuffer = stagingBuffer;
+            this.stride = stride;
+            this.maxGeometryBytes = maxGeometryBytes / stride * stride;
+            this.addGeometryPage(commandList);
         }
 
-        /**
-         * {@return the tessellation cached for {@code key}, or {@code null} when that vertex array was never built}
-         */
+        private GeometryPage addGeometryPage(CommandList commands) {
+            var page = new GeometryPage(new GlBufferArena(commands, this.stride, MINIMUM_GEOMETRY_ARENA_BYTES,
+                    this.maxGeometryBytes, this.stagingBuffer));
+            this.geometryPages.add(page);
+            return page;
+        }
+
+        /** Uploads section meshes whole so each draw can address one geometry buffer. */
+        public boolean uploadGeometry(CommandList commands, List<PendingUpload> queue) {
+            for (var upload : queue) {
+                if (upload.getLength() > this.maxGeometryBytes) {
+                    throw new IllegalArgumentException("Section mesh exceeds the geometry page limit: "
+                            + upload.getLength() + " > " + this.maxGeometryBytes + " bytes");
+                }
+            }
+            boolean changed = false;
+            for (int i = 0; i < this.geometryPages.size() && !queue.isEmpty(); i++) {
+                changed |= this.geometryPages.get(i).arena.uploadAvailable(commands, queue);
+            }
+            while (!queue.isEmpty()) {
+                changed |= this.addGeometryPage(commands).arena.uploadAvailable(commands, queue);
+            }
+            return changed;
+        }
+
+        public int getGeometryPageCount() {
+            return this.geometryPages.size();
+        }
+
+        public GeometryPage getGeometryPage(int index) {
+            return this.geometryPages.get(index);
+        }
+
+        public GeometryPage getGeometryPage(GlBufferArena arena) {
+            for (var page : this.geometryPages) {
+                if (page.arena == arena) return page;
+            }
+            throw new IllegalArgumentException("Geometry arena does not belong to this region");
+        }
+
         public GlTessellation getTessellation(TerrainRenderPass.TessellationKey key) {
-            return this.tessellations.get(key);
+            return this.getGeometryPage(0).getTessellation(key);
         }
 
-        public void updateTessellation(CommandList commandList, TerrainRenderPass.TessellationKey key, GlTessellation tessellation) {
-            var previous = this.tessellations.put(key, tessellation);
-
-            if (previous != null) {
-                previous.delete(commandList);
-            }
+        public void updateTessellation(CommandList commands, TerrainRenderPass.TessellationKey key, GlTessellation tessellation) {
+            this.getGeometryPage(0).updateTessellation(commands, key, tessellation);
         }
 
-        public void deleteTessellations(CommandList commandList) {
-            for (var tessellation : this.tessellations.values()) {
-                tessellation.delete(commandList);
-            }
+        public void deleteTessellations(CommandList commands) {
+            for (var page : this.geometryPages) page.deleteTessellations(commands);
+        }
 
-            this.tessellations.clear();
+        private void deleteGeometryTextures() {
+            for (var page : this.geometryPages) page.deleteGeometryTexture();
         }
 
         public GlBuffer getVertexBuffer() {
-            return this.geometryArena.getBufferObject();
-        }
-
-        /** Returns the texture view of this region's current geometry buffer. */
-        public GlBufferTexture getOrCreateGeometryTexture() {
-            if (this.geometryTexture == null) {
-                this.geometryTexture = new GlBufferTexture();
-            }
-            return this.geometryTexture;
-        }
-
-        private void deleteGeometryTexture() {
-            if (this.geometryTexture != null) {
-                this.geometryTexture.delete();
-                this.geometryTexture = null;
-            }
+            return this.getGeometryPage(0).getVertexBuffer();
         }
 
         public GlBuffer getIndexBuffer() {
@@ -389,16 +419,15 @@ public class RenderRegion {
         }
 
         public void delete(CommandList commandList) {
-            this.deleteTessellations(commandList);
-            this.deleteGeometryTexture();
-            this.geometryArena.delete(commandList);
+            for (var page : this.geometryPages) page.delete(commandList);
+            this.geometryPages.clear();
             if (this.indexArena != null) {
                 this.indexArena.delete(commandList);
             }
         }
 
         public GlBufferArena getGeometryArena() {
-            return this.geometryArena;
+            return this.getGeometryPage(0).arena;
         }
 
         public GlBufferArena getIndexArena() {
@@ -413,7 +442,18 @@ public class RenderRegion {
         }
 
         public boolean shouldDelete() {
-            return this.geometryArena.isEmpty();
+            for (var page : this.geometryPages) {
+                if (!page.arena.isEmpty()) return false;
+            }
+            return true;
+        }
+
+        private boolean deleteEmptyGeometryPages(CommandList commands) {
+            return this.geometryPages.removeIf(page -> {
+                if (!page.arena.isEmpty()) return false;
+                page.delete(commands);
+                return true;
+            });
         }
 
         /**
@@ -432,6 +472,57 @@ public class RenderRegion {
             this.indexArena = null;
 
             return true;
+        }
+    }
+
+    /** Owns one vertex buffer and the views the terrain passes use to read it. */
+    public static final class GeometryPage {
+        private final GlBufferArena arena;
+        private final Map<TerrainRenderPass.TessellationKey, GlTessellation> tessellations = new Object2ReferenceOpenHashMap<>();
+        private GlBufferTexture geometryTexture;
+
+        private GeometryPage(GlBufferArena arena) {
+            this.arena = arena;
+        }
+
+        public GlBufferArena getArena() {
+            return this.arena;
+        }
+
+        public GlBuffer getVertexBuffer() {
+            return this.arena.getBufferObject();
+        }
+
+        public GlTessellation getTessellation(TerrainRenderPass.TessellationKey key) {
+            return this.tessellations.get(key);
+        }
+
+        public void updateTessellation(CommandList commands, TerrainRenderPass.TessellationKey key, GlTessellation tessellation) {
+            var previous = this.tessellations.put(key, tessellation);
+            if (previous != null) previous.delete(commands);
+        }
+
+        private void deleteTessellations(CommandList commands) {
+            for (var tessellation : this.tessellations.values()) tessellation.delete(commands);
+            this.tessellations.clear();
+        }
+
+        public GlBufferTexture getOrCreateGeometryTexture() {
+            if (this.geometryTexture == null) this.geometryTexture = new GlBufferTexture();
+            return this.geometryTexture;
+        }
+
+        private void deleteGeometryTexture() {
+            if (this.geometryTexture != null) {
+                this.geometryTexture.delete();
+                this.geometryTexture = null;
+            }
+        }
+
+        private void delete(CommandList commands) {
+            this.deleteTessellations(commands);
+            this.deleteGeometryTexture();
+            this.arena.delete(commands);
         }
     }
 }

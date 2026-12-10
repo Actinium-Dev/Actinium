@@ -22,13 +22,8 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
     private long rangeCapacity;
 
     @Override
-    public boolean region(RenderRegion region, float offsetX, float offsetY, float offsetZ) {
-        RenderRegion.DeviceResources resources = region.getResources();
-        if (resources == null) {
-            return false;
-        }
-        this.table.beginRegion(resources.getVertexBuffer().handle(), offsetX, offsetY, offsetZ);
-        return true;
+    public void region(RenderRegion region, RenderRegion.GeometryPage page, float offsetX, float offsetY, float offsetZ) {
+        this.table.beginRegion(page.getVertexBuffer().handle(), offsetX, offsetY, offsetZ);
     }
 
     @Override

@@ -540,11 +540,13 @@ fence。环绕刷新按实际复制字节数计算，避免满环时起止位置
 环绕复制使用源 buffer 当前 position 加相对偏移，不创建 slice；连续复制在入队时合并，
 累计字节数同时维护。fallback storage 仅实际使用后释放，空刷新不再重新分配。
 
-每个 `RenderRegion` 的不同顶点格式共用一份 geometry/index arena。公共元素大小取各 pass
-`stride * verticesPerPrimitive` 的最小公倍数，保证 base vertex 位于完整图元边界；保留 512 KiB
-geometry arena 最小容量。tessellation 按 `TerrainRenderPass.TessellationKey` 缓存并随批次保存，
-arena 刷新、空 index arena 释放或 region 资源销毁时同步失效。`RenderSectionManager` 的
-`DeviceMemoryStats` 按 region 汇总共享资源，方块实体经 `renderSectionBlockEntities` 分派，
+每个 `RenderRegion` 的地形 pass 共享顶点缓冲页和一个索引缓冲。页的公共元素大小取各 pass
+图元字节数的最小公倍数，保证 base vertex 位于完整图元边界。页容量取各 pass 读取方式允许的
+最小上限。每个 section 在同一 pass 的顶点连续存放在一页内，排序更新只替换索引。
+tessellation 按页和 `TerrainRenderPass.TessellationKey` 缓存。缓冲重分配时重算偏移并使批次失效；
+空页和空索引缓冲释放时一并丢弃相关视图。绘制按 section 顺序连续分段，因此透明批次可以反复切换同一页。
+GPU 裁剪处理单页区域，多页区域由 CPU 组装命令。阴影体素化每次切页时重新选择顶点缓冲。
+`DeviceMemoryStats` 累计所有页和共享索引缓冲的字节。方块实体经 `renderSectionBlockEntities` 分派，
 阴影收集复用该入口但不执行 TESR 绘制。
 
 `NativeBuffer` 的显式 free 同时撤销 phantom 回收登记，未显式释放的分配仍由回收队列处理；

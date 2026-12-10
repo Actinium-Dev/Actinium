@@ -50,16 +50,20 @@ public final class TerrainVertexBufferBinding implements AutoCloseable {
         }
     }
 
-    /** Selects the geometry buffer for all draws in the current region. */
     public void bind(RenderRegion.DeviceResources resources) {
-        var buffer = resources.getVertexBuffer();
+        this.bind(resources.getGeometryPage(0));
+    }
+
+    /** Selects the geometry buffer for the following draws. */
+    public void bind(RenderRegion.GeometryPage page) {
+        var buffer = page.getVertexBuffer();
         if (this.mode == VertexFetchMode.PULLED_STORAGE) {
             GLSMBuffers.glBindBufferBase(TARGET, SLOT, buffer.handle());
         } else {
             int previousUnit = GLSMQueries.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
             GLSMTextures.glActiveTexture(this.textureUnit);
             try {
-                resources.getOrCreateGeometryTexture().bind(this.device.getDeviceFunctions().textureBufferFunctions(), buffer);
+                page.getOrCreateGeometryTexture().bind(this.device.getDeviceFunctions().textureBufferFunctions(), buffer);
             } finally {
                 GLSMTextures.glActiveTexture(previousUnit);
             }
