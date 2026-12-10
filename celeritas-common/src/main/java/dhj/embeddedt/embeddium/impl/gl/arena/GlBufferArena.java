@@ -32,14 +32,21 @@ public class GlBufferArena {
 
     private final int stride;
     private final int minimumCapacity;
+    private final int maximumCapacity;
 
     public GlBufferArena(CommandList commands, int stride, int minimumCapacityBytes, StagingBuffer stagingBuffer) {
-        if (stride <= 0) {
-            throw new IllegalArgumentException("Stride must be positive");
+        this(commands, stride, minimumCapacityBytes, Long.MAX_VALUE, stagingBuffer);
+    }
+
+    public GlBufferArena(CommandList commands, int stride, int minimumCapacityBytes, long maximumCapacityBytes,
+                         StagingBuffer stagingBuffer) {
+        if (stride <= 0 || maximumCapacityBytes < stride) {
+            throw new IllegalArgumentException("Arena capacity must fit at least one element of positive stride");
         }
 
         this.stride = stride;
-        this.minimumCapacity = this.elementsFor(minimumCapacityBytes);
+        this.maximumCapacity = (int) Math.min(maximumCapacityBytes / stride, Integer.MAX_VALUE);
+        this.minimumCapacity = Math.min(this.elementsFor(minimumCapacityBytes), this.maximumCapacity);
 
         this.capacity = 0;
         this.head = null;
@@ -286,29 +293,31 @@ public class GlBufferArena {
     }
 
     public boolean upload(CommandList commandList, Stream<PendingUpload> stream) {
-        // If the arena needs to re-allocate a buffer, this will allow us to check and return an appropriate flag
-        GlBuffer buffer = this.arenaBuffer;
-
-        // A linked list is used as we'll be randomly removing elements and want O(1) performance
         List<PendingUpload> queue = stream.collect(Collectors.toCollection(LinkedList::new));
+        boolean changed = this.uploadAvailable(commandList, queue);
+        if (!queue.isEmpty()) {
+            throw new IllegalStateException("Uploads exceed the arena's capacity");
+        }
+        return changed;
+    }
 
+    /** Uploads the meshes this page can fit and leaves the rest in the queue for the next page. */
+    public boolean uploadAvailable(CommandList commandList, List<PendingUpload> queue) {
+        GlBuffer buffer = this.arenaBuffer;
         this.tryUploads(commandList, queue);
 
-        // If we weren't able to upload some buffers, they will have been left behind in the queue
-        if (!queue.isEmpty()) {
-            int remainingElements = (int)queue.stream()
-                    .mapToLong(upload -> this.elementsFor(upload.getDataBuffer().getLength()))
-                    .sum();
-
-            // This will force a re-allocation and compaction, which will leave us a continuous free segment
-            // for the remaining uploads
-            this.ensureCapacity(commandList, remainingElements);
-
-            this.tryUploads(commandList, queue);
-
-            if (!queue.isEmpty()) {
-                throw new RuntimeException("Failed to upload all buffers");
+        int available = this.maximumCapacity - this.used;
+        int requested = 0;
+        for (var upload : queue) {
+            int elements = this.elementsFor(upload.getLength());
+            if (elements <= available - requested) {
+                requested += elements;
             }
+        }
+
+        if (requested > 0) {
+            this.ensureCapacity(commandList, requested);
+            this.tryUploads(commandList, queue);
         }
 
         return this.arenaBuffer != buffer;
@@ -345,6 +354,10 @@ public class GlBufferArena {
     public void ensureCapacity(CommandList commandList, int elementCount) {
         long required = (long)this.used + elementCount;
 
+        if (required > this.maximumCapacity) {
+            throw new IllegalArgumentException("Arena capacity exceeds " + this.maximumCapacity + " elements");
+        }
+
         if (required * 2 <= this.capacity) {
             this.resize(commandList, this.capacity);
             return;
@@ -361,11 +374,7 @@ public class GlBufferArena {
 
         long target = Math.max(base + increment, this.minimumCapacity);
 
-        if (required > Integer.MAX_VALUE) {
-            throw new OutOfMemoryError("Arena cannot grow beyond " + Integer.MAX_VALUE + " elements");
-        }
-
-        return (int)Math.min(target, Integer.MAX_VALUE);
+        return (int)Math.min(target, this.maximumCapacity);
     }
 
     private void checkAssertions() {

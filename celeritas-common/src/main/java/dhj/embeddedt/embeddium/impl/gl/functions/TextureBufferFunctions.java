@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.gl.functions;
 
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.mitchej123.lwjgl.GLExtension;
 import com.mitchej123.lwjgl.GL31;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
@@ -43,7 +44,7 @@ public enum TextureBufferFunctions {
     }
 
     public int queryMaxTexels() {
-        return this.isSupported() ? LWJGL.glGetInteger(GL31.GL_MAX_TEXTURE_BUFFER_SIZE) : 0;
+        return this.isSupported() ? GLSMQueries.glGetInteger(GL31.GL_MAX_TEXTURE_BUFFER_SIZE) : 0;
     }
 
     public static TextureBufferFunctions pickBest(RenderDevice device) {

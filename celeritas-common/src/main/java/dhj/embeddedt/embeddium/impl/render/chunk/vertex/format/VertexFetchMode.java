@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.vertex.format;
 
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import org.lwjgl.opengl.GL43;
 
@@ -15,6 +16,8 @@ public enum VertexFetchMode {
     PULLED,
     /** Vertex data is read from a shader storage buffer. */
     PULLED_STORAGE;
+
+    private static final long MINIMUM_PULLING_BUFFER_BYTES = 32L * 1024 * 1024;
 
     public boolean isPulled() {
         return this == PULLED || this == PULLED_STORAGE;
@@ -35,14 +38,26 @@ public enum VertexFetchMode {
         return supportedPullingMode().isPulled();
     }
 
+    /** Maximum bytes addressable through this mode in the active context. */
+    public long maxGeometryBufferBytes() {
+        return switch (this) {
+            case ATTRIBUTES -> Long.MAX_VALUE;
+            case PULLED -> LWJGL.isOpenGLVersionSupported(3, 3)
+                    ? Math.min(Integer.MAX_VALUE, (long) RenderDevice.INSTANCE.getDeviceFunctions()
+                            .textureBufferFunctions().queryMaxTexels() * Integer.BYTES)
+                    : 0;
+            case PULLED_STORAGE -> LWJGL.isOpenGLVersionSupported(4, 3)
+                    && GLSMQueries.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS) > 0
+                    && GLSMQueries.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING
+                    ? GLSMQueries.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE)
+                    : 0;
+        };
+    }
+
     private static VertexFetchMode supportedPullingMode() {
-        if (LWJGL.isOpenGLVersionSupported(4, 3)
-                && LWJGL.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS) > 0
-                && LWJGL.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING) {
+        if (PULLED_STORAGE.maxGeometryBufferBytes() >= MINIMUM_PULLING_BUFFER_BYTES) {
             return PULLED_STORAGE;
         }
-        return LWJGL.isOpenGLVersionSupported(3, 3)
-                && RenderDevice.INSTANCE.getDeviceFunctions().textureBufferFunctions().queryMaxTexels() > 0
-                ? PULLED : ATTRIBUTES;
+        return PULLED.maxGeometryBufferBytes() >= MINIMUM_PULLING_BUFFER_BYTES ? PULLED : ATTRIBUTES;
     }
 }
