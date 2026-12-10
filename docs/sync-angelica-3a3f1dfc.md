@@ -1,6 +1,6 @@
 # Angelica 上游增量台账（fbfcafc7 → 3a3f1dfc）
 
-## 2026-12-10 第四批，vertex pulling 已部署待实测
+## 2026-12-10 第四批，vertex pulling 已完成实测
 
 第三批已由 PR #411 合并到 `9d3e046a9`。第四批在 `feat/angelica-vertex-pulling` 上移植 #2387 的地形 vertex pulling 和 #2388 的 AMD 编译修复。`bde3b5c33` 已提交顶点布局、GLSL 生成器和 buffer texture 接口。
 
@@ -24,6 +24,8 @@ Iris 的主视图和阴影地形程序按实际 pass 的布局生成顶点读取
 - `actinium-debugger-beta-0.1.1-angelica-sync4.jar`：`1316f0175700281bfee2dd6888805056c92ea026794b6e9f4b071a6479c001e0`
 
 旧包备份于 `actinium-backups/angelica-sync4-20261210-213057/`。实测先用 OpenGL 开启紧凑顶点格式，检查无光影时的地形、玻璃与水面；启用常用光影包后检查地形和阴影，再热切换光影包并移动、修改区块。若有 SDL GPU 环境，可复查其原顶点格式和阴影体素化。
+
+用户已确认第四批实测完成。
 
 ## 2026-12-09 同步进度
 
