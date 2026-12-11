@@ -246,7 +246,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                         || animatedSections != null && !animatedSections.isEmpty()) {
                     long uniformsStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
                     setModelMatrixUniforms(shader, region, camera);
-                    shader.setSectionAges(timestamp, region.getSectionLoadTimes());
+                    shader.setSectionFadeProgress(timestamp, region.getSectionLoadTimes(), region.getNewestSectionLoadTime());
                     if (uniformsStartNanos != 0L) {
                         uniformsNanos += System.nanoTime() - uniformsStartNanos;
                     }

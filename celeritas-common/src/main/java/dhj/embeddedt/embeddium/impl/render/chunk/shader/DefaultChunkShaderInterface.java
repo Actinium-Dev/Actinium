@@ -24,14 +24,15 @@ import java.util.concurrent.TimeUnit;
  * A forward-rendering shader program for chunks.
  */
 public class DefaultChunkShaderInterface implements ChunkShaderInterface {
-    private static final long MAX_CHUNK_AGE = TimeUnit.SECONDS.toMillis(30);
-
     private final Map<ChunkShaderTextureSlot, GlUniformInt> uniformTextures;
 
     private final GlUniformMatrix4f uniformModelViewMatrix;
     private final GlUniformMatrix4f uniformProjectionMatrix;
     private final GlUniformFloat3v uniformRegionOffset;
-    private final GlUniformFloatArray uniformChunkAges;
+    private final GlUniformFloatArray uniformChunkFade;
+    private final long fadeDurationNanos;
+    // Every fully faded region can reuse an all-ones uniform array in this program.
+    private boolean uploadedFullyFaded;
     private final GlUniformInt uniformVertexData;
 
     // The additional shader components used by this program in order to setup the appropriate GL state
@@ -43,7 +44,8 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         this.uniformModelViewMatrix = context.bindUniform("u_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = context.bindUniform("u_ProjectionMatrix", GlUniformMatrix4f::new);
         this.uniformRegionOffset = context.bindUniform("u_RegionOffset", GlUniformFloat3v::new);
-        this.uniformChunkAges = context.bindUniformIfPresent("celeritas_ChunkAges", GlUniformFloatArray::new);
+        this.uniformChunkFade = context.bindUniformIfPresent("celeritas_ChunkFade", GlUniformFloatArray::new);
+        this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(options.pass().chunkFadeInDurationMs());
         this.uniformVertexData = options.pass().vertexFetchMode() == VertexFetchMode.PULLED
                 ? context.bindUniform(VertexFetchGenerator.VERTEX_DATA_SAMPLER, GlUniformInt::new) : null;
 
@@ -105,20 +107,36 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
     }
 
     @Override
-    public void setSectionAges(long timestamp, long[] loadTimes) {
-        var uniform = this.uniformChunkAges;
-
-        if (uniform != null) {
-            try (MemoryStack stack = LWJGL.stackPush()) {
-                FloatBuffer buf = stack.callocFloat(loadTimes.length);
-                long ptr = LWJGL.memAddress(buf);
-                for (long loadTime : loadTimes) {
-                    LWJGL.memPutFloat(ptr, (float) Math.min(MAX_CHUNK_AGE, (timestamp - loadTime) / (1000000L)));
-                    ptr += 4;
-                }
-                uniform.set(buf);
-            }
+    public void setSectionFadeProgress(long timestamp, long[] loadTimes, long newestLoadTime) {
+        var uniform = this.uniformChunkFade;
+        if (uniform == null) {
+            return;
         }
+
+        boolean fullyFaded = timestamp - newestLoadTime >= this.fadeDurationNanos;
+        if (fullyFaded && this.uploadedFullyFaded) {
+            return;
+        }
+
+        try (MemoryStack stack = LWJGL.stackPush()) {
+            FloatBuffer buf = stack.mallocFloat(loadTimes.length);
+            long ptr = LWJGL.memAddress(buf);
+            if (fullyFaded) {
+                for (int i = 0; i < loadTimes.length; i++) {
+                    LWJGL.memPutFloat(ptr + (long) i * Float.BYTES, 1.0f);
+                }
+            } else {
+                float invDuration = 1.0f / this.fadeDurationNanos;
+                for (int i = 0; i < loadTimes.length; i++) {
+                    long loadTime = loadTimes[i];
+                    float progress = loadTime == 0 ? 1.0f
+                            : Math.max(0.0f, Math.min(1.0f, (timestamp - loadTime) * invDuration));
+                    LWJGL.memPutFloat(ptr + (long) i * Float.BYTES, progress);
+                }
+            }
+            uniform.set(buf);
+        }
+        this.uploadedFullyFaded = fullyFaded;
     }
 }
 

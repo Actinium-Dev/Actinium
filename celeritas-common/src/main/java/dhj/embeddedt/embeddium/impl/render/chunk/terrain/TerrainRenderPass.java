@@ -78,6 +78,8 @@ public class TerrainRenderPass {
      * Whether this render pass has no lightmap texture.
      */
     private final boolean hasNoLightmap;
+    /** Time in milliseconds for new sections to fade in from the fog color; zero disables fading. */
+    private final int chunkFadeInDurationMs;
 
     private final @NotNull ChunkPrimitiveType primitiveType;
     private final @NotNull ChunkVertexType vertexType;
@@ -171,6 +173,22 @@ public class TerrainRenderPass {
                              Map<String, String> extraDefines,
                              @NotNull Semantic semantic,
                              boolean writesDepth) {
+        this(name, pipelineState, useReverseOrder, fragmentDiscard, useTranslucencySorting, hasNoLightmap,
+                vertexType, primitiveType, extraDefines, semantic, writesDepth, 0);
+    }
+
+    public TerrainRenderPass(String name,
+                             PipelineState pipelineState,
+                             boolean useReverseOrder,
+                             boolean fragmentDiscard,
+                             boolean useTranslucencySorting,
+                             boolean hasNoLightmap,
+                             @NotNull ChunkVertexType vertexType,
+                             @NotNull ChunkPrimitiveType primitiveType,
+                             Map<String, String> extraDefines,
+                             @NotNull Semantic semantic,
+                             boolean writesDepth,
+                             int chunkFadeInDurationMs) {
         if(name == null || name.length() == 0) {
             throw new IllegalArgumentException("Name not specified for terrain pass");
         }
@@ -186,6 +204,7 @@ public class TerrainRenderPass {
         this.fragmentDiscard = fragmentDiscard;
         this.useTranslucencySorting = useTranslucencySorting;
         this.hasNoLightmap = hasNoLightmap;
+        this.chunkFadeInDurationMs = Math.max(0, chunkFadeInDurationMs);
         this.primitiveType = primitiveType;
         this.vertexType = vertexType;
         var layout = vertexType.getLayout();
@@ -222,6 +241,10 @@ public class TerrainRenderPass {
 
     public boolean hasNoLightmap() {
         return this.hasNoLightmap;
+    }
+
+    public int chunkFadeInDurationMs() {
+        return this.chunkFadeInDurationMs;
     }
 
     /** Returns whether command assembly may omit face groups pointing away from the camera. */
@@ -328,6 +351,7 @@ public class TerrainRenderPass {
         private boolean fragmentDiscard;
         private boolean useTranslucencySorting;
         private boolean hasNoLightmap;
+        private int chunkFadeInDurationMs;
         private ChunkPrimitiveType primitiveType;
         private ChunkVertexType vertexType;
         private final Map<String, String> extraDefines = new Object2ObjectOpenHashMap<>();
@@ -372,6 +396,11 @@ public class TerrainRenderPass {
             return this;
         }
 
+        public TerrainRenderPassBuilder chunkFadeInDurationMs(int chunkFadeInDurationMs) {
+            this.chunkFadeInDurationMs = chunkFadeInDurationMs;
+            return this;
+        }
+
         public TerrainRenderPassBuilder primitiveType(ChunkPrimitiveType primitiveType) {
             this.primitiveType = primitiveType;
             return this;
@@ -404,7 +433,8 @@ public class TerrainRenderPass {
                     this.semantic != null
                             ? this.semantic
                             : Semantic.fromLegacyFlags(this.useReverseOrder, this.fragmentDiscard),
-                    this.writesDepth != null ? this.writesDepth : !this.useReverseOrder
+                    this.writesDepth != null ? this.writesDepth : !this.useReverseOrder,
+                    this.chunkFadeInDurationMs
             );
         }
     }
