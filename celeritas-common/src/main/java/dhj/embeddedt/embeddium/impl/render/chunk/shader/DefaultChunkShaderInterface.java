@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import org.joml.Matrix4fc;
@@ -53,6 +54,10 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         this.uniformTextures.put(ChunkShaderTextureSlot.BLOCK, context.bindUniform("u_BlockTex", GlUniformInt::new));
         if (!options.pass().hasNoLightmap()) {
             this.uniformTextures.put(ChunkShaderTextureSlot.LIGHT, context.bindUniform("u_LightTex", GlUniformInt::new));
+        }
+        if (options.sampling() instanceof TerrainSampling.EdgeMasked) {
+            this.uniformTextures.put(ChunkShaderTextureSlot.ATLAS_EDGE_MASK,
+                    context.bindUniform("u_AtlasEdgeMask", GlUniformInt::new));
         }
 
         this.components = options.components().stream().map(c -> c.create(context, environment)).toList();

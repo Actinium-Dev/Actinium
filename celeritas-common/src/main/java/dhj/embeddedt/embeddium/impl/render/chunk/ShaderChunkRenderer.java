@@ -113,7 +113,8 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     protected void begin(TerrainRenderPass pass) {
         pass.startDrawing();
 
-        ChunkShaderOptions options = new ChunkShaderOptions(getShaderComponents(), pass);
+        ChunkShaderOptions options = new ChunkShaderOptions(getShaderComponents(), pass,
+                this.renderPassConfiguration.terrainSampling());
 
         this.activeProgram = this.compileProgram(options);
 
@@ -141,6 +142,7 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
         this.programs.values().stream().filter(Objects::nonNull)
                 .forEach(GlProgram::delete);
         this.renderPassConfiguration.getAllKnownRenderPasses().forEach(TerrainRenderPass::delete);
+        this.renderPassConfiguration.terrainSampling().delete();
     }
 
     @Override

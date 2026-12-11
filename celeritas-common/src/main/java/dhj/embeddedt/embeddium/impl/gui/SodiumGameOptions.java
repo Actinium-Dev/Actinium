@@ -229,6 +229,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public int chunkFadeInDuration = 0;
 
+        public boolean useRgssTextureFiltering = false;
+
         public int legacyBiomeBlendRadius = 3;
 
         // Biome color position noise (issue #56, inspired by Ambient Environment). Applied after

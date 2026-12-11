@@ -27,6 +27,10 @@ in float v_FragDistance;
 
 uniform sampler2D u_BlockTex; // The block texture
 
+#ifdef CELERITAS_TEX_FILTER_RGSS
+#import <actinium:include/terrain_sampling.glsl>
+#endif
+
 uniform int u_FogShape;
 uniform vec4 u_FogColor; // The color of the shader fog
 
@@ -69,9 +73,15 @@ void main() {
 #ifdef LEGACY
     vec4 diffuseColor = texture(u_BlockTex, v_TexCoord);
 #else
+#ifdef CELERITAS_TEX_FILTER_RGSS
+    vec4 diffuseColor = v_MaterialUseMip > 0.5
+            ? _sample_terrain(u_BlockTex, v_TexCoord)
+            : _sample_level_zero_nearest(u_BlockTex, v_TexCoord);
+#else
     vec4 diffuseColor = v_MaterialUseMip > 0.5
             ? texture(u_BlockTex, v_TexCoord)
             : textureLod(u_BlockTex, v_TexCoord, 0.0);
+#endif
 #endif
 
 #ifdef USE_FRAGMENT_DISCARD

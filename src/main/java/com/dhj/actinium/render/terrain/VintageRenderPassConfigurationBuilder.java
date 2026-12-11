@@ -1,20 +1,32 @@
 package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.texture.TextureMapExtension;
 import com.google.common.collect.ImmutableListMultimap;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.AtlasEdgeMask;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.BlockRenderLayer;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL33;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
@@ -23,30 +35,109 @@ import java.util.Locale;
 import java.util.Map;
 
 public class VintageRenderPassConfigurationBuilder {
+    public static final int ATLAS_EDGE_MASK_TEXTURE_UNIT = 3;
     private static final BlockRenderLayer[] SOURCE_LAYERS = BlockRenderLayer.values();
 
 
-    private static TerrainRenderPass.PipelineState blocksTextureState(boolean mipped) {
+    private static TerrainRenderPass.PipelineState blocksTextureState(boolean mipped, TerrainSampling sampling) {
+        AtlasEdgeMask edgeMask = sampling instanceof TerrainSampling.EdgeMasked masked ? masked.mask() : null;
         return new TerrainRenderPass.PipelineState() {
+            private int previousMaskBinding;
+            private boolean maskBindingCaptured;
+            private int previousMaskSampler;
+            private boolean maskSamplerCaptured;
+
             @Override
             public void setup() {
-                apply(mipped);
+                boolean useRgss = edgeMask != null && !ShaderProviderHolder.isActive();
+                setAtlasFiltering(useRgss, mipped);
+                if (!useRgss) {
+                    return;
+                }
+
+                int previousActiveUnit = GLStateManager.getActiveTextureUnit();
+                try {
+                    previousMaskBinding = GLStateManager.getTextures()
+                            .getTextureUnitBindings(ATLAS_EDGE_MASK_TEXTURE_UNIT).getBinding();
+                    maskBindingCaptured = true;
+                    if (RenderSystem.supportsSamplerObjects()) {
+                        previousMaskSampler = GLSMQueries.glGetIntegeri(GL33.GL_SAMPLER_BINDING,
+                                ATLAS_EDGE_MASK_TEXTURE_UNIT);
+                        maskSamplerCaptured = true;
+                        GLSMTextures.glBindSampler(ATLAS_EDGE_MASK_TEXTURE_UNIT, 0);
+                    }
+                    GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + ATLAS_EDGE_MASK_TEXTURE_UNIT);
+                    GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, edgeMask.handle());
+                    edgeMask.upload();
+                } catch (RuntimeException | Error failure) {
+                    restoreMaskSampler();
+                    if (maskBindingCaptured) {
+                        GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + ATLAS_EDGE_MASK_TEXTURE_UNIT);
+                        GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, previousMaskBinding);
+                        maskBindingCaptured = false;
+                    }
+                    setAtlasFiltering(false, mipped);
+                    throw failure;
+                } finally {
+                    GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
+                }
             }
 
             @Override
             public void clear() {
-                apply(mipped);
+                int previousActiveUnit = GLStateManager.getActiveTextureUnit();
+                try {
+                    if (maskBindingCaptured) {
+                        GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + ATLAS_EDGE_MASK_TEXTURE_UNIT);
+                        GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, previousMaskBinding);
+                        maskBindingCaptured = false;
+                    }
+                } finally {
+                    try {
+                        restoreMaskSampler();
+                    } finally {
+                        GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
+                        setAtlasFiltering(false, mipped);
+                    }
+                }
             }
 
-            private void apply(boolean mippedValue) {
-                // Forcefully reset the mipmap state to the expected value for terrain. Mods sometimes manage to corrupt it.
-                Minecraft.getMinecraft().getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
-                ((AbstractTexture) Minecraft.getMinecraft().getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE)).setBlurMipmapDirect(false, mippedValue);
+            private void restoreMaskSampler() {
+                if (maskSamplerCaptured) {
+                    GLSMTextures.glBindSampler(ATLAS_EDGE_MASK_TEXTURE_UNIT, previousMaskSampler);
+                    maskSamplerCaptured = false;
+                }
             }
         };
     }
 
-    private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType, ChunkVertexType vertexType, boolean mipped) {
+    private static void setAtlasFiltering(boolean linear, boolean mipped) {
+        int previousActiveUnit = GLStateManager.getActiveTextureUnit();
+        try {
+            GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit);
+            Minecraft.getMinecraft().getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+            ((AbstractTexture) Minecraft.getMinecraft().getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE))
+                    .setBlurMipmapDirect(linear, mipped);
+        } finally {
+            GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
+        }
+    }
+
+    private static TerrainSampling createTerrainSampling() {
+        if (!ActiniumRuntime.options().quality.useRgssTextureFiltering
+                || BackendManager.RENDER_BACKEND.isSDLGPU()
+                || ShaderLoader.useLegacyGlsl()) {
+            return TerrainSampling.NATIVE;
+        }
+
+        TextureMapExtension atlas = (TextureMapExtension) Minecraft.getMinecraft().getTextureMapBlocks();
+        AtlasEdgeMask mask = AtlasEdgeMask.create(atlas.celeritas$getAtlasWidth(), atlas.celeritas$getAtlasHeight(),
+                atlas.celeritas$getMipLevel(), atlas.celeritas$getSpriteRects());
+        return mask == null ? TerrainSampling.NATIVE : new TerrainSampling.EdgeMasked(mask);
+    }
+
+    private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType,
+            ChunkVertexType vertexType, boolean mipped, TerrainSampling sampling) {
         var extraDefines = new Object2ObjectOpenHashMap<String, String>();
 
         if (chunkRenderType == BlockRenderLayer.TRANSLUCENT
@@ -57,12 +148,13 @@ public class VintageRenderPassConfigurationBuilder {
 
         return TerrainRenderPass.builder()
                 .chunkFadeInDurationMs(ActiniumRuntime.options().quality.chunkFadeInDuration)
-                .extraDefines(extraDefines).pipelineState(blocksTextureState(mipped))
+                .extraDefines(extraDefines).pipelineState(blocksTextureState(mipped, sampling))
                 .vertexType(vertexType).primitiveType(QuadPrimitiveType.TRIANGULATED);
     }
 
-    private static TerrainRenderPass.PipelineState glassState(boolean mipped, Pass pass, BetterGlass.Settings settings) {
-        var textures = blocksTextureState(mipped);
+    private static TerrainRenderPass.PipelineState glassState(boolean mipped, Pass pass, BetterGlass.Settings settings,
+            TerrainSampling sampling) {
+        var textures = blocksTextureState(mipped, sampling);
         return pass == Pass.OVERLAY || !settings.culls(pass) ? new BetterGlassPipeline(textures, pass, settings) : textures;
     }
 
@@ -79,26 +171,27 @@ public class VintageRenderPassConfigurationBuilder {
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType, boolean mipEnabled,
             TerrainPackRules.Snapshot snapshot) {
         var glass = snapshot == null ? BetterGlass.Settings.DEFAULT : snapshot.glass();
+        TerrainSampling sampling = createTerrainSampling();
 
         TerrainRenderPass solidPass, cutoutMippedPass, translucentPass, fluidPass;
 
-        solidPass = builderForRenderType(BlockRenderLayer.SOLID, vertexType, mipEnabled)
+        solidPass = builderForRenderType(BlockRenderLayer.SOLID, vertexType, mipEnabled, sampling)
                 .name("solid")
                 .fragmentDiscard(false)
                 .useReverseOrder(false)
                 .semantic(TerrainRenderPass.Semantic.SOLID)
                 .writesDepth(true)
                 .build();
-        cutoutMippedPass = builderForRenderType(BlockRenderLayer.CUTOUT_MIPPED, vertexType, mipEnabled)
-                .pipelineState(glassState(mipEnabled, Pass.CUTOUT_MIPPED, glass))
+        cutoutMippedPass = builderForRenderType(BlockRenderLayer.CUTOUT_MIPPED, vertexType, mipEnabled, sampling)
+                .pipelineState(glassState(mipEnabled, Pass.CUTOUT_MIPPED, glass, sampling))
                 .name("cutout_mipped")
                 .fragmentDiscard(true)
                 .useReverseOrder(false)
                 .semantic(TerrainRenderPass.Semantic.CUTOUT)
                 .writesDepth(true)
                 .build();
-        fluidPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled)
-                .pipelineState(glassState(mipEnabled, Pass.TRANSLUCENT, glass))
+        fluidPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled, sampling)
+                .pipelineState(glassState(mipEnabled, Pass.TRANSLUCENT, glass, sampling))
                 .name("water")
                 .fragmentDiscard(false)
                 .useReverseOrder(true)
@@ -106,8 +199,8 @@ public class VintageRenderPassConfigurationBuilder {
                 .writesDepth(true)
                 .useTranslucencySorting(ActiniumRuntime.options().performance.translucencyMode.sorts())
                 .build();
-        translucentPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled)
-                .pipelineState(glassState(mipEnabled, Pass.TRANSLUCENT, glass))
+        translucentPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled, sampling)
+                .pipelineState(glassState(mipEnabled, Pass.TRANSLUCENT, glass, sampling))
                 .name("translucent")
                 .fragmentDiscard(false)
                 .useReverseOrder(true)
@@ -139,8 +232,8 @@ public class VintageRenderPassConfigurationBuilder {
         } else {
             TerrainRenderPass cutoutPass;
 
-            cutoutPass = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false)
-                    .pipelineState(glassState(false, Pass.CUTOUT, glass))
+            cutoutPass = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false, sampling)
+                    .pipelineState(glassState(false, Pass.CUTOUT, glass, sampling))
                     .name("cutout")
                     .fragmentDiscard(true)
                     .useReverseOrder(false)
@@ -164,7 +257,7 @@ public class VintageRenderPassConfigurationBuilder {
         for (BlockRenderLayer layer : SOURCE_LAYERS) {
             if (!renderTypeToMaterialMap.containsKey(layer)) {
                 ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
-                TerrainRenderPass pass = builderForRenderType(layer, vertexType, mipEnabled).name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true).useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
+                TerrainRenderPass pass = builderForRenderType(layer, vertexType, mipEnabled, sampling).name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true).useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
                 Material material = new Material(pass, AlphaCutoffParameter.ONE_TENTH, mipEnabled);
                 vanillaRenderStages.put(layer, pass);
                 renderTypeToMaterialMap.put(layer, material);
@@ -173,9 +266,9 @@ public class VintageRenderPassConfigurationBuilder {
 
         var namedMaterials = new Object2ObjectOpenHashMap<String, Material>();
         if (snapshot != null && snapshot.usesPass(Pass.BACKFACE)) {
-            var backface = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false)
+            var backface = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false, sampling)
                     .name(Pass.BACKFACE.key())
-                    .pipelineState(glassState(false, Pass.BACKFACE, glass))
+                    .pipelineState(glassState(false, Pass.BACKFACE, glass, sampling))
                     .fragmentDiscard(true)
                     .semantic(TerrainRenderPass.Semantic.CUTOUT)
                     .writesDepth(true)
@@ -187,9 +280,9 @@ public class VintageRenderPassConfigurationBuilder {
             }
         }
         if (snapshot != null && snapshot.usesPass(Pass.OVERLAY)) {
-            var overlay = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled)
+            var overlay = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled, sampling)
                     .name(Pass.OVERLAY.key())
-                    .pipelineState(glassState(mipEnabled, Pass.OVERLAY, glass))
+                    .pipelineState(glassState(mipEnabled, Pass.OVERLAY, glass, sampling))
                     .extraDefines(Map.of())
                     .chunkFadeInDurationMs(0)
                     .hasNoLightmap(!glass.lightmap())
@@ -210,6 +303,7 @@ public class VintageRenderPassConfigurationBuilder {
                 cutoutMippedMaterial,
                 translucentMaterial,
                 fluidMaterial,
-                namedMaterials);
+                namedMaterials,
+                sampling);
     }
 }
