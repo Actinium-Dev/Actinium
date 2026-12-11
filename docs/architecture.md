@@ -177,6 +177,8 @@ GLSM 在初始化时查询设备可用的原生裁剪平面数。少于八个时
 
 SDL 的同次 clear 复用一份 transfer 数据，同次顶点输入 rebind 共用已解析的 VBO native handle。像素上传将 unpack 与 swizzle 合并到一次转换。资源继续由 `ResourceManager` 持有，上传、copy pass 和 fence 回收沿现有 `FrameManager` 生命周期执行。
 
+SDL 3.4.18 之前的 Metal 驱动在释放 fence 时会清除命令缓冲。`FrameManager` 按交换链实际允许的并行帧数持有呈现 fence，等旧帧完成后提交空命令缓冲，促使 SDL 清理已完成的提交，再获取交换链纹理并释放对应 fence。`Submits` 在该驱动范围内用同一把锁保护提交、显式释放 fence、等待设备空闲和修改交换链参数。关闭时先排空呈现请求，再等待设备空闲并释放保留的 fence。
+
 ## 初始化链路
 
 1. **`MixinEarly`**（`mixins/` 包，FML plugin 阶段）：实现 `IFMLLoadingPlugin` + `IEarlyMixinLoader`。

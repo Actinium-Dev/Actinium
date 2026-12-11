@@ -56,10 +56,8 @@ import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOL
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_NAME_STRING;
-import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseGPUFence;
 import static org.lwjgl.sdl.SDLGPU.SDL_ReleaseWindowFromGPUDevice;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUAllowedFramesInFlight;
-import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUSwapchainParameters;
 import static org.lwjgl.sdl.SDLGPU.SDL_WindowSupportsGPUPresentMode;
 import static org.lwjgl.sdl.SDLHints.SDL_HINT_VULKAN_LIBRARY;
 import static org.lwjgl.sdl.SDLHints.SDL_SetHint;
@@ -81,6 +79,7 @@ import static org.lwjgl.system.MemoryUtil.memUTF8;
 public final class Device {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
+    private static final int SDL_DEFAULT_FRAMES_IN_FLIGHT = 2;
     private static final int FRAMES_IN_FLIGHT = Math.min(Math.max(GLSMConfig.sdlGpuFramesInFlight, 1), RenderBackend.MAX_FRAMES_IN_FLIGHT);
 
     public static int framesInFlight() { return FRAMES_IN_FLIGHT; }
@@ -94,10 +93,12 @@ public final class Device {
     private String driverName;
     private boolean fencePollEnabled;
     private boolean fenceQueryInverted;
+    private boolean presentFenceWorkaround;
+    private int swapchainFramesInFlight = SDL_DEFAULT_FRAMES_IN_FLIGHT;
     private int defaultMslVersion;
     private ImageAtomicsProbe imageAtomicsProbe;
     private final Long2BooleanOpenHashMap imageAtomicsBySize = new Long2BooleanOpenHashMap();
-    private final FenceReleaser fenceReleaser = new FenceReleaser(fence -> device == 0 || FenceWait.isSignaled(this, fence), fence -> { if (device != 0) SDL_ReleaseGPUFence(device, fence); });
+    private final FenceReleaser fenceReleaser = new FenceReleaser(fence -> device == 0 || FenceWait.isSignaled(this, fence), this::releaseFence);
     private String deviceName;
     private String driverVersion;
     private String driverInfo;
@@ -160,6 +161,31 @@ public final class Device {
         return isMetal(driverName) && sdlVersion < SDLVersion.SDL_VERSIONNUM(3, 4, 6);
     }
 
+    // Older Metal releases clear the fence's command buffer even when other references remain.
+    static boolean metalNeedsPresentFenceWorkaround(String driverName, int sdlVersion) {
+        return isMetal(driverName) && sdlVersion < SDLVersion.SDL_VERSIONNUM(3, 4, 18);
+    }
+
+    public boolean needsPresentFenceWorkaround() {
+        return presentFenceWorkaround;
+    }
+
+    public int swapchainFramesInFlight() {
+        return swapchainFramesInFlight;
+    }
+
+    public void releaseFence(long fence) {
+        if (device != 0) Submits.releaseFence(device, fence, presentFenceWorkaround);
+    }
+
+    public boolean waitIdle() {
+        return Submits.waitIdle(device, presentFenceWorkaround);
+    }
+
+    public boolean flushCompletedCommands() {
+        return Submits.flushCompleted(device);
+    }
+
     public boolean createDevice() {
         return createDevice(true);
     }
@@ -183,7 +209,7 @@ public final class Device {
         if (!metalTextureAtomics() || width <= 0 || height <= 0 || depth > 1) return false;
         final long key = (long) width << 32 | height;
         if (imageAtomicsBySize.containsKey(key)) return imageAtomicsBySize.get(key);
-        if (imageAtomicsProbe == null) imageAtomicsProbe = new ImageAtomicsProbe(device);
+        if (imageAtomicsProbe == null) imageAtomicsProbe = new ImageAtomicsProbe(this);
         final boolean ok = imageAtomicsProbe.run(width, height);
         if (ok) LOG.info("Metal image atomics on {}x{}: ok", width, height);
         imageAtomicsBySize.put(key, ok);
@@ -191,10 +217,11 @@ public final class Device {
     }
 
     private void probeFences(int ver) {
+        presentFenceWorkaround = metalNeedsPresentFenceWorkaround(driverName, ver);
         fencePollEnabled = FenceWait.pollEnabled(driverName, ver);
         final boolean expectInverted = isMetal(driverName) && ver == SDLVersion.SDL_VERSIONNUM(3, 4, 14);
-        fenceQueryInverted = FenceProbe.queryInverted(device, driverName, expectInverted);
-        LOG.info("SDL {}.{}.{} driver={} fenceQueryInverted={} fencePoll={}", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver), driverName, fenceQueryInverted, fencePollEnabled);
+        fenceQueryInverted = FenceProbe.queryInverted(this, expectInverted);
+        LOG.info("SDL {}.{}.{} driver={} fenceQueryInverted={} fencePoll={} presentFenceWorkaround={}", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver), driverName, fenceQueryInverted, fencePollEnabled, presentFenceWorkaround);
         if (fenceQueryInverted != expectInverted) {
             LOG.warn("Fence query probe disagrees with the SDL version table: inverted={}, expected {}", fenceQueryInverted, expectInverted);
         }
@@ -274,6 +301,7 @@ public final class Device {
         if (!SDL_SetGPUAllowedFramesInFlight(device, FRAMES_IN_FLIGHT)) {
             LOG.warn("SDL_SetGPUAllowedFramesInFlight({}) failed: {}", FRAMES_IN_FLIGHT, SDLError.SDL_GetError());
         } else {
+            swapchainFramesInFlight = FRAMES_IN_FLIGHT;
             LOG.info("SDL frames-in-flight set to {}", FRAMES_IN_FLIGHT);
         }
 
@@ -375,6 +403,8 @@ public final class Device {
         driverName = null;
         fencePollEnabled = false;
         fenceQueryInverted = false;
+        presentFenceWorkaround = false;
+        swapchainFramesInFlight = SDL_DEFAULT_FRAMES_IN_FLIGHT;
         defaultMslVersion = 0;
         imageAtomicsBySize.clear();
         deviceName = null;
@@ -521,7 +551,7 @@ public final class Device {
         for (VSyncMode candidate : order) {
             final int sdlMode = toSdl(candidate);
             if (!SDL_WindowSupportsGPUPresentMode(device, window, sdlMode)) continue;
-            if (!SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, sdlMode)) {
+            if (!Submits.setSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, sdlMode, presentFenceWorkaround)) {
                 LOG.warn("Failed to set present mode {}: {}", candidate, SDLError.SDL_GetError());
                 continue;
             }

@@ -5,6 +5,7 @@ import org.lwjgl.system.Platform;
 
 import static com.gtnewhorizons.angelica.sdlgpu.device.Device.driverCandidates;
 import static com.gtnewhorizons.angelica.sdlgpu.device.Device.metalNeedsNewerSdl;
+import static com.gtnewhorizons.angelica.sdlgpu.device.Device.metalNeedsPresentFenceWorkaround;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,5 +45,13 @@ class DriverSelectionTest {
     void otherDriversIgnoreTheMetalFloor() {
         assertFalse(metalNeedsNewerSdl("vulkan", SDL_VERSIONNUM(3, 4, 5)));
         assertFalse(metalNeedsNewerSdl("direct3d12", SDL_VERSIONNUM(3, 0, 0)));
+    }
+
+    @Test
+    void retainsPresentFencesOnlyOnMetalBeforeSdlFixedFenceRelease() {
+        assertTrue(metalNeedsPresentFenceWorkaround("metal", SDL_VERSIONNUM(3, 4, 16)));
+        assertFalse(metalNeedsPresentFenceWorkaround("metal", SDL_VERSIONNUM(3, 4, 18)));
+        assertFalse(metalNeedsPresentFenceWorkaround("vulkan", SDL_VERSIONNUM(3, 4, 16)));
+        assertFalse(metalNeedsPresentFenceWorkaround("direct3d12", SDL_VERSIONNUM(3, 4, 16)));
     }
 }

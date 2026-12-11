@@ -32,6 +32,12 @@ LWJGL Java 绑定和 shaderc、SPIRV-Cross native 版本统一为 `3.4.3`。普�
 
 用户实机检查：Outlands 安装本地宿主产物后启用 SDL GPU，检查启动与加载画面、无光影世界、目标光影包、资源重载、维度切换、窗口缩放/全屏和退出。CRL 使用同一个 Actinium 分发 jar，验证默认 OpenGL 与原有光影路径。Vulkan、Direct3D 12 与 Metal 的实际支持取决于操作系统和驱动。
 
+## macOS Metal 呈现
+
+[Angelica #2402](https://github.com/GTNewHorizons/Angelica/pull/2402) 修复旧 SDL 上的呈现卡死。SDL 3.4.18 之前，Metal 在释放 fence 的任一引用时都会清除其命令缓冲。命令提交清理与交换链获取可能仍在访问该 fence。Actinium 让呈现提交保留自己的引用，等交换链允许复用帧槽后，先提交一个空命令缓冲处理已完成的提交，再获取纹理并释放旧引用。获取失败或跳过呈现时，保留该引用供后续处理。设备的显式 fence 释放、空闲等待与交换链参数修改复用提交锁。
+
+自动化验证覆盖版本判断、按交换链顺序释放、跳过呈现后再次获取及退出时释放。Windows Vulkan 另通过 30 项原生缓冲上传和计算图像测试。macOS 实测使用 SDL GPU 的 Metal 驱动与 SDL 3.4.6 至 3.4.17，在日志确认 `presentFenceWorkaround=true`。用 1 帧和多帧队列分别进入世界，切换垂直同步和全屏，最小化后恢复窗口，再退出游戏，检查每次恢复呈现以及退出是否卡住。
+
 ## CPU 间接命令副本与性能验证（2026-12-05）
 
 SDL 几何着色器模拟通过 `drawGeometryIndirect` 在 CPU 上解析间接绘制命令。原有
