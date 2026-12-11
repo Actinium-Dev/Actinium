@@ -157,7 +157,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 import static org.lwjgl.sdl.SDLGPU.SDL_MapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
-import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_HORIZONTAL;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_HORIZONTAL_AND_VERTICAL;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_NONE;
@@ -575,7 +574,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             transferThread = null;
             resourceManager.setTransferThread(null);
         }
-        SDL_WaitForGPUIdle(dev);
+        if (device.waitIdle()) frameManager.releasePresentFences();
+        else device.reportGpuFailure("wait for GPU idle during shutdown");
         frameManager.endFrame();
         geometryDispatcher.close();
         readbackShadows.dispose();
@@ -952,7 +952,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (frameManager.isFrameActive()) {
             frameManager.endFrame();
         }
-        SDL_WaitForGPUIdle(device.getDevice());
+        device.waitIdle();
     }
 
 
@@ -1500,7 +1500,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void finish() {
         if (device.getDevice() != 0) {
-            SDL_WaitForGPUIdle(device.getDevice());
+            device.waitIdle();
         }
     }
 

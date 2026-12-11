@@ -54,7 +54,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
 import static org.lwjgl.sdl.SDLGPU.SDL_UnmapGPUTransferBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitAndAcquireGPUSwapchainTexture;
-import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUSwapchain;
 import static org.lwjgl.sdl.SDLGPU.nSDL_BlitGPUTexture;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_NONE;
@@ -187,8 +186,11 @@ public final class FrameManager {
     private Runnable beforeEndCopyPass;
 
 
+    private final PresentFences presentFences;
+
     public FrameManager(Device device) {
         this.device = device;
+        this.presentFences = new PresentFences(device::flushCompletedCommands, device::releaseFence);
     }
 
 
@@ -207,7 +209,7 @@ public final class FrameManager {
         if (globalSyncAtNextBeginFrame) {
             globalSyncAtNextBeginFrame = false;
             long sdlFenceWaitToken1 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
-            try { SDL_WaitForGPUIdle(device.getDevice()); }
+            try { device.waitIdle(); }
             finally { RenderProfiling.endCpu(sdlFenceWaitToken1); }
         }
 
@@ -766,7 +768,7 @@ public final class FrameManager {
             if (sync) {
                 f.syncOnNextFlush = false;
                 long sdlFenceWaitToken4 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
-                try { SDL_WaitForGPUIdle(device.getDevice()); }
+                try { device.waitIdle(); }
                 finally { RenderProfiling.endCpu(sdlFenceWaitToken4); }
             }
             return;
@@ -792,7 +794,7 @@ public final class FrameManager {
         if (sync) {
             f.syncOnNextFlush = false;
             long sdlFenceWaitToken6 = RenderProfiling.beginCpu(Z_SDL_FENCE_WAIT);
-            try { SDL_WaitForGPUIdle(device.getDevice()); }
+            try { device.waitIdle(); }
             finally { RenderProfiling.endCpu(sdlFenceWaitToken6); }
         }
     }
@@ -887,9 +889,6 @@ public final class FrameManager {
         final long window = device.getClaimedWindow();
         if (window == 0) return false;
 
-        final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
-        if (cb == 0) return false;
-
         final long t0 = System.nanoTime();
         final long tex;
         final int w;
@@ -907,11 +906,22 @@ public final class FrameManager {
         noteGpuWait(f, t1 - t0);
 
         if (!swapchainReady) {
-            SDL_CancelGPUCommandBuffer(cb);
             f.swapchainUnavailable = true;
             notePresentSkip(f);
             return false;
         }
+
+        final boolean keepFence = device.needsPresentFenceWorkaround();
+        final int framesInFlight = device.swapchainFramesInFlight();
+        if (keepFence && !presentFences.prepareAcquire(framesInFlight)) {
+            f.swapchainUnavailable = true;
+            notePresentSkip(f);
+            device.reportGpuFailure("flush completed presents");
+            return false;
+        }
+
+        final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
+        if (cb == 0) return false;
 
         try (var stack = stackPush()) {
             final PointerBuffer pTexture = stack.pointers(0);
@@ -940,6 +950,7 @@ public final class FrameManager {
             notePresentSkip(f);
             return false;
         }
+        if (keepFence) presentFences.acquired(framesInFlight);
 
         BackendManager.RENDER_BACKEND.recordGate(tEnd - t0, tEnd);
         noteAcquireWait(f, tEnd - t1);
@@ -953,7 +964,15 @@ public final class FrameManager {
             nSDL_BlitGPUTexture(cb, info);
         }
 
-        if (!Submits.submit(cb)) {
+        final boolean submitted;
+        if (keepFence) {
+            final long fence = Submits.submitAndAcquireFence(cb);
+            submitted = fence != 0;
+            if (submitted) presentFences.submitted(fence);
+        } else {
+            submitted = Submits.submit(cb);
+        }
+        if (!submitted) {
             device.reportGpuFailure("submit present blit");
             return false;
         }
@@ -961,6 +980,10 @@ public final class FrameManager {
         f.presentedThisFrame = true;
         if (afterPresent != null) afterPresent.run();
         return true;
+    }
+
+    public void releasePresentFences() {
+        presentFences.releaseAll();
     }
 
     private void releaseFrameStateResources(FrameState f) {

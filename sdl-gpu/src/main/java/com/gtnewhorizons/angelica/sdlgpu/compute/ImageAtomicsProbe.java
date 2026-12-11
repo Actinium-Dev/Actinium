@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
@@ -30,11 +32,13 @@ public final class ImageAtomicsProbe {
     public static final int MTL_LANGUAGE_VERSION_3_1 = (3 << 16) + 1;
     private static final int GROUPS = 64;
 
+    private final Device gpuDevice;
     private final long device;
     private long pipeline;
 
-    public ImageAtomicsProbe(long device) {
-        this.device = device;
+    public ImageAtomicsProbe(Device gpuDevice) {
+        this.gpuDevice = gpuDevice;
+        this.device = gpuDevice.getDevice();
         final SpirvCompiler.Result compiled = SpirvCompiler.compile(ShaderLoader.getShaderSource(SOURCE), Shaderc.shaderc_compute_shader, "atomic_probe", SpirvCompiler.Options.vulkanForced460Core(), false);
         if (compiled.spirv() == null) {
             LOG.warn("Metal image atomics: probe pipeline failed: {}", compiled.error());
@@ -113,10 +117,10 @@ public final class ImageAtomicsProbe {
             copy = SDL_BeginGPUCopyPass(cb);
             SDL_DownloadFromGPUTexture(copy, region, SDL_GPUTextureTransferInfo.calloc(stack).transfer_buffer(download));
             SDL_EndGPUCopyPass(copy);
-            final boolean submitted = SDL_SubmitGPUCommandBuffer(cb);
+            final boolean submitted = Submits.submit(cb);
             cb = 0;
             if (!submitted) return failSdl(width, height, "submit");
-            SDL_WaitForGPUIdle(device);
+            if (!gpuDevice.waitIdle()) return failSdl(width, height, "wait for GPU idle");
 
             final long result = nSDL_MapGPUTransferBuffer(device, download, false);
             if (result == 0) return failSdl(width, height, "map");
