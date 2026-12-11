@@ -3,6 +3,7 @@ package net.coderbot.iris.celeritas;
 import com.google.common.primitives.Ints;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
@@ -157,16 +158,10 @@ public class CeleritasTerrainPipeline {
                 passInfo.bufferBlendOverrides = Collections.emptyList();
             }
 
-            // Set alpha reference. The shader pack directive wins; otherwise match Iris/Sodium defaults
-            // for terrain passes so translucent water does not inherit a stale vanilla alpha test.
-            passInfo.alphaReference = switch (pass) {
-                case GBUFFER_CUTOUT, SHADOW_CUTOUT -> 0.1f;
-                case GBUFFER_TRANSLUCENT, SHADOW_TRANSLUCENT -> 0.0001f;
-                default -> 0.0f;
-            };
             passInfo.alphaTestOverride = resolveAlphaTestOverride(
                     gbufferProgramSource.get(pass).flatMap(source -> source.getDirectives().getAlphaTestOverride()),
                     pass);
+            passInfo.alphaReference = passInfo.alphaTestOverride.getReference();
         }
 
         // Process and apply shader sources
@@ -269,7 +264,8 @@ public class CeleritasTerrainPipeline {
             return AlphaTestOverride.OFF;
         }
         return shaderPackOverride.orElseGet(() -> switch (pass) {
-            case GBUFFER_CUTOUT, SHADOW_CUTOUT -> new AlphaTestOverride(new AlphaTest(AlphaTestFunction.GREATER, 0.1f));
+            case GBUFFER_CUTOUT, SHADOW_CUTOUT -> new AlphaTestOverride(
+                    new AlphaTest(AlphaTestFunction.GREATER, AlphaCutoffParameter.HALF.cutoff()));
             case GBUFFER_TRANSLUCENT, SHADOW_TRANSLUCENT -> new AlphaTestOverride(new AlphaTest(AlphaTestFunction.GREATER, 0.0001f));
             default -> AlphaTestOverride.OFF;
         });

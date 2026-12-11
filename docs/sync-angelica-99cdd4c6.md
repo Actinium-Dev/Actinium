@@ -30,7 +30,7 @@
 | `65ffb8570`、`dd9dd8244`、`90f702fb3` | 1.12.2 线性雾已在起雾距离前返回，游戏内未启用上游新版的双距离段；OpenGL 3.0/3.1 的 GLSL 1.30 改动低于 Actinium 的 OpenGL 3.3 core 最低要求。 |
 | `fe2c633a2` | 第七批已适配。CPU 计算各 section 的淡入进度，连续绘制已完成淡入的区域时复用当前 program 的全 1 uniform 数组。CPU 与 GPU 剔除共用该绘制入口，自动化与实机验证通过。 |
 | `bf0eff592`、`709cc86cd`、`1074e0d38` | 第九批已适配 RGSS 地形采样。通过图集边缘遮罩限制旋转网格采样范围，无法安全按精灵边界限制采样的图集单元使用原生采样；选项默认关闭，并在无 mipmap、SDL GPU 和 legacy GLSL 路径使用原生采样。 |
-| `6191532a1` | 待单独验证 mipmap 覆盖率。上游为树叶调整低分辨率层的 alpha，使通过阈值的面积接近原图，并把镂空地形阈值从 `0.1` 调到 `0.5`。Actinium 保留 `0.1`，现有透明边缘颜色处理跳过树叶。两项需一起验证，覆盖资源包 mipmap 和 Forge 模型。 |
+| [`6191532a1`](https://github.com/GTNewHorizons/Celeritas/commit/6191532a17275246858a56b44c793d7e88b08c1c) | 树叶 mipmap 覆盖率、透明像素填色和普通混合已移植。内置地形与 Iris 场景、阴影的默认 cutout 阈值改为 `0.5`。自动化验证通过，待实机回归。 |
 
 `check build :celeritas-common:compileJmhJava` 通过，正式分发包和调试探针的 Forge 加载测试通过。`Actinium-beta-0.1.1-angelica-sync6.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两份文件的 SHA-256 均与构建产物一致。第五批文件备份到该实例下的 `actinium-backups/angelica-sync6-20261211-101719/`。
 
@@ -60,3 +60,12 @@
 第九批分支为 `feat/angelica-rgss`。新增可选 RGSS 纹理过滤，按图集精灵矩形生成 mipmap 对齐的边缘遮罩，shader 对相邻 mip 层执行受边界限制的旋转网格采样。纹理过滤关闭、未启用 mipmap、SDL GPU 或 legacy GLSL 时沿用原生采样。
 
 2026-12-11，`check --no-daemon`、5 项 `AtlasEdgeMaskTest` 和 2 项地形采样 OpenGL 集成测试通过。测试包已部署到 `crl_t` 实例的 `versions/1.12.2-Forge/mods`，等待实机验证。
+
+mipmap 批次分支为 `fix/angelica-mipmap-coverage`。二值 alpha 树叶用最暗可见颜色的四分之三为透明像素填色；降采样时透明像素按黑色计算，生成层的 alpha 按该帧第零级的覆盖率调整。任一动画帧含部分透明像素时，各帧使用普通填色与混合。普通混合在一对像素中只有一个可见时将其 alpha 减半。资源包显式 mip 层原样保留，可作为下一层的输入；Iris PBR 沿用独立生成器，光影包显式 alpha 测试指令优先。
+
+2026-12-11，`check build --no-daemon` 通过，正式包和调试探针通过 Forge 加载检查。测试覆盖细条纹的 mip 覆盖率、显式 mip 层、动画帧、普通混合和 Iris 的 cutout 阈值。测试包已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用；原文件备份至 `actinium-backups/angelica-mipmap-20261211-203052/`。部署文件与构建产物的 SHA-256 一致：
+
+- `Actinium-beta-0.1.1-angelica-mipmap.jar`：`7883ac7544f03d2fc995df8888d0763b55a9ff9b69cc3f5552d3dd148f476c8e`
+- `actinium-debugger-beta-0.1.1-angelica-mipmap.jar.disabled`：`fefb2f78406ae066e0f66f78b77f81f76629e507f951e32096856acbfcb7024b`
+
+实机待验证：启用精美树叶，在同一位置分别以 mipmap 0 和 4 查看树叶、草和铁栏杆，再移动视角观察远处轮廓。开启 Iris 后检查树叶与其阴影；如有带显式 mip 或 LabPBR 的资源包，执行 F3+T 并检查贴图、动画和材质。

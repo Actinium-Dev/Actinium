@@ -216,7 +216,7 @@ public class VintageRenderPassConfigurationBuilder {
         solidMaterial = new Material(solidPass, AlphaCutoffParameter.ZERO, mipEnabled);
         translucentMaterial = new Material(translucentPass, AlphaCutoffParameter.ZERO, mipEnabled);
         fluidMaterial = new Material(fluidPass, AlphaCutoffParameter.ZERO, mipEnabled);
-        cutoutMippedMaterial = new Material(cutoutMippedPass, AlphaCutoffParameter.ONE_TENTH, mipEnabled);
+        cutoutMippedMaterial = new Material(cutoutMippedPass, AlphaCutoffParameter.HALF, mipEnabled);
 
         vanillaRenderStages.put(BlockRenderLayer.SOLID, solidPass);
         vanillaRenderStages.put(BlockRenderLayer.TRANSLUCENT, fluidPass);
@@ -226,7 +226,7 @@ public class VintageRenderPassConfigurationBuilder {
         // Both layers share the consolidated pass here, so the material carries that bit (#191).
         if (ActiniumRuntime.options().performance.useRenderPassConsolidation
                 && glass.culls(Pass.CUTOUT) == glass.culls(Pass.CUTOUT_MIPPED)) {
-            cutoutMaterial = new Material(cutoutMippedPass, AlphaCutoffParameter.ONE_TENTH, false);
+            cutoutMaterial = new Material(cutoutMippedPass, AlphaCutoffParameter.HALF, false);
             vanillaRenderStages.put(BlockRenderLayer.CUTOUT, cutoutMippedPass);
             vanillaRenderStages.put(BlockRenderLayer.CUTOUT_MIPPED, cutoutMippedPass);
         } else {
@@ -241,7 +241,7 @@ public class VintageRenderPassConfigurationBuilder {
                     .writesDepth(true)
                     .build();
 
-            cutoutMaterial = new Material(cutoutPass, AlphaCutoffParameter.ONE_TENTH, false);
+            cutoutMaterial = new Material(cutoutPass, AlphaCutoffParameter.HALF, false);
             vanillaRenderStages.put(BlockRenderLayer.CUTOUT, cutoutPass);
             vanillaRenderStages.put(BlockRenderLayer.CUTOUT_MIPPED, cutoutMippedPass);
         }
@@ -258,7 +258,7 @@ public class VintageRenderPassConfigurationBuilder {
             if (!renderTypeToMaterialMap.containsKey(layer)) {
                 ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
                 TerrainRenderPass pass = builderForRenderType(layer, vertexType, mipEnabled, sampling).name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true).useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
-                Material material = new Material(pass, AlphaCutoffParameter.ONE_TENTH, mipEnabled);
+                Material material = new Material(pass, AlphaCutoffParameter.HALF, mipEnabled);
                 vanillaRenderStages.put(layer, pass);
                 renderTypeToMaterialMap.put(layer, material);
             }
