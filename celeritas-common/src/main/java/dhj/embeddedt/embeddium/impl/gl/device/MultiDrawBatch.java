@@ -63,7 +63,7 @@ public abstract class MultiDrawBatch {
         if (sectionCommands != null) sectionCommands.clear();
     }
 
-    public abstract void delete();
+    public abstract void delete(CommandList commandList);
 
     public final boolean isEmpty() {
         return this.size <= 0;
@@ -108,7 +108,7 @@ public abstract class MultiDrawBatch {
     }
 
     /**
-     * Takes the GL buffer away from this batch so that {@link #delete()} leaves it alive for another batch. The
+     * Takes the GL buffer away from this batch so that {@link #delete(CommandList)} leaves it alive for another batch. The
      * batch cannot be uploaded or executed afterwards.
      *
      * @return the buffer this batch uploaded into, or {@code null} when it has none

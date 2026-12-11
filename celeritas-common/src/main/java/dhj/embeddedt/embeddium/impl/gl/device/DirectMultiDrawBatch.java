@@ -39,6 +39,10 @@ public class DirectMultiDrawBatch extends MultiDrawBatch {
     }
 
     @Override
+    public void delete(CommandList commandList) {
+        this.delete();
+    }
+
     public void delete() {
         LWJGL.nmemAlignedFree(this.pElementPointer);
         LWJGL.nmemAlignedFree(this.pElementCount);

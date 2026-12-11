@@ -415,7 +415,7 @@ class SectionRenderDataStorageMetaGLTest extends GLStateManagerIntegrationFixtur
         int firstSlot = detached.getSlotCache()[firstSection];
         int secondSlot = detached.getSlotCache()[secondSection];
 
-        detached.delete();
+        detached.delete(this.commandList);
 
         assertEquals(-1, detached.getSlotCache()[firstSection],
                 "deleting the storage releases the first slot");
@@ -617,7 +617,7 @@ class SectionRenderDataStorageMetaGLTest extends GLStateManagerIntegrationFixtur
                 "removal releases the slot of a storage whose context cannot run compute");
         assertSlotCleared(mirror, removedSlot);
 
-        detached.delete();
+        detached.delete(this.commandList);
 
         assertEquals(-1, detached.getSlotCache()[deletedSection],
                 "deletion releases the slot the storage still held");

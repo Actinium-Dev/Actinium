@@ -290,7 +290,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                 }
 
                 if (ephemeralBatch) {
-                    singleBatch.delete();
+                    singleBatch.delete(commandList);
                 }
 
                 // Sections currently playing an animation were excluded from the region batch and
@@ -365,7 +365,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
                                          CameraTransform occlusionCamera,
                                          TerrainRenderPass renderPass,
                                          SectionRenderDataStorage.BatchCacheParams cacheParams) {
-        CachedBatch cached = storage.getCachedMultiDrawBatch(cacheParams);
+        CachedBatch cached = storage.getCachedMultiDrawBatch(commandList, cacheParams);
 
         if (cached != null && cached.isValidFor(renderList.getSectionsWithGeometry(),
                 renderList.getSectionsWithGeometryCount(),
@@ -374,13 +374,13 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
         }
 
         if (cached != null) {
-            storage.retireCachedMultiDrawBatch(cacheParams);
+            storage.retireCachedMultiDrawBatch(commandList, cacheParams);
         }
 
         cached = BatchAssembler.createCachedBatch(region, storage, renderList, occlusionCamera, renderPass,
                 cacheParams.useBlockFaceCulling(), commandList, this.multiDrawMode, this.tessellationProvider);
 
-        storage.storeCachedMultiDrawBatch(cacheParams, cached);
+        storage.storeCachedMultiDrawBatch(commandList, cacheParams, cached);
 
         return cached;
     }

@@ -828,7 +828,6 @@ public final class GpuTerrainCuller {
             state.releaseRanges();
         }
         this.states.clear();
-        this.batch.delete();
         invalidatePreparedPasses();
         this.current = null;
         this.buildPass = null;

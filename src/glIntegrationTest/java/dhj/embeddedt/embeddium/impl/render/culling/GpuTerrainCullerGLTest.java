@@ -241,7 +241,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
                     this.drivenCuller.shutdown();
                 }
                 for (PassScene scene : this.passScenes.values()) {
-                    scene.storage.delete();
+                    scene.storage.delete(this.commandList);
                     if (scene.tessellation != null) {
                         scene.tessellation.delete(this.commandList);
                     }
