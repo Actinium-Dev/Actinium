@@ -16,8 +16,8 @@ out vec4 v_RdhFactor;
 out vec2 v_QuadCoord;
 #endif
 
-#if defined(USE_FOG) && defined(CHUNK_FADE_IN_DURATION_MS) && CHUNK_FADE_IN_DURATION_MS > 0
-out float v_ChunkAgeMs;
+#if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
+out float v_ChunkFade;
 #endif
 
 #ifdef USE_FRAGMENT_DISCARD
@@ -44,8 +44,8 @@ vec4 _sample_lightmap(sampler2D lightMap, ivec2 uv) {
 }
 #endif
 
-#if defined(USE_FOG) && defined(CHUNK_FADE_IN_DURATION_MS) && CHUNK_FADE_IN_DURATION_MS > 0
-uniform float celeritas_ChunkAges[REGION_SIZE];
+#if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
+uniform float celeritas_ChunkFade[REGION_SIZE];
 #endif
 
 void main() {
@@ -89,7 +89,7 @@ void main() {
     v_MaterialAlphaCutoff = _material_alpha_cutoff(_material_params);
 #endif
     v_MaterialUseMip = _material_use_mip(_material_params) ? 1.0 : 0.0;
-#if defined(USE_FOG) && defined(CHUNK_FADE_IN_DURATION_MS) && CHUNK_FADE_IN_DURATION_MS > 0
-    v_ChunkAgeMs = celeritas_ChunkAges[_draw_id];
+#if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
+    v_ChunkFade = celeritas_ChunkFade[_draw_id];
 #endif
 }

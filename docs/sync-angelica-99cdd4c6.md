@@ -5,7 +5,7 @@
 | 上游提交 | 同步安排 |
 | --- | --- |
 | [`d1bf18de`，#2402](https://github.com/GTNewHorizons/Angelica/pull/2402) | 第五批，[Actinium #414](https://github.com/Actinium-Dev/Actinium/pull/414) 已合并（`a9356b4d6`），待 Metal 实测。 |
-| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批，间接绘制缓冲释放修复已实机验证。其余差异见下文。 |
+| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批间接绘制缓冲释放修复已合并（`8b3f575f0`，Actinium #415），第七批区块淡入优化已通过实机验证。其余差异见下文。 |
 | [`99cdd4c6`，#2405](https://github.com/GTNewHorizons/Angelica/pull/2405) | 在 #2403 后评估自动选择地形多重绘制，核对现有硬件预设和手动选择的优先级。 |
 | [`3465fffb`，#2395](https://github.com/GTNewHorizons/Angelica/pull/2395) | 对照现有视频设置扩展接口，核对第三方选项注册能力。 |
 
@@ -28,10 +28,23 @@
 | `7ad431053`、`8d94f3174` | Actinium 已检测间接绘制能力，并有显卡预设和手动模式。Mesa radeonsi 自动选择与 #2405 一起核对。 |
 | `6596260bb` | `QuadRelativeIrisVertexType` 已将法线、切线和中心 UV 按光影包需求存入四边形头部，`at_midBlock` 继续逐顶点保存。 |
 | `65ffb8570`、`dd9dd8244`、`90f702fb3` | 1.12.2 线性雾已在起雾距离前返回，游戏内未启用上游新版的双距离段；OpenGL 3.0/3.1 的 GLSL 1.30 改动低于 Actinium 的 OpenGL 3.3 core 最低要求。 |
-| `fe2c633a2` | 待适配淡入优化。Actinium 上传区块年龄，由着色器计算进度；上游直接上传进度，连续绘制已淡入完成的区域时跳过重复上传。需核对 CPU 和 GPU 裁剪路径。 |
+| `fe2c633a2` | 第七批已适配。CPU 计算各 section 的淡入进度，连续绘制已完成淡入的区域时复用当前 program 的全 1 uniform 数组。CPU 与 GPU 剔除共用该绘制入口，自动化与实机验证通过。 |
 | `bf0eff592`、`709cc86cd`、`1074e0d38` | 待评估 RGSS 选项。Actinium 尚无此地形采样模式；旧版图集缺少边缘填充时，上游分别限制两个相邻 mip 层的采样范围，再混合结果。JVMDowngrader 的方法可见性修复随该实现。 |
 | `6191532a1` | 待单独验证 mipmap 覆盖率。上游为树叶调整低分辨率层的 alpha，使通过阈值的面积接近原图，并把镂空地形阈值从 `0.1` 调到 `0.5`。Actinium 保留 `0.1`，现有透明边缘颜色处理跳过树叶。两项需一起验证，覆盖资源包 mipmap 和 Forge 模型。 |
 
 `check build :celeritas-common:compileJmhJava` 通过，正式分发包和调试探针的 Forge 加载测试通过。`Actinium-beta-0.1.1-angelica-sync6.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两份文件的 SHA-256 均与构建产物一致。第五批文件备份到该实例下的 `actinium-backups/angelica-sync6-20261211-101719/`。
 
 实机回归（2026-12-11）：用户在 `crl_t` 实例使用间接多重绘制完成测试，确认画面无异常。客户端日志记录了无光影和 `Revelation-dev.zip` 下的 CPU 剔除、切换至 GPU 计算剔除以及退出并重新进入世界；未记录地形绘制相关 GL 错误，客户端正常退出。
+
+第七批分支为 `perf/angelica-chunk-fade`。淡入时长成为 `TerrainRenderPass` 的属性。内置地形从雾色向原颜色插值，保留片元 alpha；Better Glass 覆盖层和 Iris 光影包继续沿用原有行为。每个 shader program 独立记录是否已上传全 1 数组，新加载区域的部分淡入进度会使该记录失效。
+
+2026-12-11，`check build` 和 8 项 OpenGL 测试通过。新增测试使用实际地形 shader 验证淡入起点、中间状态、结束颜色与 alpha、已完成区域的 uniform 上传次数、新区域出现后的重新上传、program 之间的状态隔离，以及无雾、零时长和负时长下的 uniform 移除。GPU 地形剔除测试同时通过。
+
+测试包已部署到 `crl_t` 实例的 `versions/1.12.2-Forge/mods`，调试插件保持禁用。部署文件与构建产物的 SHA-256 一致：
+
+- `Actinium-beta-0.1.1-angelica-sync7.jar`：`e6219eb1411dcae5258930159e1178bf61f4a1d1fcfdd424eee3da23553c3f1e`
+- `actinium-debugger-beta-0.1.1-angelica-sync7.jar.disabled`：`cc4c0bf5d18a28f7ff8cc92ede0f90be5a53ea3ab1452e666d370bb8b8bf47e9`
+
+第六批文件备份到同一实例的 `actinium-backups/angelica-sync7-20261211-111615/`。
+
+实机回归（2026-12-11）：用户确认第七批验证完成。测试结束时配置为 2000 ms 淡入、间接多重绘制与 GPU 计算剔除；客户端日志记录了在内置地形和 `Revelation-dev.zip` 之间切换，客户端正常退出。

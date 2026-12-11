@@ -9,8 +9,8 @@ in vec4 v_RdhFactor;
 in vec2 v_QuadCoord;
 #endif
 
-#if defined(USE_FOG) && defined(CHUNK_FADE_IN_DURATION_MS) && CHUNK_FADE_IN_DURATION_MS > 0
-in float v_ChunkAgeMs;
+#if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
+in float v_ChunkFade;
 #endif
 
 #ifdef USE_FRAGMENT_DISCARD
@@ -100,9 +100,10 @@ void main() {
 #endif
 
 #ifdef USE_FOG
-#if defined(CHUNK_FADE_IN_DURATION_MS) && CHUNK_FADE_IN_DURATION_MS > 0
-    // Make chunk fade in over a short duration
-    diffuseColor = vec4(mix(u_FogColor.rgb, diffuseColor.rgb, (clamp(v_ChunkAgeMs, 0, CHUNK_FADE_IN_DURATION_MS) / CHUNK_FADE_IN_DURATION_MS)), diffuseColor.a);
+#ifdef USE_CHUNK_FADE_IN
+    if (v_ChunkFade < 1.0) {
+        diffuseColor.rgb = mix(u_FogColor.rgb, diffuseColor.rgb, v_ChunkFade);
+    }
 #endif
 
 #ifdef USE_FOG_POSTMODERN

@@ -18,7 +18,14 @@ public interface ChunkShaderInterface {
         throw new IllegalStateException("Program has no vertex data sampler");
     }
 
-    default void setSectionAges(long timestamp, long[] loadTimes) {
+    /**
+     * Updates the fade progress for the sections in the current region.
+     *
+     * @param timestamp current {@link System#nanoTime()}
+     * @param loadTimes first build time of each section, or zero for sections that should not fade
+     * @param newestLoadTime most recent first build time in the region, or a later time
+     */
+    default void setSectionFadeProgress(long timestamp, long[] loadTimes, long newestLoadTime) {
 
     }
 }

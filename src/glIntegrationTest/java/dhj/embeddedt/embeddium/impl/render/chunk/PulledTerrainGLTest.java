@@ -10,8 +10,12 @@ import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.device.DirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniform;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformBlock;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloatArray;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
@@ -20,12 +24,18 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionTestFactory;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderEnvironment;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderOptions;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderTextureSlot;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.DefaultChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.TerrainVertexBufferBinding;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.QuadRelativeChunkVertex;
@@ -34,18 +44,27 @@ import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.stream.Stream;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,6 +74,242 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void fadesTerrainAndReusesCompletedRegionUniformsPerProgram() {
+        assumeTrue(VertexFetchMode.isPullingSupported());
+        var device = RenderDevice.INSTANCE;
+        device.makeActive();
+        try (var commands = device.createCommandList()) {
+            var type = new QuadRelativeChunkVertex();
+            int durationMs = 1000;
+            long duration = TimeUnit.MILLISECONDS.toNanos(durationMs);
+            long loaded = TimeUnit.SECONDS.toNanos(10);
+            var pass = TerrainRenderPass.builder().name("fade").vertexType(type)
+                    .primitiveType(QuadPrimitiveType.TRIANGULATED).hasNoLightmap(true)
+                    .chunkFadeInDurationMs(durationMs).build();
+            var uploads = new AtomicInteger();
+            var program = createFadeProgram(pass, ChunkFogMode.SMOOTH,
+                    context -> new CountingFadeBindings(context, uploads));
+            var staging = new FallbackStagingBuffer(commands);
+            var resources = new RenderRegion.DeviceResources(commands, staging, pass.bytesPerPrimitive());
+            int vao = GL30.glGenVertexArrays();
+            int indices = GL15.glGenBuffers();
+            int texture = GL11.glGenTextures();
+            int color = GL11.glGenTextures();
+            int framebuffer = GL30.glGenFramebuffers();
+            try {
+                var material = new Material(pass, AlphaCutoffParameter.ZERO, false);
+                var data = BufferUtils.createByteBuffer(pass.bytesPerPrimitive());
+                type.createEncoder().writePrimitive(LWJGL.memAddress(data), material, quad(0xFFFFFFFF), 0);
+                commands.uploadData((GlMutableBuffer) resources.getVertexBuffer(), data, GlBufferUsage.STATIC_DRAW);
+                GL30.glBindVertexArray(vao);
+                GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices);
+                GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, new int[] {0, 1, 2, 2, 3, 0}, GL15.GL_STATIC_DRAW);
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, color);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 4, 4, 0, GL11.GL_RGBA,
+                        GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color, 0);
+                assertEquals(GL30.GL_FRAMEBUFFER_COMPLETE, GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER));
+                GL11.glViewport(0, 0, 4, 4);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                var texel = BufferUtils.createByteBuffer(4);
+                texel.put(new byte[] {(byte) 255, 0, 0, (byte) 128}).flip();
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0, GL11.GL_RGBA,
+                        GL11.GL_UNSIGNED_BYTE, texel);
+                GL11.glDisable(GL11.GL_BLEND);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+                GL11.glDisable(GL11.GL_CULL_FACE);
+                program.bind();
+                var shader = program.getInterface();
+                shader.setupState(pass);
+                shader.setProjectionMatrix(new Matrix4f());
+                shader.setModelViewMatrix(new Matrix4f());
+                shader.setRegionOffset(0, 0, 0);
+                shader.setTextureSlot(ChunkShaderTextureSlot.BLOCK, 0);
+
+                long[] loadTimes = new long[RenderRegion.REGION_SIZE];
+                loadTimes[0] = loaded;
+                loadTimes[1] = loaded - duration;
+                try (var binding = new TerrainVertexBufferBinding(pass.vertexFetchMode(), device, shader.getVertexDataTextureUnit())) {
+                    binding.bind(resources);
+                    shader.setSectionFadeProgress(loaded, loadTimes, loaded);
+                    assertFadePixel(0, 255);
+                    assertEquals(1.0f, readFade(program, 1));
+                    assertEquals(1.0f, readFade(program, 2));
+                    shader.setSectionFadeProgress(loaded + duration / 2, loadTimes, loaded);
+                    assertFadePixel(128, 128);
+                    shader.setSectionFadeProgress(loaded + duration, loadTimes, loaded);
+                    assertFadePixel(255, 0);
+                    shader.setSectionFadeProgress(loaded + 2 * duration, loadTimes, loaded);
+                    assertEquals(3, uploads.get());
+
+                    // A newly loaded region replaces the completed values; a completed region must restore them.
+                    long next = loaded + 3 * duration;
+                    loadTimes[0] = next;
+                    shader.setSectionFadeProgress(next, loadTimes, next);
+                    assertFadePixel(0, 255);
+                    shader.setSectionFadeProgress(next, new long[RenderRegion.REGION_SIZE], 0);
+                    assertFadePixel(255, 0);
+                    assertEquals(5, uploads.get());
+                }
+
+                var second = createFadeProgram(pass, ChunkFogMode.SMOOTH, UnaryOperator.identity());
+                try {
+                    second.bind();
+                    second.getInterface().setSectionFadeProgress(loaded + 4 * duration, loadTimes, loaded + 3 * duration);
+                    assertEquals(1.0f, readFade(second, 0));
+                } finally {
+                    second.unbind();
+                    second.delete();
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                program.unbind();
+                program.delete();
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+                GL30.glDeleteFramebuffers(framebuffer);
+                GL11.glDeleteTextures(color);
+                GL11.glDeleteTextures(texture);
+                GL30.glBindVertexArray(0);
+                GL30.glDeleteVertexArrays(vao);
+                GL15.glDeleteBuffers(indices);
+                resources.delete(commands);
+                staging.delete(commands);
+            }
+        } finally {
+            device.makeInactive();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,SMOOTH", "-1,SMOOTH", "1000,NONE"})
+    void omitsFadeUniformWhenFadingOrFogIsDisabled(int durationMs, ChunkFogMode fogMode) {
+        var pass = TerrainRenderPass.builder().name("no_fade").vertexType(ChunkMeshFormats.COMPACT)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED).hasNoLightmap(true)
+                .chunkFadeInDurationMs(durationMs).build();
+        var program = createFadeProgram(pass, fogMode, UnaryOperator.identity());
+        try {
+            program.bind();
+            assertEquals(-1, GL20.glGetUniformLocation(program.handle(), "celeritas_ChunkFade"));
+            program.getInterface().setSectionFadeProgress(0, new long[RenderRegion.REGION_SIZE], 0);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            program.unbind();
+            program.delete();
+        }
+    }
+
+    private static GlProgram<DefaultChunkShaderInterface> createFadeProgram(TerrainRenderPass pass, ChunkFogMode fogMode,
+            UnaryOperator<ShaderBindingContext> bindings) {
+        var options = new ChunkShaderOptions(List.of(fogMode), pass);
+        var mode = pass.vertexFetchMode();
+        var sources = mode.isPulled()
+                ? VertexFetchGenerator.sources(pass.vertexType().getLayout(), 4, mode, false)
+                : Map.of(VertexFetchGenerator.IMPORT_NAME, "");
+        var vertex = ShaderLoader.loadShader(ShaderType.VERTEX, "actinium:blocks/block_layer_opaque.vsh",
+                options.constants(), sources, VertexFetchGenerator.requiredExtensions(mode));
+        var fragment = ShaderLoader.loadShader(ShaderType.FRAGMENT, "actinium:blocks/block_layer_opaque.fsh",
+                options.constants());
+        try {
+            var builder = GlProgram.builder("chunk_fade").attachShader(vertex).attachShader(fragment);
+            if (!mode.isPulled()) {
+                int index = 0;
+                for (var attribute : pass.vertexType().getVertexFormat().getAttributes()) {
+                    builder.bindAttribute(attribute.getName(), index++);
+                }
+            }
+            return builder.link(context -> new DefaultChunkShaderInterface(bindings.apply(context), options,
+                    new ChunkShaderEnvironment(new TestFog(fogMode))));
+        } finally {
+            vertex.delete();
+            fragment.delete();
+        }
+    }
+
+    private static float readFade(GlProgram<?> program, int section) {
+        return GL20.glGetUniformf(program.handle(), GL20.glGetUniformLocation(program.handle(),
+                "celeritas_ChunkFade[" + section + "]"));
+    }
+
+    private static void assertFadePixel(int red, int blue) {
+        GL32.glDrawElementsBaseVertex(GL11.GL_TRIANGLES, 6, GL11.GL_UNSIGNED_INT, 0L, 0);
+        var pixel = BufferUtils.createByteBuffer(4);
+        GL11.glReadPixels(2, 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        assertEquals(red, Byte.toUnsignedInt(pixel.get(0)), 1);
+        assertEquals(0, Byte.toUnsignedInt(pixel.get(1)));
+        assertEquals(blue, Byte.toUnsignedInt(pixel.get(2)), 1);
+        assertEquals(128, Byte.toUnsignedInt(pixel.get(3)), 1);
+    }
+
+    private record CountingFadeBindings(ShaderBindingContext delegate, AtomicInteger uploads)
+            implements ShaderBindingContext {
+        @Override
+        @SuppressWarnings("unchecked")
+        public <U extends GlUniform<?>> U bindUniformIfPresent(String name, IntFunction<U> factory) {
+            if (!name.equals("celeritas_ChunkFade")) {
+                return delegate.bindUniformIfPresent(name, factory);
+            }
+            return delegate.bindUniformIfPresent(name, index -> {
+                if (!(factory.apply(index) instanceof GlUniformFloatArray)) {
+                    throw new AssertionError("Expected a float array uniform");
+                }
+                return (U) new GlUniformFloatArray(index) {
+                    @Override
+                    public void set(FloatBuffer value) {
+                        super.set(value);
+                        uploads.incrementAndGet();
+                    }
+                };
+            });
+        }
+
+        @Override
+        public GlUniformBlock bindUniformBlockIfPresent(String name, int bindingPoint) {
+            return delegate.bindUniformBlockIfPresent(name, bindingPoint);
+        }
+    }
+
+    private record TestFog(ChunkFogMode mode) implements FogService {
+        @Override
+        public float getFogEnd() {
+            return 32.0f;
+        }
+
+        @Override
+        public float getFogStart() {
+            return 16.0f;
+        }
+
+        @Override
+        public float getFogDensity() {
+            return 0.0f;
+        }
+
+        @Override
+        public int getFogShapeIndex() {
+            return FOG_SHAPE_SPHERICAL;
+        }
+
+        @Override
+        public float getFogCutoff() {
+            return getFogEnd();
+        }
+
+        @Override
+        public float[] getFogColor() {
+            return new float[] {0, 0, 1, 1};
+        }
+
+        @Override
+        public ChunkFogMode getFogMode() {
+            return mode;
+        }
+    }
+
     @Test
     void preservesSortedDrawOrderAcrossPagesAndIndexUpdates() {
         assumeTrue(VertexFetchMode.isPullingSupported());

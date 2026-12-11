@@ -49,16 +49,16 @@ public class VintageRenderPassConfigurationBuilder {
     private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType, ChunkVertexType vertexType, boolean mipped) {
         var extraDefines = new Object2ObjectOpenHashMap<String, String>();
 
-        if (ActiniumRuntime.options().quality.chunkFadeInDuration > 0) {
-            extraDefines.put("CHUNK_FADE_IN_DURATION_MS", String.valueOf(ActiniumRuntime.options().quality.chunkFadeInDuration));
-        }
         if (chunkRenderType == BlockRenderLayer.TRANSLUCENT
                 && !BackendManager.RENDER_BACKEND.isSDLGPU()
                 && ActiniumRuntime.options().performance.translucencyMode.composites()) {
             extraDefines.put("TRANSLUCENCY_SPLIT", "");
         }
 
-        return TerrainRenderPass.builder().extraDefines(extraDefines).pipelineState(blocksTextureState(mipped)).vertexType(vertexType).primitiveType(QuadPrimitiveType.TRIANGULATED);
+        return TerrainRenderPass.builder()
+                .chunkFadeInDurationMs(ActiniumRuntime.options().quality.chunkFadeInDuration)
+                .extraDefines(extraDefines).pipelineState(blocksTextureState(mipped))
+                .vertexType(vertexType).primitiveType(QuadPrimitiveType.TRIANGULATED);
     }
 
     private static TerrainRenderPass.PipelineState glassState(boolean mipped, Pass pass, BetterGlass.Settings settings) {
@@ -191,6 +191,7 @@ public class VintageRenderPassConfigurationBuilder {
                     .name(Pass.OVERLAY.key())
                     .pipelineState(glassState(mipEnabled, Pass.OVERLAY, glass))
                     .extraDefines(Map.of())
+                    .chunkFadeInDurationMs(0)
                     .hasNoLightmap(!glass.lightmap())
                     .fragmentDiscard(!glass.blend().enabled())
                     .semantic(TerrainRenderPass.Semantic.TRANSLUCENT)

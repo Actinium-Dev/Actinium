@@ -37,6 +37,10 @@ public record ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> component
             constants.add("USE_BILINEAR_CORRECTION");
         }
 
+        if (this.pass.chunkFadeInDurationMs() > 0) {
+            constants.add("USE_CHUNK_FADE_IN");
+        }
+
         constants.addAll(pass.extraDefines());
 
         var primitiveType = pass.primitiveType();
