@@ -5,8 +5,8 @@
 | 上游提交 | 同步安排 |
 | --- | --- |
 | [`d1bf18de`，#2402](https://github.com/GTNewHorizons/Angelica/pull/2402) | 第五批，[Actinium #414](https://github.com/Actinium-Dev/Actinium/pull/414) 已合并（`a9356b4d6`），待 Metal 实测。 |
-| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批间接绘制缓冲释放修复已合并（`8b3f575f0`，Actinium #415），第七批区块淡入优化已通过实机验证。其余差异见下文。 |
-| [`99cdd4c6`，#2405](https://github.com/GTNewHorizons/Angelica/pull/2405) | 在 #2403 后评估自动选择地形多重绘制，核对现有硬件预设和手动选择的优先级。 |
+| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批间接绘制缓冲释放修复已合并（`8b3f575f0`，Actinium #415），第七批区块淡入优化已合并（`835c4709d`，Actinium #416）。其余差异见下文。 |
+| [`99cdd4c6`，#2405](https://github.com/GTNewHorizons/Angelica/pull/2405) | 第八批，自动选择地形多重绘制。新配置默认使用 `AUTO`，保留已有配置中的手动模式。 |
 | [`3465fffb`，#2395](https://github.com/GTNewHorizons/Angelica/pull/2395) | 对照现有视频设置扩展接口，核对第三方选项注册能力。 |
 
 第五批分支为 `fix/angelica-sdl-metal-present`，技术说明和实测步骤见 [SDL GPU 兼容记录](compat/sdl-gpu.md#macos-metal-呈现)。`check build` 通过，耗时 6 分 45 秒，分发包和调试探针的 Forge 加载测试通过。Windows 上指定 Vulkan 执行 `:sdl-gpu:gpuTest`，`NativeBufferUploadTest` 和 `NativeComputeImagesTest` 共 30 项通过，耗时 1 分 39 秒。
@@ -25,7 +25,7 @@
 | `550ab5058`、`dba8dae50` | 已适配。更换网格会标记缓存失效，读写缓存时回收旧批次；临时批次、缓存批次和未复用的命令缓冲统一经命令列表释放。36 项 OpenGL 测试通过，包括主视图与阴影缓存、多页地形、GPU 裁剪和命令缓冲解除映射。 |
 | `42fdea60f`、`4e7d1b272`、`b68ccc600`、`4649953e0`、`b6186179b`、`33c5c6aa8` | 已有区域分页、SSBO 顶点读取、主视图与阴影缓存分离、命令缓冲复用、上传 fence 合并和原子内存计数。 |
 | `572dd07ad`、`96e365dc1`、`f1a2ca8d8` | Actinium 的地形 renderer 已按实例选择绘制模式，使用现有的批次组装和执行入口。 |
-| `7ad431053`、`8d94f3174` | Actinium 已检测间接绘制能力，并有显卡预设和手动模式。Mesa radeonsi 自动选择与 #2405 一起核对。 |
+| `7ad431053`、`8d94f3174` | Actinium 已检测间接绘制能力，并有显卡预设和手动模式。Mesa radeonsi 自动选择随第八批适配。 |
 | `6596260bb` | `QuadRelativeIrisVertexType` 已将法线、切线和中心 UV 按光影包需求存入四边形头部，`at_midBlock` 继续逐顶点保存。 |
 | `65ffb8570`、`dd9dd8244`、`90f702fb3` | 1.12.2 线性雾已在起雾距离前返回，游戏内未启用上游新版的双距离段；OpenGL 3.0/3.1 的 GLSL 1.30 改动低于 Actinium 的 OpenGL 3.3 core 最低要求。 |
 | `fe2c633a2` | 第七批已适配。CPU 计算各 section 的淡入进度，连续绘制已完成淡入的区域时复用当前 program 的全 1 uniform 数组。CPU 与 GPU 剔除共用该绘制入口，自动化与实机验证通过。 |
@@ -48,3 +48,11 @@
 第六批文件备份到同一实例的 `actinium-backups/angelica-sync7-20261211-111615/`。
 
 实机回归（2026-12-11）：用户确认第七批验证完成。测试结束时配置为 2000 ms 淡入、间接多重绘制与 GPU 计算剔除；客户端日志记录了在内置地形和 `Revelation-dev.zip` 之间切换，客户端正常退出。
+
+第八批分支为 `feat/angelica-auto-multidraw`。支持间接绘制的 AMD Mesa OpenGL 驱动在 `AUTO` 模式下使用间接绘制，其他 OpenGL 驱动使用直接绘制。SDL GPU 始终使用间接绘制。Actinium 旧配置已经写入 `DIRECT`、`INDIRECT` 或 `INDIVIDUAL`，加载时保留这些值；新配置或缺少该字段时使用 `AUTO`。高级设置显示自动模式解析出的具体模式，并沿用同一结果判断 GPU 剔除是否可用。
+
+2026-12-11，`check build` 和 11 项 OpenGL 测试通过。测试覆盖旧模式保存与重载、驱动识别、后端对间接绘制的要求、系统属性优先级，以及绘制器和 GPU 剔除是否使用同一个自动模式结果。
+
+`Actinium-beta-0.1.1-angelica-sync8.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两个文件的 SHA-256 均与构建产物一致。第七批文件备份至 `actinium-backups/angelica-sync8-20261211-122836/`。实机待验证：打开高级设置，将批量绘制模式从 `Indirect` 切到自动，检查 NVIDIA/OpenGL 显示「自动（Direct）」且 GPU 计算剔除不可选；切回 `Indirect` 后验证 GPU 计算剔除、地形画面及重启后的设置。
+
+第八批文本修订保留原有说明与手动模式名称，中、英、俄各新增自动模式名称和显示实际模式的格式。修订包通过 `check build`，包内三份语言文件与源码一致，部署文件的 SHA-256 与构建产物一致。修订前的第八批文件备份至 `actinium-backups/angelica-sync8-text-20261211-130357/`。

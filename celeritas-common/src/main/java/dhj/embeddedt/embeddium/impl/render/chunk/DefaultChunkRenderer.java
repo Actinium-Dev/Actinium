@@ -44,7 +44,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
 
 public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final Logger LOGGER = LogManager.getLogger("EmbeddiumChunkRenderer");
-    private static boolean loggedMultiDrawMode;
+    private static MultiDrawMode lastLoggedMultiDrawMode;
 
     /**
      * Resolved multidraw mode; selects the storage format of assembled batches and how they are executed.
@@ -85,8 +85,8 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static MultiDrawMode selectMultiDrawMode(RenderDevice device) {
         MultiDrawMode mode = MultiDrawModeResolver.resolve();
 
-        if (!loggedMultiDrawMode) {
-            loggedMultiDrawMode = true;
+        if (mode != lastLoggedMultiDrawMode) {
+            lastLoggedMultiDrawMode = mode;
             LOGGER.info(
                 "Chunk multidraw mode: selected={}, directFunction={}, indirectSupported={}",
                 mode.id(),

@@ -2,6 +2,7 @@ package dhj.embeddedt.embeddium.impl.gui;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,24 @@ class SodiumGameOptionsSerializationTest {
         Files.deleteIfExists(testConfigPath);
         Files.deleteIfExists(testConfigPath.resolveSibling(testConfigPath.getFileName() + ".tmp"));
         Files.deleteIfExists(testConfigDirectory);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {}                               | AUTO
+            {"multi_draw_mode":null}         | AUTO
+            {"multi_draw_mode":"AUTO"}       | AUTO
+            {"multi_draw_mode":"DIRECT"}     | DIRECT
+            {"multi_draw_mode":"INDIRECT"}   | INDIRECT
+            {"multi_draw_mode":"INDIVIDUAL"} | INDIVIDUAL
+            """)
+    void retainsSavedDrawModeAndDefaultsMissingModeToAuto(String advancedJson, MultiDrawMode expected) throws IOException {
+        Files.writeString(testConfigPath, "{\"advanced\":" + advancedJson + "}");
+
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(expected, options.advanced.multiDrawMode);
+        options.save();
+        assertEquals(expected, SodiumGameOptions.load(testConfigName).advanced.multiDrawMode);
     }
 
     @ParameterizedTest

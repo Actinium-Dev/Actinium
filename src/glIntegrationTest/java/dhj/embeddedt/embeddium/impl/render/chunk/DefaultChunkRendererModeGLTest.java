@@ -1,17 +1,24 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
+import com.gtnewhorizons.angelica.glsm.hardware.HardwareSnapshot;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
+import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling.Availability;
 import dhj.embeddedt.embeddium.impl.runtime.EmbeddiumRuntimeOptions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Pins the multidraw mode a real {@link DefaultChunkRenderer} draws with.
@@ -68,6 +75,27 @@ class DefaultChunkRendererModeGLTest extends GLStateManagerIntegrationFixture {
 
         assertEquals(MultiDrawMode.DIRECT, createRenderer().multiDrawMode(),
             "an override the renderer cannot parse draws direct, not with the configured mode");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "AMD,    4.6 Mesa 26.3.1,   INDIRECT, AVAILABLE",
+            "NVIDIA, 4.6 NVIDIA 580.95, DIRECT,   MULTI_DRAW_NOT_INDIRECT"
+    })
+    void rendererAndComputeCullingUseTheSameAutomaticMode(String vendor, String version,
+            MultiDrawMode expectedMode, Availability expectedCulling) {
+        assumeTrue(GpuCulling.hardwareAvailability() == Availability.AVAILABLE);
+        HardwareSnapshot previous = HardwareDiscoveryBridge.snapshot();
+        HardwareDiscoveryBridge.setSnapshot(HardwareSnapshot.builder().glVendor(vendor).glVersion(version).build());
+        try {
+            EmbeddiumRuntimeOptions.setChunkMultiDrawMode(() -> MultiDrawMode.INDIVIDUAL);
+            System.setProperty(OVERRIDE_PROPERTY, " AuTo ");
+
+            assertEquals(expectedMode, createRenderer().multiDrawMode());
+            assertEquals(expectedCulling, GpuCulling.availability());
+        } finally {
+            HardwareDiscoveryBridge.setSnapshot(previous);
+        }
     }
 
     private TestRenderer createRenderer() {

@@ -41,6 +41,7 @@ import net.minecraft.client.settings.GameSettings;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -560,11 +561,13 @@ public class ActiniumGameOptionPages {
     }
 
     public static OptionPage advanced() {
-        return advanced(sodiumOpts, MultiDrawModeResolver::supportsMultiDrawIndirect, GpuCulling::isAvailable,
+        return advanced(sodiumOpts, MultiDrawModeResolver::supportsMultiDrawIndirect,
+                () -> MultiDrawModeResolver.resolve(MultiDrawMode.AUTO), GpuCulling::isAvailable,
                 () -> GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
     }
 
     static OptionPage advanced(SodiumGameOptions sodiumOpts, BooleanSupplier supportsIndirect,
+                               Supplier<MultiDrawMode> autoDrawMode,
                                BooleanSupplier cullingAvailable, BooleanSupplier supportsCulling) {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
@@ -584,10 +587,15 @@ public class ActiniumGameOptionPages {
                         .setId(StandardOptions.Option.MULTIDRAW_MODE.cast())
                         .setName(TextComponent.translatable("sodium.options.multidraw_mode.name"))
                         .setTooltip(TextComponent.translatable("sodium.options.multidraw_mode.tooltip"))
-                        .setControl(option -> new CyclingControl<>(option, () -> allowedMultiDrawModes(supportsIndirect.getAsBoolean())))
+                        .setControl(option -> new CyclingControl<>(option,
+                                () -> allowedMultiDrawModes(supportsIndirect.getAsBoolean()),
+                                mode -> mode == MultiDrawMode.AUTO
+                                        ? TextComponent.translatable("sodium.options.multidraw_mode.auto_resolved",
+                                                autoDrawMode.get().getLocalizedName())
+                                        : mode.getLocalizedName()))
                         .setBinding((opts, value) -> opts.advanced.multiDrawMode = value, opts -> opts.advanced.multiDrawMode)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValueSupplier(() -> MultiDrawModeResolver.defaultMode(supportsIndirect.getAsBoolean()))
+                        .setDefaultValue(MultiDrawMode.AUTO)
                         .build()
                 )
                 .add(OptionImpl.createBuilder(GpuCullingMode.class, sodiumOpts)
@@ -858,7 +866,7 @@ public class ActiniumGameOptionPages {
     private static MultiDrawMode[] allowedMultiDrawModes(boolean supportsIndirect) {
         return supportsIndirect
             ? MultiDrawMode.VALUES
-                : new MultiDrawMode[] { MultiDrawMode.DIRECT, MultiDrawMode.INDIVIDUAL };
+                : new MultiDrawMode[] { MultiDrawMode.AUTO, MultiDrawMode.DIRECT, MultiDrawMode.INDIVIDUAL };
     }
 
     public static OptionStorage<GameSettings> getVanillaOpts() {
