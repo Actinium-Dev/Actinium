@@ -7,7 +7,7 @@
 | [`d1bf18de`，#2402](https://github.com/GTNewHorizons/Angelica/pull/2402) | 第五批，[Actinium #414](https://github.com/Actinium-Dev/Actinium/pull/414) 已合并（`a9356b4d6`），待 Metal 实测。 |
 | [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批间接绘制缓冲释放修复已合并（`8b3f575f0`，Actinium #415），第七批区块淡入优化已合并（`835c4709d`，Actinium #416）。其余差异见下文。 |
 | [`99cdd4c6`，#2405](https://github.com/GTNewHorizons/Angelica/pull/2405) | 第八批，自动选择地形多重绘制。新配置默认使用 `AUTO`，保留已有配置中的手动模式。 |
-| [`3465fffb`，#2395](https://github.com/GTNewHorizons/Angelica/pull/2395) | 对照现有视频设置扩展接口，核对第三方选项注册能力。 |
+| [`3465fffb`，#2395](https://github.com/GTNewHorizons/Angelica/pull/2395) | 第九批，第三方布尔选项注册 API。选项按模组进入现有视频设置页签，共用的保存回调在一次应用中只执行一次。`check --no-daemon` 通过。 |
 
 第五批分支为 `fix/angelica-sdl-metal-present`，技术说明和实测步骤见 [SDL GPU 兼容记录](compat/sdl-gpu.md#macos-metal-呈现)。`check build` 通过，耗时 6 分 45 秒，分发包和调试探针的 Forge 加载测试通过。Windows 上指定 Vulkan 执行 `:sdl-gpu:gpuTest`，`NativeBufferUploadTest` 和 `NativeComputeImagesTest` 共 30 项通过，耗时 1 分 39 秒。
 

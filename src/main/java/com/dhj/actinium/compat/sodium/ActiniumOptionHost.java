@@ -66,6 +66,7 @@ public final class ActiniumOptionHost {
         ObjectArrayList<OptionPage> pages = new ObjectArrayList<>();
         pages.addAll(ActiniumOptionPages.builtInPages());
         pages.add(ReeseSodiumOptionsConfigEntryPoint.createOptionsPage());
+        pages.addAll(VideoSettingsOptionPages.createPages());
         OptionGUIConstructionBridge.collectExtensions(pages);
         Object2ObjectLinkedOpenHashMap<String, List<OptionPage>> byMod = new Object2ObjectLinkedOpenHashMap<>();
         final var pageTraversalSize = pages.size();
