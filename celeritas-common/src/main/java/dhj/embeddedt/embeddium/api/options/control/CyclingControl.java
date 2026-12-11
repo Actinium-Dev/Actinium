@@ -10,6 +10,7 @@ import dhj.embeddedt.embeddium.impl.util.Dim2i;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 public class CyclingControl<T> implements Control<T> {
@@ -17,6 +18,7 @@ public class CyclingControl<T> implements Control<T> {
 
     /** Supplies the values when no eager array was handed in; resolved by {@link #resolveValues()}. */
     private final @Nullable Supplier<T[]> valueSource;
+    private final @Nullable Function<? super T, TextComponent> labelSource;
 
     private T[] allowedValues;
     private TextComponent[] names;
@@ -39,6 +41,7 @@ public class CyclingControl<T> implements Control<T> {
             throw new IllegalArgumentException();
         }
         this.valueSource = null;
+        this.labelSource = null;
         this.allowedValues = allowedValues;
         this.names = names;
     }
@@ -50,8 +53,14 @@ public class CyclingControl<T> implements Control<T> {
      * @param valueSource supplies all values the player may cycle through
      */
     public CyclingControl(Option<T> option, Supplier<T[]> valueSource) {
+        this(option, valueSource, CyclingControl::defaultName);
+    }
+
+    /** Defers both capability-dependent values and their labels until the control is used. */
+    public CyclingControl(Option<T> option, Supplier<T[]> valueSource, Function<? super T, TextComponent> labelSource) {
         this.option = option;
         this.valueSource = valueSource;
+        this.labelSource = labelSource;
     }
 
     private void resolveValues() {
@@ -60,27 +69,30 @@ public class CyclingControl<T> implements Control<T> {
         }
 
         T[] values = this.valueSource.get();
-        this.names = determineNames(values);
+        var labels = new TextComponent[values.length];
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = this.labelSource.apply(values[i]);
+        }
+        this.names = labels;
         this.allowedValues = values;
     }
 
     private static TextComponent[] determineNames(Object[] universe) {
         TextComponent[] names = new TextComponent[universe.length];
         for (int i = 0; i < names.length; i++) {
-            TextComponent name;
-            Object value = universe[i];
-
-            if (value instanceof TextProvider) {
-                name = ((TextProvider) value).getLocalizedName();
-            } else if (value instanceof Enum<?> e) {
-                name = TextComponent.literal(e.name());
-            } else {
-                throw new IllegalArgumentException("Could not figure out name of object " + value);
-            }
-
-            names[i] = name;
+            names[i] = defaultName(universe[i]);
         }
         return names;
+    }
+
+    private static TextComponent defaultName(Object value) {
+        if (value instanceof TextProvider provider) {
+            return provider.getLocalizedName();
+        }
+        if (value instanceof Enum<?> e) {
+            return TextComponent.literal(e.name());
+        }
+        throw new IllegalArgumentException("Could not figure out name of object " + value);
     }
 
     public TextComponent[] getNames() {

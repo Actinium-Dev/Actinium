@@ -52,10 +52,10 @@ class GpuCullingSettingsTest {
 
     @ParameterizedTest
     @CsvSource({
-            "false, false, INDIRECT,   COMPUTE,  DIRECT,     CPU_ONLY, true",
-            "false, true,  INDIRECT,   COMPUTE,  DIRECT,     CPU_ONLY, true",
+            "false, false, INDIRECT,   COMPUTE,  AUTO,       CPU_ONLY, true",
+            "false, true,  INDIRECT,   COMPUTE,  AUTO,       CPU_ONLY, true",
             "true,  false, INDIRECT,   COMPUTE,  INDIRECT,   CPU_ONLY, true",
-            "false, false, INDIRECT,   CPU_ONLY, DIRECT,     CPU_ONLY, true",
+            "false, false, INDIRECT,   CPU_ONLY, AUTO,       CPU_ONLY, true",
             "false, false, INDIVIDUAL, COMPUTE,  INDIVIDUAL, CPU_ONLY, true",
             "false, false, INDIVIDUAL, CPU_ONLY, INDIVIDUAL, CPU_ONLY, false",
             "true,  true,  INDIVIDUAL, CPU_ONLY, INDIVIDUAL, CPU_ONLY, false",

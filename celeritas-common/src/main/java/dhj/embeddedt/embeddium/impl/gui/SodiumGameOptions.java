@@ -112,6 +112,9 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         if (config.performance.translucencyMode == null) {
             config.performance.translucencyMode = TranslucencyMode.FAST;
         }
+        if (config.advanced.multiDrawMode == null) {
+            config.advanced.multiDrawMode = MultiDrawMode.AUTO;
+        }
         return config;
     }
 
@@ -200,7 +203,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean useInstancedWeather = true;
 
         public int cpuRenderAheadLimit = 0;
-        public MultiDrawMode multiDrawMode = MultiDrawMode.INDIRECT;
+        public MultiDrawMode multiDrawMode = MultiDrawMode.AUTO;
         /** Allows reuse of retired CPU terrain command buffers when the driver is compatible. */
         public boolean reuseIndirectTerrainBuffers = true;
         public StreamingUploadStrategy streamingUploadStrategy = StreamingUploadStrategy.MAP_BUFFER_RANGE;

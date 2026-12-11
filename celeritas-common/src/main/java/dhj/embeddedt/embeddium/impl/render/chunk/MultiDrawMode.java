@@ -4,6 +4,7 @@ import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.gui.options.TextProvider;
 
 public enum MultiDrawMode implements TextProvider {
+    AUTO("auto", "sodium.options.multidraw_mode.auto"),
     DIRECT("direct", "sodium.options.multidraw_mode.direct"),
     INDIRECT("indirect", "sodium.options.multidraw_mode.indirect"),
     INDIVIDUAL("individual", "sodium.options.multidraw_mode.individual");

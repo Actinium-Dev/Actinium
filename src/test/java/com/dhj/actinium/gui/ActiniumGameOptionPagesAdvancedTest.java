@@ -28,14 +28,15 @@ class ActiniumGameOptionPagesAdvancedTest {
     void resetUsesModesThatTheDeviceCanRun() {
         SodiumGameOptions config = new SodiumGameOptions();
         config.advanced.multiDrawMode = MultiDrawMode.INDIVIDUAL;
-        OptionPage page = ActiniumGameOptionPages.advanced(config, () -> false, () -> false, () -> false);
+        OptionPage page = ActiniumGameOptionPages.advanced(config, () -> false,
+                () -> MultiDrawMode.DIRECT, () -> false, () -> false);
         RsoOption draw = row(page, StandardOptions.Option.MULTIDRAW_MODE);
         RsoOption cull = row(page, OptionIdentifier.create("actinium", "gpu_culling_mode", GpuCullingMode.class));
 
         draw.resetToDefault();
         cull.resetToDefault();
 
-        assertEquals(MultiDrawMode.DIRECT, draw.getPendingValue());
+        assertEquals(MultiDrawMode.AUTO, draw.getPendingValue());
         assertTrue(draw.isValueAllowed(draw.getPendingValue()));
         assertFalse(draw.isValueAllowed(MultiDrawMode.INDIRECT));
         assertFalse(cull.isEnabled());
@@ -48,7 +49,7 @@ class ActiniumGameOptionPagesAdvancedTest {
         SodiumGameOptions config = new SodiumGameOptions();
         config.advanced.multiDrawMode = MultiDrawMode.INDIRECT;
         config.performance.gpuCullingMode = GpuCullingMode.COMPUTE;
-        OptionPage page = ActiniumGameOptionPages.advanced(config, () -> true,
+        OptionPage page = ActiniumGameOptionPages.advanced(config, () -> true, () -> MultiDrawMode.INDIRECT,
                 () -> config.advanced.multiDrawMode == MultiDrawMode.INDIRECT, () -> true);
         RsoOption draw = row(page, StandardOptions.Option.MULTIDRAW_MODE);
         RsoOption cull = row(page, OptionIdentifier.create("actinium", "gpu_culling_mode", GpuCullingMode.class));

@@ -74,8 +74,8 @@ public final class GpuCullingSettings {
     static boolean applyHardwareLimits(SodiumGameOptions options, boolean supportsIndirect, boolean supportsCompute) {
         MultiDrawMode draw = options.advanced.multiDrawMode;
         GpuCullingMode culling = options.performance.gpuCullingMode;
-        if (draw == MultiDrawMode.INDIRECT) {
-            options.advanced.multiDrawMode = MultiDrawModeResolver.defaultMode(supportsIndirect);
+        if (draw == MultiDrawMode.INDIRECT && !supportsIndirect) {
+            options.advanced.multiDrawMode = MultiDrawMode.AUTO;
         }
         if (!supportsIndirect || !supportsCompute) {
             options.performance.gpuCullingMode = GpuCullingMode.CPU_ONLY;

@@ -609,7 +609,7 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 `RenderSystem.supportsCompute()` 在 GLSM 初始化前后都按同一规则检测计算着色器：OpenGL 4.3 及以上提供核心支持，较低版本可通过 `ARB_compute_shader` 提供支持。
 
 地形剔除着色器 `chunk_cull.csh` 声明 `#version 430 core`，因此 `GpuCulling` 要求 OpenGL 4.3 及以上。仅当后端支持计算调度、SSBO 和间接多重绘制，且绘制模式为 `MultiDrawMode.INDIRECT`、剔除模式为 `COMPUTE` 时，区块存储才发布 section metadata 并执行 GPU 剔除。其余情况使用 `DefaultChunkRenderer` 的 CPU 批次。
-系统属性 `actinium.chunkMultiDrawMode` 与 GUI 的 MultiDraw 设置走同一解析路径。
+批量绘制设置默认使用 `AUTO`。支持间接绘制的 AMD Mesa OpenGL 驱动选择 `INDIRECT`，其余 OpenGL 驱动选择 `DIRECT`；SDL GPU 要求 `INDIRECT`。已保存的手动模式继续生效，硬件预设沿用普通预设只修改默认值、强制预设覆盖已保存值的规则。系统属性 `actinium.chunkMultiDrawMode` 优先于配置，后端要求优先于系统属性。批次组装与 GPU 剔除使用同一个解析结果。
 
 每个地形 pass 都有独立的可见条目与 indirect 命令区间，本地的 `water` 和 `translucent` 排序 pass
 分别准备、派发和选择，避免漏画或重复绘制。阴影 pass 使用自身列表并跳过玩家视锥的第二次剔除。
