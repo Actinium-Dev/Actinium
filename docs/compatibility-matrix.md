@@ -396,7 +396,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 
 | 组件               | 状态   | 接入方式                               | 备注               |
 |------------------|------|------------------------------------|------------------|
-| Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | 当前目标运行环境         |
+| Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | `0.6.13-alpha` 搭配 Actinium Debugger 和 ModularUI `3.3.0` 时，ModernConfig 的默认目录解析会在反混淆注册前加载 Forge `Loader`，造成 `MissingModsException.createGui()` 的 `VerifyError`。启动配置现从 `Launch.minecraftHome` 定位实例目录。分发包探针确认异常类可通过校验，并能从指定实例读取 JSON5；完整客户端回归待确认。 |
 | Modular Machinery CE | 已验证（基因构造器） | 条件 Mixin（成型模型批次与透明组状态） | GreedyCraft2-T 使用 MMCE 2.3.2、GeckoLib 3.0.31 与 Complementary Shaders v4.7.2，实机确认机器本体和玻璃罩恢复显示。见 [兼容说明](compat/modular-machinery-ce.md) |
 | Forge SplashProgress | 已验证（dev 与整合包启动） | GLSM 串行化 reset / VAO bind；字体 provider 按实例隔离，启动字体保留原始纹理和字宽 | issue #216 的 VAO 状态崩溃由 `7a5b9361` 修复；2026-12-02 修复 Cleanroom 0.6.13-alpha 下启动字体纹理对象不匹配引发的 `IllegalArgumentException`，用户确认元素之诗整合包正常启动且兼容龙核，详见 [兼容说明](compat/forge-splash-progress.md) |
 | Immersive Engineering | 部分（Solas V3.7b 场景已验证） | 无 Mixin（Iris `BlockTrans` 默认 blend 状态修正） | 0.12-98：Garden Cloche 玻璃不透明（issue #197）已由用户在 Solas V3.7b 下确认修复；ITT 3.2 与 Photon v1.3b 因各自 1.12.2 shader fallback 仍呈现泛白/发黑，详见 [docs/compat/immersiveengineering.md](compat/immersiveengineering.md) |

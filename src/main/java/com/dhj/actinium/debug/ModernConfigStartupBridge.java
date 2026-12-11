@@ -3,7 +3,6 @@ package com.dhj.actinium.debug;
 import cc.sirrus.modernconfig.api.ConfigFile;
 import cc.sirrus.modernconfig.api.ConfigFormat;
 import cc.sirrus.modernconfig.api.ModernConfigApi;
-import cc.sirrus.modernconfig.core.ConfigPathResolver;
 
 import java.nio.file.Path;
 
@@ -13,10 +12,6 @@ import java.nio.file.Path;
  */
 final class ModernConfigStartupBridge {
     private ModernConfigStartupBridge() {
-    }
-
-    static Path resolveConfigDir() {
-        return ConfigPathResolver.resolveConfigDir();
     }
 
     static ActiniumStartupDebugConfig.Snapshot loadSnapshot(Path configDir, String candidate) {

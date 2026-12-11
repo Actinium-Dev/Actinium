@@ -3,9 +3,11 @@ package com.dhj.actinium.debug;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.launchwrapper.Launch;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -62,14 +64,9 @@ public final class ActiniumStartupDebugConfig {
     }
 
     private static Path resolveConfigDir() {
-        if (isModernConfigAvailable()) {
-            try {
-                return ModernConfigStartupBridge.resolveConfigDir();
-            } catch (LinkageError | RuntimeException e) {
-                LOGGER.warn("Failed to resolve config directory via ModernConfig, falling back to ./config", e);
-            }
-        }
-        return Paths.get("config");
+        // ModernConfig's default directory lookup loads Forge classes before their remapper is installed.
+        File gameDir = Launch.minecraftHome;
+        return gameDir == null ? Paths.get("config") : gameDir.toPath().resolve("config");
     }
 
     static Snapshot loadSnapshot(Path configDir) {
