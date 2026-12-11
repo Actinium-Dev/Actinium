@@ -4,6 +4,7 @@ import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.particle.ParticleViewportCulling;
 import com.dhj.actinium.resourcepack.sky.FireworkDraw;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
@@ -162,7 +163,14 @@ public final class ParticleRunSplitter {
                 if (fireworkBlend) {
                     FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
                 } else {
-                    particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                    final int stateMask = particle instanceof IndependentParticleDraw independent
+                        ? independent.actinium$independentDrawStateMask() : 0;
+                    if (stateMask != 0) GLStateManager.pushState(stateMask);
+                    try {
+                        particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                    } finally {
+                        if (stateMask != 0) GLStateManager.popState();
+                    }
                 }
             } finally {
                 GbufferPrograms.endTranslucencyDeclaration(previous);

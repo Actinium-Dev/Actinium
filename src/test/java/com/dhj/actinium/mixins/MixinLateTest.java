@@ -72,6 +72,12 @@ class MixinLateTest {
             Set.copyOf(MixinLate.configsFor("mekanism"::equals, "mekanism.client.entity.ParticleLaser"::equals))
         );
 
+        String errorMarker = "zmaster587.libVulpes.entity.fx.FxErrorBlock";
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("libvulpes"::equals, name -> false)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(modId -> false, errorMarker::equals)));
+        assertEquals(Set.of("mixins.actinium.libvulpes.json"),
+            Set.copyOf(MixinLate.configsFor("libvulpes"::equals, errorMarker::equals)));
+
         assertEquals(
             Set.of("mixins.actinium.embers.json"),
             Set.copyOf(MixinLate.configsFor("embers"::equals, className -> false))
@@ -117,6 +123,7 @@ class MixinLateTest {
                 "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
+                "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
                 "mixins.actinium.librarianlib.json",
