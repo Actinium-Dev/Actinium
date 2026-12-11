@@ -474,7 +474,9 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 - **`shadows/`**：`ShadowRenderingState`（兼容 Iris 新旧 API 的阴影状态查询）、
   `ShadowMatrixAccess`（依赖 glsm 的 `InternalShadowRenderingState`）。
 - **`texture/`**：`SpriteExtension`、`TextureMapExtension` —— 精灵/纹理地图扩展
-  （动画帧、mipmap、上传数据访问）。
+  （动画帧、mipmap、上传数据访问）。`SpriteMipPixels` 先汇总各动画帧的透明度，再为方块精灵选择 mipmap
+  策略。二值 alpha 的树叶按各帧第零级的覆盖率生成缺失层；普通精灵沿用 Minecraft 的 mip 生成入口，
+  使用按 alpha 加权的颜色混合。资源包提供的 mip 层由生成器保留，Iris 单独生成 PBR 图集。
 
 ## shader/ 子项目（Iris 风格光影管线）
 
@@ -592,7 +594,7 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
   - `gui.*`：选项 GUI 框架（framework/frame/widgets/options/theme/console）、
     `SodiumGameOptions`。
   - 其它：`asm.ProxyClassGenerator`、`biome.BiomeColorCache`、`runtime.EmbeddiumRuntimeOptions`、
-    `texture.MipmapHelper`、`util.*`（集合、颜色、迭代器、随机、排序、任务）。
+    `texture.MipmapStrategy`、`util.*`（集合、颜色、迭代器、随机、排序、任务）。
 
 ### 地形顶点读取
 

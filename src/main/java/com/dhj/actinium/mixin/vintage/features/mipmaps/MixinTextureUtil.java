@@ -1,10 +1,9 @@
 package com.dhj.actinium.mixin.vintage.features.mipmaps;
 
+import dhj.embeddedt.embeddium.impl.texture.MipmapStrategy;
 import net.minecraft.client.renderer.texture.TextureUtil;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
-
-import static dhj.embeddedt.embeddium.impl.texture.MipmapHelper.weightedAverageColor;
 
 @Mixin(value = TextureUtil.class, priority = 900)
 public class MixinTextureUtil {
@@ -14,9 +13,6 @@ public class MixinTextureUtil {
      */
     @Overwrite
     private static int blendColors(int one, int two, int three, int four, boolean checkAlpha) {
-        // First blend horizontally, then blend vertically.
-        //
-        // This works well for the case where our change is the most impactful (grass side overlays)
-        return weightedAverageColor(weightedAverageColor(one, two), weightedAverageColor(three, four));
+        return MipmapStrategy.blend(one, two, three, four);
     }
 }

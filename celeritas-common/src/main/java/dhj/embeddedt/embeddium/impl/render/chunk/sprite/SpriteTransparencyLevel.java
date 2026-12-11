@@ -12,6 +12,20 @@ public enum SpriteTransparencyLevel {
         return level.ordinal() >= this.ordinal() ? level : this;
     }
 
+    /** Classifies packed colors with alpha in the high byte. */
+    public static SpriteTransparencyLevel of(int[] pixels) {
+        boolean hasHole = false;
+        for (int color : pixels) {
+            int alpha = color >>> 24;
+            if (alpha == 0) {
+                hasHole = true;
+            } else if (alpha < 255) {
+                return TRANSLUCENT;
+            }
+        }
+        return hasHole ? TRANSPARENT : OPAQUE;
+    }
+
     public interface Holder {
         SpriteTransparencyLevel embeddium$getTransparencyLevel();
 
