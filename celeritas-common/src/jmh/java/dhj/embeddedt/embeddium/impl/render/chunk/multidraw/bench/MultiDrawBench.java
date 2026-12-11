@@ -238,6 +238,7 @@ public class MultiDrawBench {
         var iterator = state.nextFrame().iterator(pass.isReverseOrder());
 
         int commands = 0;
+        var commandList = RenderDevice.INSTANCE.createCommandList();
 
         while (iterator.hasNext()) {
             ChunkRenderList renderList = iterator.next();
@@ -253,7 +254,7 @@ public class MultiDrawBench {
 
             if (batch != null) {
                 commands += batch.size();
-                batch.delete();
+                batch.delete(commandList);
             }
         }
 

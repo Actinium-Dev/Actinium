@@ -548,6 +548,8 @@ fence。环绕刷新按实际复制字节数计算，避免满环时起止位置
 tessellation 按页和 `TerrainRenderPass.TessellationKey` 缓存。缓冲重分配时重算偏移并使批次失效；
 空页和空索引缓冲释放时一并丢弃相关视图。绘制按 section 顺序连续分段，因此透明批次可以反复切换同一页。
 GPU 裁剪处理单页区域，多页区域由 CPU 组装命令。阴影体素化每次切页时重新选择顶点缓冲。
+网格变动会标记主视图和阴影的批次缓存失效。下次读取或重建批次时，有命令列表的入口回收旧命令缓冲。
+缓存和回收池释放缓冲时使用 `CommandList.deleteBuffer`，同步清除 Celeritas 的缓冲绑定记录。
 `DeviceMemoryStats` 累计所有页和共享索引缓冲的字节。方块实体经 `renderSectionBlockEntities` 分派，
 阴影收集复用该入口但不执行 TESR 绘制。
 

@@ -313,7 +313,7 @@ public final class BatchAssembler {
 
     private static void uploadBatch(CommandList commands, SectionRenderDataStorage storage, MultiDrawBatch batch) {
         if (batch.usesGpuBuffer()) {
-            GlMutableBuffer spare = storage.takeSpareBatchBuffer();
+            GlMutableBuffer spare = storage.takeSpareBatchBuffer(commands);
             if (spare != null) batch.adoptBuffer(spare);
         }
         batch.upload(commands);

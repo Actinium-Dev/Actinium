@@ -83,7 +83,7 @@ class ShadowBatchCacheGLTest extends GLStateManagerIntegrationFixture {
             if (renderer != null) renderer.delete(commands);
         } finally {
             try {
-                if (storage != null) storage.delete();
+                if (storage != null) storage.delete(commands);
             } finally {
                 RenderDevice.INSTANCE.makeInactive();
                 BatchAssembler.setBatchFactory(previousFactory);
@@ -121,7 +121,7 @@ class ShadowBatchCacheGLTest extends GLStateManagerIntegrationFixture {
         build(false);
         assertEquals(5, builds, "A mesh update invalidates both views");
         assertSame(build(true), build(true));
-        storage.delete();
+        storage.delete(commands);
         storage = null;
         assertFalse(GL15C.glIsBuffer(mainBuffer));
         assertFalse(GL15C.glIsBuffer(shadowBuffer));
@@ -152,7 +152,7 @@ class ShadowBatchCacheGLTest extends GLStateManagerIntegrationFixture {
 
         CachedBatch build(ChunkRenderList list) {
             var params = batchCacheParams(false);
-            CachedBatch previous = storage.getCachedMultiDrawBatch(params);
+            CachedBatch previous = storage.getCachedMultiDrawBatch(commands, params);
             CachedBatch result = getRegionBatch(commands, region, storage, list, CAMERA, pass, params);
             if (previous != result) builds++;
             return result;

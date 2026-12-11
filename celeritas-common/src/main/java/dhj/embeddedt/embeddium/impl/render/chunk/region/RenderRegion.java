@@ -145,7 +145,7 @@ public class RenderRegion {
 
     public void delete(CommandList commandList) {
         for (var storage : this.sectionRenderData.values()) {
-            storage.delete();
+            storage.delete(commandList);
         }
 
         this.sectionRenderData.clear();
@@ -195,14 +195,14 @@ public class RenderRegion {
         return storage;
     }
 
-    public void removeEmptyStorages() {
+    public void removeEmptyStorages(CommandList commandList) {
         if (this.sectionRenderData.isEmpty()) {
             return;
         }
 
         boolean anyRemoved = this.sectionRenderData.values().removeIf(s -> {
             if (s.isEmpty()) {
-                s.delete();
+                s.delete(commandList);
                 return true;
             } else {
                 return false;

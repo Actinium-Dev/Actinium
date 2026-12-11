@@ -261,7 +261,7 @@ public class RenderRegionManager {
                 TerrainCapture.installed(upload.section(), storage, upload.pass().name(), upload instanceof PendingMeshSortUpload);
             }
 
-            region.removeEmptyStorages();
+            region.removeEmptyStorages(commandList);
 
             if (region.getPassSetUpdateCount() != previousPassCookie) {
                 graphUpdateTrigger.run();

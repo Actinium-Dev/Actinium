@@ -4,8 +4,8 @@
 
 | 上游提交 | 同步安排 |
 | --- | --- |
-| [`d1bf18de`，#2402](https://github.com/GTNewHorizons/Angelica/pull/2402) | 第五批。已移植 macOS Metal 呈现卡死修复，待 Metal 实测。 |
-| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 先对照 Celeritas 2.6.3 与内置 `celeritas-common`，核对绘制、Iris 四边形编码和 mipmap 的行为差异。 |
+| [`d1bf18de`，#2402](https://github.com/GTNewHorizons/Angelica/pull/2402) | 第五批，[Actinium #414](https://github.com/Actinium-Dev/Actinium/pull/414) 已合并（`a9356b4d6`），待 Metal 实测。 |
+| [`3372b338`，#2403](https://github.com/GTNewHorizons/Angelica/pull/2403) | 第六批，间接绘制缓冲释放修复已实机验证。其余差异见下文。 |
 | [`99cdd4c6`，#2405](https://github.com/GTNewHorizons/Angelica/pull/2405) | 在 #2403 后评估自动选择地形多重绘制，核对现有硬件预设和手动选择的优先级。 |
 | [`3465fffb`，#2395](https://github.com/GTNewHorizons/Angelica/pull/2395) | 对照现有视频设置扩展接口，核对第三方选项注册能力。 |
 
@@ -17,3 +17,21 @@
 - `actinium-debugger-beta-0.1.1-angelica-sync5.jar.disabled`：`3a126b05152a3a811192281b6de2d1b7909275264241ba901c76ba21af118ec3`
 
 第四批测试包备份到同一实例的 `actinium-backups/angelica-sync5-20261211-094931/`。
+
+第六批分支为 `fix/angelica-celeritas-263`。对照 Celeritas `2.6.3-GTNH`（`f6fdc2a1a`）：
+
+| Celeritas 提交 | Actinium 处理情况 |
+| --- | --- |
+| `550ab5058`、`dba8dae50` | 已适配。更换网格会标记缓存失效，读写缓存时回收旧批次；临时批次、缓存批次和未复用的命令缓冲统一经命令列表释放。36 项 OpenGL 测试通过，包括主视图与阴影缓存、多页地形、GPU 裁剪和命令缓冲解除映射。 |
+| `42fdea60f`、`4e7d1b272`、`b68ccc600`、`4649953e0`、`b6186179b`、`33c5c6aa8` | 已有区域分页、SSBO 顶点读取、主视图与阴影缓存分离、命令缓冲复用、上传 fence 合并和原子内存计数。 |
+| `572dd07ad`、`96e365dc1`、`f1a2ca8d8` | Actinium 的地形 renderer 已按实例选择绘制模式，使用现有的批次组装和执行入口。 |
+| `7ad431053`、`8d94f3174` | Actinium 已检测间接绘制能力，并有显卡预设和手动模式。Mesa radeonsi 自动选择与 #2405 一起核对。 |
+| `6596260bb` | `QuadRelativeIrisVertexType` 已将法线、切线和中心 UV 按光影包需求存入四边形头部，`at_midBlock` 继续逐顶点保存。 |
+| `65ffb8570`、`dd9dd8244`、`90f702fb3` | 1.12.2 线性雾已在起雾距离前返回，游戏内未启用上游新版的双距离段；OpenGL 3.0/3.1 的 GLSL 1.30 改动低于 Actinium 的 OpenGL 3.3 core 最低要求。 |
+| `fe2c633a2` | 待适配淡入优化。Actinium 上传区块年龄，由着色器计算进度；上游直接上传进度，连续绘制已淡入完成的区域时跳过重复上传。需核对 CPU 和 GPU 裁剪路径。 |
+| `bf0eff592`、`709cc86cd`、`1074e0d38` | 待评估 RGSS 选项。Actinium 尚无此地形采样模式；旧版图集缺少边缘填充时，上游分别限制两个相邻 mip 层的采样范围，再混合结果。JVMDowngrader 的方法可见性修复随该实现。 |
+| `6191532a1` | 待单独验证 mipmap 覆盖率。上游为树叶调整低分辨率层的 alpha，使通过阈值的面积接近原图，并把镂空地形阈值从 `0.1` 调到 `0.5`。Actinium 保留 `0.1`，现有透明边缘颜色处理跳过树叶。两项需一起验证，覆盖资源包 mipmap 和 Forge 模型。 |
+
+`check build :celeritas-common:compileJmhJava` 通过，正式分发包和调试探针的 Forge 加载测试通过。`Actinium-beta-0.1.1-angelica-sync6.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两份文件的 SHA-256 均与构建产物一致。第五批文件备份到该实例下的 `actinium-backups/angelica-sync6-20261211-101719/`。
+
+实机回归（2026-12-11）：用户在 `crl_t` 实例使用间接多重绘制完成测试，确认画面无异常。客户端日志记录了无光影和 `Revelation-dev.zip` 下的 CPU 剔除、切换至 GPU 计算剔除以及退出并重新进入世界；未记录地形绘制相关 GL 错误，客户端正常退出。

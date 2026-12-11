@@ -3,6 +3,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk.data;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
+import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
@@ -101,6 +102,7 @@ public class SectionRenderDataStorage {
     private CachedBatch firstCachedBatch;
     private BatchCacheParams secondBatchParams;
     private CachedBatch secondCachedBatch;
+    private boolean cachedBatchesStale;
 
     /**
      * Holds the GL buffers of discarded batches until the rebuild for the same slot takes them over, so a rebuilt
@@ -379,7 +381,9 @@ public class SectionRenderDataStorage {
                         localSectionIndex);
     }
 
-    public @Nullable CachedBatch getCachedMultiDrawBatch(BatchCacheParams params) {
+    public @Nullable CachedBatch getCachedMultiDrawBatch(CommandList commands, BatchCacheParams params) {
+        this.retireStaleBatches(commands);
+
         if (params.equals(firstBatchParams)) {
             return firstCachedBatch;
         } else if (params.equals(secondBatchParams)) {
@@ -389,16 +393,18 @@ public class SectionRenderDataStorage {
         }
     }
 
-    public void storeCachedMultiDrawBatch(BatchCacheParams params, CachedBatch batch) {
+    public void storeCachedMultiDrawBatch(CommandList commands, BatchCacheParams params, CachedBatch batch) {
+        this.retireStaleBatches(commands);
+
         if (params.equals(firstBatchParams) || firstBatchParams == null) {
             if (firstCachedBatch != null) {
-                this.discardCachedBatch(firstCachedBatch);
+                this.discardCachedBatch(commands, firstCachedBatch);
             }
             firstBatchParams = params;
             firstCachedBatch = batch;
         } else {
             if (secondCachedBatch != null) {
-                this.discardCachedBatch(secondCachedBatch);
+                this.discardCachedBatch(commands, secondCachedBatch);
             }
             secondBatchParams = params;
             secondCachedBatch = batch;
@@ -406,22 +412,32 @@ public class SectionRenderDataStorage {
     }
 
     public void invalidateCachedBatches() {
+        this.cachedBatchesStale = true;
+    }
+
+    private void retireStaleBatches(CommandList commands) {
+        if (!this.cachedBatchesStale) {
+            return;
+        }
+
         if (firstCachedBatch != null) {
-            this.discardCachedBatch(firstCachedBatch);
+            this.discardCachedBatch(commands, firstCachedBatch);
             firstCachedBatch = null;
         }
         if (secondCachedBatch != null) {
-            this.discardCachedBatch(secondCachedBatch);
+            this.discardCachedBatch(commands, secondCachedBatch);
             secondCachedBatch = null;
         }
         firstBatchParams = null;
         secondBatchParams = null;
+        this.cachedBatchesStale = false;
     }
 
     /**
      * {@return the buffer of a discarded batch for a new batch to upload into, or {@code null} when none is held}
      */
-    public @Nullable GlMutableBuffer takeSpareBatchBuffer() {
+    public @Nullable GlMutableBuffer takeSpareBatchBuffer(CommandList commands) {
+        this.retireStaleBatches(commands);
         return this.batchBufferRecycler.take();
     }
 
@@ -429,31 +445,42 @@ public class SectionRenderDataStorage {
      * Discards the cached batch of {@code params} ahead of its rebuild so that the new batch can take over its
      * buffer. The params stay in place, so {@link #storeCachedMultiDrawBatch} puts the new batch in the same slot.
      */
-    public void retireCachedMultiDrawBatch(BatchCacheParams params) {
+    public void retireCachedMultiDrawBatch(CommandList commands, BatchCacheParams params) {
+        this.retireStaleBatches(commands);
+
         if (params.equals(firstBatchParams)) {
             if (firstCachedBatch != null) {
-                this.discardCachedBatch(firstCachedBatch);
+                this.discardCachedBatch(commands, firstCachedBatch);
                 firstCachedBatch = null;
             }
         } else if (params.equals(secondBatchParams)) {
             if (secondCachedBatch != null) {
-                this.discardCachedBatch(secondCachedBatch);
+                this.discardCachedBatch(commands, secondCachedBatch);
                 secondCachedBatch = null;
             }
         }
     }
 
-    private void discardCachedBatch(CachedBatch batch) {
+    private void discardCachedBatch(CommandList commands, CachedBatch batch) {
         if (EmbeddiumRuntimeOptions.reuseIndirectTerrainBuffers()) {
-            batch.detachBuffers(buffer -> this.batchBufferRecycler.retire(buffer, GlMutableBuffer::delete));
+            batch.detachBuffers(buffer -> this.batchBufferRecycler.retire(buffer, commands::deleteBuffer));
         }
-        batch.delete();
+        batch.delete(commands);
     }
 
-    public void delete() {
+    public void delete(CommandList commands) {
         if (captureMeshes != null) Arrays.fill(captureMeshes, null);
-        this.invalidateCachedBatches();
-        this.batchBufferRecycler.drain(GlMutableBuffer::delete);
+        if (firstCachedBatch != null) {
+            firstCachedBatch.delete(commands);
+            firstCachedBatch = null;
+        }
+        if (secondCachedBatch != null) {
+            secondCachedBatch.delete(commands);
+            secondCachedBatch = null;
+        }
+        firstBatchParams = null;
+        secondBatchParams = null;
+        this.batchBufferRecycler.drain(commands::deleteBuffer);
 
         this.releaseAllSectionMeta();
 

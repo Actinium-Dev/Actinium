@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
+import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
@@ -149,6 +150,7 @@ class GpuDrivenChunkCullerGLTest extends GLStateManagerIntegrationFixture {
         private final int outputSlots = SECOND_OUTPUT_BASE + 1;
 
         private CullFixture() {
+            RenderDevice.INSTANCE.makeActive();
             try {
                 assertTrue(this.culler.ensureReady(), "chunk_cull.csh did not compile or link on this driver");
 
@@ -218,9 +220,13 @@ class GpuDrivenChunkCullerGLTest extends GLStateManagerIntegrationFixture {
         public void close() {
             this.culler.shutdown();
             this.meta.shutdown();
-            this.storage.delete();
-            GLSMBuffers.glDeleteBuffers(this.visibleBuffer);
-            GLSMBuffers.glDeleteBuffers(this.indirectBuffer);
+            try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+                this.storage.delete(commands);
+                GLSMBuffers.glDeleteBuffers(this.visibleBuffer);
+                GLSMBuffers.glDeleteBuffers(this.indirectBuffer);
+            } finally {
+                RenderDevice.INSTANCE.makeInactive();
+            }
         }
     }
 

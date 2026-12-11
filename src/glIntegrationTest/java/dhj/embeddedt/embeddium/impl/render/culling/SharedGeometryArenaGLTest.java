@@ -209,16 +209,16 @@ class SharedGeometryArenaGLTest extends GLStateManagerIntegrationFixture {
         CachedBatch cached = BatchAssembler.createCachedBatch(this.region, storage, renderList(sectionIndex), CAMERA,
                 VANILLA_LIKE_PASS, false, this.commandList, MultiDrawMode.DIRECT,
                 (commandList, region, pass, page) -> tessellation);
-        storage.storeCachedMultiDrawBatch(params, cached);
+        storage.storeCachedMultiDrawBatch(this.commandList, params, cached);
 
-        assertSame(cached, storage.getCachedMultiDrawBatch(params), "the assembled batch is cached under its key");
+        assertSame(cached, storage.getCachedMultiDrawBatch(this.commandList, params), "the assembled batch is cached under its key");
         assertSame(tessellation, cached.getTessellation(),
                 "a batch that holds commands carries the tessellation of its pass");
 
         this.region.update(this.commandList);
 
         assertNull(resources.getIndexArena(), "an index arena without allocations is released");
-        assertNull(storage.getCachedMultiDrawBatch(params),
+        assertNull(storage.getCachedMultiDrawBatch(this.commandList, params),
                 "the released index arena invalidates the batches assembled from it");
         assertNull(resources.getTessellation(VANILLA_LIKE_PASS.tessellationKey()),
                 "the tessellations that bind the released arena are dropped with it");
@@ -239,15 +239,15 @@ class SharedGeometryArenaGLTest extends GLStateManagerIntegrationFixture {
                 MultiDrawMode.DIRECT, (commandList, region, pass, page) -> {
                     throw new AssertionError("a batch without commands must not ask for a tessellation");
                 });
-        storage.storeCachedMultiDrawBatch(params, cached);
+        storage.storeCachedMultiDrawBatch(this.commandList, params, cached);
 
         assertNull(cached.getTessellation(), "a batch without commands carries no tessellation");
-        assertSame(cached, storage.getCachedMultiDrawBatch(params), "an empty batch is cached like any other");
+        assertSame(cached, storage.getCachedMultiDrawBatch(this.commandList, params), "an empty batch is cached like any other");
 
         this.region.update(this.commandList);
 
         assertNull(this.region.getResources(), "a region whose arena holds no allocation releases its resources");
-        assertNull(storage.getCachedMultiDrawBatch(params),
+        assertNull(storage.getCachedMultiDrawBatch(this.commandList, params),
                 "releasing the resources invalidates the cached batches of the region");
     }
 

@@ -1,12 +1,16 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferMapFlags;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferMapping;
+import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.DirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.IndirectMultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatchFactory;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
+import dhj.embeddedt.embeddium.impl.gl.util.EnumBitField;
 import dhj.embeddedt.embeddium.impl.render.chunk.DefaultChunkRenderer;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
@@ -97,7 +101,7 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             try {
                 if (this.storage != null) {
-                    this.storage.delete();
+                    this.storage.delete(this.commandList);
                 }
             } finally {
                 try {
@@ -146,10 +150,31 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
         this.storage.invalidateCachedBatches();
         assertTrue(GL15C.glIsBuffer(spare), "invalidation holds the buffer for reuse");
 
-        this.storage.delete();
+        this.storage.delete(this.commandList);
         this.storage = null;
 
         assertFalse(GL15C.glIsBuffer(spare), "the held-back buffer must not outlive its storage");
+    }
+
+    @Test
+    void deletingTheStorageUnmapsActiveAndRecycledBuffers() {
+        var recycledKey = SectionRenderDataStorage.BatchCacheParams.of(false, 0);
+        var activeKey = SectionRenderDataStorage.BatchCacheParams.of(false, 1);
+        var recycled = this.cacheMappedBuffer(recycledKey);
+        this.storage.invalidateCachedBatches();
+        assertNull(this.storage.getCachedMultiDrawBatch(this.commandList, recycledKey));
+        assertFalse(recycled.isDisposed(), "the recycled buffer stays alive until the storage is deleted");
+
+        var active = this.cacheMappedBuffer(activeKey);
+        int recycledName = recycled.getBufferObject().handle();
+        int activeName = active.getBufferObject().handle();
+        this.storage.delete(this.commandList);
+        this.storage = null;
+
+        assertTrue(recycled.isDisposed(), "deletion unmaps the buffer in the recycler");
+        assertTrue(active.isDisposed(), "deletion unmaps the buffer owned by the cached batch");
+        assertFalse(GL15C.glIsBuffer(recycledName));
+        assertFalse(GL15C.glIsBuffer(activeName));
     }
 
     @Test
@@ -222,7 +247,7 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
         assertDirectWithoutBuffer(rebuilt, "the rebuilt direct batch");
         assertTrue(GL15C.glIsBuffer(spare), "the spare buffer stays with the storage");
 
-        this.storage.delete();
+        this.storage.delete(this.commandList);
         this.storage = null;
 
         assertFalse(GL15C.glIsBuffer(spare), "the storage still held the spare and frees it on delete");
@@ -233,6 +258,17 @@ class BatchBufferRecyclingGLTest extends GLStateManagerIntegrationFixture {
         assertInstanceOf(DirectMultiDrawBatch.class, batch, subject + " assembles a direct batch");
         assertFalse(batch.usesGpuBuffer(), subject + " keeps its commands in CPU memory");
         assertNull(cached.detachBuffer(), subject + " takes over no GL buffer");
+    }
+
+    private GlBufferMapping cacheMappedBuffer(SectionRenderDataStorage.BatchCacheParams key) {
+        var buffer = this.commandList.createMutableBuffer();
+        this.commandList.allocateStorage(buffer, Integer.BYTES, GlBufferUsage.STATIC_DRAW);
+        var mapping = this.commandList.mapBuffer(buffer, 0, Integer.BYTES, EnumBitField.of(GlBufferMapFlags.WRITE));
+        var batch = new IndirectMultiDrawBatch(1);
+        batch.adoptBuffer(buffer);
+        this.storage.storeCachedMultiDrawBatch(this.commandList, key,
+                new CachedBatch(batch, null, new byte[0], 0, 0, 1, 0, 1, 0, 1));
+        return mapping;
     }
 
     private CachedBatch build(ChunkRenderList list) {

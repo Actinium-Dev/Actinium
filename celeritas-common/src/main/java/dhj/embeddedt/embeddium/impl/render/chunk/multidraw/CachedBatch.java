@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.multidraw;
 
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
+import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
@@ -68,7 +69,7 @@ public class CachedBatch {
 
     /**
      * Takes the GL buffer this batch uploaded into away from it, so a rebuilt batch can take it over and
-     * {@link #delete()} leaves it alive.
+     * {@link #delete(CommandList)} leaves it alive.
      *
      * @return the buffer, or {@code null} when this cached batch has no GL buffer of its own
      */
@@ -90,11 +91,13 @@ public class CachedBatch {
         }
     }
 
-    public void delete() {
+    public void delete(CommandList commands) {
         if (this.batch != null) {
-            this.batch.delete();
+            this.batch.delete(commands);
         }
-        for (var draw : this.pageBatches) draw.batch().delete();
+        for (var draw : this.pageBatches) {
+            draw.batch().delete(commands);
+        }
     }
 
     /** Draws a consecutive set of sections using the same geometry page. */

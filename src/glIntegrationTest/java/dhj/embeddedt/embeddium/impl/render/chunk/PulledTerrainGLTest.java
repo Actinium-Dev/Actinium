@@ -109,7 +109,7 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                 var camera = new CameraTransform(0, 0, 0);
                 var cached = BatchAssembler.createCachedBatch(region, storage, list, camera, pass, false,
                         commands, MultiDrawMode.DIRECT, (cmd, r, p, page) -> null);
-                storage.storeCachedMultiDrawBatch(params, cached);
+                storage.storeCachedMultiDrawBatch(commands, params, cached);
                 storage.removeIndexBuffer(1);
                 var replacement = makeQuadIndices();
                 try {
@@ -119,11 +119,11 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                 } finally {
                     replacement.free();
                 }
-                assertNull(storage.getCachedMultiDrawBatch(params));
+                assertNull(storage.getCachedMultiDrawBatch(commands, params));
                 assertSame(owner, storage.getGeometryArena(1));
                 cached = BatchAssembler.createCachedBatch(region, storage, list, camera, pass, false,
                         commands, MultiDrawMode.DIRECT, (cmd, r, p, page) -> null);
-                storage.storeCachedMultiDrawBatch(params, cached);
+                storage.storeCachedMultiDrawBatch(commands, params, cached);
                 assertEquals(List.of(resources.getGeometryPage(0), resources.getGeometryPage(1), resources.getGeometryPage(0)),
                         cached.getPageBatches().stream().map(draw -> draw.page()).toList());
 
