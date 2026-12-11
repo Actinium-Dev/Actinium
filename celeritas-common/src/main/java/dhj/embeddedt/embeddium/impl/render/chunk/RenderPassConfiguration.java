@@ -3,6 +3,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 
 import java.util.Collection;
@@ -16,9 +17,22 @@ public record RenderPassConfiguration<R>(Map<R, Material> chunkRenderTypeToMater
                                       Material defaultCutoutMippedMaterial,
                                       Material defaultTranslucentMaterial,
                                       Material defaultFluidMaterial,
-                                      Map<String, Material> namedMaterials) {
+                                      Map<String, Material> namedMaterials,
+                                      TerrainSampling terrainSampling) {
     public RenderPassConfiguration {
         namedMaterials = Map.copyOf(namedMaterials);
+        Objects.requireNonNull(terrainSampling, "terrainSampling");
+    }
+
+    public RenderPassConfiguration(Map<R, Material> chunkRenderTypeToMaterialMap,
+                                   Map<R, Collection<TerrainRenderPass>> vanillaRenderStages,
+                                   Material defaultSolidMaterial,
+                                   Material defaultCutoutMippedMaterial,
+                                   Material defaultTranslucentMaterial,
+                                   Material defaultFluidMaterial,
+                                   Map<String, Material> namedMaterials) {
+        this(chunkRenderTypeToMaterialMap, vanillaRenderStages, defaultSolidMaterial, defaultCutoutMippedMaterial,
+                defaultTranslucentMaterial, defaultFluidMaterial, namedMaterials, TerrainSampling.NATIVE);
     }
 
     public RenderPassConfiguration(Map<R, Material> chunkRenderTypeToMaterialMap,
@@ -28,7 +42,7 @@ public record RenderPassConfiguration<R>(Map<R, Material> chunkRenderTypeToMater
                                    Material defaultTranslucentMaterial,
                                    Material defaultFluidMaterial) {
         this(chunkRenderTypeToMaterialMap, vanillaRenderStages, defaultSolidMaterial, defaultCutoutMippedMaterial,
-                defaultTranslucentMaterial, defaultFluidMaterial, Map.of());
+                defaultTranslucentMaterial, defaultFluidMaterial, Map.of(), TerrainSampling.NATIVE);
     }
 
     /** Resolves an extra material scheduled alongside a vanilla render stage. */
@@ -46,7 +60,9 @@ public record RenderPassConfiguration<R>(Map<R, Material> chunkRenderTypeToMater
                 defaultSolidMaterial,
                 defaultCutoutMippedMaterial,
                 defaultTranslucentMaterial,
-                defaultTranslucentMaterial);
+                defaultTranslucentMaterial,
+                Map.of(),
+                TerrainSampling.NATIVE);
     }
 
     @Deprecated

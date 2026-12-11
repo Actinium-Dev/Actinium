@@ -2,11 +2,17 @@ package dhj.embeddedt.embeddium.impl.render.chunk.shader;
 
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
 
 import java.util.List;
 
-public record ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> components, TerrainRenderPass pass) {
+public record ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> components, TerrainRenderPass pass,
+                                 TerrainSampling sampling) {
     private static final String RDH_FACTOR_ATTRIBUTE = "a_RdhFactor";
+
+    public ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> components, TerrainRenderPass pass) {
+        this(components, pass, TerrainSampling.NATIVE);
+    }
 
     public ShaderConstants constants() {
         return this.constants(true);
@@ -39,6 +45,10 @@ public record ChunkShaderOptions(List<ChunkShaderComponent.Factory<?>> component
 
         if (this.pass.chunkFadeInDurationMs() > 0) {
             constants.add("USE_CHUNK_FADE_IN");
+        }
+
+        if (includeBilinearCorrection) {
+            this.sampling.addDefines(constants);
         }
 
         constants.addAll(pass.extraDefines());

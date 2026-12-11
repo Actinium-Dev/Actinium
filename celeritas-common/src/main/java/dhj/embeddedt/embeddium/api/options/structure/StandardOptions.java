@@ -94,5 +94,6 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> ASYNC_GRAPH_SEARCH = OptionIdentifier.create(EMBEDDIUM_MOD_ID, "async_graph_search");
         public static final OptionIdentifier<Void> RASTER_OCCLUSION_CULLING = OptionIdentifier.create(EMBEDDIUM_MOD_ID, "raster_occlusion_culling");
         public static final OptionIdentifier<Void> CHUNK_FADE_IN_DURATION = OptionIdentifier.create(EMBEDDIUM_MOD_ID, "chunk_fade_in_duration");
+        public static final OptionIdentifier<Void> RGSS_TEXTURE_FILTERING = OptionIdentifier.create(EMBEDDIUM_MOD_ID, "rgss_texture_filtering");
     }
 }

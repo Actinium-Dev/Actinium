@@ -29,7 +29,7 @@
 | `6596260bb` | `QuadRelativeIrisVertexType` 已将法线、切线和中心 UV 按光影包需求存入四边形头部，`at_midBlock` 继续逐顶点保存。 |
 | `65ffb8570`、`dd9dd8244`、`90f702fb3` | 1.12.2 线性雾已在起雾距离前返回，游戏内未启用上游新版的双距离段；OpenGL 3.0/3.1 的 GLSL 1.30 改动低于 Actinium 的 OpenGL 3.3 core 最低要求。 |
 | `fe2c633a2` | 第七批已适配。CPU 计算各 section 的淡入进度，连续绘制已完成淡入的区域时复用当前 program 的全 1 uniform 数组。CPU 与 GPU 剔除共用该绘制入口，自动化与实机验证通过。 |
-| `bf0eff592`、`709cc86cd`、`1074e0d38` | 待评估 RGSS 选项。Actinium 尚无此地形采样模式；旧版图集缺少边缘填充时，上游分别限制两个相邻 mip 层的采样范围，再混合结果。JVMDowngrader 的方法可见性修复随该实现。 |
+| `bf0eff592`、`709cc86cd`、`1074e0d38` | 第九批已适配 RGSS 地形采样。通过图集边缘遮罩限制旋转网格采样范围，无法安全按精灵边界限制采样的图集单元使用原生采样；选项默认关闭，并在无 mipmap、SDL GPU 和 legacy GLSL 路径使用原生采样。 |
 | `6191532a1` | 待单独验证 mipmap 覆盖率。上游为树叶调整低分辨率层的 alpha，使通过阈值的面积接近原图，并把镂空地形阈值从 `0.1` 调到 `0.5`。Actinium 保留 `0.1`，现有透明边缘颜色处理跳过树叶。两项需一起验证，覆盖资源包 mipmap 和 Forge 模型。 |
 
 `check build :celeritas-common:compileJmhJava` 通过，正式分发包和调试探针的 Forge 加载测试通过。`Actinium-beta-0.1.1-angelica-sync6.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两份文件的 SHA-256 均与构建产物一致。第五批文件备份到该实例下的 `actinium-backups/angelica-sync6-20261211-101719/`。
@@ -56,3 +56,7 @@
 `Actinium-beta-0.1.1-angelica-sync8.jar` 已部署到 `crl_t` 的 `versions/1.12.2-Forge/mods`，调试插件保持禁用，两个文件的 SHA-256 均与构建产物一致。第七批文件备份至 `actinium-backups/angelica-sync8-20261211-122836/`。实机待验证：打开高级设置，将批量绘制模式从 `Indirect` 切到自动，检查 NVIDIA/OpenGL 显示「自动（Direct）」且 GPU 计算剔除不可选；切回 `Indirect` 后验证 GPU 计算剔除、地形画面及重启后的设置。
 
 第八批文本修订保留原有说明与手动模式名称，中、英、俄各新增自动模式名称和显示实际模式的格式。修订包通过 `check build`，包内三份语言文件与源码一致，部署文件的 SHA-256 与构建产物一致。修订前的第八批文件备份至 `actinium-backups/angelica-sync8-text-20261211-130357/`。
+
+第九批分支为 `feat/angelica-rgss`。新增可选 RGSS 纹理过滤，按图集精灵矩形生成 mipmap 对齐的边缘遮罩，shader 对相邻 mip 层执行受边界限制的旋转网格采样。纹理过滤关闭、未启用 mipmap、SDL GPU 或 legacy GLSL 时沿用原生采样。
+
+2026-12-11，`check --no-daemon`、5 项 `AtlasEdgeMaskTest` 和 2 项地形采样 OpenGL 集成测试通过。测试包已部署到 `crl_t` 实例的 `versions/1.12.2-Forge/mods`，等待实机验证。

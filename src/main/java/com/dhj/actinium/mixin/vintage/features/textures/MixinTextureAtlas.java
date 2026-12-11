@@ -29,14 +29,18 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
     @Final
     private Map<String, TextureAtlasSprite> mapUploadedSprites;
 
+    @Shadow
+    private int mipmapLevels;
+
     private QuadTree<TextureAtlasSprite> celeritas$quadTree;
 
-    private int celeritas$width, celeritas$height;
+    private int celeritas$width, celeritas$height, celeritas$mipLevel;
 
     @Inject(method = "loadTextureAtlas", at = @At("RETURN"))
     private void generateQuadTree(CallbackInfo ci, @Local(ordinal = 0) Stitcher stitcher) {
         this.celeritas$width = stitcher.getCurrentWidth();
         this.celeritas$height = stitcher.getCurrentHeight();
+        this.celeritas$mipLevel = this.mipmapLevels;
         Rect2i treeRect = new Rect2i(0, 0, celeritas$width, celeritas$height);
         int minSize = this.mapUploadedSprites.values().stream().mapToInt(sprite -> Math.max(sprite.getIconWidth(), sprite.getIconHeight())).min().getAsInt();
         this.celeritas$quadTree = new QuadTree<>(treeRect, minSize, this.mapUploadedSprites.values(), sprite -> new Rect2i(sprite.getOriginX(), sprite.getOriginY(), sprite.getIconWidth(), sprite.getIconHeight()));
@@ -66,6 +70,24 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
     @Override
     public int celeritas$getAtlasHeight() {
         return this.celeritas$height;
+    }
+
+    @Override
+    public int celeritas$getMipLevel() {
+        return this.celeritas$mipLevel;
+    }
+
+    @Override
+    public int[] celeritas$getSpriteRects() {
+        int[] rects = new int[this.mapUploadedSprites.size() * 4];
+        int i = 0;
+        for (TextureAtlasSprite sprite : this.mapUploadedSprites.values()) {
+            rects[i++] = sprite.getOriginX();
+            rects[i++] = sprite.getOriginY();
+            rects[i++] = sprite.getIconWidth();
+            rects[i++] = sprite.getIconHeight();
+        }
+        return rects;
     }
 
     @Override
