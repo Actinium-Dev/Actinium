@@ -124,6 +124,7 @@ import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntSupplier;
 
@@ -756,14 +757,14 @@ public class GLStateManager {
     }
 
     static void init(Runnable initCallback) {
+        final String glVendor = RENDER_BACKEND.getString(GL11.GL_VENDOR);
+        VENDOR = glVendor == null ? Vendor.UNKNOWN : Vendor.getVendor(glVendor.toLowerCase(Locale.ROOT));
         RenderSystem.initRenderer();
 
         DEFAULT_DRAW_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
 
-        final String glVendor = RENDER_BACKEND.getString(GL11.GL_VENDOR);
         final String glRenderer = RENDER_BACKEND.getString(GL11.GL_RENDERER);
         final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
-        VENDOR = Vendor.getVendor(glVendor != null ? glVendor.toLowerCase() : "");
         final String pojavRenderer = System.getenv("POJAV_RENDERER");
         final int[] parsedVersion = HardwareSnapshot.parseMajorMinor(glVersion);
         final String backendName = RENDER_BACKEND.isSDLGPU() ? "sdl_gpu" : (RenderSystem.isGLES() ? "gles" : "opengl");
