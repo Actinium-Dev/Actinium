@@ -450,6 +450,15 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | Farmers-Future-Delight | 已验证 | 兼容门控（`compat/farmersfuturedelight`：mesher 补含水方块的 translucent 层，含水渲染按水身份与 fluid 材质写出） | 含水方块的水面在光影下按承载方块材质渲染（没有波浪/反射/折射，包侧水下雾与水体合成不生效）：模组的水面 quads 只在 TRANSLUCENT 层输出，而它让原版方块进入该层、让水面带上水的 `mc_Entity` 各靠一处 OptiFine 侧 ASM，Actinium 的区块管线都不经过；识别依据为 `waterlogged` 属性、`Material.WATER` 与水面模型类名，不引用模组类。1.5.1 已由用户实机确认（Actinium `ef89ffd9`、Complementary Unbound r5.9.3 与 MakeUp-UltraFast 9.4c，2026-11-05）；stored-fluid 路径与非水流体见 [docs/compat/farmersfuturedelight.md](compat/farmersfuturedelight.md) |
 | Journey Into The Light | 已验证 | 无模组注入（延迟管线未启用 `gbuffers_entities_translucent` 且未开启 `separateEntityDraws` 时，将主视图 Forge pass 1 实体前置到 `deferred` 之前绘制） | 1.0.5：Boss 战利品水晶 `EntityBossCrystal` 仅在 Forge pass 1 绘制，Photon v1.2a 默认关闭 `USE_SEPARATE_ENTITY_DRAWS` 并禁用 `gbuffers_entities_translucent`，实体回退至写 G-Buffer 的 `gbuffers_entities` 导致 pass 1 绘制晚于 `deferred` 阶段而不显示；2026-12-06 用户在 Photon v1.2a 与 ComplementaryUnbound r5.10 下实机确认修复通过，详见 [docs/compat/journey-into-the-light.md](compat/journey-into-the-light.md) |
 
+## Windows Intel OpenGL 低帧
+
+在 Windows 上使用 Intel Arc A310（驱动 `32.0.101.9261`、OpenGL 4.6 Core）时，关闭光影、视距 2、使用 `Individual` 和 CPU 剔除仍持续低帧。
+Tracy 记录的 `TERRAIN_SOLID` GPU 耗时中位数为 62.8 ms。单独调整纹理采样和垂直距离裁剪后仍可复现。
+
+GLSM 在选择 DSA 实现前读取 `GL_VENDOR`，对 Windows Intel 桌面 OpenGL 使用 `DSAUnsupported` 的绑定式操作。
+测试者在基于 `8a2f97211` 的测试包中确认启动日志出现 `Detected Intel drivers on Windows, disabling DSA.`，原场景低帧消失。
+实测覆盖上述 Arc A310 无光影场景。[问题与性能记录](https://github.com/Actinium-Dev/Actinium/issues/428) · [Angelica #1718](https://github.com/GTNewHorizons/Angelica/pull/1718)
+
 ## 第三人称相机与阴影
 
 2026-11-26，修复相机眼高重复计算、主视图世界坐标重建参考点不一致，以及 viewport 和阴影视锥裁剪的重复平移。自动化数值与可见性回归覆盖第一人称、第三人称和不同相机朝向。游戏画面与性能尚未实测，验证场景见[第三人称阴影说明](compat/third-person-shadows.md)。

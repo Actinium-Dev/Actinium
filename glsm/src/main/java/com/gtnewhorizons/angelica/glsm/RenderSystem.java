@@ -81,6 +81,42 @@ public class RenderSystem {
 
     private static boolean rendererInitialized;
 
+    static boolean disableDsaForDriver(Vendor vendor, String osName) {
+        return vendor == Vendor.INTEL && osName.regionMatches(true, 0, "Windows", 0, 7);
+    }
+
+    private static DSAAccess selectDsa() {
+        if (isGLES) {
+            GLStateManager.LOGGER.info("GLES context, using bind-based texture operations.");
+            return new DSAUnsupported();
+        }
+        // Intel's Windows driver can stall on DSA operations (Angelica #1718).
+        if (!RENDER_BACKEND.isSDLGPU() && disableDsaForDriver(GLStateManager.getVENDOR(), System.getProperty("os.name", ""))) {
+            GLStateManager.LOGGER.info("Detected Intel drivers on Windows, disabling DSA.");
+            return new DSAUnsupported();
+        }
+        try {
+            if (GLStateManager.capabilities.OpenGL45) {
+                GLStateManager.LOGGER.info("OpenGL 4.5 detected, enabling DSA.");
+                return Runtime.version().feature() > 8 && GLStateManager.capabilities.GL_EXT_direct_state_access
+                        ? new DSAEXT() : new DSACore();
+            }
+        } catch (NoSuchFieldError missingCapability) {
+            GLStateManager.LOGGER.debug("OpenGL 4.5 capability unavailable, checking ARB DSA.", missingCapability);
+        }
+        // lwjglx omits the ARB capability field.
+        try {
+            if (hasExtension("GL_ARB_direct_state_access")) {
+                GLStateManager.LOGGER.info("ARB_direct_state_access detected, enabling DSA.");
+                return new DSAARB();
+            }
+        } catch (NoSuchFieldError missingCapability) {
+            GLStateManager.LOGGER.debug("ARB DSA probe unavailable.", missingCapability);
+        }
+        GLStateManager.LOGGER.info("No DSA support detected, falling back to legacy OpenGL.");
+        return new DSAUnsupported();
+    }
+
     public static void initRenderer() {
         if (rendererInitialized) return;
         rendererInitialized = true;
@@ -90,33 +126,7 @@ public class RenderSystem {
             GLStateManager.LOGGER.info("OpenGL ES {}.{} detected", glesVersion / 100, (glesVersion / 10) % 10);
         }
 
-        boolean dsaEnabled = false;
-        if (!isGLES) {
-            try {
-                if (GLStateManager.capabilities.OpenGL45) {
-                    dsaState = (Runtime.version().feature() > 8 && GLStateManager.capabilities.GL_EXT_direct_state_access) ? new DSAEXT() : new DSACore();
-                    dsaEnabled = true;
-                    GLStateManager.LOGGER.info("OpenGL 4.5 detected, enabling DSA.");
-                }
-
-            } catch (NoSuchFieldError ignored) {
-            }
-            try {
-                // lwjglx's ContextCapabilities has no GL_ARB_direct_state_access field, so probe
-                // the extension string instead of the capability flag Angelica uses.
-                if (!dsaEnabled && hasExtension("GL_ARB_direct_state_access")) {
-                    dsaState = new DSAARB();
-                    dsaEnabled = true;
-                    GLStateManager.LOGGER.info("ARB_direct_state_access detected, enabling DSA.");
-                }
-            } catch (NoSuchFieldError ignored) {
-            }
-        }
-        if (!dsaEnabled) {
-            dsaState = new DSAUnsupported();
-            GLStateManager.LOGGER.info("{}", isGLES ? "GLES context, using DSAUnsupported (bind-based) fallback." : "No DSA support detected, falling back to legacy OpenGL.");
-        }
-
+        dsaState = selectDsa();
         BackendManager.init();
 
         supportsCompute = supportsCompute();
