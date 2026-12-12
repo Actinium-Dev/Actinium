@@ -453,6 +453,16 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 ## 第三人称相机与阴影
 
 2026-11-26，修复相机眼高重复计算、主视图世界坐标重建参考点不一致，以及 viewport 和阴影视锥裁剪的重复平移。自动化数值与可见性回归覆盖第一人称、第三人称和不同相机朝向。游戏画面与性能尚未实测，验证场景见[第三人称阴影说明](compat/third-person-shadows.md)。
+## Outlands 首次创建 OpenGL 上下文
+
+Outlands 在 `Display.create()` 返回前调用 `ContextGL.makeCurrent()`。此时 GLSM 正在为
+drawable 分配状态栈编号。默认灯光读取模型视图矩阵会触发主上下文初始化，重置外层的编号计数。
+日志记录了 `stack id count changed across contexts: 422 -> -1`，随后版本探测从 4.6 降至 4.5。
+
+`LightState(int)` 直接使用眼空间中的默认位置和方向，显式设置灯光时仍应用模型视图矩阵。
+2026-12-12，`check` 和 29 项 GL 集成测试通过。`FirstDrawableBindingIntegrationTest`
+覆盖先绑定 drawable、再绑定主窗口的顺序。Outlands 客户端自动探测下的实际 GL 版本待实机确认。
+
 ## 客户端窗口尺寸
 
 拖动窗口边缘或切换全屏后，画面偶尔仍按旧尺寸绘制。Cleanroom 的 LWJGLXX 和 Outlands
