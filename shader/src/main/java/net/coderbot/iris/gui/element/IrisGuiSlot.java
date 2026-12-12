@@ -10,11 +10,10 @@ import net.minecraft.client.renderer.Tessellator;
 public abstract class IrisGuiSlot extends GuiSlot {
     @Setter @Getter protected boolean renderBackground = true;
     boolean scrolling = false;
-    // Drag origin and scale: the handle tracks the cursor across the full track while
-    // the content crosses its whole scroll range (see ScrollBarGeometry).
     private float scrollingFactor = 1.0F;
     private float scrollingStartAmount;
     private int scrollingStartMouseY;
+    private float scrollAmountBeforeDraw;
 
     protected IrisGuiSlot(Minecraft mc, int width, int height, int top, int bottom, int slotHeight) {
         super(mc, width, height, top, bottom, slotHeight);
@@ -30,9 +29,14 @@ public abstract class IrisGuiSlot extends GuiSlot {
 
     @Override
     protected int getScrollBarX() {
-        // Position the scrollbar at the rightmost edge of the screen.
-        // By default, the scrollbar is positioned moderately offset from the center.
         return this.width - 6;
+    }
+
+    @Override
+    protected void drawBackground() {
+        // Restore our offset after GuiSlot draw hooks that manage their own scroll target.
+        this.amountScrolled = this.scrollAmountBeforeDraw;
+        this.bindAmountScrolled();
     }
 
     @Override
@@ -54,7 +58,6 @@ public abstract class IrisGuiSlot extends GuiSlot {
 
     @Override
     protected void elementClicked(int index, boolean doubleClick, int mouseX, int mouseY) {
-        // Do nothing
     }
 
     protected boolean elementClicked(int index, boolean doubleClick, int mouseX, int mouseY, int button) {
@@ -121,9 +124,9 @@ public abstract class IrisGuiSlot extends GuiSlot {
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         if (this.scrolling) {
             this.amountScrolled = this.scrollingStartAmount + (mouseY - this.scrollingStartMouseY) * this.scrollingFactor;
-            this.bindAmountScrolled();
         }
 
+        this.scrollAmountBeforeDraw = this.amountScrolled;
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
 }
