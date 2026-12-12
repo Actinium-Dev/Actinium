@@ -35,23 +35,16 @@ public class LightState implements ISettableState<LightState> {
     public float quadraticAttenuation;
 
     public LightState(int light) {
-        this(
-            light,
-            new Vector4f(0F, 0F, 0F, 1F),
-            new Vector4f(0F, 0F, 0F, 1F),
-            new Vector4f(0F, 0F, 0F, 1F),
-            new Vector4f(0F, 0F, 1F, 0F),
-            new Vector3f(0F, 0F, -1F),
-            0F,
-            180F,
-            1.0F,
-            0.0F,
-            0.0F
-        );
-        if (light == GL11.GL_LIGHT0) {
-            this.diffuse.set(1F, 1F, 1F, 1F);
-            this.specular.set(1F, 1F, 1F, 1F);
-        }
+        this.light = light;
+        ambient = new Vector4f(0F, 0F, 0F, 1F);
+        diffuse = light == GL11.GL_LIGHT0 ? new Vector4f(1F) : new Vector4f(ambient);
+        specular = new Vector4f(diffuse);
+        // Defaults are in eye space. Reading the current matrix here can re-enter context creation.
+        position = new Vector4f(0F, 0F, 1F, 0F);
+        spotDirection = new Vector3f(0F, 0F, -1F);
+        spotCutoff = 180F;
+        spotCosCutoff = -1F;
+        constantAttenuation = 1F;
     }
 
     public LightState(int light, Vector4f ambient, Vector4f diffuse, Vector4f specular, Vector4f position, Vector3f spotDirection, float spotExponent, float spotCutoff, float constantAttenuation, float linearAttenuation, float quadraticAttenuation) {
@@ -120,9 +113,6 @@ public class LightState implements ISettableState<LightState> {
     }
 
     public void setPosition(FloatBuffer newBuffer) {
-        // We are bypassing cache everytime for position, because the necessary components to enable tracking the cache
-        // are big and probably more than just bypassing. We would need to track the modelview matrix it was transformed
-        // with and the untransformed coordinates in addition to the final transformation.
         this.position.set(newBuffer);
         this.position.mul(GLStateManager.getModelViewMatrix());
     }
@@ -134,9 +124,6 @@ public class LightState implements ISettableState<LightState> {
     }
 
     public void setSpotDirection(FloatBuffer newBuffer) {
-        // We are bypassing cache everytime for spot direction, because the necessary components to enable tracking the cache
-        // are big and probably more than just bypassing. We would need to track the modelview matrix it was transformed
-        // with and the untransformed coordinates in addition to the final transformation.
         GLStateManager.getModelViewMatrix().get3x3(matrix3f);
         this.spotDirection.set(newBuffer);
         this.spotDirection.mul(matrix3f);
