@@ -1,9 +1,11 @@
 package com.gtnewhorizons.angelica.rendering.particles;
 
+import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -108,6 +110,72 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             endRun(run);
         }
+    }
+
+    @Test
+    void independentErrorMarkerKeepsSurroundingParticlesInTheirOriginalState() {
+        final BufferBuilder run = Tessellator.getInstance().getBuffer();
+        final int atlas = GLSMTextures.glGenTextures();
+        final int markerTexture = GLSMTextures.glGenTextures();
+        final IntList textures = new IntArrayList();
+        final List<Boolean> depthTests = new ArrayList<>();
+        final Particle billboard = new Particle(null, 4, 5, 6) {
+            @Override
+            public int getBrightnessForRender(float partialTick) {
+                return 0x00F000A0;
+            }
+        };
+        GLSMHooks.drawCallObserver = flags -> {
+            textures.add(GLStateManager.getBoundTextureForServerState());
+            depthTests.add(GLStateManager.glIsEnabled(GL11.GL_DEPTH_TEST));
+        };
+
+        class ErrorMarker extends CaptureParticle implements IndependentParticleDraw {
+            @Override
+            public int actinium$independentDrawStateMask() {
+                return GL11.GL_TEXTURE_BIT | GL11.GL_DEPTH_BUFFER_BIT;
+            }
+
+            @Override
+            public void renderParticle(BufferBuilder buffer, Entity entity, float partialTicks,
+                                       float rotationX, float rotationZ, float rotationYZ,
+                                       float rotationXY, float rotationXZ) {
+                assertSame(run, buffer);
+                GLStateManager.bindTexture(markerTexture);
+                GLStateManager.disableDepthTest();
+                if (!ParticleRunSplitter.ownsIndependentBoundary(this)) {
+                    buffer.finishDrawing();
+                }
+                buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP);
+                super.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                draw(buffer);
+                if (!ParticleRunSplitter.ownsIndependentBoundary(this)) {
+                    buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_LMAP_COLOR);
+                }
+                GLStateManager.enableDepthTest();
+            }
+        }
+
+        GLStateManager.bindTexture(atlas);
+        GLStateManager.disableDepthTest();
+        beginRun(run);
+        try {
+            render(billboard, run);
+            ParticleRunSplitter.renderParticle(new ErrorMarker(), null, run, null, 0.5F,
+                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+            assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());
+            render(billboard, run);
+        } finally {
+            try {
+                endRun(run);
+            } finally {
+                GLSMTextures.glDeleteTextures(markerTexture);
+                GLSMTextures.glDeleteTextures(atlas);
+            }
+        }
+
+        assertEquals(List.of(atlas, markerTexture, atlas), textures);
+        assertEquals(List.of(false, false, false), depthTests);
     }
 
     @Test
