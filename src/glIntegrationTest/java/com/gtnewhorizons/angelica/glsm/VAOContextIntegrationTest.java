@@ -91,7 +91,8 @@ class VAOContextIntegrationTest extends GLStateManagerIntegrationFixture {
         GLSMVertexInput.glEnableVertexAttribArray(0);
         GLSMVertexInput.glEnableVertexAttribArray(1);
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 4);
-        assertEquals(48L, GL20.glGetVertexAttribPointer(1, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
+        final long mainColorOffset = GL20.glGetVertexAttribPointer(1, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER);
+        assertEquals(48L, mainColorOffset - GL20.glGetVertexAttribPointer(0, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
         GLSMVertexInput.glBindVertexArray(0);
 
         final long drawable = SDL_GL_CreateContext(window);
@@ -114,7 +115,9 @@ class VAOContextIntegrationTest extends GLStateManagerIntegrationFixture {
             activateContext(DISPLAY_TOKEN, context, true);
             GLSMVertexInput.glBindVertexArray(mainVao);
             GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 4);
-            assertEquals(48L, GL20.glGetVertexAttribPointer(1, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
+            final long nextPosition = GL20.glGetVertexAttribPointer(0, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER);
+            assertEquals(mainColorOffset + 4L * 4, nextPosition);
+            assertEquals(48L, GL20.glGetVertexAttribPointer(1, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER) - nextPosition);
         } finally {
             if (drawableVao != 0) {
                 activateContext(drawableToken, drawable, false);
