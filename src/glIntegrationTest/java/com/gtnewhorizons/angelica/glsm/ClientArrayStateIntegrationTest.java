@@ -317,8 +317,8 @@ class ClientArrayStateIntegrationTest extends GLStateManagerIntegrationFixture {
     void conventionalClientArraysReachTheDriverThroughTheSharedUpload() {
         final int vao = GLSMVertexInput.glGenVertexArrays();
         final int vbo = GLSMBuffers.glGenBuffers();
-        final ByteBuffer positions = BufferUtils.createByteBuffer(36);
-        for (int i = 0; i < positions.capacity(); i++) positions.put(i, (byte) (i + 1));
+        final ByteBuffer positions = BufferUtils.createByteBuffer(4 * 3 * Float.BYTES);
+        final ByteBuffer uploaded = BufferUtils.createByteBuffer(positions.capacity());
         ShaderManager.getInstance().enable();
         GLSMVertexInput.glBindVertexArray(vao);
         try {
@@ -329,10 +329,37 @@ class ClientArrayStateIntegrationTest extends GLStateManagerIntegrationFixture {
             GLSMVertexInput.glEnableClientState(GL11.GL_VERTEX_ARRAY);
             assertTrue(GLStateManager.getVaoManager().hasAnyClientSideEnabledAttrib());
 
-            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+            long previousOffset = -1;
+            for (int x = 0; x < 128; x++) {
+                positions.clear();
+                positions.putFloat(x).putFloat(0).putFloat(0);
+                positions.putFloat(x + 1).putFloat(0).putFloat(0);
+                positions.putFloat(x + 1).putFloat(1).putFloat(0);
+                positions.putFloat(x).putFloat(1).putFloat(0);
+                positions.flip();
+                GLSMDraws.glDrawArrays(GL11.GL_QUADS, 0, 4);
 
-            assertEquals(0L, GL20.glGetVertexAttribPointer(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER),
-                "the draw uploads the client array into the shared stream buffer");
+                assertEquals(vbo, GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING));
+                final int stream = GL20.glGetVertexAttribi(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+                final long offset = GL20.glGetVertexAttribPointer(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER);
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, stream);
+                final int capacity = GL15.glGetBufferParameteri(GL15.GL_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE);
+                if (previousOffset >= 0) {
+                    final long previousEnd = previousOffset + positions.remaining();
+                    if (previousEnd + positions.remaining() <= capacity) {
+                        assertTrue(offset >= previousEnd, "draw " + x + " reused a range while space remained");
+                        GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, previousOffset, uploaded);
+                        assertEquals((float) (x - 1), uploaded.getFloat(0));
+                    } else {
+                        assertEquals(0L, offset);
+                    }
+                }
+                GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, offset, uploaded);
+                assertEquals(positions, uploaded);
+                previousOffset = offset;
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+            }
             assertEquals(3, GL20.glGetVertexAttribi(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_SIZE));
             assertEquals(12, GL20.glGetVertexAttribi(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_STRIDE));
             assertEquals(3, GLSMQueries.glGetInteger(GL11.GL_VERTEX_ARRAY_SIZE), "the upload leaves the tracked conventional array untouched");

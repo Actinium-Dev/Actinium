@@ -174,6 +174,7 @@ public final class VAOManager {
 
     private int clientArraysVBO;
     private int clientArraysVBOCapacity;
+    private int clientArraysVBOWriteOffset;
     private final int[] clientArraysVBOOffsets = new int[MAX_ATTRIBS];
     private final int[] clientArraysVBOUploadLengths = new int[MAX_ATTRIBS];
 
@@ -891,13 +892,16 @@ public final class VAOManager {
         try {
             final boolean fullUpload = FULL_CLIENT_ARRAY_UPLOAD || count < 0;
             int totalBytes = 0;
+            int requiredBytes = 0;
             for (int i = 0; i < MAX_ATTRIBS; i++) {
                 clientArraysVBOOffsets[i] = -1;
                 final Attrib a = currentAttribs[i];
                 if (a == null || !a.enabled || a.clientPointer == null) continue;
                 final int uploadLength = fullUpload ? a.clientPointer.remaining() : computeUploadLength(a, first, count);
                 clientArraysVBOUploadLengths[i] = uploadLength;
-                clientArraysVBOOffsets[i] = totalBytes;
+                clientArraysVBOOffsets[i] = requiredBytes;
+                // The next attribute or draw may start with a double.
+                requiredBytes = Math.toIntExact((requiredBytes + (long) uploadLength + 7) & -8L);
                 totalBytes += uploadLength;
             }
             if (totalBytes == 0) {
@@ -908,30 +912,37 @@ public final class VAOManager {
             final int savedVBO = GLStateManager.getBoundVBO();
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, clientArraysVBO);
 
-            if (totalBytes > clientArraysVBOCapacity) {
-                int newCapacity = Math.max(4096, clientArraysVBOCapacity);
-                while (newCapacity < totalBytes) newCapacity *= 2;
-                clientArraysVBOCapacity = newCapacity;
-            }
-            RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, clientArraysVBOCapacity, GL15.GL_STREAM_DRAW);
-            if (GLSMDebug.isEnabled()) {
-                GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
-            }
-
-            for (int i = 0; i < MAX_ATTRIBS; i++) {
-                if (clientArraysVBOOffsets[i] < 0) continue;
-                final Attrib a = currentAttribs[i];
-                final ByteBuffer slice = a.clientPointer.duplicate();
-                slice.limit(slice.position() + clientArraysVBOUploadLengths[i]);
-                RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, clientArraysVBOOffsets[i], slice);
-                if (a.integer) {
-                    RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, clientArraysVBOOffsets[i]);
-                } else {
-                    RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, clientArraysVBOOffsets[i]);
+            try {
+                // SDL GPU tracks writes per buffer, so reusing a drawn buffer interrupts the render pass.
+                if (requiredBytes > clientArraysVBOCapacity - clientArraysVBOWriteOffset || RENDER_BACKEND.isSDLGPU()) {
+                    int capacity = Math.max(4096, clientArraysVBOCapacity);
+                    while (capacity < requiredBytes) capacity = (int) Math.min(2L * capacity, Integer.MAX_VALUE);
+                    RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, capacity, GL15.GL_STREAM_DRAW);
+                    clientArraysVBOCapacity = capacity;
+                    clientArraysVBOWriteOffset = 0;
                 }
-            }
 
-            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
+                for (int i = 0; i < MAX_ATTRIBS; i++) {
+                    if (clientArraysVBOOffsets[i] < 0) continue;
+                    final int offset = clientArraysVBOWriteOffset + clientArraysVBOOffsets[i];
+                    clientArraysVBOOffsets[i] = offset;
+                    final Attrib a = currentAttribs[i];
+                    final ByteBuffer slice = a.clientPointer.duplicate();
+                    slice.limit(slice.position() + clientArraysVBOUploadLengths[i]);
+                    RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, offset, slice);
+                    if (a.integer) {
+                        RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, offset);
+                    } else {
+                        RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, offset);
+                    }
+                }
+                clientArraysVBOWriteOffset += requiredBytes;
+                if (GLSMDebug.isEnabled()) {
+                    GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
+                }
+            } finally {
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
+            }
             if (perfDebugEnabled) {
                 GLSMPerfDebug.countClientArrayUpload("VAOManager.uploadClientArrays", totalBytes);
             }
