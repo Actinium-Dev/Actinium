@@ -277,8 +277,14 @@ def devShadowJar = tasks.register('devShadowJar', ShadowJar) {
 }
 
 def configureActiniumRun = { run ->
-    run.systemProperty 'outlands.dev.mixin',
-        'mixins.actinium.vintage.json,mixins.actinium.iris.json,mixins.actinium.hbm.early.json,mixins.actinium.kirino.json'
+    def debugClient = run.name == 'runDebugClient'
+    def devJar = debugClient ? tasks.named('debugDevShadowJar') : devShadowJar
+    def mixins = 'mixins.actinium.vintage.json,mixins.actinium.iris.json,mixins.actinium.hbm.early.json,mixins.actinium.kirino.json'
+    if (debugClient) {
+        mixins += ',mixins.actinium.debug.json'
+    }
+    // Unimined exports jvmArgs to IDEA, but omits JavaExec.systemProperties.
+    run.jvmArgs += "-Doutlands.dev.mixin=${mixins}"
     run.args += ['--username', propertyString('minecraft_username')]
     def extraArgs = propertyString('extra_jvm_args')
     if (extraArgs != null && !extraArgs.trim().isEmpty()) {
@@ -298,7 +304,7 @@ def configureActiniumRun = { run ->
     def extraPathArgument = '-Doutlands.dev.extrapath='
     def rawModuleOutputPaths = project.sourceSets.main.output.files.collect { it.absolutePath } as Set
     def extraPaths = new LinkedHashSet<String>()
-    extraPaths.add(devShadowJar.get().archiveFile.get().asFile.absolutePath)
+    extraPaths.add(devJar.get().archiveFile.get().asFile.absolutePath)
     run.jvmArgs.findAll { it.toString().startsWith(extraPathArgument) }.each { argument ->
         extraPaths.addAll(argument.toString().substring(extraPathArgument.length()).tokenize(File.pathSeparator)
                 .findAll { path -> !rawModuleOutputPaths.contains(path) })
@@ -307,7 +313,7 @@ def configureActiniumRun = { run ->
     run.jvmArgs += "${extraPathArgument}${extraPaths.join(File.pathSeparator)}"
 
     if (propertyBool('is_coremod')) {
-        run.systemProperty 'fml.coreMods.load', propertyString('coremod_plugin_class_name')
+        run.jvmArgs += "-Dfml.coreMods.load=${propertyString('coremod_plugin_class_name')}"
     }
 }
 
@@ -335,12 +341,20 @@ unimined.minecraft {
         // LWJGL generations, so coremod, AT and contained-library declarations stay in the manifest.
 
         loader outlandsLoaderVersion
+    }
 
-        runs.config('client') {
+    provideRunClientTask('debugClient', project.file('run/client'))
+    runs.all {
+        configureActiniumRun(delegate)
+    }
+    runs.config('debugClient') {
+        description = 'Minecraft Debug Client'
+    }
+    ['client', 'debugClient'].each { client ->
+        runs.config(client) {
             args += ['--accessToken', '${auth_access_token}']
-        }
-        runs.all {
-            configureActiniumRun(delegate)
+            jvmArgs = jvmArgs.findAll { !it.startsWith('-Xmx') }
+            maxHeapSize = '8G'
         }
     }
 
@@ -506,11 +520,8 @@ def prepareChunkAnimatorMcpMappings = tasks.register('prepareChunkAnimatorMcpMap
     }
 }
 
-tasks.named('preRunClient').configure {
-    dependsOn tasks.named('classes')
-    dependsOn devShadowJar
-    dependsOn prepareChunkAnimatorMcpMappings
-}
+tasks.named('preRunClient').configure { dependsOn devShadowJar, prepareChunkAnimatorMcpMappings }
+tasks.named('preRunDebugClient').configure { dependsOn 'debugDevShadowJar', prepareChunkAnimatorMcpMappings }
 
 tasks.named('preRunServer').configure {
     dependsOn tasks.named('classes')
@@ -520,12 +531,6 @@ tasks.named('preRunServer').configure {
 tasks.named('assemble').configure {
     dependsOn productionJar
     dependsOn ':moltenvk:distJar'
-}
-
-tasks.named('runClient', JavaExec).configure {
-    workingDir = layout.projectDirectory.dir('run/client').asFile
-    jvmArgs = jvmArgs.findAll { !it.startsWith('-Xmx') }
-    maxHeapSize = '8G'
 }
 
 tasks.named('runServer', JavaExec).configure {
@@ -608,6 +613,9 @@ idea {
                 }
                 '3. Run Server'(Gradle) {
                     taskNames = ['runServer']
+                }
+                '4. Run Debug Client'(Gradle) {
+                    taskNames = ['runDebugClient']
                 }
             }
             compiler.javac {
