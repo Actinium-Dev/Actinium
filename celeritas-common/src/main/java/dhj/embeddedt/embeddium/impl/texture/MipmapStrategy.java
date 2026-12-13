@@ -4,7 +4,10 @@ import dhj.embeddedt.embeddium.api.util.ColorARGB;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.util.color.ColorSRGB;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Arrays;
 
 /**
  * Block sprite hole filling and downsampling adapted from Celeritas's mipmap strategies.
@@ -95,33 +98,117 @@ public enum MipmapStrategy {
         if (this != FOLIAGE || levels <= 0 || (width >> levels) == 0 || frame[0] == null) {
             return null;
         }
-        int[] base = frame[0];
-        int height = base.length / width;
+        int height = frame[0].length / width;
         if ((height >> levels) == 0) {
             return null;
         }
-        float target = coverage(base, width, height, 1.0f);
-        int[][] result = new int[levels + 1][];
-        result[0] = base;
+        return generateMissing(frame, width, levels, false, true);
+    }
 
-        for (int level = 1; level <= levels; level++) {
-            if (level < frame.length && frame[level] != null) {
-                result[level] = frame[level];
+    /**
+     * Returns levels zero through {@code levels}, preserving authored mips and preparing cutout RGB
+     * in place only for blocks without authored mips.
+     */
+    public int[][] generateModern(int[][] frame, int width, int levels, boolean cutout, boolean item) {
+        boolean hasProvidedMips = false;
+        boolean complete = frame.length > levels;
+        for (int level = 1; level < frame.length; level++) {
+            if (frame[level] != null) {
+                hasProvidedMips = true;
+            } else if (level <= levels) {
+                complete = false;
+            }
+        }
+        if (!item && !hasProvidedMips) {
+            if (this == FOLIAGE) {
+                fillHoles(frame[0], width);
+            } else if (cutout) {
+                fillNearest(frame[0], width);
+            }
+        }
+        if (complete) {
+            return frame.length == levels + 1 ? frame : Arrays.copyOf(frame, levels + 1);
+        }
+        return generateMissing(frame, width, levels, true, this == FOLIAGE || cutout);
+    }
+
+    private static void fillNearest(int[] pixels, int width) {
+        int[] queue = new int[pixels.length];
+        int tail = 0;
+        // Seed in column order to match vanilla's tie break for equidistant colors.
+        for (int x = 0; x < width; x++) {
+            for (int i = x; i < pixels.length; i += width) {
+                if (ColorARGB.unpackAlpha(pixels[i]) != 0) {
+                    queue[tail++] = i;
+                }
+            }
+        }
+        if (tail == 0) {
+            Arrays.fill(pixels, 0);
+            return;
+        }
+        if (tail == pixels.length) {
+            return;
+        }
+
+        // Borrow the source alpha as a visited flag, then clear it only on newly filled texels.
+        int firstHole = tail;
+        for (int head = 0; head < tail; head++) {
+            int i = queue[head];
+            int x = i % width;
+            if (x + 1 < width && ColorARGB.unpackAlpha(pixels[i + 1]) == 0) {
+                pixels[i + 1] = pixels[i];
+                queue[tail++] = i + 1;
+            }
+            if (x > 0 && ColorARGB.unpackAlpha(pixels[i - 1]) == 0) {
+                pixels[i - 1] = pixels[i];
+                queue[tail++] = i - 1;
+            }
+            if (i + width < pixels.length && ColorARGB.unpackAlpha(pixels[i + width]) == 0) {
+                pixels[i + width] = pixels[i];
+                queue[tail++] = i + width;
+            }
+            if (i >= width && ColorARGB.unpackAlpha(pixels[i - width]) == 0) {
+                pixels[i - width] = pixels[i];
+                queue[tail++] = i - width;
+            }
+        }
+        for (int j = firstHole; j < tail; j++) {
+            int i = queue[j];
+            pixels[i] = ColorARGB.withAlpha(pixels[i], 0);
+        }
+    }
+
+    private int[][] generateMissing(int[][] frame, int width, int levels, boolean modern, boolean cutout) {
+        int[][] result = Arrays.copyOf(frame, levels + 1);
+        int height = frame[0].length / width;
+        float target = cutout && width > 1 && height > 1 ? coverage(frame[0], width, height, 1.0f) : 0.0f;
+        int stride = width;
+        for (int level = 1; level <= levels; level++, stride >>= 1) {
+            if (result[level] != null) {
                 continue;
             }
             int[] previous = result[level - 1];
-            int levelWidth = width >> level;
-            int levelHeight = height >> level;
-            int stride = width >> (level - 1);
+            int levelWidth = stride >> 1;
+            int levelHeight = levelWidth == 0 ? 0 : (previous.length / stride) >> 1;
+            if (levelHeight == 0) {
+                result[level] = IntArrays.EMPTY_ARRAY;
+                continue;
+            }
             int[] pixels = new int[levelWidth * levelHeight];
             for (int y = 0; y < levelHeight; y++) {
                 for (int x = 0; x < levelWidth; x++) {
                     int i = 2 * (y * stride + x);
-                    pixels[y * levelWidth + x] = darkenedAverage(
-                            previous[i], previous[i + 1], previous[i + stride], previous[i + stride + 1]);
+                    int a = previous[i], b = previous[i + 1];
+                    int c = previous[i + stride], d = previous[i + stride + 1];
+                    pixels[y * levelWidth + x] = modern
+                            ? ModernMipmapBlender.blend(a, b, c, d, this == FOLIAGE)
+                            : darkenedAverage(a, b, c, d);
                 }
             }
-            scaleAlphaToCoverage(pixels, levelWidth, levelHeight, target);
+            if (cutout) {
+                scaleAlphaToCoverage(pixels, levelWidth, levelHeight, target);
+            }
             result[level] = pixels;
         }
         return result;

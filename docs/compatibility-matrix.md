@@ -389,6 +389,15 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 因此着色器依据边界掩码限制采样梯度，在贴图边缘逐渐切换到固定偏移的 RGSS 采样。
 用户已确认开发客户端实测通过。`TerrainSamplingGLTest` 覆盖启用和关闭各向异性过滤时的普通与镂空地形着色器编译。
 
+### Mipmap 生成算法
+
+画质设置提供 Minecraft 1.12.2、Celeritas（默认）和 Minecraft 26.2 三种算法，应用更改时重新加载资源。
+Outlands 在预取阶段生成的 Mipmap 会被当作已有层级，跳过后续按纹理类型和动画帧透明度选择的算法。
+选择 Minecraft 26.2 时，预取阶段只解码图片，随后按纹理类型生成缺失的层级，保留资源包自带的层级。
+
+2026-12-13，开发客户端使用 Outlands `2026.12.11-2`，关闭光影，Mipmap 级别设为 4。
+实测切换三种算法后均完成资源重载。
+
 ### 雨天云层与降水
 
 MakeUp Ultra Fast 9.4c 的雨雪与体积云都写入 `colortex1`。Minecraft 1.12.2 原本在半透明地形之前绘制雨雪，随后光影包的 `deferred` 根据 `depthtex0` 识别天空，在合成体积云时也会覆盖此前写入的雨色。

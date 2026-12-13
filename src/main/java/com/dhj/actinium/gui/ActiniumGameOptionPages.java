@@ -35,6 +35,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
+import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
@@ -545,6 +546,16 @@ public class ActiniumGameOptionPages {
                         .setImpact(OptionImpact.MEDIUM)
                         .setFlags(OptionFlag.REQUIRES_ASSET_RELOAD)
                         .setDefaultValue(4)
+                        .build())
+                .add(OptionImpl.createBuilder(MipmapGeneration.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "mipmap_generation", MipmapGeneration.class))
+                        .setName(TextComponent.translatable("sodium.options.mipmap_generation.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.mipmap_generation.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option, MipmapGeneration.class))
+                        .setBinding((opts, value) -> opts.quality.mipmapGeneration = value,
+                                opts -> opts.quality.mipmapGeneration)
+                        .setFlags(OptionFlag.REQUIRES_ASSET_RELOAD)
+                        .setDefaultValue(MipmapGeneration.CELERITAS)
                         .build())
                 .build());
 

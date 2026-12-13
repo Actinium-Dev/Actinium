@@ -15,6 +15,7 @@ import dhj.embeddedt.embeddium.impl.gui.options.TextProvider;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
+import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -115,6 +116,10 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         if (config.advanced.multiDrawMode == null) {
             config.advanced.multiDrawMode = MultiDrawMode.AUTO;
         }
+        if (config.quality.mipmapGeneration == null) {
+            LOGGER.warn("Invalid quality.mipmap_generation value, using CELERITAS");
+            config.quality.mipmapGeneration = MipmapGeneration.CELERITAS;
+        }
         return config;
     }
 
@@ -212,6 +217,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     public static class QualitySettings {
         public GraphicsQuality weatherQuality = GraphicsQuality.DEFAULT;
         public GraphicsQuality leavesQuality = GraphicsQuality.DEFAULT;
+        public MipmapGeneration mipmapGeneration = MipmapGeneration.CELERITAS;
 
         public boolean enableVignette = true;
 

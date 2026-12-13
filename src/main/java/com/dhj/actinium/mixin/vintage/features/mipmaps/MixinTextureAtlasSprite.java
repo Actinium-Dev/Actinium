@@ -1,11 +1,11 @@
 package com.dhj.actinium.mixin.vintage.features.mipmaps;
 
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.texture.SpriteExtension;
 import com.dhj.actinium.texture.SpriteMipPixels;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
-import dhj.embeddedt.embeddium.impl.texture.MipmapStrategy;
 import net.coderbot.iris.texture.mipmap.CustomMipmapGenerator;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import org.spongepowered.asm.mixin.Final;
@@ -31,31 +31,27 @@ public abstract class MixinTextureAtlasSprite implements SpriteExtension, Sprite
     protected int width;
 
     @Unique
-    private SpriteTransparencyLevel embeddium$transparencyLevel = SpriteTransparencyLevel.TRANSLUCENT;
-
-    @Unique
-    private MipmapStrategy actinium$mipmapStrategy = MipmapStrategy.DEFAULT;
+    private SpriteMipPixels.Preparation actinium$mipmaps;
 
     @Inject(method = "generateMipmaps", at = @At("HEAD"))
     private void actinium$prepareMipmaps(int mipLevel, CallbackInfo ci) {
         if (this.framesTextureData == null) {
             return;
         }
-        var preparation = SpriteMipPixels.prepare(this.framesTextureData, this.iconName, this.width,
-                mipLevel > 0 && !(this instanceof CustomMipmapGenerator.Provider));
-        this.embeddium$transparencyLevel = preparation.transparency();
-        this.actinium$mipmapStrategy = preparation.strategy();
+        this.actinium$mipmaps = SpriteMipPixels.prepare(this.framesTextureData, this.iconName, this.width,
+                mipLevel > 0 && !(this instanceof CustomMipmapGenerator.Provider),
+                ActiniumRuntime.options().quality.mipmapGeneration);
     }
 
     @WrapOperation(method = "generateMipmaps",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/texture/TextureUtil;generateMipmapData(II[[I)[[I"))
     private int[][] actinium$generateMipmaps(int levels, int width, int[][] frame, Operation<int[][]> original) {
-        int[][] foliageMips = this.actinium$mipmapStrategy.generate(frame, width, levels);
-        return foliageMips != null ? foliageMips : original.call(levels, width, frame);
+        int[][] generated = this.actinium$mipmaps.generate(frame, width, levels);
+        return generated != null ? generated : original.call(levels, width, frame);
     }
 
     @Override
     public SpriteTransparencyLevel embeddium$getTransparencyLevel() {
-        return this.embeddium$transparencyLevel;
+        return this.actinium$mipmaps == null ? SpriteTransparencyLevel.TRANSLUCENT : this.actinium$mipmaps.transparency();
     }
 }
