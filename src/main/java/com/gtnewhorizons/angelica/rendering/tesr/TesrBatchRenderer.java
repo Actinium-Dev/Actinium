@@ -318,6 +318,7 @@ public final class TesrBatchRenderer {
     static final class LayerKey {
         ResourceLocation texture;
         TesrMaterial.Transparency transparency;
+        TesrMaterial.AlphaBlend alphaBlend;
         boolean noCull;
         boolean unlit;
         boolean noDepthWrite;
@@ -334,9 +335,13 @@ public final class TesrBatchRenderer {
         boolean lit;
         boolean lightmap;
 
-        LayerKey set(ResourceLocation texture, TesrMaterial.Transparency transparency, boolean noCull, boolean unlit, boolean noDepthWrite, boolean depthOnly, float cutoutAlpha, boolean depthEqual, TesrMaterial.SpecialRender special, TesrShader shader, boolean noPass, PassOverride pass, float offsetFactor, float offsetUnits, int cull, boolean lit, boolean lightmap) {
+        LayerKey set(ResourceLocation texture, TesrMaterial.Transparency transparency, TesrMaterial.AlphaBlend alphaBlend,
+                     boolean noCull, boolean unlit, boolean noDepthWrite, boolean depthOnly, float cutoutAlpha,
+                     boolean depthEqual, TesrMaterial.SpecialRender special, TesrShader shader, boolean noPass,
+                     PassOverride pass, float offsetFactor, float offsetUnits, int cull, boolean lit, boolean lightmap) {
             this.texture = texture;
             this.transparency = transparency;
+            this.alphaBlend = alphaBlend;
             this.noCull = noCull;
             this.unlit = unlit;
             this.noDepthWrite = noDepthWrite;
@@ -356,13 +361,14 @@ public final class TesrBatchRenderer {
         }
 
         LayerKey copy() {
-            return new LayerKey().set(texture, transparency, noCull, unlit, noDepthWrite, depthOnly, cutoutAlpha, depthEqual, special, shader, noPass, pass, offsetFactor, offsetUnits, cull, lit, lightmap);
+            return new LayerKey().set(texture, transparency, alphaBlend, noCull, unlit, noDepthWrite, depthOnly,
+                cutoutAlpha, depthEqual, special, shader, noPass, pass, offsetFactor, offsetUnits, cull, lit, lightmap);
         }
 
         @Override
         public boolean equals(Object o) {
             if (!(o instanceof LayerKey other)) return false;
-            return Objects.equals(texture, other.texture) && transparency == other.transparency
+            return Objects.equals(texture, other.texture) && transparency == other.transparency && alphaBlend == other.alphaBlend
                 && noCull == other.noCull && unlit == other.unlit && noDepthWrite == other.noDepthWrite
                 && depthOnly == other.depthOnly
                 && Float.floatToIntBits(cutoutAlpha) == Float.floatToIntBits(other.cutoutAlpha)
@@ -377,6 +383,7 @@ public final class TesrBatchRenderer {
         public int hashCode() {
             int h = Objects.hashCode(texture);
             h = h * 31 + Objects.hashCode(transparency);
+            h = h * 31 + Objects.hashCode(alphaBlend);
             h = h * 31 + (noCull ? 1 : 0);
             h = h * 31 + (unlit ? 1 : 0);
             h = h * 31 + (noDepthWrite ? 1 : 0);
@@ -452,7 +459,9 @@ public final class TesrBatchRenderer {
     }
 
     private RenderLayer layerLookup(ResourceLocation texture, TesrMaterial material, boolean noPass, PassOverride pass, float offsetFactor, float offsetUnits, int cullCode, boolean lit, boolean lightmap) {
-        final LayerKey key = scratchKey.set(texture, material.transparency(), material.isNoCull(), material.isUnlit(), material.isNoDepthWrite(), material.isDepthOnly(), material.cutoutAlpha(), material.isDepthEqual(), material.special(), material.shader(), noPass, pass, offsetFactor, offsetUnits, cullCode, lit, lightmap);
+        final LayerKey key = scratchKey.set(texture, material.transparency(), material.alphaBlend(), material.isNoCull(),
+            material.isUnlit(), material.isNoDepthWrite(), material.isDepthOnly(), material.cutoutAlpha(), material.isDepthEqual(),
+            material.special(), material.shader(), noPass, pass, offsetFactor, offsetUnits, cullCode, lit, lightmap);
         RenderLayer layer = layers.get(key);
         if (layer == null) {
             layer = noPass ? RenderLayer.tesrNoPass(texture, material, cullCode, lit, lightmap) : RenderLayer.tesr(texture, material, pass, offsetFactor, offsetUnits, ShaderGlint.NO_TINT, cullCode, lit, lightmap);

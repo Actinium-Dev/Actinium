@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -97,6 +99,7 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
         final int descriptorBuffer = GLSMBuffers.glGenBuffers();
         final int referenceBuffer = GLSMBuffers.glGenBuffers();
         final int previousBase = GpuModelDrawState.partBase();
+        GLSMAttribStack.glPushAttrib(GL11.GL_CURRENT_BIT);
         try {
             descriptions.register(new CubeParams[] {
                 new CubeParams(0, 0, 0, 1, 1, 0.125f, 0, 0, 0.125f, 0.125f, 0.125f, 0.125f)
@@ -136,6 +139,9 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(153, pixel.get(2) & 255, 1);
             assertEquals(128, pixel.get(3) & 255, 1);
 
+            Program.unbind();
+            GLSMCurrentAttribs.glColor4f(0.5f, 1, 1, 0.25f);
+            program.use();
             GpuModelDrawState.setPartBase(2);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
             GLSMDraws.glDrawArraysInstanced(GL11.GL_QUADS, 0, UnitCubeMesh.VERTEX_COUNT, 1);
@@ -147,6 +153,7 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             GpuModelDrawState.setPartBase(previousBase);
             Program.unbind();
+            GLSMAttribStack.glPopAttrib();
             program.destroy();
             GLSMVertexInput.glBindVertexArray(0);
             UnitCubeMesh.delete();

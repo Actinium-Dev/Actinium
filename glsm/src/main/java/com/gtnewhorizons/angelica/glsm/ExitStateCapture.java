@@ -492,7 +492,10 @@ final class ExitStateCapture {
         for (int field = 0; field < CAPS.length; field++) {
             if (has(fields, field) && ((BooleanStateStack) Objects.requireNonNull(stack(field))).isEffectivelyEnabled()) out.enabled |= 1L << field;
         }
-        if (has(fields, COLOR)) out.color.set(context.color);
+        if (has(fields, COLOR)) {
+            out.color.set(context.color);
+            out.colorReset = context.color.isReset();
+        }
         if (has(fields, NORMAL)) out.normal.set(context.ffp.currentNormal);
         if (has(fields, TEXCOORD)) out.texCoord.set(context.ffp.currentTexCoords[0]);
         if (has(fields, LIGHTMAP)) {
@@ -555,7 +558,10 @@ final class ExitStateCapture {
             } else if ((in.enabled & (1L << field)) != 0) GLSMEnable.glEnable(CAPS[field]);
             else GLSMEnable.glDisable(CAPS[field]);
         }
-        if (has(fields, COLOR)) GLSMCurrentAttribs.glColor4f(in.color.getRed(), in.color.getGreen(), in.color.getBlue(), in.color.getAlpha());
+        if (has(fields, COLOR)) {
+            if (in.colorReset) GLStateManager.clearCurrentColor();
+            else GLSMCurrentAttribs.glColor4f(in.color.getRed(), in.color.getGreen(), in.color.getBlue(), in.color.getAlpha());
+        }
         if (has(fields, NORMAL)) GLSMCurrentAttribs.glNormal3f(in.normal.x, in.normal.y, in.normal.z);
         if (has(fields, TEXCOORD)) GLSMCurrentAttribs.glTexCoord4f(in.texCoord.x, in.texCoord.y, in.texCoord.z, in.texCoord.w);
         if (has(fields, LIGHTMAP)) GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, in.lightmapX, in.lightmapY);

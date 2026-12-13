@@ -1292,16 +1292,8 @@ public class GLStateManager {
         }
     }
 
-    private static final Color4 DirtyColor = new Color4(-1.0F, -1.0F, -1.0F, -1.0F);
-
     public static void clearCurrentColor() {
-        final GLContextState glCtx = ctx();
-        final Color4Stack color = glCtx.color;
-        // Uniforms.sanitizeUniformColor maps the dirty sentinel to opaque white.
-        if (currentColorInputsDiffer(color, 1.0f, 1.0f, 1.0f, 1.0f)) glCtx.invalidateModelDrawInputs();
-        color.beforeModify(glCtx);
-        color.set(DirtyColor);
-        glCtx.colorGeneration++;
+        setCurrentColor(1.0F, 1.0F, 1.0F, 1.0F, true);
     }
 
     public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) { GLSMBlend.glColorMask(red, green, blue, alpha); }
@@ -1420,17 +1412,7 @@ public class GLStateManager {
 
             public static void disableTexture() { GLSMTextures.disableTexture(); }
 
-    /** Compares the rendered color after normalizing the reset-color sentinel. */
-    private static boolean currentColorInputsDiffer(Color4 color, float red, float green, float blue, float alpha) {
-        if (color.sameAs(DirtyColor)) return red != 1.0f || green != 1.0f || blue != 1.0f || alpha != 1.0f;
-        return red != color.getRed() || green != color.getGreen() || blue != color.getBlue() || alpha != color.getAlpha();
-    }
-
     static boolean changeColor(float red, float green, float blue, float alpha) {
-        final GLContextState glCtx = ctx();
-        final Color4Stack color = glCtx.color;
-        glCtx.exitCapture.write(ExitStateCapture.COLOR);
-        // Clamp before caching so negative inputs cannot become the dirty-color sentinel (issue #164).
         red = Color4.clamp01(red);
         green = Color4.clamp01(green);
         blue = Color4.clamp01(blue);
@@ -1439,15 +1421,20 @@ public class GLStateManager {
         if (GLSMConfig.hudCacheOverride && !GLSMConfig.hudCacheBlendEnabled && alpha < 1.0F) {
             alpha = 1.0F;
         }
+        return setCurrentColor(red, green, blue, alpha, false);
+    }
+
+    private static boolean setCurrentColor(float red, float green, float blue, float alpha, boolean reset) {
+        final GLContextState glCtx = ctx();
+        final Color4Stack color = glCtx.color;
+        glCtx.exitCapture.write(ExitStateCapture.COLOR);
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || red != color.getRed() || green != color.getGreen() || blue != color.getBlue() || alpha != color.getAlpha()) {
-            if (currentColorInputsDiffer(color, red, green, blue, alpha)) glCtx.invalidateModelDrawInputs();
-            if (caching) {
+        final boolean changed = red != color.getRed() || green != color.getGreen() || blue != color.getBlue() || alpha != color.getAlpha();
+        if (changed || reset || color.isReset() || BYPASS_CACHE || !caching) {
+            if (changed) glCtx.invalidateModelDrawInputs();
+            if (caching || reset) {
                 color.beforeModify(glCtx);
-                color.setRed(red);
-                color.setGreen(green);
-                color.setBlue(blue);
-                color.setAlpha(alpha);
+                color.setCurrent(red, green, blue, alpha, reset);
                 glCtx.colorGeneration++;
             }
             if (ImmediateModeRecorder.isDrawing()) {

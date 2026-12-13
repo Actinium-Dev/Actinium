@@ -1,7 +1,10 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
@@ -18,15 +21,21 @@ import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
+import com.gtnewhorizons.angelica.iris.IrisGLSMBridge;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
+import net.coderbot.iris.gl.program.Program;
+import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.ShaderTransformer;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.IrisInternalUniforms;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -317,15 +326,12 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
         final String vertex = result.get(PatchShaderType.VERTEX);
         assertNotNull(vertex);
         assertTrue(vertex.startsWith("#version 330"), () -> "expected a 3.3 core vertex shader: " + vertex);
-        // The quad carries only the corner offset and its share of the texture rectangle; everything
-        // else is rebuilt from the instance.
         assertTrue(vertex.contains("iris_ParticleOffset"), vertex);
         assertTrue(vertex.contains("iris_ParticleCorner"), vertex);
         assertTrue(vertex.contains("iris_InstCenterHalf"), vertex);
         assertTrue(vertex.contains("iris_InstUv"), vertex);
         assertTrue(vertex.contains("iris_InstColor"), vertex);
         assertTrue(vertex.contains("iris_InstLightmap"), vertex);
-        // The printer spaces the expression out, so only the declaration shape is pinned here.
         assertTrue(vertex.contains("const vec3 iris_Normal"), vertex);
         assertTrue(vertex.contains("iris_Normal = vec3 ( 0.0 , 0.0 , 1.0 )"), vertex);
         assertFalse(vertex.contains("in vec3 iris_Normal"), "location 4 is not part of the particle quad");
@@ -366,6 +372,109 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
             GLSMPrograms.glUseProgram(0);
             GLSMPrograms.glDeleteProgram(program);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = { "TEMPLATE", "TEMPLATE_ATLAS", "CUBE", "PARTICLE", "SHADOW" })
+    void queuedColorsSurviveAnotherRenderersCurrentColor(Instancing kind) {
+        final Program program = colorProgram(kind, TEX_LM);
+        final Vector4f shaderColor = new Vector4f(GLStateManager.getShaderColorR(), GLStateManager.getShaderColorG(),
+            GLStateManager.getShaderColorB(), GLStateManager.getShaderColorA());
+        GLSMAttribStack.glPushAttrib(GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            final int vertex = VertexFormatElement.Usage.COLOR.getAttributeLocation();
+            final int meshColor = 0xFF80FFFF;
+            final int[] colors = { meshColor, meshColor, meshColor, meshColor, 0xFFFF80FF, 0x80FF80FF };
+            GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, colors, GL15.GL_STATIC_DRAW);
+            if (kind.hasInstanceHead()) {
+                GLSMVertexInput.glEnableVertexAttribArray(vertex);
+                GLSMVertexInput.glVertexAttribPointer(vertex, 4, GL11.GL_UNSIGNED_BYTE, true, 0, 0L);
+            }
+            GLSMVertexInput.glEnableVertexAttribArray(InstancedAttribs.LOC_COLOR);
+            GLSMVertexInput.glVertexAttribPointer(InstancedAttribs.LOC_COLOR, 4, GL11.GL_UNSIGNED_BYTE, true, 0, 4L * Integer.BYTES);
+            GLSMVertexInput.glVertexAttribDivisor(InstancedAttribs.LOC_COLOR, 1);
+
+            GLSMBlend.enableBlend();
+            GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GLSMCurrentAttribs.glColor4f(0.25f, 0.5f, 1, 0.25f);
+            program.use();
+            clear();
+            GLSMDraws.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, 2);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertRgb(SIZE / 4, 255, 128, kind.hasInstanceHead() ? 128 : 255);
+            assertRgb(3 * SIZE / 4, 128, 64, kind.hasInstanceHead() ? 64 : 128);
+
+            GLSMCurrentAttribs.setShaderColor(1, 1, 1, 0.5f);
+            clear();
+            GLSMDraws.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, 2);
+            assertRgb(SIZE / 4, 128, 64, kind.hasInstanceHead() ? 64 : 128);
+            assertRgb(3 * SIZE / 4, 64, 32, kind.hasInstanceHead() ? 32 : 64);
+        } finally {
+            Program.unbind();
+            GLSMCurrentAttribs.setShaderColor(shaderColor.x, shaderColor.y, shaderColor.z, shaderColor.w);
+            program.destroy();
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
+    @Test
+    void drawWithoutVertexColorsUsesCurrentColor() {
+        final Program program = colorProgram(Instancing.NONE, new InputAvailability(true, false, false));
+        GLSMAttribStack.glPushAttrib(GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            GLSMCurrentAttribs.glColor4f(0.25f, 0.5f, 1, 0.5f);
+            GLSMBlend.enableBlend();
+            GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            program.use();
+            clear();
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertRgb(SIZE / 4, 32, 64, 128);
+
+            Program.unbind();
+            GLStateManager.clearCurrentColor();
+            program.use();
+            clear();
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
+            assertRgb(SIZE / 4, 255, 255, 255);
+        } finally {
+            Program.unbind();
+            program.destroy();
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
+    private static Program colorProgram(Instancing kind, InputAvailability inputs) {
+        IrisGLSMBridge.register();
+        final var stages = TransformPatcher.patchAttributesInstanced("""
+            #version 120
+            varying vec4 tint;
+            void main() {
+                tint = gl_Color;
+                gl_Position = vec4(float(gl_VertexID % 2 + gl_InstanceID) - 1.0,
+                                   gl_VertexID < 2 ? -1.0 : 1.0, 0.0, 1.0);
+            }
+            """, null, null, null, """
+            #version 120
+            varying vec4 tint;
+            void main() { gl_FragData[0] = tint; }
+            """, inputs, kind);
+        final ProgramBuilder builder = ProgramBuilder.begin("queuedColor", stages.get(PatchShaderType.VERTEX), null,
+            stages.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
+        IrisInternalUniforms.addFogUniforms(builder, FogMode.PER_VERTEX);
+        final Program program = builder.build();
+        // Warm the dynamic uniform cache before the next renderer changes the legacy current color.
+        program.use();
+        Program.unbind();
+        return program;
+    }
+
+    private void assertRgb(int x, int red, int green, int blue) {
+        pixels.clear();
+        GLSMFramebuffer.glReadPixels(x, SIZE / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        assertEquals(red, pixels.get(0) & 255, 1, "red at x=" + x);
+        assertEquals(green, pixels.get(1) & 255, 1, "green at x=" + x);
+        assertEquals(blue, pixels.get(2) & 255, 1, "blue at x=" + x);
     }
 
     @ParameterizedTest
