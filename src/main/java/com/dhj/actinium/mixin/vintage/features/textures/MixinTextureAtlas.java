@@ -5,6 +5,7 @@ import com.dhj.actinium.texture.TextureMapExtension;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.IPatchedTextureAtlasSprite;
 import com.llamalad7.mixinextras.sugar.Local;
+import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
 import dhj.embeddedt.embeddium.impl.util.collections.quadtree.QuadTree;
 import dhj.embeddedt.embeddium.impl.util.collections.quadtree.Rect2i;
 import net.coderbot.iris.texture.SpriteAnimationGate;
@@ -18,6 +19,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -35,6 +37,14 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
     private QuadTree<TextureAtlasSprite> celeritas$quadTree;
 
     private int celeritas$width, celeritas$height, celeritas$mipLevel;
+
+    // Outlands prefetch has no sprite identity or frame-wide alpha classification for modern filtering.
+    @ModifyArg(method = "loadTextureAtlas", index = 2, require = 0,
+            at = @At(value = "INVOKE", remap = false,
+                    target = "Lnet/minecraftforge/client/textures/SpritePrefetch;start(Lnet/minecraft/client/resources/IResourceManager;Ljava/util/Collection;ILnet/minecraftforge/client/textures/Mipmaps$Blend;)V"))
+    private int actinium$prefetchMipLevels(int levels) {
+        return ActiniumRuntime.options().quality.mipmapGeneration == MipmapGeneration.MODERN ? 0 : levels;
+    }
 
     @Inject(method = "loadTextureAtlas", at = @At("RETURN"))
     private void generateQuadTree(CallbackInfo ci, @Local(ordinal = 0) Stitcher stitcher) {

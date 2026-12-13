@@ -1,7 +1,9 @@
 package com.dhj.actinium.texture;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
+import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
 import dhj.embeddedt.embeddium.impl.texture.MipmapStrategy;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.BiFunction;
@@ -11,21 +13,38 @@ public final class SpriteMipPixels {
     private SpriteMipPixels() { }
 
     /** Describes the shared render pass classification and mipmap strategy for a sprite's frames. */
-    public record Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy) {}
+    public record Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy,
+                              MipmapGeneration generation, boolean item) {
+        /** A null result delegates this frame to the loader's mipmap generator. */
+        public int @Nullable [][] generate(int[][] frame, int width, int levels) {
+            return switch (generation) {
+                case VANILLA -> null;
+                case CELERITAS -> strategy.generate(frame, width, levels);
+                case MODERN -> strategy.generateModern(frame, width, levels,
+                        transparency == SpriteTransparencyLevel.TRANSPARENT, item);
+            };
+        }
+    }
 
     /** Classifies all frames before rewriting holes, since a translucent frame changes the strategy for every frame. */
-    public static Preparation prepare(List<int[][]> frames, String iconName, int width, boolean fillHoles) {
+    public static Preparation prepare(List<int[][]> frames, String iconName, int width, boolean enabled,
+                                      MipmapGeneration generation) {
         var transparency = editBaseLevels(frames, SpriteTransparencyLevel.OPAQUE,
                 (level, pixels) -> level.chooseNextLevel(SpriteTransparencyLevel.of(pixels)));
-        if (!fillHoles || iconName == null || !iconName.startsWith("block", iconName.indexOf(':') + 1)) {
-            return new Preparation(transparency, MipmapStrategy.DEFAULT);
+        if (!enabled || generation == MipmapGeneration.VANILLA) {
+            return new Preparation(transparency, MipmapStrategy.DEFAULT, MipmapGeneration.VANILLA, false);
         }
-        var strategy = MipmapStrategy.choose(iconName, transparency);
-        editBaseLevels(frames, strategy, (selected, pixels) -> {
-            selected.fillHoles(pixels, width);
-            return selected;
-        });
-        return new Preparation(transparency, strategy);
+        int start = iconName == null ? 0 : iconName.indexOf(':') + 1;
+        boolean block = iconName != null && iconName.startsWith("block", start);
+        boolean item = iconName != null && (iconName.startsWith("items/", start) || iconName.startsWith("item/", start));
+        var strategy = block ? MipmapStrategy.choose(iconName, transparency) : MipmapStrategy.DEFAULT;
+        if (block && generation == MipmapGeneration.CELERITAS) {
+            editBaseLevels(frames, strategy, (selected, pixels) -> {
+                selected.fillHoles(pixels, width);
+                return selected;
+            });
+        }
+        return new Preparation(transparency, strategy, generation, item);
     }
 
     /**
