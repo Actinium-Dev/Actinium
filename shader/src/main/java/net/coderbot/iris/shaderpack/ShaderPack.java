@@ -93,6 +93,10 @@ public class ShaderPack {
 	private final Function<AbsolutePackPath, String> sourceProvider;
 	private final ImmutableList<AbsolutePackPath> sourceFiles;
 	private final ShaderProperties shaderProperties;
+
+	public boolean breaksAnisotropy() {
+		return shaderProperties.getBreaksAnisotropy().orElse(false);
+	}
 	private boolean hasLoggedCacheLimitReached = false;
 
 	@Getter private final IdMap idMap;

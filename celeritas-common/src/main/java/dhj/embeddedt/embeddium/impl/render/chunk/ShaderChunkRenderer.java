@@ -112,29 +112,43 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
 
     protected void begin(TerrainRenderPass pass) {
         pass.startDrawing();
-
-        ChunkShaderOptions options = new ChunkShaderOptions(getShaderComponents(), pass,
-                this.renderPassConfiguration.terrainSampling());
-
-        this.activeProgram = this.compileProgram(options);
-
-        if (this.activeProgram != null) {
-            this.activeProgram.bind();
-            this.activeProgram.getInterface()
-                    .setupState(pass);
+        try {
+            ChunkShaderOptions options = new ChunkShaderOptions(getShaderComponents(), pass,
+                    this.renderPassConfiguration.terrainSampling());
+            this.activeProgram = this.compileProgram(options);
+            if (this.activeProgram != null) {
+                this.activeProgram.bind();
+                this.activeProgram.getInterface().setupState(pass);
+            }
+            pass.setupDrawingState();
+        } catch (RuntimeException | Error failure) {
+            endFailedPass(pass, failure);
+            throw failure;
         }
-        pass.setupDrawingState();
     }
 
     protected void end(TerrainRenderPass pass) {
-        if (this.activeProgram != null) {
-            this.activeProgram.getInterface().restoreState();
-            this.activeProgram.unbind();
+        try {
+            if (this.activeProgram != null) {
+                try {
+                    this.activeProgram.getInterface().restoreState();
+                } finally {
+                    this.activeProgram.unbind();
+                }
+            }
+        } finally {
             this.activeProgram = null;
+            pass.endDrawing();
         }
+    }
 
-
-        pass.endDrawing();
+    protected final void endFailedPass(TerrainRenderPass pass, Throwable failure) {
+        try {
+            // Dispatch to the renderer that owns the active terrain program.
+            this.end(pass);
+        } catch (RuntimeException | Error cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
     }
 
     @Override

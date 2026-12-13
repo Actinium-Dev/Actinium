@@ -20,6 +20,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
@@ -31,10 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
-    @Test
-    void compilesRgssAndCutoutTerrainPrograms() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void compilesRgssAndCutoutTerrainPrograms(boolean anisotropic) {
         AtlasEdgeMask mask = AtlasEdgeMask.create(64, 32, 4, new int[] { 0, 0, 32, 16, 32, 0, 16, 16 });
-        TerrainSampling sampling = new TerrainSampling.EdgeMasked(mask);
+        TerrainSampling sampling = new TerrainSampling.EdgeMasked(mask, anisotropic);
         var rgssPass = TerrainRenderPass.builder()
                 .name("rgss")
                 .vertexType(ChunkMeshFormats.VANILLA_LIKE)

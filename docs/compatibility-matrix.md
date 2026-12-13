@@ -365,6 +365,16 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
 
+### 地形各向异性过滤
+
+在画质设置中选择各向异性过滤倍数。默认值为 1 倍（关闭），上限取硬件支持值与 16 倍中的较小值。
+启用 mipmap 的地形绘制阶段临时设置方块图集的过滤倍数，绘制结束后恢复原值。光影包可在
+`shaders.properties` 中声明 `breaksAnisotropy=true`，让地形绘制使用 1 倍过滤。
+
+内置地形着色器可同时使用 RGSS 和各向异性过滤。斜视时采样范围可能跨过多个图集单元，
+因此着色器依据边界掩码限制采样梯度，在贴图边缘逐渐切换到固定偏移的 RGSS 采样。
+用户已确认开发客户端实测通过。`TerrainSamplingGLTest` 覆盖启用和关闭各向异性过滤时的普通与镂空地形着色器编译。
+
 ### 雨天云层与降水
 
 MakeUp Ultra Fast 9.4c 的雨雪与体积云都写入 `colortex1`。Minecraft 1.12.2 原本在半透明地形之前绘制雨雪，随后光影包的 `deferred` 根据 `depthtex0` 识别天空，在合成体积云时也会覆盖此前写入的雨色。

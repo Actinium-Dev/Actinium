@@ -230,6 +230,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public int chunkFadeInDuration = 0;
 
         public boolean useRgssTextureFiltering = false;
+        public int terrainAnisotropy = 1;
 
         public int legacyBiomeBlendRadius = 3;
 

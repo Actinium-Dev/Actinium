@@ -67,6 +67,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean dynamicHandLight = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean supportsColorCorrection = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean oldLighting = OptionalBoolean.DEFAULT;
+	@Getter private OptionalBoolean breaksAnisotropy = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowTerrain = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowTranslucent = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowEntities = OptionalBoolean.DEFAULT;
@@ -204,6 +205,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "oldHandLight", bool -> oldHandLight = bool);
 			handleBooleanDirective(key, value, "dynamicHandLight", bool -> dynamicHandLight = bool);
 			handleBooleanDirective(key, value, "oldLighting", bool -> oldLighting = bool);
+			handleBooleanDirective(key, value, "breaksAnisotropy", bool -> breaksAnisotropy = bool);
 			handleBooleanDirective(key, value, "shadowTerrain", bool -> shadowTerrain = bool);
 			handleBooleanDirective(key, value, "shadowTranslucent", bool -> shadowTranslucent = bool);
 			handleBooleanDirective(key, value, "shadowEntities", bool -> shadowEntities = bool);

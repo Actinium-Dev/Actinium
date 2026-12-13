@@ -17,11 +17,14 @@ public sealed interface TerrainSampling permits TerrainSampling.Native, TerrainS
         }
     }
 
-    record EdgeMasked(AtlasEdgeMask mask) implements TerrainSampling {
+    record EdgeMasked(AtlasEdgeMask mask, boolean anisotropic) implements TerrainSampling {
         @Override
         public void addDefines(ShaderConstants.Builder constants) {
             addFilterDefines(constants, this.mask.atlasWidth(), this.mask.atlasHeight());
             constants.add("CELERITAS_ATLAS_EDGE_MASK");
+            if (this.anisotropic) {
+                constants.add("CELERITAS_ATLAS_ANISOTROPIC");
+            }
             constants.add("CELERITAS_ATLAS_MAX_MIP", this.mask.mipLevels() + ".0");
             constants.add("CELERITAS_ATLAS_CELL_SIZE", this.mask.cellSize() + ".0");
             constants.add("CELERITAS_ATLAS_EDGE_MASK_CELLS",

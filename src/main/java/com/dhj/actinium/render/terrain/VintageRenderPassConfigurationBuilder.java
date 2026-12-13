@@ -25,6 +25,9 @@ import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.BlockRenderLayer;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL33;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass;
@@ -41,7 +44,9 @@ public class VintageRenderPassConfigurationBuilder {
 
     private static TerrainRenderPass.PipelineState blocksTextureState(boolean mipped, TerrainSampling sampling) {
         AtlasEdgeMask edgeMask = sampling instanceof TerrainSampling.EdgeMasked masked ? masked.mask() : null;
+        int anisotropy = mipped ? resolveTerrainAnisotropy() : 1;
         return new TerrainRenderPass.PipelineState() {
+            private float previousAnisotropy = Float.NaN;
             private int previousMaskBinding;
             private boolean maskBindingCaptured;
             private int previousMaskSampler;
@@ -50,13 +55,15 @@ public class VintageRenderPassConfigurationBuilder {
             @Override
             public void setup() {
                 boolean useRgss = edgeMask != null && !ShaderProviderHolder.isActive();
-                setAtlasFiltering(useRgss, mipped);
-                if (!useRgss) {
-                    return;
-                }
-
                 int previousActiveUnit = GLStateManager.getActiveTextureUnit();
                 try {
+                    boolean packDisablesAnisotropy = mipped && BackendManager.RENDER_BACKEND.isAnisotropicSupported()
+                            && Iris.getCurrentPack().map(ShaderPack::breaksAnisotropy).orElse(false);
+                    setAtlasFiltering(useRgss, packDisablesAnisotropy ? 1 : anisotropy, false);
+                    if (!useRgss) {
+                        return;
+                    }
+
                     previousMaskBinding = GLStateManager.getTextures()
                             .getTextureUnitBindings(ATLAS_EDGE_MASK_TEXTURE_UNIT).getBinding();
                     maskBindingCaptured = true;
@@ -70,13 +77,11 @@ public class VintageRenderPassConfigurationBuilder {
                     GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, edgeMask.handle());
                     edgeMask.upload();
                 } catch (RuntimeException | Error failure) {
-                    restoreMaskSampler();
-                    if (maskBindingCaptured) {
-                        GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + ATLAS_EDGE_MASK_TEXTURE_UNIT);
-                        GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, previousMaskBinding);
-                        maskBindingCaptured = false;
+                    try {
+                        clear();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
                     }
-                    setAtlasFiltering(false, mipped);
                     throw failure;
                 } finally {
                     GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
@@ -96,8 +101,11 @@ public class VintageRenderPassConfigurationBuilder {
                     try {
                         restoreMaskSampler();
                     } finally {
-                        GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
-                        setAtlasFiltering(false, mipped);
+                        try {
+                            setAtlasFiltering(false, 1, true);
+                        } finally {
+                            GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
+                        }
                     }
                 }
             }
@@ -108,19 +116,39 @@ public class VintageRenderPassConfigurationBuilder {
                     maskSamplerCaptured = false;
                 }
             }
+
+            private void setAtlasFiltering(boolean linear, int filterAnisotropy, boolean restoring) {
+                GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit);
+                Minecraft.getMinecraft().getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+                ((AbstractTexture) Minecraft.getMinecraft().getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE))
+                        .setBlurMipmapDirect(linear, mipped);
+                int parameter = EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT;
+                if (!restoring && mipped && BackendManager.RENDER_BACKEND.isAnisotropicSupported()) {
+                    previousAnisotropy = GLSMTextures.glGetTexParameterf(GL11.GL_TEXTURE_2D, parameter);
+                    if (previousAnisotropy != filterAnisotropy) {
+                        GLSMTextures.glTexParameterf(GL11.GL_TEXTURE_2D, parameter, filterAnisotropy);
+                    } else {
+                        previousAnisotropy = Float.NaN;
+                    }
+                } else if (restoring && !Float.isNaN(previousAnisotropy)) {
+                    GLSMTextures.glTexParameterf(GL11.GL_TEXTURE_2D, parameter, previousAnisotropy);
+                    previousAnisotropy = Float.NaN;
+                }
+            }
         };
     }
 
-    private static void setAtlasFiltering(boolean linear, boolean mipped) {
-        int previousActiveUnit = GLStateManager.getActiveTextureUnit();
-        try {
-            GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit);
-            Minecraft.getMinecraft().getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
-            ((AbstractTexture) Minecraft.getMinecraft().getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE))
-                    .setBlurMipmapDirect(linear, mipped);
-        } finally {
-            GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + previousActiveUnit);
+    public static int maxTerrainAnisotropy() {
+        if (!BackendManager.RENDER_BACKEND.isAnisotropicSupported()) {
+            return 1;
         }
+        return Math.clamp((int) GLSMQueries.glGetFloat(
+                EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT), 1, 16);
+    }
+
+    private static int resolveTerrainAnisotropy() {
+        int configured = ActiniumRuntime.options().quality.terrainAnisotropy;
+        return configured > 1 ? Math.min(configured, maxTerrainAnisotropy()) : 1;
     }
 
     private static TerrainSampling createTerrainSampling() {
@@ -133,7 +161,7 @@ public class VintageRenderPassConfigurationBuilder {
         TextureMapExtension atlas = (TextureMapExtension) Minecraft.getMinecraft().getTextureMapBlocks();
         AtlasEdgeMask mask = AtlasEdgeMask.create(atlas.celeritas$getAtlasWidth(), atlas.celeritas$getAtlasHeight(),
                 atlas.celeritas$getMipLevel(), atlas.celeritas$getSpriteRects());
-        return mask == null ? TerrainSampling.NATIVE : new TerrainSampling.EdgeMasked(mask);
+        return mask == null ? TerrainSampling.NATIVE : new TerrainSampling.EdgeMasked(mask, resolveTerrainAnisotropy() > 1);
     }
 
     private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType,
