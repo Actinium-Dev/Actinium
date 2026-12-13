@@ -84,15 +84,14 @@ class AttributeTransformer {
 					transformer.injectVariable("layout(location = 1) in vec4 iris_Color;");
 					transformer.rename("gl_Color", "iris_Color");
 				} else {
-					transformer.injectVariable("uniform vec4 iris_ColorModulator;");
-					transformer.rename("gl_Color", "iris_ColorModulator");
+					transformer.injectVariable("uniform vec4 iris_CurrentColor;");
+					transformer.rename("gl_Color", "iris_CurrentColor");
 				}
 			}
 
 			transformer.rename("gl_Vertex", "iris_Vertex");
 			transformer.rename("gl_Normal", "iris_Normal");
 
-			// ftransform() = gl_ModelViewProjectionMatrix * gl_Vertex
 			transformer.renameFunctionCall("ftransform", "iris_ftransform");
 			transformer.injectFunction("vec4 iris_ftransform() { return (iris_ProjectionMatrix * iris_ModelViewMatrix) * iris_Vertex; }");
 
@@ -111,7 +110,6 @@ class AttributeTransformer {
 			}
 			texCoordReplacements.forEach(transformer::replaceExpression);
 
-			// Rename remaining gl_MultiTexCoord references to iris_ versions
 			transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
 			transformer.rename("gl_MultiTexCoord1", "iris_MultiTexCoord1");
 
@@ -123,9 +121,7 @@ class AttributeTransformer {
 					init.append(InstancedGlslHelpers.sharedCubeLoad("iris_", " "));
 				}
 				if (particleVertex) {
-					// The quad is rebuilt from the instance centre and extent; the corner offset stays
-					// in the billboard basis the mesh baked in. Colour, texture rectangle and lightmap
-					// all come from the instance as well.
+					// The mesh stores the corner offset in the billboard basis.
 					init.append("iris_Vertex = ").append(InstancedGlslHelpers.particlePos("iris_InstCenterHalf", "iris_ParticleOffset")).append(';');
 					init.append(" iris_Color = iris_InstColor;");
 					init.append(" iris_MultiTexCoord0 = ").append(InstancedGlslHelpers.particleUv("iris_InstUv", "iris_ParticleCorner")).append(';');

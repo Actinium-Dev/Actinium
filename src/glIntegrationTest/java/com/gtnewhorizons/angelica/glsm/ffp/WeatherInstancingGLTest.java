@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -312,7 +314,11 @@ class WeatherInstancingGLTest extends GLStateManagerIntegrationFixture {
             0.25F, 1, 1, 0.5F, 32, 0, 0.01F, 0.5F);
         WeatherParams.set(0, 0, 0, 1, 0.5F, 0.5F, 0.25F, 0, 0, 0, 8, 8.25F, 0.5F);
         final Program program = builder.build();
+        GLSMAttribStack.glPushAttrib(GL11.GL_CURRENT_BIT);
         try {
+            program.use();
+            Program.unbind();
+            GLSMCurrentAttribs.glColor4f(0.5f, 1, 1, 0.25f);
             program.use();
             final int[] pixels = drawInstances(data, 0, 1);
             assertEquals(63, redAt(pixels, 48, 32), 1);
@@ -320,6 +326,7 @@ class WeatherInstancingGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(123, alphaAt(pixels, 48, 32), 1, "provider fade uses its own radius and alpha");
         } finally {
             Program.unbind();
+            GLSMAttribStack.glPopAttrib();
             program.destroy();
         }
     }

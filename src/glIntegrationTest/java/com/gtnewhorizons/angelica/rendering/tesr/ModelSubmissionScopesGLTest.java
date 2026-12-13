@@ -37,6 +37,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.UnitCubeMesh;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.mixins.interfaces.ModelBoxData;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -176,6 +177,49 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         assertPixel(-0.2F, 255, 0, 0);
         assertPixel(0.2F, 0, 255, 0);
         assertPixel(0.6F, 0, 0, 255);
+    }
+
+    @Test
+    void flushingBetweenRenderersEntersAndReleasesTheEntityPhase() {
+        final var previous = GLSMHooks.drawCallObserver;
+        final boolean[] drew = {false};
+        GbufferPrograms.beginEntityLoop();
+        try {
+            try (var renderer = GbufferPrograms.enterEntityPhase()) {
+                assertTrue(renderer.changedPhase());
+                drawAt(0);
+                endScope();
+            }
+            GLSMHooks.drawCallObserver = flags -> {
+                try (var nested = GbufferPrograms.enterEntityPhase()) {
+                    assertFalse(nested.changedPhase(), "the batch must own the entity phase during the draw");
+                    drew[0] = true;
+                }
+            };
+            BatchStateGuard.beforeChange();
+            assertTrue(drew[0]);
+            try (var next = GbufferPrograms.enterEntityPhase()) {
+                assertTrue(next.changedPhase(), "the next renderer must start outside the batch's phase");
+            }
+        } finally {
+            GLSMHooks.drawCallObserver = previous;
+            GbufferPrograms.endEntityLoop();
+        }
+    }
+
+    @Test
+    void resetColorQueuesOpaqueWhiteWithoutChangingEarlierOrTransparentParts() {
+        drawAt(-0.5F);
+        GLStateManager.clearCurrentColor();
+        drawAt(0);
+        GLSMCurrentAttribs.glColor4f(0, 1, 0, 0);
+        drawAt(0.5F);
+        endScope();
+        batcher.flush();
+
+        assertPixel(-0.5F, 255, 0, 0);
+        assertPixel(0, 255, 255, 255);
+        assertPixel(0.5F, 0, 0, 0);
     }
 
     @Test

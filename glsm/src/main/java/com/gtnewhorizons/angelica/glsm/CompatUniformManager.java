@@ -24,7 +24,6 @@ import java.nio.FloatBuffer;
  */
 public class CompatUniformManager {
 
-    // Uniform location indices within the cached array (package-private for tests)
     static final int LOC_MODELVIEW = 0;
     static final int LOC_MODELVIEW_INVERSE = 1;
     static final int LOC_PROJECTION = 2;
@@ -44,9 +43,8 @@ public class CompatUniformManager {
     static final int LOC_SCENE_COLOR = 16;
     static final int LOC_CLIP_PLANES = 17;
     static final int LOC_CLIP_PLANES_ENABLED = 18;
-    static final int LOC_IRIS_COLOR_MODULATOR = 19;
+    static final int LOC_IRIS_CURRENT_COLOR = 19;
 
-    // Light source fields: 12 per light × 2 lights = 24 locations
     static final int LIGHT_FIELDS = 12;
     static final int LF_AMBIENT = 0, LF_DIFFUSE = 1, LF_SPECULAR = 2, LF_POSITION = 3;
     static final int LF_HALF_VECTOR = 4, LF_SPOT_DIRECTION = 5, LF_SPOT_EXPONENT = 6;
@@ -54,10 +52,9 @@ public class CompatUniformManager {
     static final int LF_CONSTANT_ATTEN = 9, LF_LINEAR_ATTEN = 10, LF_QUADRATIC_ATTEN = 11;
     static final int LOC_LIGHT_BASE = 20;
 
-    // Material fields: 5 locations
     static final int MF_EMISSION = 0, MF_AMBIENT = 1, MF_DIFFUSE = 2, MF_SPECULAR = 3, MF_SHININESS = 4;
     static final int MAT_FIELDS = 5;
-    static final int LOC_MAT_BASE = LOC_LIGHT_BASE + 2 * LIGHT_FIELDS; // 43
+    static final int LOC_MAT_BASE = LOC_LIGHT_BASE + 2 * LIGHT_FIELDS;
 
     static final int LOC_CLIP_PLANE_MASK = LOC_MAT_BASE + MAT_FIELDS;
     static final int LOC_COUNT = LOC_CLIP_PLANE_MASK + 1;
@@ -95,7 +92,8 @@ public class CompatUniformManager {
         UNIFORM_NAMES[LOC_CLIP_PLANES] = "actinium_ClipPlane[0]";
         UNIFORM_NAMES[LOC_CLIP_PLANES_ENABLED] = "actinium_ClipPlanesEnabled";
         UNIFORM_NAMES[LOC_CLIP_PLANE_MASK] = "actinium_ClipPlaneMask";
-        UNIFORM_NAMES[LOC_IRIS_COLOR_MODULATOR] = "iris_ColorModulator";
+        // Iris owns iris_ColorModulator. Only draws without vertex colors read the legacy current color.
+        UNIFORM_NAMES[LOC_IRIS_CURRENT_COLOR] = "iris_CurrentColor";
         for (int li = 0; li < 2; li++) {
             for (int fi = 0; fi < LIGHT_FIELDS; fi++) {
                 UNIFORM_NAMES[LOC_LIGHT_BASE + li * LIGHT_FIELDS + fi] = "actinium_LightSource[" + li + "]." + LIGHT_FIELD_NAMES[fi];
@@ -173,7 +171,7 @@ public class CompatUniformManager {
         final boolean colorChanged = state.needsColorUpload(colorGen);
         if (colorChanged) {
             if (!state.isValid()) return;
-            uploadColorModulator(locs);
+            uploadCurrentColor(locs);
             state.markColorUploaded(colorGen);
         }
 
@@ -337,17 +335,13 @@ public class CompatUniformManager {
 
     }
 
-    private static void uploadColorModulator(int[] locs) {
-        if (locs[LOC_IRIS_COLOR_MODULATOR] == -1) {
-            return;
-        }
-
-        final var color = GLStateManager.getColor();
-        FloatBuffer vec4Buf = UPLOAD_BUFFERS.get().vec4Buf;
+    private static void uploadCurrentColor(int[] locs) {
+        final int location = locs[LOC_IRIS_CURRENT_COLOR];
+        if (location == -1) return;
+        final FloatBuffer vec4Buf = UPLOAD_BUFFERS.get().vec4Buf;
         vec4Buf.clear();
-        vec4Buf.put(color.getRed()).put(color.getGreen()).put(color.getBlue()).put(color.getAlpha());
-        vec4Buf.flip();
-        RENDER_BACKEND.uniform4(locs[LOC_IRIS_COLOR_MODULATOR], vec4Buf);
+        GLStateManager.getColor().get(vec4Buf);
+        RENDER_BACKEND.uniform4(location, vec4Buf);
     }
 
     /**

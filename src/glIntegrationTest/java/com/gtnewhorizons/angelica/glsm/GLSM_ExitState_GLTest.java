@@ -130,6 +130,25 @@ class GLSM_ExitState_GLTest extends GLStateManagerIntegrationFixture {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void replayRestoresOpaqueWhiteAfterColorReset(boolean tintedBeforeReset) {
+        final ExitState state = new ExitState();
+        GLStateManager.beginExitCapture(state);
+        if (tintedBeforeReset) GLSMCurrentAttribs.glColor4f(0, 0.5F, 1, 0.25F);
+        GLStateManager.clearCurrentColor();
+        assertTrue(GLStateManager.finishExitCapture(state));
+
+        GLSMCurrentAttribs.glColor4f(0, 0, 0, 0);
+        GLStateManager.applyExitState(state);
+        final var color = GLStateManager.getColor();
+        assertEquals(1.0F, color.getRed());
+        assertEquals(1.0F, color.getGreen());
+        assertEquals(1.0F, color.getBlue());
+        assertEquals(1.0F, color.getAlpha());
+        assertTrue(GLStateManager.changeColor(1, 1, 1, 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void drawsDependOnTheAlphaFunctionOnlyWhenTheyReadItFromState(boolean materialFromState) {
         GLSMDepthStencilAlpha.enableAlphaTest();
         final ExitState state = new ExitState();

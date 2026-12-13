@@ -39,7 +39,7 @@ public final class ExitState {
         long enabled;
         int activeUnit, clientActiveUnit, matrixMode, texture, depthFunction, cullFace, frontFace, shadeModel;
         int materialFace, materialParameter;
-        boolean depthMask;
+        boolean depthMask, colorReset;
         float lightmapX, lightmapY, offsetFactor, offsetUnits, offsetClamp;
     }
 }

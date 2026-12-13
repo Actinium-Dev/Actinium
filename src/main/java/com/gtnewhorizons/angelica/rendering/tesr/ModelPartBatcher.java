@@ -509,18 +509,14 @@ public final class ModelPartBatcher {
         pendingEntityEffect = null;
         final boolean hold = allowHold && mode == Mode.ENTITIES && !shadow && MinecraftForgeClient.getRenderPass() == 0
             && shaderPipeline != null && shaderPipeline.shouldSeparateEntityDraws();
-        if (shadow) {
-            drawBatches(false);
-        } else {
-            final boolean inEntityLoop = mode == Mode.ENTITIES && Iris.enabled && GbufferPrograms.isEntityLoopActive();
-            final boolean wrapEntities = mode == Mode.ENTITIES && Iris.enabled && !inEntityLoop;
-            if (wrapEntities) GbufferPrograms.beginEntities();
-            else if (inEntityLoop) GbufferPrograms.onEntityRenderBoundary();
-            try {
-                drawBatches(hold);
-            } finally {
-                if (wrapEntities) GbufferPrograms.endEntities();
-            }
+        if (shadow || mode != Mode.ENTITIES || !Iris.enabled) {
+            drawBatches(hold);
+            return;
+        }
+        // A state change can drain the queue between two renderer scopes in the same entity loop.
+        try (GbufferPrograms.EntityPhase phase = GbufferPrograms.enterEntityPhase()) {
+            if (!phase.changedPhase() && GbufferPrograms.isEntityLoopActive()) GbufferPrograms.onEntityRenderBoundary();
+            drawBatches(hold);
         }
     }
 
@@ -646,7 +642,7 @@ public final class ModelPartBatcher {
 
     private boolean replayGlint(GlintCapture capture, Matrix4f textureMatrix) {
         if (!active || shaderPipeline != null || shadow || !BatchEligibility.batchingAllowed() || GLSMPrograms.getActiveProgram() != 0 || GLStateManager.isRecordingDisplayList()) return false;
-        if (!capture.replay(activeGroups, textureMatrix)) return false;
+        if (!EntityMaterials.canSkipVanillaGlint(GLStateManager.ctx()) || !capture.replay(activeGroups, textureMatrix)) return false;
         glintPassReuses++;
         BatchEligibility.onPartQueued();
         return true;
@@ -692,6 +688,7 @@ public final class ModelPartBatcher {
 
     public boolean queueSkippedArmorGlint(GlintCapture base, ResourceLocation glintTexture) {
         if (cannotQueueOrRecordGlint() || GLSMTextures.getActiveTextureUnit() != 0 || !GLStateManager.getTextures().getTextureUnitStates(0).isEnabled()) return false;
+        if (!EntityMaterials.canSkipVanillaGlint(GLStateManager.ctx())) return false;
         if (!(shadow ? base.recordBothLayers(this, activeGroups, glintTexture) : base.queueBothLayers(this, activeGroups, glintTexture))) return false;
         if (!shadow) {
             armorBaseReuses++;
@@ -735,6 +732,7 @@ public final class ModelPartBatcher {
     public boolean canQueueSkippedItemGlint(TesrMaterial material) {
         if (cannotQueueOrRecordGlint()) return false;
         if (GLSMTextures.getActiveTextureUnit() != 0) return false;
+        if (!EntityMaterials.canSkipVanillaGlint(GLStateManager.ctx())) return false;
         if (!activeGroups.canCopyInstances(material)) return false;
         if (!MatrixHelper.isIdentity(GLStateManager.getTextures().getTextureUnitMatrix(0))) return false;
         return !shadow || material != EntityMaterials.ITEM_GLINT || ItemGlint.canResetStencil();
@@ -972,7 +970,7 @@ public final class ModelPartBatcher {
             return;
         }
         final ResourceLocation texture;
-        if (material == EntityMaterials.OVERLAY) {
+        if (EntityMaterials.isOverlay(material)) {
             texture = null;
         } else {
             if (DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId || lastBoundLocation == null) {
@@ -1267,7 +1265,7 @@ public final class ModelPartBatcher {
             return false;
         }
         final ResourceLocation texture;
-        if (material == EntityMaterials.OVERLAY) {
+        if (explicitMaterial == EntityMaterials.OVERLAY || explicitMaterial == null && EntityMaterials.isOverlay(material)) {
             texture = null;
         } else {
             if (DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId) {
@@ -1348,8 +1346,8 @@ public final class ModelPartBatcher {
 
     private EntityTextureAtlas.Slot atlasSlotForQualified(TesrMaterial material, int textureId, GLContextState context) {
         if (!AngelicaConfig.enableEntityTextureAtlas()) return null;
-        // Glint, overlay and custom shaders sample their own textures
-        if (material.special() != TesrMaterial.SpecialRender.NONE || material.shader() != null || material.isUnfilteredAtlas() || material == EntityMaterials.OVERLAY) return null;
+        if (material.special() != TesrMaterial.SpecialRender.NONE || material.shader() != null
+            || material.isUnfilteredAtlas() || EntityMaterials.isOverlay(material)) return null;
         final var textures = context != null ? context.textures : GLStateManager.getTextures();
         if (textures.getTexGenSStates(0).isEnabled() || textures.getTexGenTStates(0).isEnabled()
             || textures.getTexGenRStates(0).isEnabled() || textures.getTexGenQStates(0).isEnabled()) return null;
@@ -1642,7 +1640,7 @@ public final class ModelPartBatcher {
         }
         if (!canStreamTessellator(tess)) return TessellatorRoute.DRAW_NOW;
         final TesrMaterial material = EntityMaterials.fromCurrentState(true);
-        if (material == null || material == EntityMaterials.OVERLAY) return TessellatorRoute.DRAW_NOW;
+        if (material == null || EntityMaterials.isOverlay(material)) return TessellatorRoute.DRAW_NOW;
         if (lastBoundLocation == null || GLSMTextures.getBoundTextureForServerState() != lastBoundGlId) return TessellatorRoute.DRAW_NOW;
         if (!BatchEligibility.batchingAllowed()) return TessellatorRoute.DRAW_NOW_EXPECTED;
 

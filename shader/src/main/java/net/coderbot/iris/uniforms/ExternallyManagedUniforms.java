@@ -5,7 +5,6 @@ import net.coderbot.iris.gl.uniform.UniformType;
 
 public class ExternallyManagedUniforms {
 	private ExternallyManagedUniforms() {
-		// no construction allowed
 	}
 
 	public static void addExternallyManagedUniforms(UniformHolder uniformHolder) {
@@ -17,6 +16,7 @@ public class ExternallyManagedUniforms {
 		addMat4(uniformHolder, "iris_TextureMatrix");
 		addMat4(uniformHolder, "u_ModelViewProjectionMatrix");
 		addMat3(uniformHolder, "iris_NormalMatrix");
+		uniformHolder.externallyManagedUniform("iris_CurrentColor", UniformType.VEC4);
 		uniformHolder.externallyManagedUniform("heavyFog", UniformType.BOOL);
 		uniformHolder.externallyManagedUniform("actinium_ClipPlanesEnabled", UniformType.BOOL);
 		uniformHolder.externallyManagedUniform("actinium_ClipPlaneMask", UniformType.INT);

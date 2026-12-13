@@ -6,6 +6,8 @@ import com.gtnewhorizons.angelica.glsm.states.Color4;
 public final class Color4Stack extends Color4 implements CowStateStack<Color4Stack> {
     protected final Color4[] stack;
     private CowDepths cow = new CowDepths();
+    private final boolean[] savedReset = new boolean[GLStateManager.STATE_SLOTS];
+    private boolean reset;
 
     public Color4Stack(int id) {
         cow.id = id;
@@ -18,6 +20,19 @@ public final class Color4Stack extends Color4 implements CowStateStack<Color4Sta
     public Color4Stack(int id, Color4 color4) {
         this(id);
         set(color4);
+    }
+
+    /** A reset forces the next glColor call even when the rendered color stays white. */
+    public boolean isReset() {
+        return reset;
+    }
+
+    public void setCurrent(float red, float green, float blue, float alpha, boolean reset) {
+        this.red = red;
+        this.green = green;
+        this.blue = blue;
+        this.alpha = alpha;
+        this.reset = reset;
     }
 
     public Color4Stack restoreBit(int bit) {
@@ -34,22 +49,29 @@ public final class Color4Stack extends Color4 implements CowStateStack<Color4Sta
 
     @Override
     public boolean slotChanged(int slot) {
+        return reset != savedReset[slot] || modelInputsChanged(slot);
+    }
+
+    @Override
+    public boolean modelInputsChanged(int slot) {
         return !sameAs(stack[slot]);
     }
 
     @Override
     public void captureSlot(int slot) {
         stack[slot].set(this);
+        savedReset[slot] = reset;
     }
 
     @Override
     public void restoreSlot(int slot) {
         set(stack[slot]);
+        reset = savedReset[slot];
     }
 
     @Override
     public boolean topSlotChanged() {
-        return !cow.isEmpty() && !sameAs(stack[cow.top()]);
+        return !cow.isEmpty() && slotChanged(cow.top());
     }
 
     @Override

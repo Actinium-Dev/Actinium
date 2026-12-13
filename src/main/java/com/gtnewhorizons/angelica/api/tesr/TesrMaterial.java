@@ -6,9 +6,10 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Per-bucket render attributes. Interned: equal settings build the same instance. */
+/** Equal sets of render attributes share one material across batches. */
 @Getter
 @Accessors(fluent = true)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
@@ -16,6 +17,16 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TesrMaterial {
 
     public enum Transparency { OPAQUE, TRANSLUCENT, ADDITIVE, ADDITIVE_ALPHA, GLINT }
+
+    /** Alpha-channel factors for translucent draws that share the same RGB blend function. */
+    public enum AlphaBlend {
+        /** Accumulate coverage with ONE and ONE_MINUS_SRC_ALPHA. */
+        SOURCE_OVER,
+        /** Write the source alpha with ONE and ZERO. */
+        REPLACE,
+        /** Use SRC_ALPHA and ONE_MINUS_SRC_ALPHA for all four channels. */
+        MATCH_RGB
+    }
 
     public enum SpecialRender {
         NONE, BEACON_BEAM, GLINT, ITEM_GLINT;
@@ -25,7 +36,7 @@ public final class TesrMaterial {
 
     private static final ConcurrentHashMap<TesrMaterial, TesrMaterial> INTERNED = new ConcurrentHashMap<>();
 
-    public static final TesrMaterial CURRENT_STATE = intern(new TesrMaterial(false, 0, 0, 0, 0, false, 0, 0, false, false, false, false, false, 0, false, false, Transparency.OPAQUE, SpecialRender.NONE, null));
+    public static final TesrMaterial CURRENT_STATE = intern(new TesrMaterial(false, 0, 0, 0, 0, false, 0, 0, false, false, false, false, false, 0, false, false, Transparency.OPAQUE, AlphaBlend.SOURCE_OVER, SpecialRender.NONE, null));
 
     private static TesrMaterial intern(TesrMaterial material) {
         final TesrMaterial existing = INTERNED.putIfAbsent(material, material);
@@ -45,6 +56,7 @@ public final class TesrMaterial {
     private final boolean isDepthEqual;
     private final boolean isUnfilteredAtlas;
     private final Transparency transparency;
+    private final AlphaBlend alphaBlend;
     private final SpecialRender special;
     private final TesrShader shader;
 
@@ -53,7 +65,7 @@ public final class TesrMaterial {
         if (isStream) return this;
         return intern(new TesrMaterial(hasColor, colorRed, colorGreen, colorBlue, colorAlpha, hasLightmap,
             lightmapX, lightmapY, isNoCull, isUnlit, isNoDepthWrite, isDepthOnly, true, cutoutAlpha,
-            isDepthEqual, isUnfilteredAtlas, transparency, special, shader));
+            isDepthEqual, isUnfilteredAtlas, transparency, alphaBlend, special, shader));
     }
 
     public static Builder builder() {
@@ -74,6 +86,7 @@ public final class TesrMaterial {
         private boolean depthEqual;
         private boolean unfilteredAtlas;
         private Transparency transparency = Transparency.OPAQUE;
+        private AlphaBlend alphaBlend = AlphaBlend.SOURCE_OVER;
         private SpecialRender special = SpecialRender.NONE;
         private TesrShader shader;
 
@@ -140,7 +153,13 @@ public final class TesrMaterial {
 
         /** Standard alpha blending (glass, liquids). SRC_ALPHA, ONE_MINUS_SRC_ALPHA */
         public Builder translucent() {
+            return translucent(AlphaBlend.SOURCE_OVER);
+        }
+
+        /** Preserves a renderer's separate alpha factors in shader pack render targets. */
+        public Builder translucent(AlphaBlend alphaBlend) {
             this.transparency = Transparency.TRANSLUCENT;
+            this.alphaBlend = Objects.requireNonNull(alphaBlend);
             return this;
         }
 
@@ -180,7 +199,9 @@ public final class TesrMaterial {
             if (depthOnly && (noDepthWrite || depthEqual)) {
                 throw new IllegalStateException("depthOnly() excludes noDepthWrite() and depthEqual()");
             }
-            return intern(new TesrMaterial(hasColor, red, green, blue, alpha, hasLightmap, lightmapX, lightmapY, noCull, unlit, noDepthWrite, depthOnly, stream, cutoutAlpha, depthEqual, unfilteredAtlas, transparency, special, shader));
+            return intern(new TesrMaterial(hasColor, red, green, blue, alpha, hasLightmap, lightmapX, lightmapY, noCull,
+                unlit, noDepthWrite, depthOnly, stream, cutoutAlpha, depthEqual, unfilteredAtlas, transparency,
+                transparency == Transparency.TRANSLUCENT ? alphaBlend : AlphaBlend.SOURCE_OVER, special, shader));
         }
     }
 }

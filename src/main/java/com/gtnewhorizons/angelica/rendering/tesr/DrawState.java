@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
+import com.gtnewhorizons.angelica.api.tesr.TesrMaterial.AlphaBlend;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -41,6 +42,7 @@ public final class DrawState {
 
     @Getter private final int cull;
     @Getter private final int blend;
+    private final AlphaBlend alphaBlend;
     @Getter private final boolean depthEqual;
     @Getter private final boolean depthWrite;
     @Getter private final boolean colorWrite;
@@ -51,9 +53,11 @@ public final class DrawState {
     @Getter private final float offsetUnits;
     private final int hash;
 
-    private DrawState(int cull, int blend, boolean depthEqual, boolean depthWrite, boolean colorWrite, float alphaCutoff, boolean lit, boolean lightmap, float offsetFactor, float offsetUnits) {
+    private DrawState(int cull, int blend, AlphaBlend alphaBlend, boolean depthEqual, boolean depthWrite,
+                      boolean colorWrite, float alphaCutoff, boolean lit, boolean lightmap, float offsetFactor, float offsetUnits) {
         this.cull = cull;
         this.blend = blend;
+        this.alphaBlend = alphaBlend;
         this.depthEqual = depthEqual;
         this.depthWrite = depthWrite;
         this.colorWrite = colorWrite;
@@ -64,6 +68,7 @@ public final class DrawState {
         this.offsetUnits = offsetUnits;
         int h = cull;
         h = h * 31 + blend;
+        h = h * 31 + alphaBlend.hashCode();
         h = h * 31 + (depthEqual ? 1 : 0);
         h = h * 31 + (depthWrite ? 1 : 0);
         h = h * 31 + (colorWrite ? 1 : 0);
@@ -76,19 +81,20 @@ public final class DrawState {
     }
 
     public static DrawState of(int cull, int blend, boolean depthEqual, boolean depthWrite, boolean colorWrite, float alphaCutoff, boolean lit, boolean lightmap, float offsetFactor, float offsetUnits) {
-        return CACHE.addOrGet(new DrawState(cull, blend, depthEqual, depthWrite, colorWrite, alphaCutoff, lit, lightmap, offsetFactor, offsetUnits));
+        return CACHE.addOrGet(new DrawState(cull, blend, AlphaBlend.SOURCE_OVER, depthEqual, depthWrite,
+            colorWrite, alphaCutoff, lit, lightmap, offsetFactor, offsetUnits));
     }
 
     public static DrawState forMaterial(TesrMaterial material, int cull, boolean lit, boolean lightmap, float offsetFactor, float offsetUnits) {
-        return of(material.isNoCull() ? DISABLED : cull,
-            blendFor(material.transparency()),
+        return CACHE.addOrGet(new DrawState(material.isNoCull() ? DISABLED : cull,
+            blendFor(material.transparency()), material.alphaBlend(),
             material.isDepthEqual(),
             !material.isNoDepthWrite(),
             !material.isDepthOnly(),
             material.cutoutAlpha(),
             lit && !material.isUnlit(),
             lightmap,
-            offsetFactor, offsetUnits);
+            offsetFactor, offsetUnits));
     }
 
     public static int blendFor(TesrMaterial.Transparency transparency) {
@@ -148,7 +154,12 @@ public final class DrawState {
         switch (blend) {
             case TRANSLUCENT -> {
                 GLSMBlend.enableBlend();
-                GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                switch (alphaBlend) {
+                    case SOURCE_OVER -> GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                        GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    case REPLACE -> GLSMBlend.defaultBlendFunc();
+                    case MATCH_RGB -> GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                }
             }
             case ADDITIVE -> {
                 GLSMBlend.enableBlend();
@@ -160,7 +171,7 @@ public final class DrawState {
             }
             case GLINT -> {
                 GLSMBlend.enableBlend();
-                GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+                GLSMBlend.glBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE);
             }
             default -> GLSMBlend.disableBlend();
         }
@@ -182,7 +193,7 @@ public final class DrawState {
         } else {
             GLSMLighting.disableLighting();
         }
-        GLStateManager.getTextures().getTextureUnitStates(LIGHTMAP_UNIT).setEnabled(lightmap);
+        GLStateManager.setTexture2DEnabled(LIGHTMAP_UNIT, lightmap);
 
         switch (cull & CULL_FACE_MASK) {
             case CULL_BACK -> {
@@ -222,7 +233,9 @@ public final class DrawState {
 
     @Override
     public String toString() {
-        return "DrawState[cull=" + cull + ", blend=" + blend + ", depthEqual=" + depthEqual + ", depthWrite=" + depthWrite + ", colorWrite=" + colorWrite + ", alphaCutoff=" + alphaCutoff + ", lit=" + lit + ", lightmap=" + lightmap + ", offset=" + offsetFactor + '/' + offsetUnits + ']';
+        return "DrawState[cull=" + cull + ", blend=" + blend + ", alphaBlend=" + alphaBlend + ", depthEqual=" + depthEqual
+            + ", depthWrite=" + depthWrite + ", colorWrite=" + colorWrite + ", alphaCutoff=" + alphaCutoff
+            + ", lit=" + lit + ", lightmap=" + lightmap + ", offset=" + offsetFactor + '/' + offsetUnits + ']';
     }
 
     private enum HashStrategy implements Hash.Strategy<DrawState> {
@@ -237,7 +250,12 @@ public final class DrawState {
         public boolean equals(@Nullable DrawState a, @Nullable DrawState b) {
             if (a == b) return true;
             if (a == null || b == null) return false;
-            return a.cull == b.cull && a.blend == b.blend && a.depthEqual == b.depthEqual && a.depthWrite == b.depthWrite && a.colorWrite == b.colorWrite && Float.floatToIntBits(a.alphaCutoff) == Float.floatToIntBits(b.alphaCutoff) && a.lit == b.lit && a.lightmap == b.lightmap && Float.floatToIntBits(a.offsetFactor) == Float.floatToIntBits(b.offsetFactor) && Float.floatToIntBits(a.offsetUnits) == Float.floatToIntBits(b.offsetUnits);
+            return a.cull == b.cull && a.blend == b.blend && a.alphaBlend == b.alphaBlend
+                && a.depthEqual == b.depthEqual && a.depthWrite == b.depthWrite && a.colorWrite == b.colorWrite
+                && Float.floatToIntBits(a.alphaCutoff) == Float.floatToIntBits(b.alphaCutoff)
+                && a.lit == b.lit && a.lightmap == b.lightmap
+                && Float.floatToIntBits(a.offsetFactor) == Float.floatToIntBits(b.offsetFactor)
+                && Float.floatToIntBits(a.offsetUnits) == Float.floatToIntBits(b.offsetUnits);
         }
     }
 }

@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class CowStateStackIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
-    void currentColorScopeRestoresResetSentinelAndInvalidatesOnlyChangedDrawInputs() {
+    void currentColorScopeRestoresResetAndInvalidatesOnlyChangedDrawInputs() {
         final GLContextState glCtx = GLStateManager.ctx();
         final boolean previousBypass = GLStateManager.BYPASS_CACHE;
         final boolean previousHudOverride = GLSMConfig.hudCacheOverride;
@@ -25,8 +25,14 @@ class CowStateStackIntegrationTest extends GLStateManagerIntegrationFixture {
         GLSMConfig.hudCacheOverride = false;
         final int entryDepth = GLStateManager.pushState(StateSet.forMask(GL11.GL_CURRENT_BIT));
         try {
+            GLStateManager.changeColor(0.5F, 0.25F, 0.75F, 0.0F);
+            assertEquals(0.0F, glCtx.color.getAlpha());
+            glCtx.modelDrawInputsInvalidator = () -> invalidations[0]++;
             GLStateManager.clearCurrentColor();
-            final Color4 sentinel = glCtx.color.copy();
+            assertEquals(1, invalidations[0]);
+            invalidations[0] = 0;
+            final Color4 white = new Color4(1.0F, 1.0F, 1.0F, 1.0F);
+            assertTrue(glCtx.color.sameAs(white));
             final int colorDepth = GLStateManager.pushState(StateSet.forMask(GL11.GL_CURRENT_BIT));
 
             assertTrue(GLStateManager.changeColor(-0.16F, -0.16F, -0.13F, 2.0F));
@@ -39,11 +45,12 @@ class CowStateStackIntegrationTest extends GLStateManagerIntegrationFixture {
             assertEquals(0, invalidations[0]);
 
             GLStateManager.popStateTo(colorDepth);
-            assertTrue(glCtx.color.sameAs(sentinel));
+            assertTrue(glCtx.color.sameAs(white));
 
             invalidations[0] = 0;
             glCtx.modelDrawInputsInvalidator = () -> invalidations[0]++;
             assertTrue(GLStateManager.changeColor(1.0F, 1.0F, 1.0F, 1.0F));
+            assertFalse(GLStateManager.changeColor(1.0F, 1.0F, 1.0F, 1.0F));
             GLStateManager.clearCurrentColor();
             assertEquals(0, invalidations[0]);
             assertTrue(GLStateManager.changeColor(0.25F, 0.5F, 0.75F, 1.0F));

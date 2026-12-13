@@ -221,11 +221,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
             }
             if (batchQuads) {
                 final var color = GLStateManager.getColor();
-                if (color.getRed() < 0 || color.getGreen() < 0 || color.getBlue() < 0 || color.getAlpha() < 0) {
-                    GLSMCurrentAttribs.glColor4f(1, 1, 1, 1);
-                } else {
-                    GLSMCurrentAttribs.glColor4f(color.getRed(), color.getGreen(), color.getBlue(), color.getAlpha());
-                }
+                GLSMCurrentAttribs.glColor4f(color.getRed(), color.getGreen(), color.getBlue(), color.getAlpha());
             }
             if (!gibbed && batchQuads && ActiniumRuntimeOptions.useModelRendererDisplayLists()) {
                 final int scaleBits = Float.floatToIntBits(scale);
