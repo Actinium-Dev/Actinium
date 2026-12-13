@@ -358,6 +358,11 @@ unimined.minecraft {
     }
 
     mods {
+        modImplementation {
+            // Forge changes KeyBinding.HASH from IntHashMap to KeyBindingMap.
+            remapper { builder -> builder.ignoreFieldDesc(true) }
+            mixinRemap { enableMixinExtra() }
+        }
         remap(configurations.modCompileOnly)
         remap(configurations.modRuntimeOnly)
     }
