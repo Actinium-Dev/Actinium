@@ -4,7 +4,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
-import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
+import com.gtnewhorizons.angelica.sdlgpu.SdlTestDevice;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -18,9 +18,7 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL41;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLInit;
-import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
 
@@ -30,9 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class GeometryVertexInputsSDLTest {
     @Test
     void dispatchedGeometryReadsOriginalVaoStreamsAndCurrentValues() {
-        MainThreadExecutor.init();
-        assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
-        assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
+        SdlTestDevice.create();
         ClientRenderThread.bind(Thread.currentThread());
         GLSMConfig.sdlGpuPresenterThread = false;
         var gpu = new SDLGPURenderBackend() {

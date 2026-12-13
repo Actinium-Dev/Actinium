@@ -12,7 +12,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
-import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.net.URL;
 
@@ -81,7 +80,6 @@ public abstract class GLStateManagerIntegrationFixture {
         Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
         Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
         if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
-        MainThreadExecutor.init();
         WindowBackends.useSdl();
         assertTrue(SDL_Init(SDL_INIT_VIDEO), () -> sdlError("SDL_Init"));
         window = SDL_CreateWindow(

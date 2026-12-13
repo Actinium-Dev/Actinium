@@ -1,7 +1,7 @@
 package com.dhj.actinium.test.launch;
 
 import net.minecraft.client.renderer.RenderGlobal;
-import org.spongepowered.asm.service.clean.ICleanMixinService;
+import org.spongepowered.asm.service.IClassMetadataProvider;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -19,11 +19,11 @@ public final class MixinProbeRunner {
     private MixinProbeRunner() {}
 
     public static void run(Path directory, Class<?> tweaker, String marker, String... configs) throws Exception {
-        Path cleanMix = Path.of(ICleanMixinService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path mixin = Path.of(IClassMetadataProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path host = Path.of(RenderGlobal.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String dependencies = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
                 .map(entry -> Path.of(entry).toAbsolutePath().normalize().toString()).collect(Collectors.joining(File.pathSeparator));
-        String classpath = cleanMix + File.pathSeparator + host + File.pathSeparator + dependencies;
+        String classpath = host + File.pathSeparator + mixin + File.pathSeparator + dependencies;
         Path arguments = directory.resolve("java.args");
         var options = new ArrayList<>(List.of("-Dfoundation.loadsall=true", "-Doutlands.install=false", "-Djava.awt.headless=true",
                 "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",

@@ -4,7 +4,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
-import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
+import com.gtnewhorizons.angelica.sdlgpu.SdlTestDevice;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -18,9 +18,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLInit;
-import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -38,9 +36,7 @@ class NativeGeometryExpansionTest {
 
     @BeforeAll
     void device() {
-        MainThreadExecutor.init();
-        assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
-        assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
+        SdlTestDevice.create();
         ClientRenderThread.bind(Thread.currentThread());
         GLSMConfig.sdlGpuPresenterThread = false;
         backend = new SDLGPURenderBackend() {

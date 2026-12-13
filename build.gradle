@@ -9,9 +9,9 @@ plugins {
     id 'java'
     id 'java-library'
     id 'maven-publish'
-    id 'com.gradleup.shadow' version '9.5.1'
+    id 'com.gradleup.shadow' version '9.6.1'
     id 'org.jetbrains.gradle.plugin.idea-ext' version '1.4.1'
-    id 'top.outlands.unimined' version '1.4.48'
+    id 'top.outlands.unimined' version '1.4.49'
     id 'net.kyori.blossom' version '2.2.0'
     id 'xyz.wagyourtail.jvmdowngrader' version '1.3.5'
 }
@@ -33,7 +33,7 @@ setDefaultProperty 'extra_jvm_args', false, ''
 def cliProjectProperties = gradle.startParameter.projectProperties
 def outlandsLoaderVersion = cliProjectProperties.containsKey('outlands_loader_version')
     ? cliProjectProperties['outlands_loader_version']
-    : '2026.11.11'
+    : '2026.12.11-2'
 
 /**
  * Derives the build version from git: an exact tag on HEAD wins, otherwise the short commit sha.

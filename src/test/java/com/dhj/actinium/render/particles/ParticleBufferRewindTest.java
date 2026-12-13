@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.launch.MixinTweaker;
-import org.spongepowered.asm.service.clean.ICleanMixinService;
+import org.spongepowered.asm.service.IClassMetadataProvider;
 
 import java.io.File;
 import java.io.IOException;
@@ -44,12 +44,12 @@ public class ParticleBufferRewindTest {
     @Test
     void rewindsAnOutlandsBufferWithTheProductionMixins(@TempDir Path directory) throws Exception {
         Path arguments = directory.resolve("java.args");
-        Path cleanMix = Path.of(ICleanMixinService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path mixin = Path.of(IClassMetadataProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path host = Path.of(BufferBuilder.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        // Foundation must discover the host's CleanMix service before any copy bundled with a test mod.
+        // Outlands must supply the Mixin service before LaunchWrapper or a bundled mod can register one.
         String testClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
             .map(entry -> Path.of(entry).toAbsolutePath().normalize().toString()).collect(Collectors.joining(File.pathSeparator));
-        String classpath = cleanMix + File.pathSeparator + host + File.pathSeparator + testClasspath;
+        String classpath = host + File.pathSeparator + mixin + File.pathSeparator + testClasspath;
         Files.write(arguments, List.of("-Dfoundation.loadsall=true", "-Doutlands.install=false", "-Djava.awt.headless=true",
             "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
             "-cp", "\"" + classpath.replace('\\', '/') + "\"",
