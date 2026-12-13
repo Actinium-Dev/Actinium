@@ -226,7 +226,10 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
             def artifactClasspath = ([classes, artifact] + configurations.vanillaLaunchwrapper.files
                 + configurations.forgeLoadingTestClasspath.files)
                 .collect { it.absolutePath }.join(File.pathSeparator)
-            def pageClasspath = artifactClasspath + File.pathSeparator + minecraftClasspath.asPath
+            // A worktree's absolute dependency paths can exceed the Windows CreateProcess limit.
+            def pageClasspath = new File(probeRoot, 'page-classpath.args')
+            def paths = artifactClasspath + File.pathSeparator + minecraftClasspath.asPath
+            pageClasspath.setText('-cp "' + paths.replace('\\', '\\\\').replace('"', '\\"') + '"', 'UTF-8')
             def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
             def run = { File executable, List arguments ->
                 def process = new ProcessBuilder(([executable.absolutePath] + arguments).collect { it.toString() })
@@ -235,12 +238,13 @@ def verifyVariants = tasks.register('verifyDebugVariants') {
                 if (process.waitFor() != 0) throw new GradleException("Variant probe failed for ${artifact.name}:\n${output}")
                 logger.lifecycle(output.trim())
             }
-            run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '-cp', pageClasspath, '-d', classes.absolutePath, fixture.asFile.absolutePath])
+            run(compiler, ['-J-Duser.language=en', '--release', '21', '-encoding', 'UTF-8', '@' + pageClasspath.name, '-d', classes.absolutePath, fixture.asFile.absolutePath])
             [21, 25].each { version ->
                 def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
                 // The Minecraft development classes require the Java 25 build toolchain.
                 boolean verifyPages = version == 25
-                run(launcher, ['-cp', verifyPages ? pageClasspath : artifactClasspath, 'DebugVariantProbe', debug.toString(),
+                def classpathArgs = verifyPages ? ['@' + pageClasspath.name] : ['-cp', artifactClasspath]
+                run(launcher, classpathArgs + ['DebugVariantProbe', debug.toString(),
                     normalArtifact.get().asFile.absolutePath, debugArtifact.get().asFile.absolutePath, verifyPages.toString()])
             }
         }

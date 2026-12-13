@@ -376,23 +376,21 @@ public class OcclusionCuller {
         this.visibleCount = visibleCount;
     }
 
-    /**
-     * An upper bound on the squared chunk distance of any section the search can reach.
-     *
-     * <p>Unlike upstream, the local distance test is a pure horizontal circle with no vertical cutoff, so the
-     * vertical span has to come from the world's section bounds instead of the search distance. Ignoring it would
-     * make the ceiling smaller than the distances the search actually visits, pinning the budget at the ceiling and
-     * throwing away the saving in tall or extended-height worlds.
-     */
+    /** The horizontal cutoff does not bound Y, but traversal cannot leave the installed window. */
     private int maxSquaredChunkDistance(float searchDistance, Viewport viewport) {
-        return maxSquaredChunkDistance(searchDistance, viewport.getChunkCoord().y(), this.minSectionY, this.maxSectionY);
+        var range = this.lattice.sectionRange();
+        return maxSquaredChunkDistance(searchDistance, viewport.getChunkCoord().y(), range.min(), range.maxExclusive());
     }
 
-    /** Testable form of {@link #maxSquaredChunkDistance(float, Viewport)} that takes the section bounds directly. */
     static int maxSquaredChunkDistance(float searchDistance, int cameraSectionY, int minSectionY, int maxSectionY) {
         int radius = (int) Math.ceil(searchDistance / 16.0f) + 2;
         int verticalReach = Math.max(cameraSectionY - minSectionY, maxSectionY - cameraSectionY);
-        return (radius * radius) + (verticalReach * verticalReach);
+        return squaredDistance(radius, verticalReach, 0);
+    }
+
+    // A camera outside the build limits can be arbitrarily far from the boundary plane.
+    private static int squaredDistance(long dx, long dy, long dz) {
+        return (int) Math.min(Integer.MAX_VALUE, dx * dx + dy * dy + dz * dz);
     }
 
     /** Farthest distance in blocks at which this search will test a section, for sizing the coverage buffer. */
@@ -444,7 +442,7 @@ public class OcclusionCuller {
         int dx = chunkX - camX;
         int dy = chunkY - camY;
         int dz = chunkZ - camZ;
-        int squaredChunkDist = (dx * dx) + (dy * dy) + (dz * dz);
+        int squaredChunkDist = squaredDistance(dx, dy, dz);
 
         // Near sections are always drawn (and never tested, see testSection). Farther ones are rationed by the
         // budget: one beyond its limit is neither tested nor drawn, which is conservative for a coverage-only

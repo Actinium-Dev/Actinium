@@ -40,6 +40,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.metrics.RasterPerfStatsDiffer;
 import dhj.embeddedt.embeddium.impl.render.chunk.metrics.RenderSectionMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.RasterOccluder;
+import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice.SectionRange;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.CutPlaneIndex;
@@ -146,7 +147,7 @@ public abstract class RenderSectionManager {
 
     private final Set<TerrainRenderPass> disabledRenderPasses;
 
-    private final int minSection, maxSection;
+    private final SectionColumns sectionColumns;
 
     // Lattice and search thread shared by the terrain and shadow passes.
     private final SectionGraph sectionGraph;
@@ -212,10 +213,10 @@ public abstract class RenderSectionManager {
 
         this.regions = new RenderRegionManager(commandList, this.renderPassConfiguration);
 
-        this.minSection = minSection;
-        this.maxSection = maxSection;
+        this.sectionColumns = new SectionColumns(minSection, maxSection, renderDistance,
+                this::onSectionAdded, this::onSectionRemoved);
         AsyncOcclusionMode asyncMode = this.getAsyncOcclusionMode();
-        this.sectionGraph = new SectionGraph(this.minSection, this.maxSection, asyncMode, hasShadowPass, this.useRasterOcclusionCulling());
+        this.sectionGraph = new SectionGraph(minSection, maxSection, asyncMode, hasShadowPass, this.useRasterOcclusionCulling());
         this.renderListManager = new RenderListManager(this.sectionGraph, false, asyncMode, this.createSectionTicker());
         if (hasShadowPass) {
             this.shadowRenderListManager = new RenderListManager(this.sectionGraph, true, asyncMode, this.createSectionTicker());
@@ -300,7 +301,9 @@ public abstract class RenderSectionManager {
             // build results between the two passes carries over to the next frame.
             this.shadowPassRanThisFrame = false;
         } else {
-            this.createTerrainRenderList(positionedViewport, null, frame, spectator);
+            float searchDistance = this.getSearchDistance(null);
+            this.prepareSearchWindow(searchDistance, positionedViewport);
+            this.createTerrainRenderList(positionedViewport, searchDistance, frame, spectator);
         }
 
         this.checkTranslucencyChange();
@@ -321,15 +324,12 @@ public abstract class RenderSectionManager {
         this.updateCameraPosition(playerViewport);
         this.shadowPassRanThisFrame = true;
 
-        // Both passes search one shared lattice and a search reads it for its whole duration, so every viewport this
-        // pass searches is prepared here, before its first search is submitted. The shadow manager cannot prepare
-        // its own: by the time it runs, the terrain search is already in flight. The window covers the player viewport
-        // captured during terrain setup and the shadow viewport built for this shadow pass.
+        // Both passes must see the same attached sections until their searches finish.
         final float searchDistance = this.getSearchDistance(null);
-        this.renderListManager.prepareSearchWindow(searchDistance, playerViewport, shadowViewport);
+        this.prepareSearchWindow(searchDistance, playerViewport, shadowViewport);
 
         if (this.renderListManager.isNeedsUpdate()) {
-            this.createTerrainRenderList(playerViewport, null, frame, spectator);
+            this.createTerrainRenderList(playerViewport, searchDistance, frame, spectator);
         }
 
         if (this.canSubmitShadowGraphSearch()) {
@@ -477,8 +477,13 @@ public abstract class RenderSectionManager {
         return true;
     }
 
-    private void createTerrainRenderList(Viewport viewport, @Nullable Matrix4fc projectionMatrix, int frame, boolean spectator) {
-        final var searchDistance = this.getSearchDistance(projectionMatrix);
+    private void prepareSearchWindow(float searchDistance, Viewport... viewports) {
+        SectionRange range = this.renderListManager.prepareSearchWindow(searchDistance, viewports);
+        // Attaching a new band can allocate region IDs needed by both collectors.
+        this.sectionColumns.move(range, this.sectionByPosition.values());
+    }
+
+    private void createTerrainRenderList(Viewport viewport, float searchDistance, int frame, boolean spectator) {
         final var useOcclusionCulling = this.shouldUseOcclusionCulling(viewport, spectator);
 
         this.renderListManager.startGraphUpdate(viewport, frame, this.regions.getRegionIdsLength(),
@@ -540,7 +545,7 @@ public abstract class RenderSectionManager {
         this.sectionGraph.attachRenderSection(renderSection);
         this.markGraphDirty();
 
-        this.invalidateCachedSectionData(renderSection);
+        this.invalidateCachedSectionData(x, y, z);
 
         if (this.isSectionVisuallyEmpty(x, y, z)) {
             this.updateSectionInfo(renderSection, RenderSection.EMPTY_DATA);
@@ -569,7 +574,7 @@ public abstract class RenderSectionManager {
             region.removeSection(section);
         }
 
-        this.invalidateCachedSectionData(section);
+        this.invalidateCachedSectionData(x, y, z);
 
         this.updateSectionInfo(section, null);
 
@@ -1145,7 +1150,7 @@ public abstract class RenderSectionManager {
         this.scheduleSectionForRebuild(x, y, z, important);
     }
 
-    protected void invalidateCachedSectionData(RenderSection section) {
+    protected void invalidateCachedSectionData(int x, int y, int z) {
 
     }
 
@@ -1162,11 +1167,10 @@ public abstract class RenderSectionManager {
     }
 
     protected void scheduleSectionForRebuild(int x, int y, int z, boolean important) {
-        RenderSection section = this.sectionByPosition.get(PositionUtil.packSection(x, y, z));
+        this.invalidateCachedSectionData(x, y, z);
+        RenderSection section = this.getRenderSection(x, y, z);
 
         if (section != null) {
-            this.invalidateCachedSectionData(section);
-
             boolean cancelledInFlightBuild = false;
             var inFlightBuild = section.getBuildCancellationToken();
             if (inFlightBuild != null) {
@@ -1203,7 +1207,7 @@ public abstract class RenderSectionManager {
     public void scheduleRebuildAll() {
         for (var section : this.sectionByPosition.values()) {
             if (!this.isSectionVisuallyEmpty(section.getChunkX(), section.getChunkY(), section.getChunkZ())) {
-                this.invalidateCachedSectionData(section);
+                this.invalidateCachedSectionData(section.getChunkX(), section.getChunkY(), section.getChunkZ());
                 var inFlightBuild = section.getBuildCancellationToken();
                 if (inFlightBuild != null) {
                     inFlightBuild.setCancelled();
@@ -1300,7 +1304,8 @@ public abstract class RenderSectionManager {
     }
 
     private RenderSection getRenderSection(int x, int y, int z) {
-        return this.sectionByPosition.get(PositionUtil.packSection(x, y, z));
+        RenderSection section = this.sectionByPosition.get(PositionUtil.packSection(x, y, z));
+        return section != null && section.getChunkY() == y ? section : null;
     }
 
     public Collection<RenderSection> getAllRenderSections() {
@@ -1449,15 +1454,16 @@ public abstract class RenderSectionManager {
     }
 
     public void onChunkAdded(int x, int z) {
-        for (int y = this.minSection; y < this.maxSection; y++) {
-            this.onSectionAdded(x, y, z);
-        }
+        this.sectionColumns.load(x, z);
     }
 
     public void onChunkRemoved(int x, int z) {
-        for (int y = this.minSection; y < this.maxSection; y++) {
-            this.onSectionRemoved(x, y, z);
-        }
+        this.sectionColumns.unload(x, z);
+    }
+
+    /** Half-open bounds for section updates in the current render window. */
+    public SectionRange activeSections() {
+        return this.sectionColumns.range();
     }
 
     public void toggleRenderingForTerrainPass(TerrainRenderPass pass) {

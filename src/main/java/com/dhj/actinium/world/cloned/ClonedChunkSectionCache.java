@@ -1,5 +1,6 @@
 package com.dhj.actinium.world.cloned;
 
+import com.dhj.actinium.world.WorldHeight;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
@@ -26,6 +27,7 @@ public class ClonedChunkSectionCache {
     private static final int MAX_FREE = 64; /* number of recycled sections kept for reuse */
 
     private final World world;
+    private final WorldHeight height;
 
     private final Long2ReferenceLinkedOpenHashMap<ClonedChunkSection> positionToEntry = new Long2ReferenceLinkedOpenHashMap<>();
 
@@ -33,9 +35,14 @@ public class ClonedChunkSectionCache {
 
     private long time; // updated once per frame to be the elapsed time since application start
 
-    public ClonedChunkSectionCache(World world) {
+    public ClonedChunkSectionCache(World world, WorldHeight height) {
         this.world = world;
+        this.height = height;
         this.time = getMonotonicTimeSource();
+    }
+
+    public WorldHeight worldHeight() {
+        return this.height;
     }
 
     public synchronized void cleanup() {
@@ -56,6 +63,11 @@ public class ClonedChunkSectionCache {
     public synchronized ClonedChunkSection acquire(int x, int y, int z) {
         long pos = PositionUtil.packSection(x, y, z);
         ClonedChunkSection section = this.positionToEntry.getAndMoveToLast(pos);
+        // The packed key has 20 Y bits. A teleport can reuse a previous window's key.
+        if (section != null && section.getPosition().y() != y) {
+            evict(this.positionToEntry.remove(pos));
+            section = null;
+        }
 
         if (section == null) {
             while (this.positionToEntry.size() >= MAX_CACHE_SIZE) {
@@ -79,7 +91,7 @@ public class ClonedChunkSectionCache {
             section = new ClonedChunkSection(this.world);
         }
 
-        section.init(new SectionPos(x, y, z));
+        section.init(new SectionPos(x, y, z), this.height);
         section.cached = true;
         this.positionToEntry.putAndMoveToLast(key, section);
 

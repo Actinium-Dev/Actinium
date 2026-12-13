@@ -32,7 +32,6 @@ public final class Mods {
     public static final boolean CHUNKANIMATOR = isModPresent("chunkanimator");
     public static final boolean COMPONENT_MODEL_HIDER = isModPresent("component_model_hider");
     public static final boolean CTM = isModPresent("ctm");
-    public static final boolean DEPTHSUPDATE = isModPresent("depthsupdate");
     public static final boolean DISTANTHORIZONS = isModPresent("distanthorizons");
     public static final boolean DRAGONCORE = isModPresent("dragoncore");
     public static final boolean EMOJICORD = isModPresent("emojicord");

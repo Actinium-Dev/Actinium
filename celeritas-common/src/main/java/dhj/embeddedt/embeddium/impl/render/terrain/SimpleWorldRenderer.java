@@ -487,6 +487,11 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
      * Schedules chunk rebuilds for all chunks in the specified chunk region.
      */
     public void scheduleRebuildForChunks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, boolean important) {
+        // Boundary meshes also read the adjacent sections in their snapshots.
+        var range = this.renderSectionManager.activeSections();
+        minY = Math.max(minY, range.min() - 1);
+        maxY = Math.min(maxY, range.maxExclusive());
+        if (minY > maxY) return;
         for (int chunkX = minX; chunkX <= maxX; chunkX++) {
             for (int chunkY = minY; chunkY <= maxY; chunkY++) {
                 for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {

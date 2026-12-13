@@ -14,6 +14,7 @@ import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
+import com.dhj.actinium.world.WorldHeight;
 import net.minecraft.block.BlockPane;
 import net.minecraft.block.BlockStainedGlassPane;
 import net.minecraft.block.state.IBlockState;
@@ -311,11 +312,17 @@ final class LegacyGlassPane {
 
         private void addThinEdges(List<BakedQuad> faces, IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
             boolean visible = state.shouldSideBeRendered(world, pos, side);
-            addThinStrip(faces, world, pos, side, true, visible, EnumFacing.WEST, EnumFacing.EAST);
-            addThinStrip(faces, world, pos, side, false, visible, EnumFacing.NORTH, EnumFacing.SOUTH);
+            BlockPos vertical = pos.offset(side);
+            if (!visible) {
+                WorldHeight height = WorldHeight.forAccess(world);
+                // MCPatcher skips the diagonal air check on the bottommost block layer.
+                if (height != null && (side == EnumFacing.UP ? vertical.getY() >= height.maxY() : vertical.getY() <= height.minY())) return;
+            }
+            addThinStrip(faces, world, vertical, side, true, visible, EnumFacing.WEST, EnumFacing.EAST);
+            addThinStrip(faces, world, vertical, side, false, visible, EnumFacing.NORTH, EnumFacing.SOUTH);
         }
 
-        private void addThinStrip(List<BakedQuad> faces, IBlockAccess world, BlockPos pos, EnumFacing side, boolean xAxis,
+        private void addThinStrip(List<BakedQuad> faces, IBlockAccess world, BlockPos vertical, EnumFacing side, boolean xAxis,
                 boolean visible, EnumFacing negative, EnumFacing positive) {
             boolean minus = connections.isolated() || connections.contains(negative);
             boolean plus = connections.isolated() || connections.contains(positive);
@@ -325,13 +332,11 @@ final class LegacyGlassPane {
                 addThinEdge(faces, xAxis, y, 0, 16, LOW, HIGH, xAxis ? 16 : 0, xAxis ? 0 : 16);
                 return;
             }
-            BlockPos vertical = pos.offset(side);
-            boolean allowOffset = side == EnumFacing.UP ? pos.getY() < 255 : pos.getY() > 1;
-            if (minus && (visible || allowOffset && world.isAirBlock(vertical.offset(negative)))) {
+            if (minus && (visible || world.isAirBlock(vertical.offset(negative)))) {
                 addThinEdge(faces, xAxis, y, 0, 8, xAxis ? LOW : HIGH, xAxis ? HIGH : LOW,
                         xAxis ? 8 : 0, xAxis ? 16 : 8);
             }
-            if (plus && (visible || allowOffset && world.isAirBlock(vertical.offset(positive)))) {
+            if (plus && (visible || world.isAirBlock(vertical.offset(positive)))) {
                 addThinEdge(faces, xAxis, y, 8, 16, LOW, HIGH, xAxis ? 0 : 8, xAxis ? 8 : 16);
             }
         }

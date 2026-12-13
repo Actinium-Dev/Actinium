@@ -1,6 +1,6 @@
 package com.dhj.actinium.world.cloned;
 
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.world.WorldHeight;
 import com.dhj.actinium.compat.fluidlogged.FluidStateStorage;
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.world.WorldSlice;
@@ -30,7 +30,7 @@ import java.util.Map;
  * live section's storage, so a block change made on the main thread while a chunk build is running
  * cannot alter the geometry the worker produces. Light arrays, the biome table and the tile entity
  * map are copied for the same reason. A section recycled through the cache's free queue is fully
- * re-initialized: {@link #init(SectionPos)} refuses a section that is still referenced by a task or
+ * re-initialized: {@link #init} refuses a section that is still referenced by a task or
  * still cached, and overwrites every copied array, so no data of a previous position survives.
  */
 public class ClonedChunkSection {
@@ -50,7 +50,7 @@ public class ClonedChunkSection {
     @Getter
     private @Nullable FluidStateStorage fluidData;
 
-    /** Unpacked form of {@link #fluidData}; rebuilt after every {@link #init(SectionPos)}. */
+    /** Unpacked form of {@link #fluidData}; rebuilt after every {@link #init}. */
     private volatile Object[] unpackedFluidData;
 
     private final Biome[] biomeData = new Biome[16 * 16];
@@ -81,7 +81,7 @@ public class ClonedChunkSection {
      * @throws IllegalStateException when the section is still cached or still referenced by a task,
      *                               because overwriting it would corrupt an in-flight build
      */
-    void init(SectionPos pos) {
+    void init(SectionPos pos, WorldHeight height) {
         if (this.refs != 0 || this.cached) {
             throw new IllegalStateException("Reusing a live ClonedChunkSection (refs=" + this.refs
                     + ", cached=" + this.cached + ")");
@@ -93,13 +93,19 @@ public class ClonedChunkSection {
             throw new RuntimeException(String.format("Couldn't retrieve chunk at %d, %d", pos.x(), pos.z()));
         }
 
-        ExtendedBlockStorage live = getChunkSection(this.world, chunk, pos.y());
-
         this.sectionPos = pos;
-        this.data = live == null || live.isEmpty() ? EMPTY_SECTION : copyIntoOwnedStorage(live);
+        var storage = chunk.getBlockStorageArray();
+        if (height.usesColumnQueries(storage)) {
+            this.data = copyColumnSection(chunk, pos, height);
+            this.lightData[EnumSkyBlock.BLOCK.ordinal()] = this.data == EMPTY_SECTION ? null : this.data.getBlockLight();
+            this.lightData[EnumSkyBlock.SKY.ordinal()] = this.data == EMPTY_SECTION ? null : this.data.getSkyLight();
+        } else {
+            ExtendedBlockStorage live = height.section(storage, pos.y());
+            this.data = live == null || live.isEmpty() ? EMPTY_SECTION : copyIntoOwnedStorage(live);
+            copyLightData(live, this.lightData);
+        }
         copyBlockEntities(this.blockEntities, chunk, pos);
-        copyBiomeData(this.biomeData, this.world, pos.x(), pos.z());
-        copyLightData(live, this.lightData);
+        copyBiomeData(this.biomeData, this.world, pos.x(), pos.z(), height);
         this.fluidData = FluidloggedCompat.IS_LOADED ? new FluidStateStorage(chunk, pos.minY()) : null;
         this.unpackedFluidData = null;
     }
@@ -108,7 +114,7 @@ public class ClonedChunkSection {
      * Drops every reference this section holds into the live world and clears the copied data, so a
      * section waiting in the cache's free queue cannot keep a chunk's tile entities, biomes or light
      * arrays alive. The block state copy is kept: it holds immutable block state objects only and is
-     * overwritten in full by the next {@link #init(SectionPos)}.
+     * overwritten in full by the next {@link #init}.
      */
     void reset() {
         this.sectionPos = null;
@@ -117,6 +123,28 @@ public class ClonedChunkSection {
         this.blockEntities.clear();
         Arrays.fill(this.biomeData, null);
         Arrays.fill(this.lightData, null);
+    }
+
+    /** Sparse columns resolve block and light storage by world position on the client thread. */
+    static ExtendedBlockStorage copyColumnSection(Chunk chunk, SectionPos pos, WorldHeight height) {
+        if (pos.y() < height.minSection() || pos.y() >= height.maxSection()) return EMPTY_SECTION;
+
+        boolean empty = height.isSectionEmpty(chunk, pos.y());
+        boolean sky = chunk.getWorld().provider.hasSkyLight();
+        var snapshot = new ExtendedBlockStorage(pos.minY(), sky);
+        var cursor = new BlockPos.MutableBlockPos();
+        int top = Math.min(pos.maxY(), height.maxY() - 1);
+        for (int y = Math.max(pos.minY(), height.minY()); y <= top; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    cursor.setPos(pos.minX() + x, y, pos.minZ() + z);
+                    if (!empty) snapshot.set(x, y & 15, z, chunk.getBlockState(cursor));
+                    snapshot.setBlockLight(x, y & 15, z, chunk.getLightFor(EnumSkyBlock.BLOCK, cursor));
+                    if (sky) snapshot.setSkyLight(x, y & 15, z, chunk.getLightFor(EnumSkyBlock.SKY, cursor));
+                }
+            }
+        }
+        return snapshot;
     }
 
     private ExtendedBlockStorage copyIntoOwnedStorage(ExtendedBlockStorage live) {
@@ -161,15 +189,16 @@ public class ClonedChunkSection {
     }
 
     /** Re-fills the whole biome table of the chunk column {@code (chunkX, chunkZ)}. */
-    static void copyBiomeData(Biome[] target, World world, int chunkX, int chunkZ) {
+    static void copyBiomeData(Biome[] target, World world, int chunkX, int chunkZ, WorldHeight height) {
         BlockPos.MutableBlockPos biomePos = new BlockPos.MutableBlockPos();
 
         int baseX = chunkX << 4;
         int baseZ = chunkZ << 4;
+        int sampleY = Math.clamp(world.getSeaLevel(), height.minY(), height.maxY() - 1);
 
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
-                biomePos.setPos(baseX + x, 100, baseZ + z);
+                biomePos.setPos(baseX + x, sampleY, baseZ + z);
                 target[((z & 15) << 4) | (x & 15)] = world.getBiome(biomePos);
             }
         }
@@ -217,19 +246,6 @@ public class ClonedChunkSection {
     public int getLightLevel(int x, int y, int z, EnumSkyBlock type) {
         NibbleArray lightArray = this.lightData[type.ordinal()];
         return lightArray != null ? lightArray.get(x, y, z) : type.defaultLightValue;
-    }
-
-    private static ExtendedBlockStorage getChunkSection(World world, Chunk chunk, int y) {
-        ExtendedBlockStorage section = null;
-
-        var storageArray = chunk.getBlockStorageArray();
-
-        int storageIndex = DepthsUpdateCompat.toStorageIndex(world, y);
-        if (storageIndex >= 0 && storageIndex < storageArray.length) {
-            section = storageArray[storageIndex];
-        }
-
-        return section == Chunk.NULL_BLOCK_STORAGE ? null : section;
     }
 
     public long getLastUsedTimestamp() {

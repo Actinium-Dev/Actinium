@@ -5,7 +5,6 @@ package com.dhj.actinium.resourcepack.ctm.client.processor.simple;
 import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.ProcessingDataProvider;
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
 import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.processor.ProcessingDataKeys;
@@ -13,6 +12,7 @@ import com.dhj.actinium.resourcepack.ctm.client.processor.Symmetry;
 import com.dhj.actinium.resourcepack.ctm.client.properties.RandomCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.util.MathUtil;
 import com.dhj.actinium.resourcepack.ctm.client.util.RandomIndexProvider;
+import com.dhj.actinium.world.WorldHeight;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -20,7 +20,6 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
-import net.minecraft.world.World;
 
 public class RandomSpriteProvider implements SpriteProvider {
 	protected TextureAtlasSprite[] sprites;
@@ -63,7 +62,12 @@ public class RandomSpriteProvider implements SpriteProvider {
 			if (columns != null) {
 				y = columns.bottomInSlice(level, mutablePos, block);
 			} else {
-				int minY = legacy ? (level instanceof World world ? DepthsUpdateCompat.getMinBuildHeight(world) : 0) : y - 2;
+				int minY = y - 2;
+				if (legacy) {
+					WorldHeight height = WorldHeight.forAccess(level);
+					// Synthetic block views delimit columns by returning air outside their data.
+					minY = height != null ? height.minY() : Integer.MIN_VALUE;
+				}
 				y = LinkedRandomColumns.findBottom(level, mutablePos, block, minY);
 			}
 		}

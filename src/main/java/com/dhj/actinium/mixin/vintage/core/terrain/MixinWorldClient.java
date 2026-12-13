@@ -10,6 +10,9 @@ import net.minecraft.entity.Entity;
 import net.minecraft.util.math.AxisAlignedBB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
 
@@ -21,6 +24,14 @@ public class MixinWorldClient implements ChunkTrackerHolder, ClientWorldEntityQu
 
     /** Keeps field initializers outside the constructor body identified by Mixin's line-range extractor. */
     public MixinWorldClient() {
+    }
+
+    // Custom providers can override both loadChunk and tick without calling their superclass.
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void actinium$reconcileLoadedColumns(CallbackInfo ci) {
+        if (((WorldClient) (Object) this).getChunkProvider() instanceof AccessorChunkProviderClient provider) {
+            this.celeritas$tracker.reconcile(provider.celeritas$getLoadedChunks().keySet());
+        }
     }
 
     @Override

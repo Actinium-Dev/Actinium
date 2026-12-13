@@ -105,14 +105,12 @@ public class RenderListManager {
     }
 
     /**
-     * Start the terrain search from the camera section. Only valid on the terrain manager.
+     * Start a terrain search after the shared window and its render regions have been prepared.
      */
     public void startGraphUpdate(Viewport viewport, int frame, int regionIdsLength, float searchDistance, boolean useOcclusionCulling, int targetQueueSize) {
         if (this.shadow) {
             throw new IllegalStateException("startGraphUpdate is for the terrain pass; use startShadowGraphUpdate");
         }
-
-        this.graph.prepareWindow(searchDistance, viewport.getChunkCoord());
 
         this.submitSearch(frame, regionIdsLength, targetQueueSize, viewport, visitor ->
                 this.lattice.findVisible(visitor, viewport, searchDistance, regionIdsLength, useOcclusionCulling, true, frame));
@@ -124,8 +122,7 @@ public class RenderListManager {
      *
      * <p>The lattice window is a resource shared with the terrain pass, and a search reads it for its whole
      * duration: this manager must not prepare it here, because the terrain search for this frame has already been
-     * submitted and may still be running. The caller prepares every viewport the frame searches — including this one
-     * — through {@link #prepareSearchWindow} before the first search of the frame is submitted.
+     * submitted and may still be running. All viewports share the result of {@link #prepareSearchWindow}.
      *
      * @param lightVector unit vector toward the shadow light, or {@code null} to run the frustum-only scan instead
      */
@@ -144,7 +141,7 @@ public class RenderListManager {
      * <p>Called once per frame, for every viewport that frame will search, before any of its searches is submitted,
      * so that no window rebase can run while a search is reading the lattice. See {@link SectionGraph#prepareWindow}.
      */
-    public void prepareSearchWindow(float searchDistance, Viewport... viewports) {
+    public SectionLattice.SectionRange prepareSearchWindow(float searchDistance, Viewport... viewports) {
         Vector3ic[] cameras = new Vector3ic[viewports.length];
 
         for (int i = 0; i < viewports.length; i++) {
@@ -152,6 +149,7 @@ public class RenderListManager {
         }
 
         this.graph.prepareWindow(searchDistance, cameras);
+        return this.lattice.sectionRange();
     }
 
     private void submitSearch(int frame, int regionIdsLength, int targetQueueSize, Viewport viewport,

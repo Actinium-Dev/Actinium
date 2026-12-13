@@ -1,10 +1,12 @@
 package com.dhj.actinium.world.cloned;
 
+import com.dhj.actinium.world.WorldHeight;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
 import net.minecraft.init.Biomes;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.tileentity.TileEntityChest;
@@ -55,6 +57,59 @@ class ClonedChunkSectionSnapshotTest {
     @BeforeAll
     static void bootstrapRegistries() {
         Bootstrap.register();
+    }
+
+    @Test
+    void sparseColumnCopiesOnlyValidRowsUsingWorldCoordinates() {
+        FixtureWorld world = new FixtureWorld();
+        var section = new SectionPos(-2, -3, 4);
+        var height = new WorldHeight(-35, 512);
+        var source = new BlockPos(section.minX() + 1, -35, section.minZ() + 2);
+        Chunk column = new Chunk(world, section.x(), section.z()) {
+            @Override
+            public boolean isEmptyBetween(int bottom, int top) {
+                return source.getY() < bottom || source.getY() > top;
+            }
+
+            @Override
+            public IBlockState getBlockState(BlockPos pos) {
+                if (pos.getY() < height.minY()) throw new AssertionError(pos);
+                return source.equals(pos) ? Blocks.STONE.getDefaultState() : Blocks.AIR.getDefaultState();
+            }
+
+            @Override
+            public int getLightFor(EnumSkyBlock type, BlockPos pos) {
+                if (!source.equals(pos)) return 0;
+                return type == EnumSkyBlock.SKY ? SKY_LIGHT : BLOCK_LIGHT;
+            }
+        };
+
+        var snapshot = ClonedChunkSection.copyColumnSection(column, section, height);
+        int y = source.getY() & 15;
+        assertSame(Blocks.STONE, snapshot.get(1, y, 2).getBlock());
+        assertSame(Blocks.AIR, snapshot.get(1, y - 1, 2).getBlock());
+        assertEquals(BLOCK_LIGHT, snapshot.getBlockLight(1, y, 2));
+        assertEquals(SKY_LIGHT, snapshot.getSkyLight(1, y, 2));
+    }
+
+    @Test
+    void sparseAirSectionPreservesLightFromItsNeighbors() {
+        var section = new SectionPos(1, 20, 3);
+        Chunk column = new Chunk(new FixtureWorld(), section.x(), section.z()) {
+            @Override
+            public boolean isEmptyBetween(int bottom, int top) {
+                return true;
+            }
+
+            @Override
+            public int getLightFor(EnumSkyBlock type, BlockPos pos) {
+                return type == EnumSkyBlock.SKY ? SKY_LIGHT : BLOCK_LIGHT;
+            }
+        };
+        var snapshot = ClonedChunkSection.copyColumnSection(column, section, new WorldHeight(-64, 512));
+        assertSame(Blocks.AIR, snapshot.get(0, 0, 0).getBlock());
+        assertEquals(BLOCK_LIGHT, snapshot.getBlockLight(0, 0, 0));
+        assertEquals(SKY_LIGHT, snapshot.getSkyLight(0, 0, 0));
     }
 
     @Test
@@ -148,9 +203,9 @@ class ClonedChunkSectionSnapshotTest {
         Biome[] snapshot = new Biome[256];
         Arrays.fill(snapshot, Biomes.DESERT);
 
-        ClonedChunkSection.copyBiomeData(snapshot, world, 3, 4);
+        ClonedChunkSection.copyBiomeData(snapshot, world, 3, 4, WorldHeight.detect(world));
 
-        Biome expected = world.getBiome(new BlockPos((3 << 4) + 5, 100, (4 << 4) + 9));
+        Biome expected = world.getBiome(new BlockPos((3 << 4) + 5, world.getSeaLevel(), (4 << 4) + 9));
         assertEquals(Biomes.FOREST, expected);
 
         for (Biome biome : snapshot) {

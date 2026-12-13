@@ -635,17 +635,18 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
   统一在 `RenderSectionManager.updateForShadowPass` 提交任何搜索之前完成，因此
   `startShadowGraphUpdate` 不再自行准备窗口。
 
-两个 pass 的相机并不相同：地形搜索使用主地形 setup 捕获的玩家 viewport，阴影搜索使用本轮
-阴影 frustum 的 viewport。窗口因此按全部搜索相机的跨度开窗（`RenderListManager.prepareSearchWindow`
-可传多个 viewport），保证两边的搜索 root 都落在 lattice 可安装区内；单相机时 X/Z 尺寸与放置与原先
-一致，Y 轴是否窗口化只取决于世界高度。
+`WorldHeight` 通过 `World.isOutsideBuildHeight` 查找连续建造范围的两个边界。方块和区块段范围均左闭右开。
+地形构建、实体可见性和遮挡搜索共用这组边界。服务端同步高度后，如果边界发生变化，渲染器会重建区块段和快照缓存。
 
-窗口的 Y 轴由世界高度决定：`worldDimY` 取世界高度加两侧哨兵（`maxSectionY - minSectionY + 2`），
-`allocate` 令 `dimY = min(worldDimY, dimXZ)` 并据此设置 `windowedY`。`worldDimY <= dimXZ` 时 Y 覆盖整个
-世界高度，`baseY` 固定为 `minSectionY - 1`；`worldDimY > dimXZ` 时 Y 与 X/Z 一样随相机移动，构造函数不再
-因高度超过 `MAX_DIM` 抛异常。原版 18 段高的世界在 radius 2/3（`dimXZ` 15/17）下同样满足后一条件，低渲染
-距离的原版世界因此也走 Y 窗口，这是 `newDimY = min(worldDimY, dimXZ)` 的直接结果。多相机开窗同时统计三轴
-跨度，Y 跨度并入同一个 `SLACK` 余量，Y 原点取所有相机的中心。
+读取区块时必须核对 `ExtendedBlockStorage.getYLocation()`。同一建造范围可能对应按最低段平移的数组，
+也可能对应负段反序追加的数组。部分区块包解码后，负段记录的是数组槽位对应的高度，索引换算还需核对数组长度和段基址。
+当数组容纳不了整列时，判空和快照通过 `Chunk` 的世界坐标接口读取方块和光照。空段仍保留邻段传入的光照。
+`WorldClient.tick` 结束时按已加载列核对 `ChunkTracker`，覆盖自定义区块提供器跳过原版加载回调的情况。
+
+地形和阴影搜索使用各自的 viewport。`RenderListManager.prepareSearchWindow` 在提交搜索前让窗口覆盖两者的起点。
+相机在建造范围外时，Y 起点取最近的有效区块段。`SectionLattice` 在单轴坐标和总槽位允许时覆盖整个世界高度，
+包含上下各一层哨兵，`baseY` 为 `minSectionY - 1`。这样低水平视距下也能搜索整列。
+超过容量时，Y 窗口按搜索起点的垂直跨度独立调整，区块列只在窗口与建造范围的交集内创建渲染段。
 
 阴影搜索（`ShadowOcclusionCuller`）消费地形搜索当帧写出的 `visibleCells` 根集。两次搜索之间仍不允许
 `attach/detach` 与元数据改写；窗口实际移动时，`ensureWindowCovers` 在 `rebase` 或 `shiftRebase` 之后调用

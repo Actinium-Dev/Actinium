@@ -1,6 +1,6 @@
 package com.dhj.actinium.render.terrain;
 
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.world.WorldHeight;
 import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -88,20 +88,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     private boolean portalCamera;
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
-    // World-height bounds are stable until the renderer is rebuilt.
-    private int minimumBuildHeight;
-    private int maximumBuildHeight;
+    private WorldHeight height;
+    private final BlockPos.MutableBlockPos heightProbe = new BlockPos.MutableBlockPos();
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
     private final BlockEntityPassOrder blockEntityPassOrder = new BlockEntityPassOrder();
     private final EarlyBlockEntityRendering earlyBlockEntityRendering = new EarlyBlockEntityRendering();
-
-    @Override
-    protected void initRenderer(CommandList commandList) {
-        this.minimumBuildHeight = DepthsUpdateCompat.getMinBuildHeight(this.world);
-        this.maximumBuildHeight = this.world.getHeight();
-        super.initRenderer(commandList);
-    }
 
     @Override
     protected void unloadWorld() {
@@ -161,12 +153,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     public int getMinimumBuildHeight() {
-        return this.minimumBuildHeight;
+        return this.height.minY();
     }
 
     @Override
     public int getMaximumBuildHeight() {
-        return this.maximumBuildHeight;
+        return this.height.maxY();
     }
 
     public void updateLinkedColumn(BlockPos pos, IBlockState previous, IBlockState replacement, boolean important) {
@@ -174,9 +166,9 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         if (rules == null || !rules.usesLinkedColumns() || previous.getBlock() == replacement.getBlock()) return;
         int top = LinkedRandomColumns.affectedTop(world, pos, previous.getBlock(), replacement.getBlock(), getMaximumBuildHeight() - 1);
         int firstSection = ((pos.getY() + 1) >> 4) + 1;
-        for (int section = firstSection; section <= (top >> 4); section++) {
-            scheduleRebuildForChunk(pos.getX() >> 4, section, pos.getZ() >> 4, important);
-        }
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        scheduleRebuildForChunks(x, firstSection, z, x, top >> 4, z, important);
     }
 
     @Override
@@ -203,7 +195,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     protected VintageRenderSectionManager createRenderSectionManager(CommandList commandList) {
-        return VintageRenderSectionManager.create(chooseVertexType(), this.world, this.getEffectiveRenderDistance(), commandList);
+        this.height = WorldHeight.detect(this.world);
+        return VintageRenderSectionManager.create(chooseVertexType(), this.world, this.getEffectiveRenderDistance(), commandList, this.height);
     }
 
     /**
@@ -358,6 +351,9 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public void setupTerrain(Viewport viewport, CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately) {
         this.shadowPassPlayerViewport = null;
+        if (!this.height.matches(this.world, this.heightProbe)) {
+            this.reload();
+        }
         if (!this.portalCamera && !RenderWorldRecursionGuard.isNested()) {
             DynamicLights.update(this.world, Minecraft.getMinecraft().player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
