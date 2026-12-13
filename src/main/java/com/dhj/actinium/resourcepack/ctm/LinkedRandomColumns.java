@@ -23,7 +23,7 @@ public final class LinkedRandomColumns {
     }
 
     public static LinkedRandomColumns capture(IBlockAccess world, SectionPos section, int minY) {
-        int y = section.minY();
+        int y = Math.max(section.minY(), minY);
         var columns = new LinkedRandomColumns(y);
         var cursor = new BlockPos.MutableBlockPos();
         for (int z = 0; z < 16; z++) {

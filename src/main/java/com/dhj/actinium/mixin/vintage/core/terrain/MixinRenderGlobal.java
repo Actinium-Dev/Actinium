@@ -573,7 +573,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     visibleEntities++;
 
                     if ((entity != renderViewEntity || this.mc.gameSettings.thirdPersonView != 0 || isSleeping)
-                            && (entity.posY < 0.0D || entity.posY >= 256.0D || this.world.isBlockLoaded(entityBlockPos.setPos(entity))))
+                            && (this.world.isOutsideBuildHeight(entityBlockPos.setPos(entity)) || this.world.isBlockLoaded(entityBlockPos)))
                     {
                         ++this.countEntitiesRendered;
                         long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();

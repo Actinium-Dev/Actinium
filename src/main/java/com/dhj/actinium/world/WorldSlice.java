@@ -16,13 +16,11 @@ import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeColorHelper;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.fml.common.Optional;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import org.jetbrains.annotations.Nullable;
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.render.dynamiclights.LightSnapshot;
@@ -48,7 +46,7 @@ import java.util.Arrays;
  *
  * Object pooling should be used to avoid huge allocations as this class contains many large arrays.
  */
-public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
+public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, WorldHeight.View {
     private static final int SECTION_BLOCK_LENGTH = 16;
 
     private static final int SECTION_BLOCK_COUNT = SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH;
@@ -71,6 +69,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
     private static final int SECTION_TABLE_ARRAY_SIZE = TABLE_LENGTH * TABLE_LENGTH * TABLE_LENGTH;
 
     private final World world;
+    private WorldHeight height;
     private final WorldType worldType;
     private final int defaultSkyLightValue;
 
@@ -114,12 +113,8 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
 
     public static ChunkRenderContext prepare(World world, SectionPos origin, ClonedChunkSectionCache sectionCache) {
         Chunk chunk = world.getChunk(origin.x(), origin.z());
-        int storageIndex = DepthsUpdateCompat.toStorageIndex(world, origin.y());
-        ExtendedBlockStorage section = storageIndex >= 0 ? chunk.getBlockStorageArray()[storageIndex] : null;
-
-        // An absent or empty section has nothing to render, so signal that no chunk render task
-        // should be created; skipping the queueing keeps world loading fast.
-        if (section == null || section.isEmpty()) {
+        WorldHeight height = sectionCache.worldHeight();
+        if (height.isSectionEmpty(chunk, origin.y())) {
             return null;
         }
 
@@ -135,7 +130,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
 
         var terrain = TerrainPackRules.snapshot();
         var columns = terrain != null && terrain.usesLinkedColumns()
-                ? LinkedRandomColumns.capture(world, origin, DepthsUpdateCompat.getMinBuildHeight(world)) : null;
+                ? LinkedRandomColumns.capture(world, origin, height.minY()) : null;
 
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
@@ -147,6 +142,11 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
         }
 
         return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
+    }
+
+    @Override
+    public WorldHeight worldHeight() {
+        return this.height;
     }
 
     @Override
@@ -205,15 +205,16 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
         // The cache reference moves with the entries: from here on this slice releases them.
         System.arraycopy(context.getSections(), 0, this.sections, 0, SECTION_TABLE_ARRAY_SIZE);
         this.sectionCache = context.getSectionCache();
+        this.height = this.sectionCache.worldHeight();
         this.dynamicLights = context.dynamicLights();
         this.linkedColumns = context.linkedColumns();
         context.transferOwnership();
 
         this.volumeBox.minX = origin.minX() - NEIGHBOR_BLOCK_RADIUS;
-        this.volumeBox.minY = origin.minY() - NEIGHBOR_BLOCK_RADIUS;
+        this.volumeBox.minY = Math.max(this.height.minY(), origin.minY() - NEIGHBOR_BLOCK_RADIUS);
         this.volumeBox.minZ = origin.minZ() - NEIGHBOR_BLOCK_RADIUS;
         this.volumeBox.maxX = origin.maxX() + NEIGHBOR_BLOCK_RADIUS;
-        this.volumeBox.maxY = origin.maxY() + NEIGHBOR_BLOCK_RADIUS;
+        this.volumeBox.maxY = Math.min(this.height.maxY() - 1, origin.maxY() + NEIGHBOR_BLOCK_RADIUS);
         this.volumeBox.maxZ = origin.maxZ() + NEIGHBOR_BLOCK_RADIUS;
         this.volume = this.volumeBox;
 
@@ -324,7 +325,6 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
     }
 
     private void unpackBlockDataZ(IBlockState[] states, ClonedChunkSection section) {
-        // TODO: Look into a faster copy for this?
         final SectionPos pos = section.getPosition();
 
         final int minBlockX = pos.minX();
@@ -336,7 +336,6 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View {
         final int minBlockZ = pos.minZ();
         final int maxBlockZ = pos.maxZ();
 
-        // TODO: Can this be optimized?
         copyBlocks(states, section, minBlockY, maxBlockY, minBlockZ, maxBlockZ, minBlockX, maxBlockX);
     }
 

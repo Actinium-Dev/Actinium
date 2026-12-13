@@ -43,7 +43,7 @@ import org.jetbrains.annotations.Nullable;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
-import com.dhj.actinium.compat.depthsupdate.DepthsUpdateCompat;
+import com.dhj.actinium.world.WorldHeight;
 import com.dhj.actinium.compat.fluxloading.FluxLoadingCompat;
 import com.dhj.actinium.world.WorldSlice;
 import com.dhj.actinium.world.cloned.ChunkRenderContext;
@@ -80,21 +80,23 @@ public class VintageRenderSectionManager extends RenderSectionManager {
      */
     private final VintageChunkBuildContext captureContext;
 
-    public VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance, CommandList commandList, int minSection, int maxSection) {
+    public VintageRenderSectionManager(RenderPassConfiguration<?> configuration, WorldClient world, int renderDistance,
+                                       CommandList commandList, WorldHeight height) {
         super(configuration, () -> new VintageChunkBuildContext(world, configuration),
                 ChunkRenderer::new,
-                renderDistance, commandList, minSection, maxSection, ActiniumRuntime.options().performance.chunkBuilderThreads, true);
+                renderDistance, commandList, height.minSection(), height.maxSection(),
+                ActiniumRuntime.options().performance.chunkBuilderThreads, true);
         this.world = world;
-        this.sectionCache = new ClonedChunkSectionCache(world);
+        this.sectionCache = new ClonedChunkSectionCache(world, height);
         this.captureContext = new VintageChunkBuildContext(world, configuration);
         this.deferredScheduler = new DeferredMeshScheduler(configuration, this.getBuilder(), () -> new WorldSlice(world),
                 this::scheduleAsyncTask, this::cancelAsyncTask, this.getBuildResults());
     }
 
-    public static VintageRenderSectionManager create(ChunkVertexType vertexType, WorldClient world, int renderDistance, CommandList commandList) {
-        int minSection = DepthsUpdateCompat.getMinSection(world);
-        int maxSection = DepthsUpdateCompat.getMaxSection(world);
-        return new VintageRenderSectionManager(VintageRenderPassConfigurationBuilder.build(vertexType), world, renderDistance, commandList, minSection, maxSection);
+    public static VintageRenderSectionManager create(ChunkVertexType vertexType, WorldClient world, int renderDistance,
+                                                      CommandList commandList, WorldHeight height) {
+        return new VintageRenderSectionManager(VintageRenderPassConfigurationBuilder.build(vertexType),
+                world, renderDistance, commandList, height);
     }
 
     @Override
@@ -169,12 +171,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         if (chunk.isEmpty()) {
             return true;
         }
-        var array = chunk.getBlockStorageArray();
-        int storageIndex = DepthsUpdateCompat.toStorageIndex(this.world, y);
-        if (storageIndex < 0 || storageIndex >= array.length) {
-            return true;
-        }
-        return array[storageIndex] == Chunk.NULL_BLOCK_STORAGE || array[storageIndex].isEmpty();
+        return this.sectionCache.worldHeight().isSectionEmpty(chunk, y);
     }
 
     @Override
@@ -201,9 +198,8 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     }
 
     @Override
-    protected void scheduleSectionForRebuild(int x, int y, int z, boolean important) {
+    protected void invalidateCachedSectionData(int x, int y, int z) {
         this.sectionCache.invalidate(x, y, z);
-        super.scheduleSectionForRebuild(x, y, z, important);
     }
 
     @Override

@@ -21,16 +21,13 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * The lattice window is an index into the attached sections, and the shadow search seeds itself from the cells the
- * terrain search reported visible. Moving the window therefore invalidates both the placement of those cells and the
- * packed local coordinates stored beside them, and the world height must not force the window to allocate the whole
- * vertical extent.
- */
 class SectionLatticeWindowTest {
     private static final float SEARCH_DISTANCE = 32.0F;
+    private static final int TALL_MIN = -1024;
+    private static final int TALL_MAX = 1024;
 
     // Vertical span attached for the two-camera case: the two camera sections, the section below the lower camera and
     // the section above the upper camera.
@@ -59,7 +56,7 @@ class SectionLatticeWindowTest {
             "8, 2, 7, 5",
     })
     void windowMoveKeepsVisibleCellsOnTheirSections(int cameraX, int cameraY, int cameraZ, int retained) {
-        SectionLattice lattice = new SectionLattice(0, 16, true, false);
+        SectionLattice lattice = new SectionLattice(TALL_MIN, TALL_MAX, true, false);
         Long2ObjectMap<RenderRegion> regions = new Long2ObjectOpenHashMap<>();
 
         for (int x = 0; x <= 30; x++) {
@@ -110,7 +107,7 @@ class SectionLatticeWindowTest {
 
     @Test
     void twoCamerasKeepTheirWholeVerticalSpanSearchable() {
-        SectionLattice lattice = new SectionLattice(0, 255, false, false);
+        SectionLattice lattice = new SectionLattice(TALL_MIN, TALL_MAX, false, false);
         RenderRegion region = TestRegions.create(0, 0, 0, 0);
 
         // The traversal steps only into installed cells, so a section further away from the camera is reachable only
@@ -131,15 +128,63 @@ class SectionLatticeWindowTest {
 
         Set<RenderSection> span = new HashSet<>(column.values());
 
-        // Both searches must reach the whole span: a window that leaves the two end sections out of its vertical
-        // interior drops them from both searches.
         assertEquals(span, visitedSections(lattice, lowerViewport, 1));
         assertEquals(span, visitedSections(lattice, upperViewport, 2));
     }
 
+    @ParameterizedTest
+    @CsvSource({"0, 16", "-4, 20", "-16, 32"})
+    void shortHorizontalDistanceKeepsTheWholeColumnVisible(int minY, int maxY) {
+        SectionLattice lattice = new SectionLattice(minY, maxY, false, false);
+        RenderRegion region = TestRegions.create(0, 0, 0, 0);
+        Set<RenderSection> column = new HashSet<>();
+        for (int y = minY; y < maxY; y++) {
+            RenderSection section = createSection(region, 0, y, 0);
+            lattice.attach(section);
+            column.add(section);
+        }
+
+        Viewport viewport = viewportAt(0, minY, 0);
+        lattice.ensureWindowCovers(viewport.getChunkCoord(), SEARCH_DISTANCE);
+        assertEquals(column, visitedSections(lattice, viewport, 1));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1024, -2048", "1023, 2048"})
+    void outsideCamerasShareTheBoundarySearchPlane(int boundary, int cameraY) {
+        SectionLattice lattice = new SectionLattice(TALL_MIN, TALL_MAX, false, false);
+        RenderRegion region = TestRegions.create(0, boundary >> RenderRegion.REGION_HEIGHT_SH, 0, 0);
+        RenderSection root = createSection(region, 0, boundary, 0);
+        lattice.attach(root);
+        Viewport near = viewportAt(0, boundary, 0);
+        Viewport far = viewportAt(0, cameraY, 0);
+
+        lattice.ensureWindowCovers(SEARCH_DISTANCE, far.getChunkCoord(), near.getChunkCoord());
+        assertEquals(Set.of(root), visitedSections(lattice, far, 1));
+        assertEquals(Set.of(root), visitedSections(lattice, near, 2));
+    }
+
+    @Test
+    void jumpingBetweenDistantSectionsCannotReuseTheOldPosition() {
+        int distant = 1 << 20;
+        SectionLattice lattice = new SectionLattice(-distant, distant + 1, false, false);
+        RenderSection origin = createSection(TestRegions.create(0, 0, 0, 0), 0, 0, 0);
+        lattice.attach(origin);
+        lattice.ensureWindowCovers(new Vector3i(0, 0, 0), SEARCH_DISTANCE);
+        Viewport viewport = viewportAt(0, distant, 0);
+        lattice.ensureWindowCovers(viewport.getChunkCoord(), SEARCH_DISTANCE);
+        assertNull(lattice.getRenderSection(0, distant, 0));
+        lattice.detach(origin);
+        RenderSection destination = createSection(
+                TestRegions.create(0, distant >> RenderRegion.REGION_HEIGHT_SH, 0, 0), 0, distant, 0);
+        lattice.attach(destination);
+        assertNull(lattice.getRenderSection(0, 0, 0));
+        assertEquals(Set.of(destination), visitedSections(lattice, viewport, 1));
+    }
+
     @Test
     void tallWorldSearchesNearTheCameraWithoutAllocatingItsWholeHeight() {
-        SectionLattice lattice = assertDoesNotThrow(() -> new SectionLattice(-1024, 1023, true, false));
+        SectionLattice lattice = assertDoesNotThrow(() -> new SectionLattice(TALL_MIN, TALL_MAX, true, false));
         RenderRegion region = TestRegions.create(0, 0, 0, 0);
         RenderSection root = createSection(region, 0, 0, 0);
         lattice.attach(root);
@@ -156,15 +201,19 @@ class SectionLatticeWindowTest {
         lattice.findVisible((latticeIndex, regionId, sectionIndex, chunkX, chunkY, chunkZ, compactMeta, visible) -> {
             RenderSection section = lattice.sectionAt(latticeIndex);
             assertNotNull(section);
-            visited.add(section);
+            if (visible) visited.add(section);
         }, viewport, SEARCH_DISTANCE, 1, true, true, frame);
 
         return visited;
     }
 
     private static Viewport viewportAt(RenderSection section) {
+        return viewportAt(section.getChunkX(), section.getChunkY(), section.getChunkZ());
+    }
+
+    private static Viewport viewportAt(int x, int y, int z) {
         return new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> true,
-                new Vector3d(section.getChunkX() * 16 + 8, section.getChunkY() * 16 + 8, section.getChunkZ() * 16 + 8));
+                new Vector3d(x * 16 + 8, y * 16 + 8, z * 16 + 8));
     }
 
     private static RenderSection createSection(RenderRegion region, int x, int y, int z) {

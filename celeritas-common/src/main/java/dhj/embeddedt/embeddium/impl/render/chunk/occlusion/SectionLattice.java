@@ -36,11 +36,9 @@ import java.util.Arrays;
  *
  * <p>The arrays are parallel: for a given lattice index,
  * {@code latticeSection}, {@code sectionMeta}, and {@code regionOfCell}
- * describe the same cell. X and Z are camera-windowed. Y keeps the entire
- * world height only while that height is no taller than the X/Z window, which
- * is what a vanilla-sized world gets at an ordinary render distance; a
- * narrower window, or a taller world, windows Y like X and Z. The window is
- * allocated lazily by {@link #ensureWindowCovers}. The first call
+ * describe the same cell. X and Z follow the cameras. Y covers the world
+ * unless the packed coordinates or slot budget require a sliding window.
+ * The window is allocated lazily by {@link #ensureWindowCovers}. The first call
  * allocates the arrays and then establishes their base coordinates. If a later
  * camera position no longer fits, a same-sized window is normally slid in
  * place: the overlapping cells are copied, and only the newly exposed band is
@@ -92,7 +90,7 @@ public final class SectionLattice {
 
     /*
      * Packed local coordinate: (lx << 20) | (ly << 10) | lz. Each local axis
-     * therefore needs fewer than 1024 positions. MAX_DIM must stay within
+     * therefore supports up to 1024 positions. MAX_DIM must stay within
      * that 10-bit limit, independently of MAX_LATTICE_SLOTS, which limits
      * the total number of cells (and therefore the allocation size).
      * packXyz produces this representation; XYZ_LOCAL_MASK extracts an axis;
@@ -122,6 +120,25 @@ public final class SectionLattice {
     private final boolean rasterOcclusion;
 
     private final int minSectionY;
+    private final int maxSectionY;
+
+    /** World sections supported by the current window, excluding the two sentinel planes. */
+    public record SectionRange(int min, int maxExclusive) {}
+
+    private SectionRange sectionRange;
+
+    public SectionRange sectionRange() {
+        return this.sectionRange;
+    }
+
+    /** Whether ready columns can be attached in full before the first camera is known. */
+    public static boolean fitsWorld(int renderDistance, int minSection, int maxSection) {
+        return fitsWindow(baseDimension(renderDistance), Math.toIntExact((long) maxSection - minSection + 2));
+    }
+
+    private static int baseDimension(int radius) {
+        return 2 * (radius + SLACK) + 3;
+    }
 
     /*
      * Parallel primitive/object arrays, allocated lazily once the search
@@ -205,6 +222,7 @@ public final class SectionLattice {
      */
     public SectionLattice(int minSectionY, int maxSectionY, boolean hasShadowPass, boolean rasterOcclusion) {
         this.minSectionY = minSectionY;
+        this.maxSectionY = maxSectionY;
         this.worldDimY = Math.toIntExact((long) maxSectionY - minSectionY + 2);
         this.culler = new OcclusionCuller(this, minSectionY, maxSectionY, rasterOcclusion);
         this.shadowCuller = hasShadowPass ? new ShadowOcclusionCuller(this) : null;
@@ -220,7 +238,8 @@ public final class SectionLattice {
      */
     @Nullable
     public RenderSection getRenderSection(int x, int y, int z) {
-        return this.sections.get(PositionUtil.packSection(x, y, z));
+        RenderSection section = this.sections.get(PositionUtil.packSection(x, y, z));
+        return section != null && section.getChunkY() == y ? section : null;
     }
 
     /**
@@ -430,14 +449,8 @@ public final class SectionLattice {
      * rooted at.
      *
      * <p>One lattice serves every pass of a frame, and each pass roots its
-     * search at its own viewport. Those cameras can differ — the shadow pass
-     * hands the terrain pass the viewport it captured a frame earlier — so a
-     * window holding just one of them would leave the other pass rooting its
-     * search outside the addressable interior. The window is sized and placed
-     * to hold all of them, which for a single camera is exactly the placement
-     * {@link #ensureWindowCovers(Vector3ic, float)} computes. When the world is
-     * taller than the window, Y is windowed as well and the cameras' vertical
-     * spread enters the same placement.
+     * search at its own viewport. The shadow pass can use a viewport from
+     * the previous frame, so both search roots must fit in the interior.
      *
      * <p>Call this for every viewport of the frame before submitting any of its
      * searches: see {@link #findVisible}.
@@ -454,7 +467,7 @@ public final class SectionLattice {
 
         int minX = cameraSectionPositions[0].x();
         int maxX = minX;
-        int minY = cameraSectionPositions[0].y();
+        int minY = this.searchRootY(cameraSectionPositions[0].y());
         int maxY = minY;
         int minZ = cameraSectionPositions[0].z();
         int maxZ = minZ;
@@ -462,30 +475,35 @@ public final class SectionLattice {
         for (Vector3ic camera : cameraSectionPositions) {
             minX = Math.min(minX, camera.x());
             maxX = Math.max(maxX, camera.x());
-            minY = Math.min(minY, camera.y());
-            maxY = Math.max(maxY, camera.y());
+            int rootY = this.searchRootY(camera.y());
+            minY = Math.min(minY, rootY);
+            maxY = Math.max(maxY, rootY);
             minZ = Math.min(minZ, camera.z());
             maxZ = Math.max(maxZ, camera.z());
         }
 
-        int baseDimXZ = 2 * (radius + SLACK) + 3;
+        int baseDimXZ = baseDimension(radius);
         int spread = Math.max(maxX - minX, maxZ - minZ);
         int neededDimXZ = baseDimXZ + spreadAllowance(spread);
 
-        // Y is windowed only when the world is taller than this window. The vertical axis then shares the X/Z width,
-        // so the cameras' vertical spread has to fit in that window as well and enlarges the same allowance.
-        if (this.worldDimY > Math.max(neededDimXZ, this.dimX)) {
-            neededDimXZ = baseDimXZ + spreadAllowance(Math.max(spread, maxY - minY));
+        // Render distance limits only X/Z. A short radius must still allow a vertical traversal to either boundary.
+        int neededDimY = this.worldDimY;
+        if (!fitsWindow(neededDimXZ, neededDimY)) {
+            neededDimY = Math.min(this.worldDimY, baseDimXZ + spreadAllowance(maxY - minY));
         }
 
         int oldBaseX = this.baseX, oldBaseY = this.baseY, oldBaseZ = this.baseZ;
 
-        if (this.visitState == null || neededDimXZ > this.dimX) {
-            this.allocate(neededDimXZ);
+        if (neededDimXZ > this.dimX || neededDimY > this.dimY) {
+            int grownXZ = Math.max(this.dimX, neededDimXZ);
+            int grownY = Math.max(this.dimY, neededDimY);
+            if (fitsWindow(grownXZ, grownY)) {
+                this.allocate(grownXZ, grownY);
+            } else {
+                this.allocate(neededDimXZ, neededDimY);
+            }
         }
 
-        // Include the neighbour of the outermost section the traversal can visit. The search distance is tested
-        // independently on the vertical axis, so the vertical reach is the same.
         int reach = radius + 1;
 
         if (this.established && this.windowHoldsEveryCamera(cameraSectionPositions, reach)) {
@@ -493,26 +511,28 @@ public final class SectionLattice {
         }
 
         int newBaseX = minX + (maxX - minX) / 2 - this.dimX / 2;
-        // Without a windowed Y axis the base stays at the world's lower bound, which covers every camera.
         int newBaseY = this.windowedY
                 ? minY + (maxY - minY) / 2 - this.dimY / 2
                 : this.minSectionY - 1;
         int newBaseZ = minZ + (maxZ - minZ) / 2 - this.dimZ / 2;
 
         if (this.established) {
-            // The current window is valid to slide from: reuse its retained
-            // contents and only resolve the newly exposed cells.
             this.shiftRebase(newBaseX, newBaseY, newBaseZ);
         } else {
-            // Fresh or resized arrays have no reusable contents.
             this.rebase(newBaseX, newBaseY, newBaseZ);
         }
 
         this.remapVisibleCells(oldBaseX, oldBaseY, oldBaseZ);
+        this.sectionRange = new SectionRange(Math.max(this.minSectionY, newBaseY + 1),
+                Math.min(this.maxSectionY, newBaseY + this.dimY - 1));
         this.established = true;
     }
 
-    // Whether every camera's reach lies inside the installable interior of the current window.
+    // OcclusionCuller starts at the nearest boundary plane when the camera leaves the world.
+    private int searchRootY(int cameraY) {
+        return Math.clamp(cameraY, this.minSectionY, this.maxSectionY - 1);
+    }
+
     private boolean windowHoldsEveryCamera(Vector3ic[] cameraSectionPositions, int reach) {
         for (Vector3ic camera : cameraSectionPositions) {
             int lx = camera.x() - this.baseX;
@@ -523,7 +543,7 @@ public final class SectionLattice {
                 return false;
             }
 
-            int ly = camera.y() - this.baseY;
+            int ly = this.searchRootY(camera.y()) - this.baseY;
 
             if (this.windowedY && (ly - reach < 1 || ly + reach > this.dimY - 2)) {
                 return false;
@@ -636,11 +656,14 @@ public final class SectionLattice {
         return this.visibleCells;
     }
 
-    private void allocate(int newDimXZ) {
-        int newDimY = Math.min(this.worldDimY, newDimXZ);
+    private static boolean fitsWindow(int width, int height) {
+        return width <= MAX_DIM && height <= MAX_DIM && (long) width * width * height < MAX_LATTICE_SLOTS;
+    }
+
+    private void allocate(int newDimXZ, int newDimY) {
         long slotsLong = (long) newDimXZ * newDimXZ * newDimY;
 
-        if (newDimXZ > MAX_DIM || slotsLong >= MAX_LATTICE_SLOTS) {
+        if (!fitsWindow(newDimXZ, newDimY)) {
             throw new IllegalStateException("Occlusion lattice window too large (dimXZ=" + newDimXZ
                     + ", dimY=" + newDimY + ", slots=" + slotsLong + "); this render distance is not supported");
         }
@@ -937,8 +960,7 @@ public final class SectionLattice {
                         this.occluderBounds[idx] = 0;
                     }
 
-                    RenderSection section = this.sections.get(
-                            PositionUtil.packSection(worldX, this.baseY + ly, worldZ));
+                    RenderSection section = this.getRenderSection(worldX, this.baseY + ly, worldZ);
 
                     if (section != null) {
                         this.install(section);

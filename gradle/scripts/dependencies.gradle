@@ -218,8 +218,6 @@ dependencies {
     // Extra Utilities 2's Tinkers integration reads the unmapped field_130223_c in dev.
     modCompileOnly "curse.maven:extra-utilities-2-225561:2678374"
 
-    // Depths Update extends the build height beyond the vanilla range (#68).
-    modCompileOnly 'curse.maven:depths-update-1472501:8038246'
     modCompileOnly 'curse.maven:assetmover-571482:4430763'
 
     // Snow! Real Magic! 0.7.4 (issue #35: SRM replaces snow-covered blocks with a snow layer carrying a
