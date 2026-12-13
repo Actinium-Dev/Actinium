@@ -52,6 +52,9 @@ public interface WorldRendererCompat {
     /** @return how many shadow searches this renderer has submitted so far. */
     int getShadowSearchSubmissions();
 
+    /** @return whether the shadow pass draws lists published by the previous frame's search. */
+    boolean isShadowSearchAsync();
+
     void setupTerrain(Viewport viewport, SimpleWorldRenderer.CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately);
 
     /**

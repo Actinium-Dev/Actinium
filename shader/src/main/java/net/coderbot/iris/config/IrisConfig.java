@@ -12,9 +12,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Properties;
 
-/**
- * A class dedicated to storing the config values of shaderpacks. Right now it only stores the path to the current shaderpack
- */
+/** Persists shader pack selection and Iris video settings. */
 public class IrisConfig {
 	private static final String COMMENT =
 		"This file stores configuration options for " + Iris.MODNAME + ", such as the currently active shaderpack";
@@ -167,7 +165,10 @@ public class IrisConfig {
 		disableUpdateMessage = "true".equals(properties.getProperty("disableUpdateMessage"));
 		saveCompiledShaders = "true".equals(properties.getProperty("saveCompiledShaders"));
 		ProgramBinaryCache.setEnabled(saveCompiledShaders);
-        // TODO: GUI
+		IrisVideoSettings.shadowGraphAngleMilliDegrees = readShadowGraphSetting(properties,
+				"shadowGraphAngleMilliDegrees", IrisVideoSettings.DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES);
+		IrisVideoSettings.shadowGraphHorizonPercent = readShadowGraphSetting(properties,
+				"shadowGraphHorizonPercent", IrisVideoSettings.DEFAULT_SHADOW_GRAPH_HORIZON_PERCENT);
         try {
             IrisVideoSettings.shadowDistance = Integer.parseInt(properties.getProperty("maxShadowRenderDistance", "32"));
         } catch (NumberFormatException e) {
@@ -183,11 +184,24 @@ public class IrisConfig {
 		}
 	}
 
-	/**
-	 * Serializes the config into a file. Should be called whenever any config values are modified.
-	 *
-	 * @throws IOException file exceptions
-	 */
+	private static int readShadowGraphSetting(Properties properties, String key, int defaultValue) {
+		String raw = properties.getProperty(key);
+		if (raw == null) {
+			return defaultValue;
+		}
+		try {
+			int value = Integer.parseInt(raw);
+			if (value >= 0 && value <= 100) {
+				return value;
+			}
+		} catch (NumberFormatException e) {
+			Iris.logger.warn("Invalid %s value '%s', using %d".formatted(key, raw, defaultValue));
+			return defaultValue;
+		}
+		Iris.logger.warn("%s is outside 0..100 (%s), using %d".formatted(key, raw, defaultValue));
+		return defaultValue;
+	}
+
 	public void save() throws IOException {
 		final Properties properties = new Properties();
 		properties.setProperty("shaderPack", getShaderPackName().orElse(""));
@@ -196,6 +210,8 @@ public class IrisConfig {
 		properties.setProperty("disableUpdateMessage", disableUpdateMessage ? "true" : "false");
 		properties.setProperty("saveCompiledShaders", saveCompiledShaders ? "true" : "false");
 		properties.setProperty("maxShadowRenderDistance", String.valueOf(IrisVideoSettings.shadowDistance));
+		properties.setProperty("shadowGraphAngleMilliDegrees", String.valueOf(IrisVideoSettings.shadowGraphAngleMilliDegrees));
+		properties.setProperty("shadowGraphHorizonPercent", String.valueOf(IrisVideoSettings.shadowGraphHorizonPercent));
 		// NB: This uses ISO-8859-1 with unicode escapes as the encoding
 		try (OutputStream os = Files.newOutputStream(propertiesPath)) {
 			properties.store(os, COMMENT);

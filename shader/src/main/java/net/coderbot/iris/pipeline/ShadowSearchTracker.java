@@ -1,15 +1,21 @@
 package net.coderbot.iris.pipeline;
 
-/**
- * Tracks the shadow terrain search the shadow pass submits each frame.
- *
- * <p>With asynchronous occlusion the lists drawn by a shadow pass are published by the join that runs at the
- * start of that pass, so they were produced by the search submitted during the previous frame. Remembering the
- * shadow angle of that submission lets the pass draw its lists at the angle they were searched with.
- */
+/** Tracks the light angle used to build the latest shadow terrain lists. */
 final class ShadowSearchTracker {
     private boolean searchPending;
     private float searchedShadowAngle = Float.NaN;
+
+    /** The threshold is relative to the last submitted search, including camera and chunk updates. */
+    boolean needsAngleUpdate(float currentAngle, float sinElevation, int angleMilliDegrees, int horizonPercent) {
+        if (angleMilliDegrees == 0 || Float.isNaN(searchedShadowAngle)) {
+            return true;
+        }
+
+        float rotation = currentAngle - searchedShadowAngle;
+        float distance = Math.abs(rotation - Math.round(rotation));
+        float scale = Math.max(horizonPercent / 100.0f, sinElevation * sinElevation);
+        return distance > angleMilliDegrees / 360_000.0f * scale;
+    }
 
     /**
      * Records the terrain searches the shadow pass submitted, using the submission counter sampled around the
@@ -28,20 +34,10 @@ final class ShadowSearchTracker {
         this.searchedShadowAngle = shadowAngle;
     }
 
-    /**
-     * Consumes the pending search and returns the shadow angle the lists drawn this frame were searched with.
-     *
-     * @param currentShadowAngle shadow angle of the current frame
-     * @return the searched angle when a search is pending, otherwise {@code currentShadowAngle}
-     */
-    float angleForFrame(float currentShadowAngle) {
-        if (!this.searchPending) {
-            return currentShadowAngle;
-        }
-
-        final float searchedAngle = this.searchedShadowAngle;
+    /** Synchronous searches publish before drawing, while async results arrive at the next frame's join. */
+    float angleForFrame(float currentShadowAngle, boolean asynchronous) {
+        float angle = asynchronous && searchPending ? searchedShadowAngle : currentShadowAngle;
         this.searchPending = false;
-        this.searchedShadowAngle = Float.NaN;
-        return searchedAngle;
+        return angle;
     }
 }

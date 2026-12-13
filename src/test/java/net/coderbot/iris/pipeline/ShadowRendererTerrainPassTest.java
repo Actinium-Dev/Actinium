@@ -164,6 +164,11 @@ class ShadowRendererTerrainPassTest {
         }
 
         @Override
+        public boolean isShadowSearchAsync() {
+            throw unsupported();
+        }
+
+        @Override
         public void setupTerrain(Viewport viewport, SimpleWorldRenderer.CameraState cameraState, int frame,
                                  boolean spectator, boolean updateChunksImmediately) {
             throw unsupported();
