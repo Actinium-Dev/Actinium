@@ -7,6 +7,7 @@ import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
+import com.dhj.actinium.render.terrain.VintageRenderPassConfigurationBuilder;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
@@ -300,6 +301,7 @@ public class ActiniumGameOptionPages {
 
     public static OptionPage quality() {
         List<OptionGroup> groups = new ObjectArrayList<>();
+        int maxAnisotropy = VintageRenderPassConfigurationBuilder.maxTerrainAnisotropy();
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.DETAILS)
@@ -436,6 +438,19 @@ public class ActiniumGameOptionPages {
                         .setImpact(OptionImpact.MEDIUM)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .setDefaultValue(false)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "terrain_anisotropy", int.class))
+                        .setName(TextComponent.translatable("celeritas.options.terrain_anisotropy.name"))
+                        .setTooltip(TextComponent.translatable("celeritas.options.terrain_anisotropy.tooltip"))
+                        .setControl(o -> new SliderControl(o, 1, Math.max(2, maxAnisotropy),
+                                1, ControlValueFormatter.translateVariable("celeritas.options.terrain_anisotropy.value")))
+                        .setEnabled(maxAnisotropy > 1)
+                        .setBinding((opts, value) -> opts.quality.terrainAnisotropy = value,
+                                opts -> Math.clamp(opts.quality.terrainAnisotropy, 1, maxAnisotropy))
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(1)
                         .build())
                 .add(OptionImpl.createBuilder(int.class, sodiumOpts)
                         .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "cloud_render_distance", int.class))

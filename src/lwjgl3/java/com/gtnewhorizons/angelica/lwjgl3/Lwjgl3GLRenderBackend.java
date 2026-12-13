@@ -54,6 +54,11 @@ import java.util.Locale;
  * NOTE: This is _not_ redirected by lwjgl3ify at runtime and targets lwjgl3 directly
  */
 public final class Lwjgl3GLRenderBackend extends RenderBackend {
+    @Override
+    public boolean isAnisotropicSupported() {
+        return caps != null && (caps.GL_EXT_texture_filter_anisotropic || caps.GL_ARB_texture_filter_anisotropic);
+    }
+
     private boolean gpuCubeSupportKnown;
     private boolean gpuCubeSupported;
 

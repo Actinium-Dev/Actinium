@@ -434,12 +434,17 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                 GlProgram<? extends ChunkShaderInterface> override = provider.getShaderOverride(pass);
                 if (override != null) {
                     pass.startDrawing();
-                    override.bind();
-                    override.getInterface().setupState(pass);
-                    pass.setupDrawingState();
                     this.activeProgram = (GlProgram<ChunkShaderInterface>) override;
                     this.actiniumProgram = override;
                     this.usingActiniumProgram = true;
+                    try {
+                        override.bind();
+                        override.getInterface().setupState(pass);
+                        pass.setupDrawingState();
+                    } catch (RuntimeException | Error failure) {
+                        endFailedPass(pass, failure);
+                        throw failure;
+                    }
                     return;
                 }
             }
@@ -469,13 +474,13 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         @Override
         protected void end(TerrainRenderPass pass) {
             if (this.usingActiniumProgram && this.actiniumProgram != null) {
-                RenderDebugHooksHolder.logCurrentFramebufferSamples("terrain:" + pass.name(), 1);
-                this.actiniumProgram.getInterface().restoreState();
-                this.actiniumProgram.unbind();
-                this.actiniumProgram = null;
-                this.usingActiniumProgram = false;
-                this.activeProgram = null;
-                pass.endDrawing();
+                try {
+                    RenderDebugHooksHolder.logCurrentFramebufferSamples("terrain:" + pass.name(), 1);
+                } finally {
+                    this.actiniumProgram = null;
+                    this.usingActiniumProgram = false;
+                    super.end(pass);
+                }
                 return;
             }
 

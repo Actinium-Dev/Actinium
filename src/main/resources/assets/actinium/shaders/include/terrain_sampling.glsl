@@ -17,10 +17,11 @@ bool _atlas_load_bounds(vec2 uv) {
             ivec2(0), CELERITAS_ATLAS_EDGE_MASK_CELLS - 1);
     uint flags = texelFetch(u_AtlasEdgeMask, cell, 0).r;
     vec2 origin = vec2(cell) * CELERITAS_ATLAS_CELL_SIZE;
-    _atlas_bound_min = vec2((flags & EDGE_MASK_BORDER_LEFT) != 0u ? origin.x : -1.0e9,
-            (flags & EDGE_MASK_BORDER_TOP) != 0u ? origin.y : -1.0e9);
-    _atlas_bound_max = vec2((flags & EDGE_MASK_BORDER_RIGHT) != 0u ? origin.x + CELERITAS_ATLAS_CELL_SIZE : 1.0e9,
-            (flags & EDGE_MASK_BORDER_BOTTOM) != 0u ? origin.y + CELERITAS_ATLAS_CELL_SIZE : 1.0e9);
+    // Each clear edge bit guarantees only the adjacent cell belongs to this sprite.
+    _atlas_bound_min = origin - CELERITAS_ATLAS_CELL_SIZE * vec2(
+            (flags & EDGE_MASK_BORDER_LEFT) == 0u, (flags & EDGE_MASK_BORDER_TOP) == 0u);
+    _atlas_bound_max = origin + CELERITAS_ATLAS_CELL_SIZE * (1.0 + vec2(
+            (flags & EDGE_MASK_BORDER_RIGHT) == 0u, (flags & EDGE_MASK_BORDER_BOTTOM) == 0u));
     return (flags & EDGE_MASK_FALLBACK) == 0u;
 }
 
@@ -47,8 +48,13 @@ float _atlas_grad_level(vec2 du, vec2 dv) {
 
 vec4 _sample_texel_center(sampler2D tex, vec2 uv, float level) {
     float scale = exp2(level);
+#ifdef CELERITAS_ATLAS_ANISOTROPIC
+    ivec2 coord = ivec2(floor(uv * CELERITAS_ATLAS_SIZE / scale));
+    return texelFetch(tex, clamp(coord, ivec2(0), textureSize(tex, int(level)) - 1), int(level));
+#else
     vec2 texel = floor(uv * CELERITAS_ATLAS_SIZE / scale) + 0.5;
     return textureLod(tex, texel * (ATLAS_TEXEL_SIZE * scale), level);
+#endif
 }
 
 vec4 _sample_level_zero_nearest(sampler2D tex, vec2 uv) {
@@ -122,9 +128,32 @@ vec4 _sample_rgss(sampler2D tex, vec2 uv, vec2 du, vec2 dv, vec2 texelScreenSize
             0.25 * log2(dot(duTexels, duTexels) * dot(dvTexels, dvTexels))));
     float lowLevel = floor(lod);
     float highLevel = _atlas_limit_level(lowLevel + 1.0);
+#ifdef CELERITAS_ATLAS_ANISOTROPIC
+    vec4 bounds = _atlas_tap_bounds(highLevel);
+    vec2 safeUv = _atlas_clamp(uv, bounds);
+    vec2 room = max(vec2(0.0), min(safeUv - bounds.xy, bounds.zw - safeUv));
+    vec2 footprint = abs(du) + abs(dv);
+    vec2 fit = room / max(footprint, vec2(1.0e-10));
+    float scale = min(1.0, min(fit.x, fit.y));
+    vec2 gradU = du * scale;
+    vec2 gradV = dv * scale;
+    vec4 rgssColor = (
+        textureGrad(tex, safeUv + 0.125 * gradU + 0.375 * gradV, gradU, gradV) +
+        textureGrad(tex, safeUv - 0.125 * gradU - 0.375 * gradV, gradU, gradV) +
+        textureGrad(tex, safeUv + 0.375 * gradU - 0.125 * gradV, gradU, gradV) +
+        textureGrad(tex, safeUv - 0.375 * gradU + 0.125 * gradV, gradU, gradV)
+    ) * 0.25;
+    if (scale < 1.0) {
+        vec4 lowColor = _rgss_taps(tex, uv, lowLevel, _atlas_tap_bounds(lowLevel));
+        vec4 highColor = _rgss_taps(tex, uv, highLevel, bounds);
+        vec4 isotropic = mix(lowColor, highColor, lod - lowLevel);
+        rgssColor = mix(isotropic, rgssColor, smoothstep(0.5, 1.0, scale));
+    }
+#else
     vec4 lowColor = _rgss_taps(tex, uv, lowLevel, _atlas_tap_bounds(lowLevel));
     vec4 highColor = _rgss_taps(tex, uv, highLevel, _atlas_tap_bounds(highLevel));
     vec4 rgssColor = mix(lowColor, highColor, lod - lowLevel);
+#endif
     if (blendFactor >= 1.0) {
         return rgssColor;
     }
