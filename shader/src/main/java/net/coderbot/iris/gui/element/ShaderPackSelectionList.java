@@ -125,7 +125,6 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
 
     @Override
     protected boolean elementClicked(int index, boolean doubleClick, int mouseX, int mouseY, int mouseButton) {
-        // Only do anything on left-click
         if (mouseButton != 0) {
             return false;
         }
@@ -151,12 +150,6 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
     public int getListWidth() {
         return Math.min(308, width - 50);
     }
-
-    @Override
-    protected void drawBackground() {
-        // Do nothing
-    }
-
 
     @Override
     protected void drawSlot(int index, int x, int y, int height, int mouseX, int mouseY, float partialTicks) {

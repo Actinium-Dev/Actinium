@@ -111,12 +111,7 @@ public class ShaderPackOptionList extends IrisGuiSlot {
 
     @Override
     protected boolean isSelected(int idx) {
-        return false;//return this.entries.get(idx).equals(this.selected);
-    }
-
-    @Override
-    protected void drawBackground() {
-        // noop
+        return false;
     }
 
     @Override
