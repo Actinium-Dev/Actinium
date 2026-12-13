@@ -15,6 +15,7 @@ import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
 import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
+import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionImpl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
@@ -23,15 +24,12 @@ import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/**
- * Exposes the supported Iris settings through the embeddium option model.
- * The entrypoint deliberately binds only the legacy Iris shadow distance
- * value; shader pack selection is a navigation-only external page.
- */
+/** Exposes Iris settings and shader pack selection through Embeddium. */
 public final class IrisConfigEntryPoint {
     private static final Logger LOGGER = LogManager.getLogger("Actinium-Iris-Config");
     private static final String MOD_ID = "iris";
@@ -47,10 +45,7 @@ public final class IrisConfigEntryPoint {
 
     /** Creates the production entrypoint backed by Iris' legacy settings and screen. */
     public IrisConfigEntryPoint() {
-        this(value -> {
-            IrisVideoSettings.shadowDistance = value;
-            saveIrisConfig();
-        }, () -> IrisVideoSettings.shadowDistance,
+        this(value -> IrisVideoSettings.shadowDistance = value, () -> IrisVideoSettings.shadowDistance,
                 IrisConfigEntryPoint::setSaveCompiledShaders,
                 () -> Iris.getIrisConfig().shouldSaveCompiledShaders(),
                 parent -> Minecraft.getMinecraft().displayGuiScreen(new ShaderPackScreen(parent)));
@@ -73,9 +68,9 @@ public final class IrisConfigEntryPoint {
         this.shaderPackOpener = Objects.requireNonNull(shaderPackOpener, "Iris shader pack opener must not be null");
     }
 
-    /** Builds the Iris option page (shadow distance slider) and the shader pack external page. */
     public List<OptionPage> createPages() {
-        OptionImpl<Object, Integer> shadow = OptionImpl.createBuilder(int.class, new IrisStorage())
+        IrisStorage shadowStorage = new IrisStorage();
+        OptionImpl<Object, Integer> shadow = OptionImpl.createBuilder(int.class, shadowStorage)
                 .setId(OptionIdentifier.create(MOD_ID, "shadow_distance", int.class))
                 .setName(TextComponent.translatable("options.iris.shadowDistance"))
                 .setTooltip(TextComponent.translatable(IrisVideoSettings.isShadowDistanceSliderEnabled()
@@ -84,13 +79,42 @@ public final class IrisConfigEntryPoint {
                 .setControl(option -> new SliderControl(option,
                         SHADOW_DISTANCE_MIN, SHADOW_DISTANCE_MAX, 1, ControlValueFormatter.number()))
                 .setBinding((ignored, value) -> this.shadowSaver.accept(value), ignored -> this.shadowLoader.get())
+                .setFlags(OptionFlag.REQUIRES_RENDERER_UPDATE)
                 .setDefaultValue(SHADOW_DISTANCE_DEFAULT)
                 .setEnabledPredicate(() -> Iris.enabled)
+                .build();
+
+        OptionImpl<Object, Integer> angle = OptionImpl.createBuilder(int.class, shadowStorage)
+                .setId(OptionIdentifier.create(MOD_ID, "shadow_graph_angle", int.class))
+                .setName(TextComponent.translatable("options.iris.shadowGraphAngle"))
+                .setTooltip(TextComponent.translatable("options.iris.shadowGraphAngle.tooltip"))
+                .setControl(option -> new SliderControl(option, 0, 100, 1, value -> value == 0
+                        ? TextComponent.translatable("options.iris.shadowGraphAngle.everyFrame")
+                        : TextComponent.literal(String.format(Locale.ROOT, "0.%03d°", value))))
+                .setBinding((ignored, value) -> IrisVideoSettings.shadowGraphAngleMilliDegrees = value,
+                        ignored -> IrisVideoSettings.shadowGraphAngleMilliDegrees)
+                .setDefaultValue(IrisVideoSettings.DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES)
+                .setEnabledPredicate(IrisVideoSettings::isShadowGraphTuningEnabled)
+                .build();
+
+        OptionImpl<Object, Integer> horizon = OptionImpl.createBuilder(int.class, shadowStorage)
+                .setId(OptionIdentifier.create(MOD_ID, "shadow_graph_horizon", int.class))
+                .setName(TextComponent.translatable("options.iris.shadowGraphHorizon"))
+                .setTooltip(TextComponent.translatable("options.iris.shadowGraphHorizon.tooltip"))
+                .setControl(option -> new SliderControl(option, 0, 100, 1, value -> value == 100
+                        ? TextComponent.translatable("options.off")
+                        : TextComponent.literal(value + "%")))
+                .setBinding((ignored, value) -> IrisVideoSettings.shadowGraphHorizonPercent = value,
+                        ignored -> IrisVideoSettings.shadowGraphHorizonPercent)
+                .setDefaultValue(IrisVideoSettings.DEFAULT_SHADOW_GRAPH_HORIZON_PERCENT)
+                .setEnabledPredicate(() -> angle.isAvailable() && angle.getValue() != 0)
                 .build();
 
         OptionGroup group = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(MOD_ID, "shadow"))
                 .add(shadow)
+                .add(angle)
+                .add(horizon)
                 .build();
 
         OptionImpl<Object, Boolean> saveCompiled = OptionImpl.createBuilder(boolean.class, new IrisStorage())
@@ -158,7 +182,6 @@ public final class IrisConfigEntryPoint {
         }
     }
 
-    /** Placeholder storage: Iris values read/write IrisVideoSettings; save persists to disk. */
     private static final class IrisStorage implements OptionStorage<Object> {
         @Override
         public Object getData() {

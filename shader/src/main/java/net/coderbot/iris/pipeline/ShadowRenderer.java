@@ -210,6 +210,11 @@ public class ShadowRenderer {
 		this.packHasVoxelization = packHasVoxelization || usesImages;
 	}
 
+	/** Voxelizing shadow passes need a fresh caster search even when the light is stationary. */
+	public boolean canReuseShadowGraph() {
+		return shouldRenderTerrain && !packHasVoxelization;
+	}
+
 	public static MatrixStack createShadowModelView(float sunPathRotation, float intervalSize) {
 		final Vector3d entityPos = getShadowCameraAnchor();
 
@@ -334,7 +339,9 @@ public class ShadowRenderer {
 	}
 
 	private FrustumHolder createShadowFrustum(float renderMultiplier, FrustumHolder holder) {
-		// TODO: Cull entities / block entities with Advanced Frustum Culling even if voxelization is detected.
+		// The graph threshold also needs the light elevation for distance-only frusta.
+		final Vector4f light = celestialUniforms.getShadowLightPositionInWorldSpace();
+		shadowLightVectorCache.set(light.x(), light.y(), light.z()).normalize();
 		String distanceInfo;
 		String cullingInfo;
 		if ((packCullingState == ShadowCullState.DISTANCE || packHasVoxelization) && packCullingState != ShadowCullState.ADVANCED && packCullingState != ShadowCullState.SAFE_ZONE) {
@@ -390,10 +397,6 @@ public class ShadowRenderer {
 			}
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
-
-			final Vector4f shadowLightPosition = celestialUniforms.getShadowLightPositionInWorldSpace();
-			shadowLightVectorCache.set(shadowLightPosition.x(), shadowLightPosition.y(), shadowLightPosition.z());
-			shadowLightVectorCache.normalize();
 
 			Matrix4fc projView = ((shouldRenderDH && DHCompat.hasRenderingEnabled()) ? DHCompat.getProjection() : RenderingState.INSTANCE.getProjectionMatrix());
 
@@ -849,9 +852,9 @@ public class ShadowRenderer {
 		visibleTileEntities.clear();
 		globalTileEntities.clear();
 
-		// The join above published the lists searched during the previous pass; draw them at the angle they were searched with.
 		final float currentShadowAngle = getShadowAngle();
-		activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle);
+		activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
+				celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
 		final MatrixStack modelView = getShadowModelView(activeShadowAngle);
 		MODELVIEW.set(modelView.peek().getModel());
 
@@ -907,19 +910,16 @@ public class ShadowRenderer {
 
 		profiler.endSection();
 
-		// Always schedule a terrain update
-		// TODO: Only schedule a terrain update if the sun / moon is moving, or the shadow map camera moved.
-		// We have to ensure that we don't regenerate clouds every frame, since that's what needsUpdate ends up doing.
-		// This took up to 10% of the frame time before we applied this fix! That's really bad!
-
-		// Mark the shadow graph as needing update before terrain setup
-		// Modern Celeritas does this to ensure the shadow render lists get populated
 		boolean celeritasManaged = false;
 		if (celeritasRenderer != null) {
 			RenderDevice.enterManagedCode();
 			celeritasManaged = true;
 			final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
-			celeritasRenderer.markShadowGraphDirty();
+			if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
+					shadowLightVectorCache.y(), IrisVideoSettings.shadowGraphAngleMilliDegrees,
+					IrisVideoSettings.shadowGraphHorizonPercent)) {
+				celeritasRenderer.markShadowGraphDirty();
+			}
 			final int shadowSearchesBefore = celeritasRenderer.getShadowSearchSubmissions();
 			final long setupTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN) : 0L;
@@ -945,13 +945,6 @@ public class ShadowRenderer {
 			shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
 			celeritasRenderer.setCurrentViewport(terrainViewport);
 		}
-
-		// Execute the vanilla terrain setup / culling routines using our shadow frustum.
-        // Celeritas marks the shadow graph dirty above; vanilla 1.12 has no public frustum-only recull entrypoint here.
-
-		// Don't forget to increment the frame counter! This variable is arbitrary and only used in terrain setup,
-		// and if it's not incremented, the vanilla culling code will get confused and think that it's already seen
-		// chunks during traversal, and break rendering in concerning ways.
 
 		profiler.endStartSection("terrain");
 

@@ -56,6 +56,7 @@ import net.minecraftforge.client.MinecraftForgeClient;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
@@ -339,6 +340,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public int getShadowSearchSubmissions() {
         return getRenderSectionManager().getShadowSearchSubmissions();
+    }
+
+    @Override
+    public boolean isShadowSearchAsync() {
+        return getRenderSectionManager().getAsyncOcclusionMode() != AsyncOcclusionMode.NONE;
     }
 
     /**

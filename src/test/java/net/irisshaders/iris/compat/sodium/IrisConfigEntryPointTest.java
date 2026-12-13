@@ -58,10 +58,7 @@ class IrisConfigEntryPointTest {
         shaderPacks.getScreenConsumer().accept(null);
         assertTrue(openedCalled.get());
 
-        @SuppressWarnings("unchecked")
-        Option<Integer> shadow = (Option<Integer>) videoSettings.getOptions().stream()
-                .filter(option -> "shadow_distance".equals(option.getId().getPath()))
-                .findFirst().orElseThrow();
+        Option<Integer> shadow = shadowOption(videoSettings, "shadow_distance");
         assertEquals("options.iris.shadowDistance",
                 ((TextComponent.Translatable) shadow.getName()).keys().get(0));
         String expectedTooltipKey = IrisVideoSettings.isShadowDistanceSliderEnabled()
@@ -73,6 +70,46 @@ class IrisConfigEntryPointTest {
         shadow.setValue(64);
         shadow.applyChanges();
         assertEquals(64, persisted.get());
+    }
+
+    @Test
+    void horizonFollowsPendingAngleAndBothSettingsApplyIndependently() {
+        int originalAngle = IrisVideoSettings.shadowGraphAngleMilliDegrees;
+        int originalHorizon = IrisVideoSettings.shadowGraphHorizonPercent;
+        try {
+            IrisVideoSettings.shadowGraphAngleMilliDegrees = 12;
+            IrisVideoSettings.shadowGraphHorizonPercent = 75;
+            IrisConfigEntryPoint entryPoint = new IrisConfigEntryPoint(value -> { }, () -> 32, ignored -> { });
+            OptionPage page = entryPoint.createPages().getFirst();
+            Option<Integer> angle = shadowOption(page, "shadow_graph_angle");
+            Option<Integer> horizon = shadowOption(page, "shadow_graph_horizon");
+
+            assertTrue(horizon.isAvailable());
+            angle.setValue(0);
+            assertFalse(horizon.isAvailable());
+            assertEquals(12, IrisVideoSettings.shadowGraphAngleMilliDegrees);
+            angle.reset();
+            assertTrue(horizon.isAvailable());
+            assertEquals(75, horizon.getValue());
+
+            angle.setValue(41);
+            horizon.setValue(100);
+            angle.applyChanges();
+            assertEquals(41, IrisVideoSettings.shadowGraphAngleMilliDegrees);
+            assertEquals(75, IrisVideoSettings.shadowGraphHorizonPercent);
+            horizon.applyChanges();
+            assertEquals(100, IrisVideoSettings.shadowGraphHorizonPercent);
+        } finally {
+            IrisVideoSettings.shadowGraphAngleMilliDegrees = originalAngle;
+            IrisVideoSettings.shadowGraphHorizonPercent = originalHorizon;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Option<Integer> shadowOption(OptionPage page, String path) {
+        return (Option<Integer>) page.getOptions().stream()
+                .filter(option -> path.equals(option.getId().getPath()))
+                .findFirst().orElseThrow();
     }
 
     @Test
