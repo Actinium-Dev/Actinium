@@ -4,7 +4,7 @@ import com.dhj.actinium.test.launch.ShadowFastTesrTweaker;
 import net.minecraft.client.renderer.BufferBuilder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.spongepowered.asm.service.clean.ICleanMixinService;
+import org.spongepowered.asm.service.IClassMetadataProvider;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -24,11 +24,11 @@ public class ShadowFastTesrIntegrationTest {
             "mixed-model", "empty-batch", "callback-failure", "upload-failure", "nested-fast", "nested-ordinary",
             "nested-callback-failure", "nested-upload-failure", "existing-batch", "nbt-ids", "provider",
             "buffer-reuse", "pending-id");
-        Path cleanMix = Path.of(ICleanMixinService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path mixin = Path.of(IClassMetadataProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path host = Path.of(BufferBuilder.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String dependencies = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
             .map(entry -> Path.of(entry).toAbsolutePath().normalize().toString()).collect(Collectors.joining(File.pathSeparator));
-        String classpath = cleanMix + File.pathSeparator + host + File.pathSeparator + dependencies;
+        String classpath = host + File.pathSeparator + mixin + File.pathSeparator + dependencies;
         Path arguments = directory.resolve("java.args");
         Files.write(arguments, List.of("-Dfoundation.loadsall=true", "-Doutlands.install=false", "-Djava.awt.headless=true",
             "-Dactinium.shadowScenarios=" + String.join(",", scenarios),

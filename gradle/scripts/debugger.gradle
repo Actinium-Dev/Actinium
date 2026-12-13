@@ -118,7 +118,7 @@ def debuggerAddon = tasks.register('debuggerAddonJar', Jar) {
     )
 }
 
-def debugDev = tasks.register('debugDevShadowJar', shadowType) {
+tasks.register('debugDevShadowJar', shadowType) {
     dependsOn tasks.named('debugClasses'), ':debugger:classes', jgdtBundle, ':debugger:jfrClasses'
     archiveFileName.set('Actinium-debug-dev.jar')
     destinationDirectory.set(layout.buildDirectory.dir('dev-libs'))
@@ -143,24 +143,6 @@ def debugDev = tasks.register('debugDevShadowJar', shadowType) {
     filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
     manifest.attributes('Implementation-Version': project.version, 'Actinium-Debug': 'true', 'Multi-Release': 'true')
-}
-
-tasks.register('runDebugClient', JavaExec) {
-    group = 'unimined runs'
-    description = 'Runs the DEBUG variant with diagnostic choices controlled by the video settings.'
-    dependsOn tasks.named('preRunClient'), debugDev
-    def normal = tasks.named('runClient', JavaExec).get()
-    mainClass.set(normal.mainClass)
-    classpath = normal.classpath
-    javaLauncher.set(normal.javaLauncher)
-    workingDir = normal.workingDir
-    args = normal.args
-    environment normal.environment
-    jvmArgs = normal.jvmArgs.collect { argument ->
-        argument.replace('mixins.actinium.kirino.json', 'mixins.actinium.kirino.json,mixins.actinium.debug.json')
-            .replace(tasks.named('devShadowJar').get().archiveFile.get().asFile.absolutePath,
-            debugDev.get().archiveFile.get().asFile.absolutePath)
-    }
 }
 
 tasks.named('assemble') { dependsOn debuggerAddon }

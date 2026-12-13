@@ -9,9 +9,9 @@ plugins {
     id 'java'
     id 'java-library'
     id 'maven-publish'
-    id 'com.gradleup.shadow' version '9.5.1'
+    id 'com.gradleup.shadow' version '9.6.1'
     id 'org.jetbrains.gradle.plugin.idea-ext' version '1.4.1'
-    id 'top.outlands.unimined' version '1.4.48'
+    id 'top.outlands.unimined' version '1.4.49'
     id 'net.kyori.blossom' version '2.2.0'
     id 'xyz.wagyourtail.jvmdowngrader' version '1.3.5'
 }
@@ -33,7 +33,7 @@ setDefaultProperty 'extra_jvm_args', false, ''
 def cliProjectProperties = gradle.startParameter.projectProperties
 def outlandsLoaderVersion = cliProjectProperties.containsKey('outlands_loader_version')
     ? cliProjectProperties['outlands_loader_version']
-    : '2026.11.11'
+    : '2026.12.11-2'
 
 /**
  * Derives the build version from git: an exact tag on HEAD wins, otherwise the short commit sha.
@@ -106,7 +106,9 @@ configurations {
     // the same classes directly available to the launch class loader.
     implementation.extendsFrom(shadowBundle)
     modCompileOnly
-    compileOnly.extendsFrom(modCompileOnly)
+    // Remap large tech mods separately to keep cold builds within the Gradle heap.
+    techModCompileOnly
+    compileOnly.extendsFrom(modCompileOnly, techModCompileOnly)
     modRuntimeOnly
     runtimeOnly.extendsFrom(modRuntimeOnly)
     vanillaLaunchwrapper
@@ -277,8 +279,14 @@ def devShadowJar = tasks.register('devShadowJar', ShadowJar) {
 }
 
 def configureActiniumRun = { run ->
-    run.systemProperty 'outlands.dev.mixin',
-        'mixins.actinium.vintage.json,mixins.actinium.iris.json,mixins.actinium.hbm.early.json,mixins.actinium.kirino.json'
+    def debugClient = run.name == 'runDebugClient'
+    def devJar = debugClient ? tasks.named('debugDevShadowJar') : devShadowJar
+    def mixins = 'mixins.actinium.vintage.json,mixins.actinium.iris.json,mixins.actinium.hbm.early.json,mixins.actinium.kirino.json'
+    if (debugClient) {
+        mixins += ',mixins.actinium.debug.json'
+    }
+    // Unimined exports jvmArgs to IDEA, but omits JavaExec.systemProperties.
+    run.jvmArgs += "-Doutlands.dev.mixin=${mixins}"
     run.args += ['--username', propertyString('minecraft_username')]
     def extraArgs = propertyString('extra_jvm_args')
     if (extraArgs != null && !extraArgs.trim().isEmpty()) {
@@ -298,7 +306,7 @@ def configureActiniumRun = { run ->
     def extraPathArgument = '-Doutlands.dev.extrapath='
     def rawModuleOutputPaths = project.sourceSets.main.output.files.collect { it.absolutePath } as Set
     def extraPaths = new LinkedHashSet<String>()
-    extraPaths.add(devShadowJar.get().archiveFile.get().asFile.absolutePath)
+    extraPaths.add(devJar.get().archiveFile.get().asFile.absolutePath)
     run.jvmArgs.findAll { it.toString().startsWith(extraPathArgument) }.each { argument ->
         extraPaths.addAll(argument.toString().substring(extraPathArgument.length()).tokenize(File.pathSeparator)
                 .findAll { path -> !rawModuleOutputPaths.contains(path) })
@@ -307,7 +315,7 @@ def configureActiniumRun = { run ->
     run.jvmArgs += "${extraPathArgument}${extraPaths.join(File.pathSeparator)}"
 
     if (propertyBool('is_coremod')) {
-        run.systemProperty 'fml.coreMods.load', propertyString('coremod_plugin_class_name')
+        run.jvmArgs += "-Dfml.coreMods.load=${propertyString('coremod_plugin_class_name')}"
     }
 }
 
@@ -335,12 +343,20 @@ unimined.minecraft {
         // LWJGL generations, so coremod, AT and contained-library declarations stay in the manifest.
 
         loader outlandsLoaderVersion
+    }
 
-        runs.config('client') {
+    provideRunClientTask('debugClient', project.file('run/client'))
+    runs.all {
+        configureActiniumRun(delegate)
+    }
+    runs.config('debugClient') {
+        description = 'Minecraft Debug Client'
+    }
+    ['client', 'debugClient'].each { client ->
+        runs.config(client) {
             args += ['--accessToken', '${auth_access_token}']
-        }
-        runs.all {
-            configureActiniumRun(delegate)
+            jvmArgs = jvmArgs.findAll { !it.startsWith('-Xmx') }
+            maxHeapSize = '8G'
         }
     }
 
@@ -358,7 +374,13 @@ unimined.minecraft {
     }
 
     mods {
+        modImplementation {
+            // Forge changes KeyBinding.HASH from IntHashMap to KeyBindingMap.
+            remapper { builder -> builder.ignoreFieldDesc(true) }
+            mixinRemap { enableMixinExtra() }
+        }
         remap(configurations.modCompileOnly)
+        remap(configurations.techModCompileOnly)
         remap(configurations.modRuntimeOnly)
     }
 }
@@ -501,11 +523,8 @@ def prepareChunkAnimatorMcpMappings = tasks.register('prepareChunkAnimatorMcpMap
     }
 }
 
-tasks.named('preRunClient').configure {
-    dependsOn tasks.named('classes')
-    dependsOn devShadowJar
-    dependsOn prepareChunkAnimatorMcpMappings
-}
+tasks.named('preRunClient').configure { dependsOn devShadowJar, prepareChunkAnimatorMcpMappings }
+tasks.named('preRunDebugClient').configure { dependsOn 'debugDevShadowJar', prepareChunkAnimatorMcpMappings }
 
 tasks.named('preRunServer').configure {
     dependsOn tasks.named('classes')
@@ -515,12 +534,6 @@ tasks.named('preRunServer').configure {
 tasks.named('assemble').configure {
     dependsOn productionJar
     dependsOn ':moltenvk:distJar'
-}
-
-tasks.named('runClient', JavaExec).configure {
-    workingDir = layout.projectDirectory.dir('run/client').asFile
-    jvmArgs = jvmArgs.findAll { !it.startsWith('-Xmx') }
-    maxHeapSize = '8G'
 }
 
 tasks.named('runServer', JavaExec).configure {
@@ -603,6 +616,9 @@ idea {
                 }
                 '3. Run Server'(Gradle) {
                     taskNames = ['runServer']
+                }
+                '4. Run Debug Client'(Gradle) {
+                    taskNames = ['runDebugClient']
                 }
             }
             compiler.javac {

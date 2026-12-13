@@ -78,8 +78,7 @@ dependencies {
     shadowBundle 'org.antlr:antlr4-runtime:4.13.2'
 
     modCompileOnly 'maven.modrinth:fluidlogged-api:3.0.6'
-    modCompileOnly 'curse.maven:railcraft-51195:3853491'
-    modRuntimeOnly 'curse.maven:railcraft-51195:3853491'
+    techModCompileOnly 'curse.maven:railcraft-51195:3853491'
 
     compileOnly "org.lwjgl:lwjgl:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
@@ -111,15 +110,11 @@ dependencies {
 
 //    modRuntimeOnly 'curse.maven:catalogue-vintage-1465746:7872634'
 //    compileOnly 'maven.modrinth:DistantHorizonsApi:5.1.0'
-    modImplementation "maven.modrinth:uCdwusMi:1PczaQGZ"  // Distant Horizons 3.3.3-1.12.2 (first release with b15b57cf/ae21a1a0: DH binds IIrisAccessor itself and drives its own LOD passes)
-    // XaeroLib 1.7.3 + Xaero's Minimap 26.5.1 + Xaero's World Map 1.46.0 (issue #175: both maps
-    // render their 64x64 terrain as flat colour, and the world map's GuiTexturedButton plates come
-    // out opaque while the minimap's entity radar is on). Dev-runtime, not just compiled against:
-    // the defect only reproduces with the three of them present. This replaces the previous
-    // minimap compileOnly entry so a single version of the mod sits on the classpath.
-    modImplementation 'curse.maven:xaerolib-1417462:8849823'
-    modImplementation 'curse.maven:xaeros-minimap-263420:8863814'
-    modImplementation 'curse.maven:xaeros-world-map-317780:8849947'
+    modImplementation "curse.maven:distant-horizons-508933:10154136"  // Distant Horizons 3.3.3-1.12.2 (first release with b15b57cf/ae21a1a0: DH binds IIrisAccessor itself and drives its own LOD passes)
+    // XaeroLib and both maps are needed together to reproduce #175.
+    modCompileOnly 'curse.maven:xaerolib-1417462:8849823'
+    modCompileOnly 'curse.maven:xaeros-minimap-263420:8863814'
+    modCompileOnly 'curse.maven:xaeros-world-map-317780:8849947'
     compileOnly 'curse.maven:better-hud-286066:3327633'
     compileOnly 'curse.maven:voxelmap-225179:3029445'  // issue #34: VoxelMap minimap compatibility (mixins.actinium.voxelmap.json, conditional on mod presence)
 
@@ -131,8 +126,6 @@ dependencies {
     compileOnly 'curse.maven:scalingguis-319656:5150678'
     compileOnly 'curse.maven:quark-243121:2924091'
     compileOnly 'curse.maven:valkyrie-874067:5235356'
-//    modImplementation 'curse.maven:depths-update-1472501:8038246'
-//    modRuntimeOnly 'curse.maven:assetmover-571482:4430763'
 //    modImplementation 'curse.maven:nether-api-1306115:8201135'
 //    modRuntimeOnly 'curse.maven:unseens-nether-backport-1109447:7694245'
     modCompileOnly 'curse.maven:gibbed-1480667:7737413'
@@ -141,40 +134,36 @@ dependencies {
     // CustomSplash loads fonts concurrently during startup and triggers ConcurrentModificationException in Outlands TransformerDelegate.
     modCompileOnly 'curse.maven:modern-splash-629058:8487408'
 
-    // FindMe + HEI versions from issue #202, available in the dev runtime for particle regression checks.
-    modRuntimeOnly 'curse.maven:findme-291936:2682853'
-    modRuntimeOnly 'maven.modrinth:had-enough-items:4.35.0'
+    // FindMe and HEI versions for the particle regression in #202.
+    modCompileOnly 'curse.maven:findme-291936:2682853'
+    modCompileOnly 'maven.modrinth:had-enough-items:4.35.0'
 
     // Mekanism-CE-Unofficial 10.0.5.021 (issue #194: shader rendering repro on large machines).
-    // Runtime-only because Actinium has no compile-time references to Mekanism.
-    modRuntimeOnly 'curse.maven:mekanism-ce-unofficial-840735:8862568'
+    techModCompileOnly 'curse.maven:mekanism-ce-unofficial-840735:8862568'
 
     // Immersive Engineering 0.12-98 (issue #197: exercise the Garden Cloche translucent block-entity pass).
-    // Runtime-only because Actinium does not compile against IE classes.
-    modRuntimeOnly 'curse.maven:immersive-engineering-231951:2974106'
+    techModCompileOnly 'curse.maven:immersive-engineering-231951:2974106'
 
-    // AE2 Unofficial Extended Life 0.56.6 (issue #191: the CUTOUT controller face lost its animated
-    // lights to mipmap sampling at distance). Runtime-only; no compile-time AE2 references.
-    modRuntimeOnly 'curse.maven:ae2-extended-life-570458:5411078'
+    // AE2 Extended Life controller textures lose their animated lights at a distance (#191).
+    techModCompileOnly 'curse.maven:ae2-extended-life-570458:5411078'
     
     // Tinkers' Construct + Mantle + Construct's Armory: repro set for the conarm dynamic-texture crash.
-    // conarm requires tconstruct and mantle; runtime-only, Actinium does not compile against them.
-    modRuntimeOnly 'curse.maven:tinkers-construct-74072:2902483'
-    modRuntimeOnly 'curse.maven:mantle-74924:2713386'
-    modRuntimeOnly 'curse.maven:constructs-armory-287683:3174535'
+    modCompileOnly 'curse.maven:tinkers-construct-74072:2902483'
+    modCompileOnly 'curse.maven:mantle-74924:2713386'
+    modCompileOnly 'curse.maven:constructs-armory-287683:3174535'
 
     // Draconic Evolution
-    modCompileOnly 'maven.modrinth:draconic-evolution:2.3.28.354'
-    modCompileOnly 'maven.modrinth:brandons-core:2.4.20.162'
+    techModCompileOnly 'maven.modrinth:draconic-evolution:2.3.28.354'
+    techModCompileOnly 'maven.modrinth:brandons-core:2.4.20.162'
     modCompileOnly 'curse.maven:lumenized-1234162:6734060'
-    modCompileOnly "curse.maven:redstoneflux-270789:2920436"
+    techModCompileOnly "curse.maven:redstoneflux-270789:2920436"
 
     // CubicChunks 0.0.1301: vertviewdist MixinEntityRenderer @Redirects the same
     // GameSettings.renderDistanceChunks reads as EntityRendererIrisMixin (startup crash fix)
     modCompileOnly 'curse.maven:opencubicchunks-292243:3546640'
     // GTCEu 2.8.10-beta: GregTechTransformer replaces the 4th renderBlockLayer call in
     // renderWorldPass with BloomEffectUtil.renderBloomBlockLayer (startup crash fix)
-    modCompileOnly 'curse.maven:gregtech-ce-unofficial-557242:5519022'
+    techModCompileOnly 'curse.maven:gregtech-ce-unofficial-557242:5519022'
 
     // modRuntimeOnly "curse.maven:celeritas-dynamic-lights-1313831:8387313"
     // modRuntimeOnly "curse.maven:celeritasleafculling-1449111:7550650"
@@ -194,7 +183,7 @@ dependencies {
 
     modCompileOnly 'curse.maven:chunk-animator-236484:3850023'
 
-    modImplementation "curse.maven:ichunutil-229060:2801262"  // dev-verifies mixins.actinium.ichunutil.json (issue #39)
+    modCompileOnly "curse.maven:ichunutil-229060:2801262"
     modCompileOnly "curse.maven:mobdismemberment-229067:2487081"
 
 
@@ -212,56 +201,48 @@ dependencies {
 
     modCompileOnly "curse.maven:rebooter-1625784:8518809"
     modImplementation "curse.maven:forgelin-continuous-456403:8248535"
-    modImplementation 'curse.maven:better-foliage-228529:3393955'
+    modCompileOnly 'curse.maven:better-foliage-228529:3393955'
     modCompileOnly "curse.maven:rlfoliage-970462:7645701"
 
     // The COFH family, Thermal and Redstone Flux are compiled against only. They pull CodeChickenLib in at runtime,
     // and the CCL compat is a conditional mixin configuration, so the dev runtime runs without the whole set.
-    modCompileOnly "curse.maven:cofh-core-69162:2920433"
-    modCompileOnly "curse.maven:cofh-world-271384:2920434"
-    modCompileOnly "curse.maven:thermal-expansion-69163:2926431"
-    modCompileOnly "curse.maven:thermal-foundation-222880:2926428"
-    modCompileOnly "curse.maven:codechicken-lib-cre-1328922:6898525"
+    techModCompileOnly "curse.maven:cofh-core-69162:2920433"
+    techModCompileOnly "curse.maven:cofh-world-271384:2920434"
+    techModCompileOnly "curse.maven:thermal-expansion-69163:2926431"
+    techModCompileOnly "curse.maven:thermal-foundation-222880:2926428"
+    techModCompileOnly "curse.maven:codechicken-lib-cre-1328922:6898525"
 
     // HammerLib 12.2.66 (issue #40: its GL20.glGetActiveUniform(int, int, int) -> String call is redirected to
     // GLSM GLStateManager, which must expose the same descriptor)
     modCompileOnly "maven.modrinth:hammer-lib:B9uVCQjP"
-    // Extra Utilities 2 1.9.9 (issue #48: its GLStateAttributes GUI state snapshot reads the stale vanilla
-    // GlStateManager mirror under GLSM; the mixin re-reads live GL state)
+    // Extra Utilities 2's Tinkers integration reads the unmapped field_130223_c in dev.
     modCompileOnly "curse.maven:extra-utilities-2-225561:2678374"
 
-    // Depths Update 1.0.0-a10 (issue #68: extends the world build height beyond 0-255; blocks outside the
-    // vanilla range are not rendered -- its own celeritas compat mixins target pre-restructure class paths)
-    // modCompileOnly exposes its public API (sayys.depthsupdate.api.DepthsUpdateAPI) for the compat shim.
-    modImplementation 'curse.maven:depths-update-1472501:8038246'
-    modRuntimeOnly 'curse.maven:assetmover-571482:4430763'
-    
-    modImplementation "curse.maven:extra-utilities-2-225561:2678374"
+    // Depths Update extends the build height beyond the vanilla range (#68).
+    modCompileOnly 'curse.maven:depths-update-1472501:8038246'
+    modCompileOnly 'curse.maven:assetmover-571482:4430763'
 
     // Snow! Real Magic! 0.7.4 (issue #35: SRM replaces snow-covered blocks with a snow layer carrying a
     // SnowTile and only re-emits the covered block inside BlockRendererDispatcher.renderBlock; the fast
     // chunk path must fall back to the vanilla dispatcher for its snow_layer block)
-    modRuntimeOnly 'curse.maven:snow-real-magic-308663:6275195'
+    modCompileOnly 'curse.maven:snow-real-magic-308663:6275195'
 
     // OldResearch requires Thaumcraft, whose dev block registration fails on the missing BlocksTC.visBattery field.
     modCompileOnly 'curse.maven:oldresearchreborn-1632015:8642028'
     modCompileOnly 'curse.maven:thaumcraft-223628:2629023'
-    modImplementation 'curse.maven:baubles-227083:2518667'
+    modCompileOnly 'curse.maven:baubles-227083:2518667'
 
     // Botania CEU (issue: held items render flat white because its RenderWorldLastEvent handlers leave
     // GL_TEXTURE_2D disabled in the GLSM cache; the conditional botania mixin restores it)
-    modImplementation 'curse.maven:botania-ceu-1179448:8706250'
+    modCompileOnly 'curse.maven:botania-ceu-1179448:8706250'
 
-    // HBM's Nuclear Tech Mod Community Edition (issue #64: glRotatef(DFFF) redirect target;
-    // issue #47: its celeritas compat mixins target the rewritten renderer — dev-verifies the
-    // DefaultChunkRenderer fillCommandBuffer seam). Depends on CTM.
-    modImplementation "curse.maven:ctm-267602:2915363"
+    // HBM requires CTM for its Celeritas integration (#47, #64).
+    techModCompileOnly "curse.maven:ctm-267602:2915363"
     // HbmKeybinds cannot resolve KeyBinding.HASH through its method-handle lookup in the dev runtime.
-    modCompileOnly "curse.maven:hbm-nuclear-tech-mod-community-edition-1312314:8330665"
+    techModCompileOnly "curse.maven:hbm-nuclear-tech-mod-community-edition-1312314:8330665"
 
-    // ArchitectureCraft 1.12-3.108 TridenMC (issue #101: its blocks are invisible / sawbench hits
-    // FancyMissingModel inside the fast chunk meshing path; dev-verifies the shape rendering compat)
-    modImplementation 'curse.maven:architecturecraft-tridev-277631:4344128'
+    // ArchitectureCraft shape rendering and sawbench compatibility (#101).
+    modCompileOnly 'curse.maven:architecturecraft-tridev-277631:4344128'
 
     // LibrarianLib Continuous: evaluate its block glow handlers during fast chunk meshing.
     modCompileOnly 'curse.maven:librarianlib-continuous-1058274:6617935'
@@ -269,16 +250,14 @@ dependencies {
 
     // Scannable 1.6.3.26 (issue #94: its scanner overlay rendering conflicts with the Actinium render
     // pipeline -- see-through terrain without shaders, white ghosting with shaders; needs runtime repro)
-    modImplementation 'curse.maven:scannable-266784:3146549'
+    modCompileOnly 'curse.maven:scannable-266784:3146549'
 
-    // FluxLoading 1.4.1 (issue #102: re-entering a world leaves its loading screen image stuck
-    // instead of fading out; dev-verifies the loading screen overlay compat)
-    modImplementation 'curse.maven:fluxloading-1207328:7601634'
+    // FluxLoading can leave its overlay visible after rejoining a world (#102).
+    modCompileOnly 'curse.maven:fluxloading-1207328:7601634'
 
-    // LittleTiles 1.5.87 + CreativeCore 1.10.71 (issue #133: non-full LittleTiles blocks are
-    // invisible under the fast chunk pipeline; dev-verifies the rendering compat)
-    modImplementation 'curse.maven:creativecore-257814:4722163'
-    modImplementation 'curse.maven:littletiles-257818:5180387'
+    // LittleTiles and CreativeCore provide the block rendering API for #133.
+    modCompileOnly 'curse.maven:creativecore-257814:4722163'
+    modCompileOnly 'curse.maven:littletiles-257818:5180387'
 
     // Advanced Rocketry 2.0.0-17 + LibVulpes 0.4.2-25, compile-only: at runtime its
     // overworldSkyOverride replaces the vanilla sky in the dev instance, which has been
@@ -288,17 +267,11 @@ dependencies {
     // switch back to modRuntimeOnly — that repro needs AR at runtime.
     modCompileOnly 'curse.maven:libvulpes-236541:3801015'
     modCompileOnly 'curse.maven:advanced-rocketry-236542:4671856'
-    // Obscure Tooltips 3.10.2 (PR #142: its ArmorPreviewComponent renders an armor-stand entity
-    // inside the GUI tooltip pass; the Iris armor item ID/glint hooks must skip that pass —
-    // dev-verifies mixins.actinium.obscuretooltips.json)
-    modImplementation 'curse.maven:obscure-tooltips-715660:8522661'
+    // Obscure Tooltips renders an armor stand in the tooltip pass (#142).
+    modCompileOnly 'curse.maven:obscure-tooltips-715660:8522661'
 
-    // CensoredASM / Chibi 5.34 (issue #159: its on-demand animated textures @Overwrite
-    // TextureMap.updateAnimations and BufferBuilder.tex -- the same members Actinium injects into
-    // and overwrites -- and its BakedQuad squasher rewrites the fields MixinBakedQuad shadows.
-    // LoliASM switches both features off by itself once it sees a Celeritas-family marker, so the
-    // org.taumc.celeritas.core marker class is what this dev entry exercises.)
-    modRuntimeOnly 'curse.maven:chibi-460609:8957115'
+    // Outlands loads FMLModContainer before Chibi's dev mixin can apply (#159 repro).
+    modCompileOnly 'curse.maven:chibi-460609:8957115'
 
     // Component Model Hider 1.0 (mod id component_model_hider, CurseForge project 940949 file
     // 4885858): the standalone extraction of Multiblocked's block-model hiding API that Modular
@@ -310,19 +283,12 @@ dependencies {
     // Modular Machinery CE 2.3.2, the controller model renderer targeted by the #326 mixin.
     modCompileOnly 'curse.maven:modularmachinery-community-edition-817377:7372951'
 
-    // NeverEnoughAnimation 1.0.7 (issue #145: its GUI open/close fade scales every item vertex
-    // alpha through LightUtil/BufferBuilder mixins; Actinium's fast lit item path writes baked quad
-    // data outside that pipeline and caches it in GLSM display lists, so the fade of the compile
-    // frame was baked into the cache and left chest GUI items invisible). Compiled against, not just
-    // run: the compat layer in com.dhj.actinium.compat.neverenoughanimations reads NEA's animation
-    // state, and it is only loaded once Mods.NEVERENOUGHANIMATIONS reports the mod present.
-    modImplementation 'curse.maven:neverenoughanimation-1062347:7289408'
+    // NeverEnoughAnimation changes item alpha during GUI transitions (#145).
+    modCompileOnly 'curse.maven:neverenoughanimation-1062347:7289408'
 
     // Issue #118 repro dependencies and compile-time types for the conditional drawer renderer mixin.
     modCompileOnly 'curse.maven:chameleon-230497:2450900'
     modCompileOnly 'curse.maven:storage-drawers-223852:2952606'
-    modRuntimeOnly 'curse.maven:chameleon-230497:2450900'
-    modRuntimeOnly 'curse.maven:storage-drawers-223852:2952606'
 
     modCompileOnly 'curse.maven:evilcraft-74610:2811267'
     modCompileOnly 'curse.maven:cyclops-core-232758:3159497'

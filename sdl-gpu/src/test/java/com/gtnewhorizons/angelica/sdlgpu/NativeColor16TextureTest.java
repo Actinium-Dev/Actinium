@@ -21,9 +21,7 @@ import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLInit;
-import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -31,7 +29,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("sdl-gpu-device")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -43,9 +40,7 @@ class NativeColor16TextureTest {
 
     @BeforeAll
     void startDevice() {
-        MainThreadExecutor.init();
-        assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
-        assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
+        SdlTestDevice.create();
         ClientRenderThread.bind(Thread.currentThread());
         GLSMConfig.sdlGpuPresenterThread = false;
         backend = new SDLGPURenderBackend() {

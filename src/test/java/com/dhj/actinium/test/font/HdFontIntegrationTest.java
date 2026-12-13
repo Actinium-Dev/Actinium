@@ -5,7 +5,7 @@ import net.minecraft.client.gui.FontRenderer;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.spongepowered.asm.service.clean.ICleanMixinService;
+import org.spongepowered.asm.service.IClassMetadataProvider;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -22,11 +22,11 @@ class HdFontIntegrationTest {
     @ParameterizedTest(name = "batching={0}, emojicord={1}")
     @CsvSource({"false,false", "true,false", "true,true"})
     void transformsAndExercisesFontPaths(boolean batching, boolean emojicord, @TempDir Path directory) throws Exception {
-        Path cleanMix = Path.of(ICleanMixinService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path mixin = Path.of(IClassMetadataProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path host = Path.of(FontRenderer.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String dependencies = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
                 .map(entry -> Path.of(entry).toAbsolutePath().normalize().toString()).collect(Collectors.joining(File.pathSeparator));
-        String classpath = cleanMix + File.pathSeparator + host + File.pathSeparator + dependencies;
+        String classpath = host + File.pathSeparator + mixin + File.pathSeparator + dependencies;
         Path arguments = directory.resolve("java.args");
         Files.write(arguments, List.of("-Dfoundation.loadsall=true", "-Doutlands.install=false", "-Djava.awt.headless=true",
                 "-Dactinium.disableFontBatcher=" + !batching,

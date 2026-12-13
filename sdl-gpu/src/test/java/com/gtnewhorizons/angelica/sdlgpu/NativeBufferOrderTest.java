@@ -26,11 +26,9 @@ import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
-import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 import org.lwjgl.system.MemoryUtil;
-import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -85,10 +83,8 @@ class NativeBufferOrderTest {
 
     @BeforeAll
     void startDevice() {
-        MainThreadExecutor.init();
         assertTrue(SDLHints.SDL_SetHintWithPriority(SDLHints.SDL_HINT_ASSERT, "abort", SDLHints.SDL_HINT_OVERRIDE));
-        assertTrue(SDLInit.SDL_InitSubSystem(SDLInit.SDL_INIT_VIDEO), SDLError::SDL_GetError);
-        assertTrue(SDLGPUGate.device().createDevice(), SDLError::SDL_GetError);
+        SdlTestDevice.create();
         ClientRenderThread.bind(Thread.currentThread());
         GLSMConfig.sdlGpuPresenterThread = false;
         backend = new SDLGPURenderBackend() {
