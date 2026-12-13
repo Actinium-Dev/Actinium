@@ -106,7 +106,9 @@ configurations {
     // the same classes directly available to the launch class loader.
     implementation.extendsFrom(shadowBundle)
     modCompileOnly
-    compileOnly.extendsFrom(modCompileOnly)
+    // Remap large tech mods separately to keep cold builds within the Gradle heap.
+    techModCompileOnly
+    compileOnly.extendsFrom(modCompileOnly, techModCompileOnly)
     modRuntimeOnly
     runtimeOnly.extendsFrom(modRuntimeOnly)
     vanillaLaunchwrapper
@@ -378,6 +380,7 @@ unimined.minecraft {
             mixinRemap { enableMixinExtra() }
         }
         remap(configurations.modCompileOnly)
+        remap(configurations.techModCompileOnly)
         remap(configurations.modRuntimeOnly)
     }
 }

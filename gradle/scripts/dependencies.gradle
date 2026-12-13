@@ -78,7 +78,7 @@ dependencies {
     shadowBundle 'org.antlr:antlr4-runtime:4.13.2'
 
     modCompileOnly 'maven.modrinth:fluidlogged-api:3.0.6'
-    modCompileOnly 'curse.maven:railcraft-51195:3853491'
+    techModCompileOnly 'curse.maven:railcraft-51195:3853491'
 
     compileOnly "org.lwjgl:lwjgl:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
@@ -139,13 +139,13 @@ dependencies {
     modCompileOnly 'maven.modrinth:had-enough-items:4.35.0'
 
     // Mekanism-CE-Unofficial 10.0.5.021 (issue #194: shader rendering repro on large machines).
-    modCompileOnly 'curse.maven:mekanism-ce-unofficial-840735:8862568'
+    techModCompileOnly 'curse.maven:mekanism-ce-unofficial-840735:8862568'
 
     // Immersive Engineering 0.12-98 (issue #197: exercise the Garden Cloche translucent block-entity pass).
-    modCompileOnly 'curse.maven:immersive-engineering-231951:2974106'
+    techModCompileOnly 'curse.maven:immersive-engineering-231951:2974106'
 
     // AE2 Extended Life controller textures lose their animated lights at a distance (#191).
-    modCompileOnly 'curse.maven:ae2-extended-life-570458:5411078'
+    techModCompileOnly 'curse.maven:ae2-extended-life-570458:5411078'
     
     // Tinkers' Construct + Mantle + Construct's Armory: repro set for the conarm dynamic-texture crash.
     modCompileOnly 'curse.maven:tinkers-construct-74072:2902483'
@@ -153,17 +153,17 @@ dependencies {
     modCompileOnly 'curse.maven:constructs-armory-287683:3174535'
 
     // Draconic Evolution
-    modCompileOnly 'maven.modrinth:draconic-evolution:2.3.28.354'
-    modCompileOnly 'maven.modrinth:brandons-core:2.4.20.162'
+    techModCompileOnly 'maven.modrinth:draconic-evolution:2.3.28.354'
+    techModCompileOnly 'maven.modrinth:brandons-core:2.4.20.162'
     modCompileOnly 'curse.maven:lumenized-1234162:6734060'
-    modCompileOnly "curse.maven:redstoneflux-270789:2920436"
+    techModCompileOnly "curse.maven:redstoneflux-270789:2920436"
 
     // CubicChunks 0.0.1301: vertviewdist MixinEntityRenderer @Redirects the same
     // GameSettings.renderDistanceChunks reads as EntityRendererIrisMixin (startup crash fix)
     modCompileOnly 'curse.maven:opencubicchunks-292243:3546640'
     // GTCEu 2.8.10-beta: GregTechTransformer replaces the 4th renderBlockLayer call in
     // renderWorldPass with BloomEffectUtil.renderBloomBlockLayer (startup crash fix)
-    modCompileOnly 'curse.maven:gregtech-ce-unofficial-557242:5519022'
+    techModCompileOnly 'curse.maven:gregtech-ce-unofficial-557242:5519022'
 
     // modRuntimeOnly "curse.maven:celeritas-dynamic-lights-1313831:8387313"
     // modRuntimeOnly "curse.maven:celeritasleafculling-1449111:7550650"
@@ -206,11 +206,11 @@ dependencies {
 
     // The COFH family, Thermal and Redstone Flux are compiled against only. They pull CodeChickenLib in at runtime,
     // and the CCL compat is a conditional mixin configuration, so the dev runtime runs without the whole set.
-    modCompileOnly "curse.maven:cofh-core-69162:2920433"
-    modCompileOnly "curse.maven:cofh-world-271384:2920434"
-    modCompileOnly "curse.maven:thermal-expansion-69163:2926431"
-    modCompileOnly "curse.maven:thermal-foundation-222880:2926428"
-    modCompileOnly "curse.maven:codechicken-lib-cre-1328922:6898525"
+    techModCompileOnly "curse.maven:cofh-core-69162:2920433"
+    techModCompileOnly "curse.maven:cofh-world-271384:2920434"
+    techModCompileOnly "curse.maven:thermal-expansion-69163:2926431"
+    techModCompileOnly "curse.maven:thermal-foundation-222880:2926428"
+    techModCompileOnly "curse.maven:codechicken-lib-cre-1328922:6898525"
 
     // HammerLib 12.2.66 (issue #40: its GL20.glGetActiveUniform(int, int, int) -> String call is redirected to
     // GLSM GLStateManager, which must expose the same descriptor)
@@ -237,9 +237,9 @@ dependencies {
     modCompileOnly 'curse.maven:botania-ceu-1179448:8706250'
 
     // HBM requires CTM for its Celeritas integration (#47, #64).
-    modCompileOnly "curse.maven:ctm-267602:2915363"
+    techModCompileOnly "curse.maven:ctm-267602:2915363"
     // HbmKeybinds cannot resolve KeyBinding.HASH through its method-handle lookup in the dev runtime.
-    modCompileOnly "curse.maven:hbm-nuclear-tech-mod-community-edition-1312314:8330665"
+    techModCompileOnly "curse.maven:hbm-nuclear-tech-mod-community-edition-1312314:8330665"
 
     // ArchitectureCraft shape rendering and sawbench compatibility (#101).
     modCompileOnly 'curse.maven:architecturecraft-tridev-277631:4344128'
