@@ -22,6 +22,12 @@
 
 `VintageRenderPassConfigurationBuilder` 在支持图集边界掩码的 OpenGL 后端启用线性过滤。`terrain_sampling.glsl` 在纹素交界处混合颜色，逐层限制采样范围以避免相邻贴图串色。线性模式可以配合 RGSS 和各向异性过滤使用。关闭 Mipmap 时只采样第零级。启用 Iris 光影包时，采样方式由光影包控制。
 
+## 光影包选项搜索
+
+在光影包设置的任意菜单点击 `搜索` 或按 `Ctrl+F`（macOS 使用 `Cmd+F`），即可按当前语言名称、英文名称、选项 ID 或说明搜索整个光影包。输入单个 ASCII 字符时只匹配名称和 ID 的开头。悬停在结果上可查看所属子菜单路径。
+
+搜索结果使用原选项的开关、滑块和取值列表。点击 `清空` 或按 `Esc` 返回原菜单，已修改的值仍可通过 `应用` 保存。
+
 ## DEBUG 页与构建变体
 
 在普通 Actinium Jar 旁安装 `actinium-debugger-<version>.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，

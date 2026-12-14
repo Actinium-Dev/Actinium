@@ -31,8 +31,13 @@ public abstract class OptionMenuOptionElement extends OptionMenuElement {
 	 * pending application.
 	 */
 	public OptionValues getPendingOptionValues() {
+		// A search can initialize hundreds of widgets, each sharing the applied values until the first edit.
+		var pending = Iris.getShaderPackOptionQueue();
+		if (pending.isEmpty()) {
+			return packAppliedValues;
+		}
 		MutableOptionValues values = getAppliedOptionValues().mutableCopy();
-		values.addAll(Iris.getShaderPackOptionQueue());
+		values.addAll(pending);
 
 		return values;
 	}

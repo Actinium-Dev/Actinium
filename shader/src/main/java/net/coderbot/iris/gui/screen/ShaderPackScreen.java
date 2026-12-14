@@ -16,10 +16,13 @@ import net.coderbot.iris.gui.element.widget.CommentedElementWidget;
 import net.coderbot.iris.gui.element.widget.IrisButton;
 import net.coderbot.iris.gui.element.widget.IrisImageButton;
 import net.coderbot.iris.shaderpack.ShaderPack;
+import net.minecraftforge.client.ime.TextFieldHandler;
 import net.irisshaders.iris.api.v0.IrisApi;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.Sys;
@@ -62,6 +65,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private @Nullable ShaderPackOptionList shaderOptionList = null;
     private @Nullable NavigationController navigation = null;
     private GuiButton screenSwitchButton;
+    private GuiButton searchButton;
+    private @Nullable GuiTextField searchBox;
 
     private String notificationDialog = null;
     private int notificationDialogTimer = 0;
@@ -89,7 +94,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         // Prime the shader transform executor so reloads from this screen don't pay thread spin-up costs.
         Iris.ShaderTransformExecutor.prepare();
 
-        String irisName = Iris.MODNAME; // + " " + Iris.getVersion(); // TEMP
+        String irisName = Iris.MODNAME;
 
         if (Iris.INSTANCE.isDevelopmentEnvironment) {
             this.developmentComponent = "Development Environment";
@@ -138,19 +143,17 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         }
 
         if (!this.guiHidden) {
-            drawCenteredString(this.fontRenderer, this.title, (int) (this.width * 0.5), 8, 0xFFFFFF);
-
-            if (notificationDialog != null && notificationDialogTimer > 0) {
-                drawCenteredString(this.fontRenderer, notificationDialog, (int) (this.width * 0.5), 21, 0xFFFFFF);
-            } else {
-                if (optionMenuOpen) {
-                    drawCenteredString(this.fontRenderer, CONFIGURE_TITLE, (int) (this.width * 0.5), 21, 0xFFFFFF);
-                } else {
-                    drawCenteredString(this.fontRenderer, SELECT_TITLE, (int) (this.width * 0.5), 21, 0xFFFFFF);
+            if (searchBox != null) {
+                searchBox.drawTextBox();
+                if (shaderOptionList.hasNoResults()) {
+                    drawCenteredString(I18n.format("options.iris.search.empty"), width / 2, 48, 0xAAAAAA);
                 }
+            } else {
+                drawCenteredString(this.title, width / 2, 8, 0xFFFFFF);
+                String subtitle = optionMenuOpen ? CONFIGURE_TITLE : SELECT_TITLE;
+                drawCenteredString(notificationDialogTimer > 0 ? notificationDialog : subtitle, width / 2, 21, 0xFFFFFF);
             }
 
-            // Draw the comment panel
             if (this.isDisplayingComment()) {
                 final int panelHeight = Math.max(50, 18 + (this.hoveredElementCommentBody.size() * 10));
                 int x = mouseX + 5;
@@ -167,7 +170,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             }
         }
 
-        // Render everything queued to drawScreen last
         for (Runnable render : TOP_LAYER_RENDER_QUEUE) {
             render.run();
         }
@@ -197,13 +199,26 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         final boolean inWorld = this.mc.world != null;
 
         this.shaderPackList = new ShaderPackSelectionList(this, this.mc, this.width, this.height, 32, this.height - 58, 0, this.width);
+        this.buttonList.clear();
+        String previousQuery = searchBox == null ? null : searchBox.getText();
+        closeSearch();
 
         if (Iris.getCurrentPack().isPresent() && this.navigation != null) {
             final ShaderPack currentPack = Iris.getCurrentPack().get();
 
             this.shaderOptionList = new ShaderPackOptionList(this, this.navigation, currentPack, this.mc, this.width, this.height, 32, this.height - 58, 0, this.width);
             this.navigation.setActiveOptionList(this.shaderOptionList);
-
+            if (optionMenuOpen && !guiHidden) {
+                int listWidth = shaderOptionList.getListWidth();
+                String label = searchButtonLabel();
+                int buttonWidth = Math.max(fontRenderer.getStringWidth(label),
+                    fontRenderer.getStringWidth(I18n.format("options.iris.clear.button"))) + 12;
+                searchButton = new IrisButton((width - listWidth) / 2, 6, buttonWidth, 20,
+                    label, button -> toggleSearch());
+                if (previousQuery != null) {
+                    openSearch(previousQuery);
+                }
+            }
             this.shaderOptionList.rebuild();
         } else {
             optionMenuOpen = false;
@@ -216,8 +231,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                 this.shaderOptionList.setRenderBackground(false);
             }
         }
-
-        this.buttonList.clear();
 
         if (!this.guiHidden) {
 
@@ -237,17 +250,17 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                 I18n.format("options.iris.shaderPackList"), button -> {
                     this.optionMenuOpen = !this.optionMenuOpen;
 
-                    // UX: Apply changes before switching screens to avoid unintuitive behavior
-                    //
-                    // Not doing this leads to unintuitive behavior, since selecting a pack in the
-                    // list (but not applying) would open the settings for the previous pack, rather
-                    // than opening the settings for the selected (but not applied) pack.
+                    // The settings must belong to the selected pack, even before the user clicks Apply.
                     this.applyChanges();
 
                     initGui();
                 }
             );
             this.buttonList.add(this.screenSwitchButton);
+            // GuiScreen continues iterating the rebuilt button list after the switch handler returns.
+            if (optionMenuOpen) {
+                this.buttonList.add(searchButton);
+            }
 
             refreshScreenSwitchButton();
         }
@@ -276,18 +289,61 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             ));
         }
 
-        // NB: Don't let comment remain when exiting options screen
-        // https://github.com/IrisShaders/Iris/issues/1494
-        this.hoveredElement = null;
-        this.hoveredElementCommentTimer = 0;
+        clearHoveredElement();
     }
 
+    private static String searchButtonLabel() {
+        return I18n.format("options.iris.search.button", Minecraft.IS_RUNNING_ON_MAC ? "Cmd" : "Ctrl");
+    }
 
-    /**
-     * Called when the mouse is clicked.
-     */
+    private void openSearch(String query) {
+        int x = searchButton.x + searchButton.width + 5;
+        searchBox = new GuiTextField(0, fontRenderer, x, 7, width - searchButton.x - x, 18) {
+            // Outlands sends IME commits directly to writeText, bypassing GuiScreen.keyTyped.
+            @Override
+            public void setResponderEntryValue(int id, String text) {
+                super.setResponderEntryValue(id, text);
+                if (isFocused()) {
+                    navigation.rebuild();
+                }
+            }
+        };
+        searchBox.setMaxStringLength(64);
+        searchBox.setText(query);
+        searchBox.setFocused(true);
+        searchBox.setCanLoseFocus(false);
+        searchButton.displayString = I18n.format("options.iris.clear.button");
+        Keyboard.enableRepeatEvents(true);
+    }
+
+    private void closeSearch() {
+        if (searchBox != null) {
+            OutlandsTextField.clearFocusedField();
+            searchBox.setFocused(false);
+            searchBox = null;
+            searchButton.displayString = searchButtonLabel();
+            Keyboard.enableRepeatEvents(false);
+        }
+    }
+
+    private void toggleSearch() {
+        if (searchBox == null) {
+            openSearch("");
+        } else {
+            closeSearch();
+            shaderOptionList.rebuild();
+        }
+    }
+
+    public String getOptionSearchQuery() {
+        return searchBox == null ? "" : searchBox.getText().strip();
+    }
+
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
+        if (searchBox != null && searchBox.mouseClicked(mouseX, mouseY, mouseButton)) {
+            return;
+        }
         boolean handled = false;
         if (!this.guiHidden) {
             if (optionMenuOpen && this.shaderOptionList != null ) {
@@ -353,14 +409,19 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         if (Iris.getCurrentPack().isPresent()) {
             final ShaderPack currentPack = Iris.getCurrentPack().get();
 
-            this.navigation = new NavigationController();
+            if (this.navigation == null || !optionMenuOpen) {
+                this.navigation = new NavigationController();
+            }
 
-            if (this.shaderOptionList != null) {
+            if (optionMenuOpen && this.shaderOptionList != null) {
                 this.shaderOptionList.applyShaderPack(currentPack);
                 this.shaderOptionList.rebuild();
             }
         } else {
             this.navigation = null;
+            if (optionMenuOpen) {
+                this.initGui();
+            }
         }
 
         refreshScreenSwitchButton();
@@ -375,6 +436,21 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
+        if (optionMenuOpen && !guiHidden && keyCode == Keyboard.KEY_F && isCtrlKeyDown()) {
+            if (!Keyboard.isRepeatEvent()) {
+                toggleSearch();
+                GuiUtil.playButtonClickSound();
+            }
+            return;
+        }
+        if (searchBox != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) {
+                toggleSearch();
+            } else {
+                searchBox.textboxKeyTyped(typedChar, keyCode);
+            }
+            return;
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             if (this.guiHidden) {
                 this.guiHidden = false;
@@ -393,6 +469,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void displayNotification(String String) {
+        if (searchBox != null) {
+            toggleSearch();
+        }
         this.notificationDialog = String;
         this.notificationDialogTimer = 100;
     }
@@ -400,6 +479,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        if (searchBox != null) {
+            searchBox.updateCursorCounter();
+        }
 
         if (this.notificationDialogTimer > 0) {
             this.notificationDialogTimer--;
@@ -441,7 +523,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             }
         }
 
-        // After copying, refresh the list so the new packs show up
         this.shaderPackList.refresh();
 
         if (packs.isEmpty()) {
@@ -453,7 +534,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         } else if (packs.size() == 1) {
             final String packName = packs.get(0).getFileName().toString();
             displayNotification(I18n.format("options.iris.shaderPackSelection.addedPack", packName));
-            // Select the freshly-added pack, since the user probably wants to use it
             this.shaderPackList.select(packName);
         } else {
             displayNotification(I18n.format("options.iris.shaderPackSelection.addedPacks", packs.size()));
@@ -461,7 +541,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void onOptionMenuFilesDrop(List<Path> paths) {
-        // Only one settings file should be imported at a time
         if (paths.size() != 1) {
             displayNotification(I18n.format("options.iris.shaderPackOptions.tooManyFiles"));
             return;
@@ -489,6 +568,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     public void onGuiClosed() {
+        closeSearch();
         BackendManager.RENDER_BACKEND.stopFileDrop();
 
         super.onGuiClosed();
@@ -602,9 +682,12 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         }
     }
 
-    // Let the screen know if an element is hovered or not, allowing for accurately updating which element is hovered
+    public void clearHoveredElement() {
+        this.hoveredElement = null;
+        this.hoveredElementCommentTimer = 0;
+    }
+
     public void setElementHoveredStatus(AbstractElementWidget<?> widget, boolean hovered) {
-        // TODO: Unused, but might be useful for shader options
         if (hovered && widget != this.hoveredElement) {
             this.hoveredElement = widget;
 
@@ -617,13 +700,10 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                 } else {
                     String rawCommentBody = commentBody.get();
 
-                    // Strip any trailing "."s
                     if (rawCommentBody.endsWith(".")) {
                         rawCommentBody = rawCommentBody.substring(0, rawCommentBody.length() - 1);
                     }
-                    // Split comment body into lines by separator ". "
                     List<String> splitByPeriods = Arrays.stream(rawCommentBody.split("\\. [ ]*")).map(String::new).collect(Collectors.toList());
-                    // Line wrap
                     this.hoveredElementCommentBody = new ObjectArrayList<>();
                     for (String text : splitByPeriods) {
                         this.hoveredElementCommentBody.addAll(this.fontRenderer.listFormattedStringToWidth(text, COMMENT_PANEL_WIDTH - 8));
@@ -658,5 +738,15 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     public FontRenderer getFontRenderer() {
         return this.fontRenderer;
+    }
+
+    private static final class OutlandsTextField {
+        private static final boolean AVAILABLE = ShaderPackScreen.class.getResource("/net/minecraftforge/client/ime/TextFieldHandler.class") != null;
+
+        private static void clearFocusedField() {
+            if (AVAILABLE) {
+                TextFieldHandler.setFocusedTextField(null);
+            }
+        }
     }
 }

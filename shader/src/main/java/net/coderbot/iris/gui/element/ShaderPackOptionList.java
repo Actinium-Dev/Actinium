@@ -7,10 +7,12 @@ import net.coderbot.iris.gui.element.shaderoptions.BaseEntry;
 import net.coderbot.iris.gui.element.shaderoptions.ElementRowEntry;
 import net.coderbot.iris.gui.element.shaderoptions.HeaderEntry;
 import net.coderbot.iris.gui.element.widget.AbstractElementWidget;
+import net.coderbot.iris.gui.element.widget.BaseOptionElementWidget;
 import net.coderbot.iris.gui.element.widget.OptionMenuConstructor;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
 import net.coderbot.iris.shaderpack.ShaderPack;
-import net.coderbot.iris.shaderpack.option.menu.OptionMenuContainer;
+import net.coderbot.iris.shaderpack.option.menu.OptionMenuOptionElement;
+import net.coderbot.iris.shaderpack.option.menu.ShaderOptionSearch;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
 
@@ -21,7 +23,8 @@ public class ShaderPackOptionList extends IrisGuiSlot {
 	private final ShaderPackScreen screen;
 	@Getter
     private final NavigationController navigation;
-	private OptionMenuContainer container;
+    private ShaderPack pack;
+    private ShaderOptionSearch search;
     private final ObjectArrayList<BaseEntry> entries = new ObjectArrayList<>();
 
 	public ShaderPackOptionList(ShaderPackScreen screen, NavigationController navigation, ShaderPack pack, Minecraft client, int width, int height, int top, int bottom, int left, int right) {
@@ -33,14 +36,39 @@ public class ShaderPackOptionList extends IrisGuiSlot {
 	}
 
 	public void applyShaderPack(ShaderPack pack) {
-		this.container = pack.getMenuContainer();
+        this.pack = pack;
+        this.search = null;
 	}
 
 	public void rebuild() {
         this.entries.clear();
+        this.elementWidgets.clear();
+        this.screen.clearHoveredElement();
         this.amountScrolled = 0;
-		OptionMenuConstructor.constructAndApplyToScreen(this.container, this.screen, this, navigation);
+        String query = screen.getOptionSearchQuery();
+        if (query.isEmpty()) {
+            OptionMenuConstructor.constructAndApplyToScreen(pack.getMenuContainer(), screen, this, navigation);
+            return;
+        }
+
+        if (search == null) {
+            search = new ShaderOptionSearch(pack);
+        }
+        List<AbstractElementWidget<?>> results = new ObjectArrayList<>();
+        for (OptionMenuOptionElement option : search.find(query)) {
+            AbstractElementWidget<?> widget = OptionMenuConstructor.createWidget(option);
+            widget.init(screen, navigation);
+            if (widget instanceof BaseOptionElementWidget<?> result) {
+                result.setSearchPath(search.path(option.optionId));
+            }
+            results.add(widget);
+        }
+        addWidgets(2, results);
 	}
+
+    public boolean hasNoResults() {
+        return entries.isEmpty();
+    }
 
 	public void refresh() {
         final var elementWidgetsSize = this.elementWidgets.size();
