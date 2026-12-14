@@ -36,6 +36,7 @@ import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.render.culling.MultiDrawModeResolver;
 import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
@@ -428,6 +429,18 @@ public class ActiniumGameOptionPages {
                         .setBinding((opts, value) -> opts.quality.chunkFadeInDuration = value, opts -> opts.quality.chunkFadeInDuration)
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .setDefaultValue(0)
+                        .build())
+                .add(OptionImpl.createBuilder(TexelSampling.class, sodiumOpts)
+                        .setId(OptionIdentifier.create(ActiniumRuntime.MODID, "texel_sampling", TexelSampling.class))
+                        .setName(TextComponent.translatable("celeritas.options.texel_sampling.name"))
+                        .setTooltip(TextComponent.translatable("celeritas.options.texel_sampling.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option, TexelSampling.class))
+                        .setEnabled(VintageRenderPassConfigurationBuilder.supportsTexelBlending())
+                        .setBinding((opts, value) -> opts.quality.texelSampling = value,
+                                opts -> opts.quality.texelSampling)
+                        .setImpact(OptionImpact.LOW)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(TexelSampling.NEAREST)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.RGSS_TEXTURE_FILTERING.cast())

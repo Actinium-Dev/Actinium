@@ -18,6 +18,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSamplin
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraft.client.Minecraft;
@@ -43,7 +44,8 @@ public class VintageRenderPassConfigurationBuilder {
 
 
     private static TerrainRenderPass.PipelineState blocksTextureState(boolean mipped, TerrainSampling sampling) {
-        AtlasEdgeMask edgeMask = sampling instanceof TerrainSampling.EdgeMasked masked ? masked.mask() : null;
+        var filtered = sampling instanceof TerrainSampling.EdgeMasked masked ? masked : null;
+        boolean linear = filtered != null && filtered.texelSampling() == TexelSampling.LINEAR;
         int anisotropy = mipped ? resolveTerrainAnisotropy() : 1;
         return new TerrainRenderPass.PipelineState() {
             private float previousAnisotropy = Float.NaN;
@@ -54,13 +56,13 @@ public class VintageRenderPassConfigurationBuilder {
 
             @Override
             public void setup() {
-                boolean useRgss = edgeMask != null && !ShaderProviderHolder.isActive();
+                boolean builtIn = !ShaderProviderHolder.isActive();
                 int previousActiveUnit = GLStateManager.getActiveTextureUnit();
                 try {
                     boolean packDisablesAnisotropy = mipped && BackendManager.RENDER_BACKEND.isAnisotropicSupported()
                             && Iris.getCurrentPack().map(ShaderPack::breaksAnisotropy).orElse(false);
-                    setAtlasFiltering(useRgss, packDisablesAnisotropy ? 1 : anisotropy, false);
-                    if (!useRgss) {
+                    setAtlasFiltering(builtIn && linear, packDisablesAnisotropy ? 1 : anisotropy, false);
+                    if (!builtIn || filtered == null) {
                         return;
                     }
 
@@ -74,8 +76,8 @@ public class VintageRenderPassConfigurationBuilder {
                         GLSMTextures.glBindSampler(ATLAS_EDGE_MASK_TEXTURE_UNIT, 0);
                     }
                     GLStateManager.glActiveTexture(OpenGlHelper.defaultTexUnit + ATLAS_EDGE_MASK_TEXTURE_UNIT);
-                    GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, edgeMask.handle());
-                    edgeMask.upload();
+                    GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, filtered.mask().handle());
+                    filtered.mask().upload();
                 } catch (RuntimeException | Error failure) {
                     try {
                         clear();
@@ -151,17 +153,26 @@ public class VintageRenderPassConfigurationBuilder {
         return configured > 1 ? Math.min(configured, maxTerrainAnisotropy()) : 1;
     }
 
+    public static boolean supportsTexelBlending() {
+        return !BackendManager.RENDER_BACKEND.isSDLGPU() && !ShaderLoader.useLegacyGlsl();
+    }
+
     private static TerrainSampling createTerrainSampling() {
-        if (!ActiniumRuntime.options().quality.useRgssTextureFiltering
-                || BackendManager.RENDER_BACKEND.isSDLGPU()
-                || ShaderLoader.useLegacyGlsl()) {
+        var quality = ActiniumRuntime.options().quality;
+        boolean linear = quality.texelSampling == TexelSampling.LINEAR;
+        if ((!quality.useRgssTextureFiltering && !linear) || !supportsTexelBlending()) {
             return TerrainSampling.NATIVE;
         }
 
         TextureMapExtension atlas = (TextureMapExtension) Minecraft.getMinecraft().getTextureMapBlocks();
+        boolean rgss = quality.useRgssTextureFiltering && atlas.celeritas$getMipLevel() > 0;
+        if (!rgss && !linear) {
+            return TerrainSampling.NATIVE;
+        }
         AtlasEdgeMask mask = AtlasEdgeMask.create(atlas.celeritas$getAtlasWidth(), atlas.celeritas$getAtlasHeight(),
                 atlas.celeritas$getMipLevel(), atlas.celeritas$getSpriteRects());
-        return mask == null ? TerrainSampling.NATIVE : new TerrainSampling.EdgeMasked(mask, resolveTerrainAnisotropy() > 1);
+        return mask == null ? TerrainSampling.NATIVE
+                : new TerrainSampling.EdgeMasked(mask, resolveTerrainAnisotropy() > 1, rgss, quality.texelSampling);
     }
 
     private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType,
@@ -187,10 +198,7 @@ public class VintageRenderPassConfigurationBuilder {
     }
 
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType) {
-        // Mipmapped sampling is only valid while mipmaps are actually enabled; otherwise the atlas
-        // has a single level and the mipmap-tagged materials would sample an incomplete texture and
-        // get discarded on alpha-test. The configuration is rebuilt on every resource reload, so this
-        // reflects the current mipmap setting.
+        // Single-level atlases must never select mipmapped materials.
         boolean mipEnabled = Minecraft.getMinecraft().gameSettings.mipmapLevels > 0;
         return build(vertexType, mipEnabled, TerrainPackRules.snapshot());
     }

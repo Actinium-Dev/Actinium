@@ -16,6 +16,12 @@
 - 构建期守卫：`MixinConfigurationTest` 要求每个已编译 Mixin 恰好在配置文件中声明一次，
   新增 Mixin 类必须同步 `src/main/resources/mixins.actinium.vintage.json`。
 
+## 纹素混合
+
+质量页的 `quality.texel_sampling` 控制内置地形渲染器的采样方式。新配置默认使用最近邻，已开启 RGSS 的旧配置首次加载时沿用线性过滤。切换后重建地形渲染器。
+
+`VintageRenderPassConfigurationBuilder` 在支持图集边界掩码的 OpenGL 后端启用线性过滤。`terrain_sampling.glsl` 在纹素交界处混合颜色，逐层限制采样范围以避免相邻贴图串色。线性模式可以配合 RGSS 和各向异性过滤使用。关闭 Mipmap 时只采样第零级。启用 Iris 光影包时，采样方式由光影包控制。
+
 ## DEBUG 页与构建变体
 
 在普通 Actinium Jar 旁安装 `actinium-debugger-<version>.jar` 后，视频设置自动显示 DEBUG 页。诊断项首次启动全部关闭，

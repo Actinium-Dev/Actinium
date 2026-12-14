@@ -27,7 +27,7 @@ in float v_FragDistance;
 
 uniform sampler2D u_BlockTex; // The block texture
 
-#ifdef CELERITAS_TEX_FILTER_RGSS
+#ifdef CELERITAS_ATLAS_EDGE_MASK
 #import <actinium:include/terrain_sampling.glsl>
 #endif
 
@@ -64,24 +64,15 @@ layout(location = 1) out vec4 fragBehind;
 #endif
 
 void main() {
-    // Two-argument sampling: the GL filter state picks the mip level instead of per-fragment
-    // derivatives, so alpha-test fragments are not discarded at mip level boundaries where the
-    // derivative-based bias would sample an undefined level and return an alpha of ~0.
-    //
-    // Vanilla samples BlockRenderLayer.CUTOUT at mip level 0, and every cutout layer shares one
-    // render pass here, so the material bit selects the level (#191).
+    // CUTOUT and CUTOUT_MIPPED can share a pass, so each material selects its own mip policy.
 #ifdef LEGACY
     vec4 diffuseColor = texture(u_BlockTex, v_TexCoord);
-#else
-#ifdef CELERITAS_TEX_FILTER_RGSS
-    vec4 diffuseColor = v_MaterialUseMip > 0.5
-            ? _sample_terrain(u_BlockTex, v_TexCoord)
-            : _sample_level_zero_nearest(u_BlockTex, v_TexCoord);
+#elif defined(CELERITAS_ATLAS_EDGE_MASK)
+    vec4 diffuseColor = _sample_terrain(u_BlockTex, v_TexCoord, v_MaterialUseMip > 0.5);
 #else
     vec4 diffuseColor = v_MaterialUseMip > 0.5
             ? texture(u_BlockTex, v_TexCoord)
             : textureLod(u_BlockTex, v_TexCoord, 0.0);
-#endif
 #endif
 
 #ifdef USE_FRAGMENT_DISCARD
