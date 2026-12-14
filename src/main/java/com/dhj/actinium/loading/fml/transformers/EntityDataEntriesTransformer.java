@@ -62,6 +62,11 @@ public final class EntityDataEntriesTransformer implements ExplicitClassTransfor
                 final AbstractInsnNode next = nextInstruction(call);
                 if (!(next instanceof FieldInsnNode field) || field.getOpcode() != Opcodes.PUTFIELD
                     || !node.name.equals(field.owner) || !"Ljava/util/Map;".equals(field.desc)) continue;
+                if ("pl/asie/foamfix/coremod/patches/EntityDataManagerPatch".equals(call.owner)
+                    && "newArrayBackedMap".equals(call.name) && "()Ljava/util/Map;".equals(call.desc)) {
+                    // FoamFix's array-backed map cannot satisfy the Int2ObjectMap cast in the direct read.
+                    return bytes;
+                }
                 if (FACTORY.equals(call.owner) && "create".equals(call.name) && "()Ljava/util/Map;".equals(call.desc)) {
                     allocations++;
                     entriesField = field.name;

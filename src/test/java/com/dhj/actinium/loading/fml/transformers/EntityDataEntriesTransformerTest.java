@@ -50,6 +50,29 @@ class EntityDataEntriesTransformerTest {
     }
 
     @Test
+    void preservesFoamFixStorageAndLockedReads() throws IOException {
+        final ClassNode node = new ClassNode();
+        new ClassReader(resource(EntityDataEntriesTransformer.TARGET)).accept(node, 0);
+        final String patch = "pl/asie/foamfix/coremod/patches/EntityDataManagerPatch";
+        for (MethodNode method : node.methods) {
+            if (!"<init>".equals(method.name)) continue;
+            for (var instruction : method.instructions) {
+                if (instruction instanceof MethodInsnNode call && "com/google/common/collect/Maps".equals(call.owner)
+                    && "newHashMap".equals(call.name)) {
+                    call.owner = patch;
+                    call.name = "newArrayBackedMap";
+                    call.desc = "()Ljava/util/Map;";
+                }
+            }
+        }
+        final ClassWriter writer = new ClassWriter(0);
+        node.accept(writer);
+        final byte[] patched = writer.toByteArray();
+        assertEquals(1, calls(patched, "<init>", patch));
+        assertSame(patched, transformer.transform(patched));
+    }
+
+    @Test
     void rejectsAnEntryLookupWithoutItsCrashReportHandler() throws IOException {
         final ClassNode node = new ClassNode();
         new ClassReader(resource(EntityDataEntriesTransformer.TARGET)).accept(node, 0);
