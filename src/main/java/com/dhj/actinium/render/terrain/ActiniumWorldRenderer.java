@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain;
 
+import com.dhj.actinium.api.render.terrain.TerrainProjection;
 import com.dhj.actinium.world.WorldHeight;
 import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import com.dhj.actinium.render.ManagedCodeBoundary;
@@ -358,6 +359,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             DynamicLights.update(this.world, Minecraft.getMinecraft().player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
         }
+        this.renderSectionManager.setTerrainProjection(this.portalCamera || RenderWorldRecursionGuard.isNested()
+                ? null : TerrainProjection.current());
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
         // The first main terrain draw prepares the compute culling ranges of these render lists. Doing it here would

@@ -484,10 +484,17 @@ public abstract class RenderSectionManager {
     }
 
     private void createTerrainRenderList(Viewport viewport, float searchDistance, int frame, boolean spectator) {
-        final var useOcclusionCulling = this.shouldUseOcclusionCulling(viewport, spectator);
+        // Capture both decisions before the asynchronous search starts. Angular clamping assumes
+        // a common eye point even when section occlusion has already been disabled.
+        boolean perspective = this.hasPerspectiveProjection();
+        boolean useOcclusionCulling = perspective && this.shouldUseOcclusionCulling(viewport, spectator);
 
         this.renderListManager.startGraphUpdate(viewport, frame, this.regions.getRegionIdsLength(),
-                searchDistance, useOcclusionCulling, this.getTargetQueueSize());
+                searchDistance, useOcclusionCulling, perspective, this.getTargetQueueSize());
+    }
+
+    protected boolean hasPerspectiveProjection() {
+        return true;
     }
 
     private int getTargetQueueSize() {
@@ -505,7 +512,7 @@ public abstract class RenderSectionManager {
     private float getSearchDistance(@Nullable Matrix4fc projectionMatrix) {
         float distance;
 
-        if (this.useFogOcclusion()) {
+        if (this.hasPerspectiveProjection() && this.useFogOcclusion()) {
             distance = this.getEffectiveRenderDistance(projectionMatrix);
         } else {
             distance = this.getRenderDistance();

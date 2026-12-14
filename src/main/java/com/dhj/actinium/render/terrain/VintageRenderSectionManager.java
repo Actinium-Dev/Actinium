@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain;
 
+import com.dhj.actinium.api.render.terrain.TerrainProjection;
 import dhj.embeddedt.embeddium.impl.render.chunk.*;
 import lombok.Getter;
 import net.minecraft.client.Minecraft;
@@ -120,6 +121,19 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     @Override
     protected boolean shouldRespectUpdateTaskQueueSizeLimit() {
         return true;
+    }
+
+    void setTerrainProjection(TerrainProjection projection) {
+        ChunkRenderer renderer = (ChunkRenderer) this.chunkRenderer;
+        if (renderer.projection != projection) {
+            renderer.projection = projection;
+            this.markGraphDirty();
+        }
+    }
+
+    @Override
+    protected boolean hasPerspectiveProjection() {
+        return ((ChunkRenderer) this.chunkRenderer).projection == null;
     }
 
     @Override
@@ -331,6 +345,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         private static final Logger LOGGER = LogManager.getLogger("ActiniumChunkRenderer");
 
         private GlProgram<? extends ChunkShaderInterface> actiniumProgram;
+        private TerrainProjection projection;
         private boolean usingActiniumProgram;
         private boolean layeredTerrainPass;
         private final GpuTerrainCuller culler = createCuller();
@@ -492,7 +507,8 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
         @Override
         public boolean useBlockFaceCulling(){
-            return ActiniumRuntime.options().performance.useBlockFaceCulling && ShaderProviderHolder.shouldUseFaceCulling();
+            return (this.projection == null || ShaderProviderHolder.isShadowPass())
+                    && ActiniumRuntime.options().performance.useBlockFaceCulling && ShaderProviderHolder.shouldUseFaceCulling();
         }
 
         @Override
