@@ -359,14 +359,27 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             DynamicLights.update(this.world, Minecraft.getMinecraft().player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
         }
-        this.renderSectionManager.setTerrainProjection(this.portalCamera || RenderWorldRecursionGuard.isNested()
-                ? null : TerrainProjection.current());
+        TerrainProjection projection = this.portalCamera || RenderWorldRecursionGuard.isNested()
+                ? null : TerrainProjection.current();
+        this.renderSectionManager.setTerrainProjection(projection);
+        // The entity angles can settle before the interpolated view, especially when switching rigs.
+        if (projection != null && orthographicViewChanged(this.getLastViewport(), viewport)) {
+            this.renderSectionManager.markGraphDirty();
+        }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
         // The first main terrain draw prepares the compute culling ranges of these render lists. Doing it here would
         // be discarded: the shadow pass draws between the setup and that draw, and its walk over the shadow render
         // lists replaces everything prepared for the terrain lists.
         this.renderSectionManager.markTerrainPreparationPending();
+    }
+
+    static boolean orthographicViewChanged(Viewport previous, Viewport current) {
+        if (previous == null || current.getVpMatrix() == null
+                || !current.getVpMatrix().equals(previous.getVpMatrix())) return true;
+        CameraTransform before = previous.getTransform();
+        CameraTransform after = current.getTransform();
+        return before.x != after.x || before.y != after.y || before.z != after.z;
     }
 
     /**
