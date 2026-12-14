@@ -29,6 +29,21 @@ public final class TerrainProjection {
         }
     }
 
+    /**
+     * Returns the signed near depth for a low camera looking down at a ground plane. Supply the
+     * vertical extent below the eye at depth zero, its growth per block of depth, the downward
+     * component of the unit view direction, ground clearance and the available terrain radius.
+     * The caller uses the returned depth for both projection and visibility queries.
+     */
+    public static double groundNearPlane(double near, double extent, double growth, double downward,
+                                          double clearance, double radius) {
+        if (!(downward > 0 && extent > 0 && growth >= 0 && clearance > 0 && radius > 0)) return near;
+        // The lowest ray meets the ground when clearance - extent = depth * (downward + growth).
+        // Keep a small margin for floating point depth interpolation and stay inside the loaded world.
+        double depth = (clearance * 0.98 - extent) / (downward + growth);
+        return Math.max(-radius, Math.min(near, depth));
+    }
+
     /** Stable identity until the matrix changes, or null for the default perspective camera. */
     public static TerrainProjection current() {
         return current;

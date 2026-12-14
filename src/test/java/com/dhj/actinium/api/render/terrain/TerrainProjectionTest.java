@@ -38,4 +38,17 @@ class TerrainProjectionTest {
         assertThrows(IllegalArgumentException.class, () -> TerrainProjection.setOrthographic(new float[15]));
         assertSame(camera, TerrainProjection.current());
     }
+
+    @Test
+    void lowCameraIncludesGroundWithoutCrossingTheTransitionApex() {
+        for (double growth : new double[]{0, 0.3, 0.7}) {
+            double near = TerrainProjection.groundNearPlane(0.05, 8, growth, 0.15, 1.62, 192);
+            assertTrue(near < 0);
+            assertTrue(8 + growth * near > 0);
+            assertTrue(1.62 - 8 - near * (growth + 0.15) > 0);
+        }
+        assertEquals(-64, TerrainProjection.groundNearPlane(0.05, 16, 0, 0.001, 1.62, 64));
+        assertEquals(0.05, TerrainProjection.groundNearPlane(0.05, 8, 0, 0.15, 20, 192));
+        assertEquals(0.05, TerrainProjection.groundNearPlane(0.05, 8, 0, 0, 1.62, 192));
+    }
 }
