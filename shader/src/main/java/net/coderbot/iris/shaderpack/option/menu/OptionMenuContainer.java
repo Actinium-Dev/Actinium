@@ -23,8 +23,8 @@ public class OptionMenuContainer {
 
     private final List<OptionMenuOptionElement> usedOptionElements = new ObjectArrayList<>();
     private final List<String> usedOptions = new ObjectArrayList<>();
-    private final List<String> unusedOptions = new ObjectArrayList<>(); // To be used when screens contain a "*" element
-    private final Object2IntMap<List<OptionMenuElement>> unusedOptionDumpQueue = new Object2IntOpenHashMap<>(); // Used by screens with "*" element
+    private final List<String> unusedOptions = new ObjectArrayList<>();
+    private final Object2IntMap<List<OptionMenuElement>> unusedOptionDumpQueue = new Object2IntOpenHashMap<>();
 	@Getter private final ProfileSet profiles;
     @Getter private final ProfileSet profiles2;
 
@@ -32,8 +32,6 @@ public class OptionMenuContainer {
 		this.profiles = profiles;
         this.profiles2 = ProfileSet.fromTree(shaderProperties.getProfiles2(), shaderPackOptions.getOptionSet());
 
-		// note: if the Shader Pack does not provide a list of options for the main screen, then dump all options on to
-		// the main screen by default.
 		this.mainScreen = new OptionMenuMainElementScreen(
 			this, shaderProperties, shaderPackOptions,
 			shaderProperties.getMainScreenOptions().orElseGet(() -> Collections.singletonList("*")),
@@ -51,7 +49,6 @@ public class OptionMenuContainer {
                 screenKey, this, shaderProperties, shaderPackOptions, options, columnCount));
 		});
 
-		// Dump all unused options into screens containing "*"
         for (var iterator = FastutilIterators.fastIterator(unusedOptionDumpQueue); iterator.hasNext(); ) {
             var entry = iterator.next();
             List<OptionMenuElement> elementsToInsert = new ObjectArrayList<>();
@@ -80,8 +77,10 @@ public class OptionMenuContainer {
 		}
 	}
 
-	// Screens will call this when they contain a "*" element, so that the list of
-	// unused options can be added after all other screens have been resolved
+    List<OptionMenuOptionElement> usedOptionElements() {
+        return Collections.unmodifiableList(usedOptionElements);
+    }
+
 	public void queueForUnusedOptionDump(int index, List<OptionMenuElement> elementList) {
 		this.unusedOptionDumpQueue.put(elementList, index);
 	}

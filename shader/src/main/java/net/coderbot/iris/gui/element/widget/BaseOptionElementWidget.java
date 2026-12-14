@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.util.text.TextFormatting;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Optional;
@@ -20,6 +21,7 @@ public abstract class BaseOptionElementWidget<T extends OptionMenuElement> exten
 	protected ShaderPackScreen screen;
 	protected NavigationController navigation;
 	private String label;
+	private String searchPath = "";
 
 	protected String trimmedLabel;
 	protected String valueLabel;
@@ -55,12 +57,10 @@ public abstract class BaseOptionElementWidget<T extends OptionMenuElement> exten
 
 		this.maxLabelWidth = (width - 8) - this.valueSectionWidth;
 
-		// Lazy init of trimmed label, and make sure it is only trimmed when necessary
 		if (this.trimmedLabel == null || font.getStringWidth(this.label) > this.maxLabelWidth != isLabelTrimmed) {
 			updateLabels();
 		}
 
-		// Set whether the label has been trimmed (used when updating label and determining whether to render tooltips)
 		this.isLabelTrimmed = font.getStringWidth(this.label) > this.maxLabelWidth;
 	}
 
@@ -72,7 +72,6 @@ public abstract class BaseOptionElementWidget<T extends OptionMenuElement> exten
 		GuiUtil.drawButton((x + width) - (this.valueSectionWidth + 2), y + 2, this.valueSectionWidth, height - 4, false, true);
 
 		if (sliderPosition >= 0) {
-			// Range of x values the slider can occupy
 			int sliderSpace = (this.valueSectionWidth - 4) - sliderWidth;
 
 			int sliderPos = ((x + width) - this.valueSectionWidth) + (int)(sliderPosition * sliderSpace);
@@ -113,7 +112,7 @@ public abstract class BaseOptionElementWidget<T extends OptionMenuElement> exten
 		String label = GuiUtil.shortenText(Minecraft.getMinecraft().fontRenderer, this.label, this.maxLabelWidth);
 
 		if (this.isValueModified()) {
-			label = label + " (*)"; //.withStyle(style -> style.withColor(TextColor.fromRgb(0xffc94a)));
+			label = label + " (*)";
 		}
 
 		return label;
@@ -136,9 +135,18 @@ public abstract class BaseOptionElementWidget<T extends OptionMenuElement> exten
 		return Optional.of(this.unmodifiedLabel);
 	}
 
+	public void setSearchPath(String path) {
+		this.searchPath = path;
+	}
+
 	@Override
 	public Optional<String> getCommentBody() {
-		return Optional.ofNullable(getCommentKey()).map(key -> I18n.hasKey(key) ? I18n.format(key) : null);
+		Optional<String> comment = Optional.ofNullable(getCommentKey()).filter(I18n::hasKey).map(I18n::format);
+		if (searchPath.isEmpty()) {
+			return comment;
+		}
+		String path = TextFormatting.ITALIC + searchPath + TextFormatting.RESET;
+		return Optional.of(comment.map(text -> path + "\n" + text).orElse(path));
 	}
 
 	@Override
