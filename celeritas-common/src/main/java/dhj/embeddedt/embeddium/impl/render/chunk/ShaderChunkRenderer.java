@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk;
 
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -14,6 +15,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderOptions;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.DefaultChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -113,8 +115,9 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     protected void begin(TerrainRenderPass pass) {
         pass.startDrawing();
         try {
+            // A pack can omit the program for this pass. Its texture units still belong to the pack.
             ChunkShaderOptions options = new ChunkShaderOptions(getShaderComponents(), pass,
-                    this.renderPassConfiguration.terrainSampling());
+                    ShaderProviderHolder.isActive() ? TerrainSampling.NATIVE : this.renderPassConfiguration.terrainSampling());
             this.activeProgram = this.compileProgram(options);
             if (this.activeProgram != null) {
                 this.activeProgram.bind();

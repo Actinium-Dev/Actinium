@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling;
 
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 
 /** Describes how the terrain shader samples the block atlas. */
 public sealed interface TerrainSampling permits TerrainSampling.Native, TerrainSampling.EdgeMasked {
@@ -17,11 +18,19 @@ public sealed interface TerrainSampling permits TerrainSampling.Native, TerrainS
         }
     }
 
-    record EdgeMasked(AtlasEdgeMask mask, boolean anisotropic) implements TerrainSampling {
+    record EdgeMasked(AtlasEdgeMask mask, boolean anisotropic, boolean rgss, TexelSampling texelSampling)
+            implements TerrainSampling {
         @Override
         public void addDefines(ShaderConstants.Builder constants) {
-            addFilterDefines(constants, this.mask.atlasWidth(), this.mask.atlasHeight());
+            constants.add("CELERITAS_ATLAS_SIZE",
+                    "vec2(" + this.mask.atlasWidth() + ".0, " + this.mask.atlasHeight() + ".0)");
             constants.add("CELERITAS_ATLAS_EDGE_MASK");
+            if (this.rgss) {
+                constants.add("CELERITAS_TEX_FILTER_RGSS");
+            }
+            if (this.texelSampling == TexelSampling.LINEAR) {
+                constants.add("CELERITAS_TEX_FILTER_LINEAR");
+            }
             if (this.anisotropic) {
                 constants.add("CELERITAS_ATLAS_ANISOTROPIC");
             }
@@ -35,10 +44,5 @@ public sealed interface TerrainSampling permits TerrainSampling.Native, TerrainS
         public void delete() {
             this.mask.delete();
         }
-    }
-
-    static void addFilterDefines(ShaderConstants.Builder constants, int atlasWidth, int atlasHeight) {
-        constants.add("CELERITAS_TEX_FILTER_RGSS");
-        constants.add("CELERITAS_ATLAS_SIZE", "vec2(" + atlasWidth + ".0, " + atlasHeight + ".0)");
     }
 }

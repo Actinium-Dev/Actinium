@@ -3,6 +3,7 @@ package dhj.embeddedt.embeddium.impl.gui;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,6 +85,23 @@ class SodiumGameOptionsSerializationTest {
         assertFalse(savedPerformance.has("use_translucent_face_sorting"));
         assertFalse(savedPerformance.has("use_translucent_face_sorting_v2"));
         assertEquals(expected, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {} | NEAREST
+            {"use_rgss_texture_filtering":true} | LINEAR
+            {"use_rgss_texture_filtering":true,"texel_sampling":"NEAREST"} | NEAREST
+            {"texel_sampling":"LINEAR"} | LINEAR
+            {"texel_sampling":"UNKNOWN"} | NEAREST
+            """)
+    void migratesAtlasFilteringOnceAndKeepsItIndependentOfRgss(String qualityJson, TexelSampling expected) throws IOException {
+        Files.writeString(testConfigPath, "{\"quality\":" + qualityJson + "}");
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(expected, options.quality.texelSampling);
+        options.quality.useRgssTextureFiltering = !options.quality.useRgssTextureFiltering;
+        options.save();
+        assertEquals(expected, SodiumGameOptions.load(testConfigName).quality.texelSampling);
     }
 
     @Test

@@ -5,6 +5,8 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
+import dhj.embeddedt.embeddium.impl.gl.shader.ShaderParser;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
@@ -19,11 +21,16 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSamplin
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
 import java.util.List;
 import java.util.Map;
@@ -34,30 +41,149 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void compilesRgssAndCutoutTerrainPrograms(boolean anisotropic) {
-        AtlasEdgeMask mask = AtlasEdgeMask.create(64, 32, 4, new int[] { 0, 0, 32, 16, 32, 0, 16, 16 });
-        TerrainSampling sampling = new TerrainSampling.EdgeMasked(mask, anisotropic);
-        var rgssPass = TerrainRenderPass.builder()
-                .name("rgss")
+    @CsvSource({
+            "NEAREST, true, false, 4", "NEAREST, true, true, 4",
+            "LINEAR, true, false, 4", "LINEAR, true, true, 4",
+            "LINEAR, false, false, 4", "LINEAR, false, true, 4", "LINEAR, false, false, 0"
+    })
+    void compilesTerrainAndCutoutPrograms(TexelSampling texels, boolean rgss, boolean anisotropic, int levels) {
+        AtlasEdgeMask mask = AtlasEdgeMask.create(64, 32, levels, new int[] { 0, 0, 32, 16, 32, 0, 16, 16 });
+        TerrainSampling sampling = new TerrainSampling.EdgeMasked(mask, anisotropic, rgss, texels);
+        var solidPass = TerrainRenderPass.builder()
+                .name("solid")
                 .vertexType(ChunkMeshFormats.VANILLA_LIKE)
                 .primitiveType(QuadPrimitiveType.TRIANGULATED)
                 .fragmentDiscard(false)
                 .build();
         var cutoutPass = TerrainRenderPass.builder()
-                .name("rgss_cutout")
+                .name("cutout")
                 .vertexType(ChunkMeshFormats.VANILLA_LIKE)
                 .primitiveType(QuadPrimitiveType.TRIANGULATED)
                 .fragmentDiscard(true)
                 .build();
 
         try {
-            assertCompiles(rgssPass, sampling);
+            assertCompiles(solidPass, sampling);
             assertCompiles(cutoutPass, sampling);
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         } finally {
             sampling.delete();
         }
+    }
+
+    @Test
+    void linearSamplingBlendsWithinSpritesAndPreservesMipThreeDetail() {
+        var mask = Objects.requireNonNull(AtlasEdgeMask.create(32, 16, 4,
+                new int[] { 0, 0, 16, 16, 16, 0, 16, 16 }));
+        var sampling = new TerrainSampling.EdgeMasked(mask, false, false, TexelSampling.LINEAR);
+        int atlas = GLStateManager.glGenTextures();
+        int vao = GL30.glGenVertexArrays();
+        try {
+            GLStateManager.glActiveTexture(GL13.GL_TEXTURE1);
+            GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, mask.handle());
+            mask.upload();
+            GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+            GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
+            uploadCheckerboardAndGreenNeighbor();
+            GL30.glBindVertexArray(vao);
+
+            var program = samplingProgram(sampling);
+            try {
+                program.bind();
+                GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "u_BlockTex"), 0);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "u_AtlasEdgeMask"), 1);
+                int probe = GL20.glGetUniformLocation(program.handle(), "u_Probe");
+                assertSample(probe, 8, 4, 0.25f, 0.5f, 0.5f);
+                assertSample(probe, 15.9375f, 4, 0.25f, 0, 1);
+                // The transparent blue quadrant must not tint the visible red edge.
+                assertSample(probe, 4, 7.75f, 1, 1, 0);
+
+                // Eight texels per pixel select the 2x2 checkerboard. Mip 4 would be solid purple.
+                assertSample(probe, 4, 4, 8, 1, 0);
+                assertSample(probe, 12, 4, 8, 0, 1);
+                assertSample(probe, 4, 12, 8, 0, 1);
+                assertSample(probe, 12, 12, 8, 1, 0);
+                assertSample(probe, 6, 4, 8, 0.75f, 0.25f);
+                assertSample(probe, 15.9375f, 4, 8, 0, 1);
+                float mipThreeAndHalf = (float) Math.pow(2, 3.5);
+                assertSample(probe, 4, 4, mipThreeAndHalf, 0.75f, 0.25f);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                program.unbind();
+                program.delete();
+            }
+        } finally {
+            GL30.glBindVertexArray(0);
+            GL30.glDeleteVertexArrays(vao);
+            GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+            GLStateManager.glDeleteTextures(atlas);
+            sampling.delete();
+        }
+    }
+
+    private static void uploadCheckerboardAndGreenNeighbor() {
+        var pixels = BufferUtils.createIntBuffer(32 * 16);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 32; x++) {
+                int checker = x / 8 == y / 8 ? 0xff0000ff : 0x0000ffff;
+                if (x < 8 && y >= 8) {
+                    checker = 0x0000ff00;
+                }
+                pixels.put(x < 16 ? checker : 0x00ff00ff);
+            }
+        }
+        GLStateManager.forcePixelUnpackState(PixelStoreState.DEFAULT);
+        try {
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 32, 16, 0,
+                    GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, pixels.flip());
+        } finally {
+            GLStateManager.restorePixelUnpackState(PixelStoreState.DEFAULT);
+        }
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 4);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+    }
+
+    private static GlProgram<Void> samplingProgram(TerrainSampling sampling) {
+        var constants = ShaderConstants.builder().add("USE_FRAGMENT_DISCARD");
+        sampling.addDefines(constants);
+        String source = ShaderParser.parseShader("""
+                #version 330 core
+                #import <actinium:include/terrain_sampling.glsl>
+                uniform sampler2D u_BlockTex;
+                uniform vec3 u_Probe;
+                out vec4 color;
+                void main() {
+                    vec2 texel = u_Probe.xy + (gl_FragCoord.xy - 0.5) * u_Probe.z;
+                    color = _sample_terrain(u_BlockTex, texel / CELERITAS_ATLAS_SIZE, true);
+                }
+                """, ShaderLoader::getShaderSource, constants.build());
+        var vertex = new GlShader(ShaderType.VERTEX, "sampling.vsh", """
+                #version 330 core
+                void main() {
+                    vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+                }
+                """);
+        var fragment = new GlShader(ShaderType.FRAGMENT, "sampling.fsh", source);
+        try {
+            return GlProgram.builder("terrain_probe").attachShader(vertex).attachShader(fragment).link(context -> null);
+        } finally {
+            vertex.delete();
+            fragment.delete();
+        }
+    }
+
+    private static void assertSample(int probe, float x, float y, float texelsPerPixel, float red, float blue) {
+        GL20.glUniform3f(probe, x, y, texelsPerPixel);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        var pixel = BufferUtils.createFloatBuffer(3);
+        GL11.glReadPixels(0, 0, 1, 1, GL11.GL_RGB, GL11.GL_FLOAT, pixel);
+        String position = " at (" + x + ", " + y + ")";
+        assertEquals(0, pixel.get(1), 0.01f, "Neighbor green" + position);
+        assertEquals(red, pixel.get(0), 0.01f, "Red" + position);
+        assertEquals(blue, pixel.get(2), 0.01f, "Blue" + position);
     }
 
     @Test

@@ -16,6 +16,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCullingMode;
 import dhj.embeddedt.embeddium.impl.texture.MipmapGeneration;
+import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -119,6 +120,13 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         if (config.quality.mipmapGeneration == null) {
             LOGGER.warn("Invalid quality.mipmap_generation value, using CELERITAS");
             config.quality.mipmapGeneration = MipmapGeneration.CELERITAS;
+        }
+        // RGSS previously enabled linear filtering on the block atlas.
+        if (config.quality.useRgssTextureFiltering && !json.getAsJsonObject("quality").has("texel_sampling")) {
+            config.quality.texelSampling = TexelSampling.LINEAR;
+        } else if (config.quality.texelSampling == null) {
+            LOGGER.warn("Invalid quality.texel_sampling value, using NEAREST");
+            config.quality.texelSampling = TexelSampling.NEAREST;
         }
         return config;
     }
@@ -235,6 +243,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public int chunkFadeInDuration = 0;
 
+        public TexelSampling texelSampling = TexelSampling.NEAREST;
         public boolean useRgssTextureFiltering = false;
         public int terrainAnisotropy = 1;
 

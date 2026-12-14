@@ -41,15 +41,21 @@ public final class AtlasEdgeMask extends GlObject {
 
     /** @param spriteRects x, y, width and height for each sprite, in atlas texels */
     public static @Nullable AtlasEdgeMask create(int atlasWidth, int atlasHeight, int mipLevels, int[] spriteRects) {
-        if (mipLevels < 1 || atlasWidth <= 0 || atlasHeight <= 0) {
+        if (mipLevels < 0 || atlasWidth <= 0 || atlasHeight <= 0) {
             return null;
         }
 
-        int cellMask = (1 << mipLevels) - 1;
-        int cellsX = (atlasWidth + cellMask) >> mipLevels;
-        int cellsY = (atlasHeight + cellMask) >> mipLevels;
+        int shift = cellShift(mipLevels);
+        int cellMask = (1 << shift) - 1;
+        int cellsX = (atlasWidth + cellMask) >> shift;
+        int cellsY = (atlasHeight + cellMask) >> shift;
         return new AtlasEdgeMask(atlasWidth, atlasHeight, mipLevels, cellsX, cellsY,
-                computeCellFlags(cellsX, cellsY, mipLevels, spriteRects));
+                computeCellFlags(cellsX, cellsY, shift, spriteRects));
+    }
+
+    private static int cellShift(int mipLevels) {
+        // Without mipmaps, use 4x4 cells to avoid a mask as large as the atlas.
+        return mipLevels == 0 ? 2 : mipLevels;
     }
 
     static byte[] computeCellFlags(int cellsX, int cellsY, int mipLevels, int[] spriteRects) {
@@ -172,7 +178,7 @@ public final class AtlasEdgeMask extends GlObject {
     }
 
     public int cellSize() {
-        return 1 << this.mipLevels;
+        return 1 << cellShift(this.mipLevels);
     }
 
     public int cellsX() {
