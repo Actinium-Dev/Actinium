@@ -95,15 +95,6 @@ public final class EntityTextureAtlas {
 
         @Override
         public void loadTexture(IResourceManager resourceManager) {}
-
-        /**
-         * The atlas owns the page lifetime: deleting a page hands the texture back to GL through
-         * {@link #freePages()}, so a texture-manager deletion must not release a name another
-         * texture may already own.
-         */
-        @Override
-        public void deleteGlTexture() {
-        }
     }
 
     private final Supplier<TextureManager> textures;
