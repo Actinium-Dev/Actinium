@@ -4,6 +4,7 @@ import com.dhj.actinium.compat.modernui.MuiGuiScaleHook;
 import com.dhj.actinium.compat.scalingguis.ScalingGuiCompat;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.render.entity.DroppedItemLimiter;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
@@ -353,6 +354,18 @@ public class ActiniumGameOptionPages {
                         .setBinding((opts, value) -> opts.particleSetting = value, (opts) -> opts.particleSetting)
                         .setImpact(OptionImpact.MEDIUM)
                         .setDefaultValue(0)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(OptionIdentifier.create("actinium", "dropped_item_limit", int.class))
+                        .setName(TextComponent.translatable("sodium.options.dropped_item_limit.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.dropped_item_limit.tooltip"))
+                        .setControl(option -> new SliderControl(option, 32, DroppedItemLimiter.UNLIMITED, 32,
+                                value -> value == DroppedItemLimiter.UNLIMITED
+                                        ? TextComponent.translatable("sodium.options.dropped_item_limit.unlimited")
+                                        : TextComponent.literal(Integer.toString(value))))
+                        .setBinding((opts, value) -> opts.performance.droppedItemLimit = value, opts -> opts.performance.droppedItemLimit)
+                        .setImpact(OptionImpact.VARIES)
+                        .setDefaultValue(256)
                         .build())
                 .add(OptionImpl.createBuilder(int.class, vanillaOpts)
                         .setId(StandardOptions.Option.SMOOTH_LIGHT.cast())

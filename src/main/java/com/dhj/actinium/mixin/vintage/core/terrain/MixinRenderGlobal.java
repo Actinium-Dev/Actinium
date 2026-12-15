@@ -8,6 +8,7 @@ import com.dhj.actinium.render.BoundingBoxOutline;
 import com.dhj.actinium.render.ManagedCodeBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.WeatherRenderer;
+import com.dhj.actinium.render.entity.DroppedItemLimiter;
 import com.dhj.actinium.render.entity.EntityGatherer;
 import com.dhj.actinium.render.entity.EntityPassOrder;
 import com.dhj.actinium.render.entity.EntityRendererList;
@@ -59,6 +60,7 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
@@ -148,6 +150,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
 
         try {
             WeatherRenderer.clear();
+            this.actinium$droppedItems.reset();
             this.renderer.setWorld(world);
         } finally {
             ManagedCodeBoundary.exit();
@@ -439,6 +442,8 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
     private final EntityRendererList actinium$multipassRenderers = EntityRendererList.create();
     @Unique
     private final EntityPassOrder actinium$entityPassOrder = EntityPassOrder.create();
+    @Unique
+    private final DroppedItemLimiter actinium$droppedItems = DroppedItemLimiter.create();
 
     /** Keeps field initializers outside the constructor body identified by Mixin's line-range extractor. */
     public MixinRenderGlobal() {
@@ -535,6 +540,11 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         EntityPlayerSP player = this.mc.player;
         BlockPos.MutableBlockPos entityBlockPos = new BlockPos.MutableBlockPos();
         ActiniumWorldRenderer worldRenderer = ActiniumWorldRenderer.instance();
+        long viewId = RenderWorldRecursionGuard.outerPassId();
+        boolean limitItems = viewId != 0 && !shadowPass && !(camera instanceof PortalViewportProvider);
+        if (limitItems) {
+            this.actinium$droppedItems.beginView(viewId, ActiniumRuntime.options().performance.droppedItemLimit);
+        }
         GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
         GlStateManager.enableTexture2D();
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES);
@@ -575,6 +585,10 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     if ((entity != renderViewEntity || this.mc.gameSettings.thirdPersonView != 0 || isSleeping)
                             && (this.world.isOutsideBuildHeight(entityBlockPos.setPos(entity)) || this.world.isBlockLoaded(entityBlockPos)))
                     {
+                        if (limitItems && entity instanceof EntityItem && !this.actinium$droppedItems.shouldRender(
+                                entity.getEntityId(), entity.getDistanceSq(renderViewX, renderViewY, renderViewZ))) {
+                            continue;
+                        }
                         ++this.countEntitiesRendered;
                         long renderCallStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
                         if (!EntityShadowReplay.replay(this.renderManager, entity, partialTicks, pass)) {
