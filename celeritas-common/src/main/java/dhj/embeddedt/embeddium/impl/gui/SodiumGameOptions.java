@@ -423,6 +423,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     public static class WindowSettings {
         public String fullscreenMode;
         public String lastFullscreenMode;
+        /** Minecraft stores whether VSync is enabled. This selects how synchronized frames are presented. */
+        public boolean preferMailbox;
     }
 
     /**
