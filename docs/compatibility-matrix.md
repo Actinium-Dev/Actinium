@@ -365,6 +365,14 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
 
+### 开启光影后实体纹理错乱
+
+Windows 上的 Intel 显卡使用非 DSA 绑定路径。实体底图首次上传时，PBR 采样器回调会切换活动纹理单元，后续分配存储和上传像素可能写入高光贴图。关闭光影后，游戏仍会复用已加载的底图。修复后，回调会恢复原纹理单元，管线在底图恢复后刷新所有关联的动态 uniform。
+
+每次 PBR 加载独立收集法线和高光贴图。同一纹理 ID 递归加载时临时使用默认贴图。全量销毁渲染管线时先清空缓存，再释放附属纹理和图集动画引用。
+
+2026-12-15，OpenGL 集成测试通过，已读回并核对底图和高光贴图的像素。Intel Arc A310 上使用 Complementary Reimagined 和 CHUN 启动游戏、观察原版生物并切换光影的场景待实测。
+
 ### 阴影地形可见列表重建
 
 `ShadowRenderer` 原先每帧都要求 Celeritas 重新搜索投影区块，即使相机静止、区块未变也会重复搜索。
