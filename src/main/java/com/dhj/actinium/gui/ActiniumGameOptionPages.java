@@ -42,6 +42,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.client.settings.GameSettings;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -195,6 +196,10 @@ public class ActiniumGameOptionPages {
                 .build();
     }
 
+    private static VSyncMode[] supportedVSyncModes() {
+        return Arrays.stream(VSyncMode.values()).filter(GLStateManager::supportsVSyncMode).toArray(VSyncMode[]::new);
+    }
+
     public static OptionPage general() {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
@@ -234,16 +239,28 @@ public class ActiniumGameOptionPages {
                         .setBinding((opts, value) -> ActiniumWindowModeController.applyMode(Minecraft.getMinecraft(), opts, value),
                                 ActiniumWindowModeController::resolveConfiguredMode)
                         .build())
-                .add(OptionImpl.createBuilder(boolean.class, vanillaOpts)
+                .add(OptionImpl.createBuilder(VSyncMode.class, sodiumOpts)
                         .setId(StandardOptions.Option.VSYNC.cast())
                         .setName(TextComponent.translatable("options.vsync"))
                         .setTooltip(TextComponent.translatable("sodium.options.v_sync.tooltip"))
-                        .setControl(TickBoxControl::new)
+                        .setControl(option -> new CyclingControl<>(option, ActiniumGameOptionPages::supportedVSyncModes,
+                                mode -> TextComponent.translatable(switch (mode) {
+                                    case ON -> "options.on";
+                                    case OFF -> "options.off";
+                                    case MAILBOX -> "sodium.options.v_sync.mailbox";
+                                })))
                         .setBinding((opts, value) -> {
-                            opts.enableVsync = value;
-                            GLStateManager.setVSyncMode(value ? VSyncMode.ON : VSyncMode.OFF);
+                            if (value.tearFree() && GLStateManager.supportsVSyncMode(VSyncMode.MAILBOX)) {
+                                opts.window.preferMailbox = value == VSyncMode.MAILBOX;
+                            }
+                            GLStateManager.setVSyncMode(value);
                             FramePacer.invalidate();
-                        }, opts -> opts.enableVsync)
+                            GameSettings settings = vanillaOpts.getData();
+                            if (settings.enableVsync != value.tearFree()) {
+                                settings.enableVsync = value.tearFree();
+                                settings.saveOptions();
+                            }
+                        }, opts -> GLStateManager.getEffectiveVSyncMode())
                         .setImpact(OptionImpact.VARIES)
                         .build())
                 .add(OptionImpl.createBuilder(int.class, vanillaOpts)

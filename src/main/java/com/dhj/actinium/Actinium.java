@@ -42,6 +42,8 @@ import com.gtnewhorizon.gtnhlib.compat.Mods;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.compat.FogDistanceModeBridge;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -222,6 +224,7 @@ public class Actinium {
 
     @EventHandler
     public void onInit(FMLInitializationEvent event) {
+        GLStateManager.setVSyncPreference(ActiniumRuntime.options().window.preferMailbox ? VSyncMode.MAILBOX : VSyncMode.ON);
         GpuCullingSettings.initialize(ActiniumRuntime.options());
         if (Mods.NEOFONTRENDER) {
             NeoFontRenderCompat.initialize();
