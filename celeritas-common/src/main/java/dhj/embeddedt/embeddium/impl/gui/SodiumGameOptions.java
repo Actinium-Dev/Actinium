@@ -139,6 +139,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public boolean animateOnlyVisibleTextures = true;
         public boolean useEntityCulling = true;
+        public int droppedItemLimit = 256;
         public boolean useFogOcclusion = true;
         public boolean useBlockFaceCulling = true;
         public boolean useHiddenFluidCulling = true;
