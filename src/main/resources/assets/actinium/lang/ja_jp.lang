@@ -2,6 +2,8 @@
 actinium.dynamic_lights.page=動的ライティング
 actinium.dynamic_lights.mode=品質モード
 actinium.dynamic_lights.mode.desc=動的光源の更新頻度を設定します
+actinium.dynamic_lights.enable_with_shaders=シェーダー使用時に動的ライティングを有効にする
+actinium.dynamic_lights.enable_with_shaders.desc=シェーダーパックに動的ライティング機能がある場合、光が重なって明るくなりすぎることがあります。品質モードがオフの場合、この設定は無効です。
 actinium.dynamic_lights.self=手持ちライティング
 actinium.dynamic_lights.self.desc=一人称視点での動的ライティングを有効にします。独自の動的ライティングを持つシェーダーを使用している場合は無効を推奨します。
 actinium.dynamic_lights.entities=エンティティの動的ライティング

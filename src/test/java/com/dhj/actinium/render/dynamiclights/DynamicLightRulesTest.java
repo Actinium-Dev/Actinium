@@ -9,6 +9,7 @@ import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.Mode;
 import com.dhj.actinium.render.dynamiclights.rules.PackLightDefinitions;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import com.mojang.authlib.GameProfile;
+import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.properties.PropertyInteger;
@@ -44,6 +45,7 @@ import net.minecraft.world.WorldType;
 import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraft.world.storage.SaveHandlerMP;
 import net.minecraft.world.storage.WorldInfo;
+import org.joml.Vector3d;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -53,6 +55,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -61,6 +64,8 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DynamicLightRulesTest {
@@ -184,18 +189,7 @@ class DynamicLightRulesTest {
     @Test
     void playersAndHeldItemsUseThePlayerAndEntitySwitches() {
         var world = new FixtureWorld(Blocks.AIR);
-        world.provider.setWorld(world);
-        var player = new EntityPlayer(world, new GameProfile(UUID.randomUUID(), "player")) {
-            @Override
-            public boolean isSpectator() {
-                return false;
-            }
-
-            @Override
-            public boolean isCreative() {
-                return false;
-            }
-        };
+        var player = playerIn(world);
         var torch = new ItemStack(Blocks.TORCH);
         player.setHeldItem(EnumHand.MAIN_HAND, torch);
         var settings = settings();
@@ -211,6 +205,71 @@ class DynamicLightRulesTest {
         assertEquals(0, DynamicLightRules.entity(player, player, settings));
         assertEquals(0, DynamicLightRules.heldItems(player, torch, ItemStack.EMPTY, settings));
         assertTrue(DynamicLightRules.entity(player, null, settings) > 0);
+    }
+
+    @Test
+    void shaderToggleRetiresLightsAndRetriesBusySectionsEvenWhilePaused() {
+        var world = new FixtureWorld(Blocks.AIR);
+        var player = playerIn(world);
+        var torch = new ItemStack(Blocks.TORCH);
+        player.setHeldItem(EnumHand.MAIN_HAND, torch);
+        var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
+        resources.reloadResources(List.of(builtInPack()));
+        var options = settings();
+        options.mode = Mode.SLOW;
+        options.enableWithShaders = false;
+        options.adaptiveTicking = false;
+        options.waterSensitiveCheck = false;
+        DynamicLights.initialize(resources, options);
+        var viewport = new Viewport((x, y, z, x2, y2, z2) -> true, new Vector3d());
+        Set<BlockPos> lit = new HashSet<>();
+        Set<BlockPos> cleared = new HashSet<>();
+        try {
+            DynamicLights.update(world, player, viewport, (x, y, z) -> lit.add(new BlockPos(x, y, z)), false);
+            int brightness = DynamicLights.entityBrightness(player, 0);
+            assertTrue(brightness > 0);
+            assertFalse(lit.isEmpty());
+
+            DynamicLights.update(world, player, viewport, (x, y, z) -> false, true);
+            assertSame(LightSnapshot.EMPTY, DynamicLights.snapshot(world));
+            assertEquals(0, DynamicLights.entityBrightness(player, 0));
+            assertEquals(0, DynamicLights.handBrightness(player, torch, ItemStack.EMPTY, 0));
+            DynamicLights.update(world, player, viewport, (x, y, z) -> cleared.add(new BlockPos(x, y, z)), true);
+            assertEquals(lit, cleared);
+
+            DynamicLights.update(world, player, viewport, (x, y, z) -> true, false);
+            assertEquals(brightness, DynamicLights.entityBrightness(player, 0));
+            DynamicLights.update(world, player, viewport, (x, y, z) -> false, true);
+            DynamicLights.update(world, player, viewport, (x, y, z) -> true, false);
+            assertEquals(brightness, DynamicLights.entityBrightness(player, 0));
+
+            options.enableWithShaders = true;
+            DynamicLights.settingsChanged();
+            DynamicLights.update(world, player, viewport, (x, y, z) -> true, true);
+            assertTrue(DynamicLights.handBrightness(player, torch, ItemStack.EMPTY, 0) > 0);
+            options.mode = Mode.OFF;
+            DynamicLights.settingsChanged();
+            DynamicLights.update(world, player, viewport, (x, y, z) -> true, true);
+            assertSame(LightSnapshot.EMPTY, DynamicLights.snapshot(world));
+            assertEquals(0, DynamicLights.handBrightness(player, torch, ItemStack.EMPTY, 0));
+        } finally {
+            DynamicLights.unload(world);
+        }
+    }
+
+    private static EntityPlayer playerIn(World world) {
+        world.provider.setWorld(world);
+        return new EntityPlayer(world, new GameProfile(UUID.randomUUID(), "player")) {
+            @Override
+            public boolean isSpectator() {
+                return false;
+            }
+
+            @Override
+            public boolean isCreative() {
+                return false;
+            }
+        };
     }
 
     @Test

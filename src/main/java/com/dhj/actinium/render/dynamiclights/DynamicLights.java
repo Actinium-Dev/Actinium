@@ -5,6 +5,8 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.world.WorldSlice;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import net.coderbot.iris.Iris;
+import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.client.resources.IResourceManager;
@@ -29,16 +31,17 @@ public final class DynamicLights {
     private static volatile DynamicLights active;
     private static long clientTick;
 
-    private final WorldClient world;
+    private final World world;
     private final LightTracker tracker = new LightTracker();
     private final ToIntFunction<Entity> entityLight = entity -> DynamicLightRules.entity(entity, this.player, settings);
     private final ToIntFunction<TileEntity> tileLight = tile -> DynamicLightRules.tileEntity(tile, settings);
     private EntityPlayer player;
     private volatile LightSnapshot snapshot = LightSnapshot.EMPTY;
     private long lastTick = Long.MIN_VALUE;
+    private volatile boolean enabled;
     private boolean refresh = true;
 
-    private DynamicLights(WorldClient world) {
+    private DynamicLights(World world) {
         this.world = world;
     }
 
@@ -92,15 +95,26 @@ public final class DynamicLights {
     public static void update(WorldClient world, EntityPlayer player, Viewport viewport,
                               LightTracker.SectionRebuildRequest rebuild) {
         if (!isBuiltIn()) return;
+        update(world, player, viewport, rebuild, Iris.enabled && IrisApi.getInstance().isShaderPackInUse());
+    }
+
+    static void update(World world, EntityPlayer player, Viewport viewport,
+                       LightTracker.SectionRebuildRequest rebuild, boolean shaderPackInUse) {
+        boolean enabled = settings.mode != Mode.OFF && (settings.enableWithShaders || !shaderPackInUse);
         DynamicLights lights = active;
-        if (settings.mode == Mode.OFF && lights == null) return;
+        if (!enabled && lights == null) return;
         if (lights == null || lights.world != world) active = lights = new DynamicLights(world);
 
+        // A shader toggle can happen while paused. An empty collection invalidates previously lit sections.
+        if (enabled != lights.enabled) {
+            lights.enabled = enabled;
+            lights.refresh = true;
+        }
         long tick = clientTick;
         if (tick != lights.lastTick || lights.refresh || player != lights.player) {
             lights.player = player;
             var camera = viewport.getTransform();
-            if (settings.adaptiveTicking && settings.mode != Mode.OFF) {
+            if (settings.adaptiveTicking && enabled) {
                 var forward = Camera.INSTANCE.getForwardDirection();
                 lights.collect(tick, camera.x, camera.y, camera.z, forward.x(), forward.z());
             } else {
@@ -108,19 +122,19 @@ public final class DynamicLights {
             }
         }
         if (lights.tracker.hasPendingRebuilds()) {
-            boolean cull = settings.mode != Mode.OFF && settings.frustumCulling;
+            boolean cull = enabled && settings.frustumCulling;
             lights.tracker.drain(tick, settings.maxWaitTicks,
                     cull ? (x, y, z) -> viewport.isBoxVisible((x << 4) + 8, (y << 4) + 8, (z << 4) + 8, 8.0f) : ALL_SECTIONS,
                     rebuild);
         }
-        if (settings.mode == Mode.OFF && !lights.tracker.hasPendingRebuilds()) active = null;
+        if (!enabled && !lights.tracker.hasPendingRebuilds()) active = null;
     }
 
     private void collect(long tick, double x, double y, double z, double lookX, double lookZ) {
         tracker.beginTick(tick, x, y, z, lookX, lookZ,
                 settings.mode.intervalTicks(), settings.adaptiveTicking, settings.slowDistance, settings.slowerDistance,
                 settings.backgroundDistance, refresh);
-        if (settings.mode != Mode.OFF) {
+        if (enabled) {
             if (settings.entitiesLightSource) {
                 for (Entity entity : world.loadedEntityList) {
                     if (entity != player && !entity.isDead) visitEntity(entity);
@@ -144,9 +158,14 @@ public final class DynamicLights {
         tracker.visit(entity, entity.getEntityId(), entity.posX, entity.posY + entity.getEyeHeight(), entity.posZ, entityLight);
     }
 
-    public static LightSnapshot snapshot(IBlockAccess world) {
+    private static DynamicLights activeFor(IBlockAccess world) {
         DynamicLights lights = active;
-        return lights != null && lights.world == world && settings.mode != Mode.OFF ? lights.snapshot : LightSnapshot.EMPTY;
+        return lights != null && lights.world == world && lights.enabled && settings.mode != Mode.OFF ? lights : null;
+    }
+
+    public static LightSnapshot snapshot(IBlockAccess world) {
+        DynamicLights lights = activeFor(world);
+        return lights == null ? LightSnapshot.EMPTY : lights.snapshot;
     }
 
     public static int merge(IBlockAccess world, BlockPos pos, int packed) {
@@ -163,15 +182,15 @@ public final class DynamicLights {
     }
 
     public static int entityBrightness(Entity entity, int packed) {
-        DynamicLights lights = active;
-        if (lights == null || lights.world != entity.world || settings.mode == Mode.OFF || lights.snapshot == LightSnapshot.EMPTY) return packed;
+        DynamicLights lights = activeFor(entity.world);
+        if (lights == null || lights.snapshot == LightSnapshot.EMPTY) return packed;
         int nearby = lights.snapshot.merge(MathHelper.floor(entity.posX), MathHelper.floor(entity.posY), MathHelper.floor(entity.posZ), packed);
         return withMinimum(nearby, lights.tracker.luminance(entity));
     }
 
     public static int handBrightness(EntityPlayer player, ItemStack mainHand, ItemStack offHand, int packed) {
-        DynamicLights lights = active;
-        if (lights == null || lights.world != player.world || settings.mode == Mode.OFF) return packed;
+        DynamicLights lights = activeFor(player.world);
+        if (lights == null) return packed;
         int nearby = lights.snapshot.merge(MathHelper.floor(player.posX), MathHelper.floor(player.posY + player.getEyeHeight()),
                 MathHelper.floor(player.posZ), packed);
         return withMinimum(nearby, DynamicLightRules.heldItems(player, mainHand, offHand, settings));

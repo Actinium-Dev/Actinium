@@ -46,6 +46,7 @@ public final class DynamicLightsSettings {
     }
 
     public Mode mode = Mode.REALTIME;
+    public boolean enableWithShaders;
     public boolean entitiesLightSource = true;
     public boolean selfLightSource = true;
     public boolean blockEntitiesLightSource = true;
@@ -65,7 +66,11 @@ public final class DynamicLightsSettings {
 
     DynamicLightsSettings(Configuration config) {
         this.config = config;
+        // Forge creates missing properties on read, so detect legacy settings first.
+        boolean legacyConfig = config.hasKey(Configuration.CATEGORY_GENERAL, "dynamicLightsMode")
+                && !config.hasKey(Configuration.CATEGORY_GENERAL, "enableWithShaders");
         mode = Mode.valueOf(property("dynamicLightsMode", mode.name(), Property.Type.STRING).getString());
+        enableWithShaders = readBoolean("enableWithShaders", legacyConfig);
         entitiesLightSource = readBoolean("entitiesLightSource", entitiesLightSource);
         disabledEntityTypes = Set.copyOf(Arrays.asList(disabledEntityTypesProperty().getStringList()));
         for (String id : disabledEntityTypes) {
@@ -146,6 +151,7 @@ public final class DynamicLightsSettings {
 
     void writeProperties() {
         property("dynamicLightsMode", mode.name(), Property.Type.STRING).set(mode.name());
+        writeBoolean("enableWithShaders", enableWithShaders);
         writeBoolean("entitiesLightSource", entitiesLightSource);
         disabledEntityTypesProperty().set(disabledEntityTypes.stream().sorted().toArray(String[]::new));
         writeBoolean("selfLightSource", selfLightSource);

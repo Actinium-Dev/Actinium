@@ -53,6 +53,38 @@ class DynamicLightsSettingsTest {
     }
 
     @Test
+    void keepsDynamicLightsWithShadersOffAfterFirstSave(@TempDir Path directory) {
+        var file = directory.resolve("celeritasdynamiclights.cfg").toFile();
+        var settings = DynamicLightsSettings.load(file);
+        assertFalse(settings.enableWithShaders);
+
+        settings.save();
+        assertFalse(DynamicLightsSettings.load(file).enableWithShaders);
+    }
+
+    @Test
+    void preservesShaderLightingPreferenceWhenMigratingLegacySettings(@TempDir Path directory) {
+        var file = directory.resolve("celeritasdynamiclights.cfg").toFile();
+        var config = new Configuration(file);
+        config.get(CATEGORY_GENERAL, "dynamicLightsMode", "SLOW");
+        config.save();
+
+        var settings = DynamicLightsSettings.load(file);
+        assertTrue(settings.enableWithShaders);
+        settings.save();
+        assertTrue(new Configuration(file).getCategory(CATEGORY_GENERAL).get("enableWithShaders").getBoolean());
+
+        settings.enableWithShaders = false;
+        settings.save();
+        var reloaded = DynamicLightsSettings.load(file);
+        assertFalse(reloaded.enableWithShaders);
+
+        reloaded.enableWithShaders = true;
+        reloaded.save();
+        assertTrue(DynamicLightsSettings.load(file).enableWithShaders);
+    }
+
+    @Test
     void detectsBlockedConfigurationPathAndAllowsRetry(@TempDir Path directory) throws IOException {
         Path file = directory.resolve("celeritasdynamiclights.cfg");
         var settings = DynamicLightsSettings.load(file.toFile());
