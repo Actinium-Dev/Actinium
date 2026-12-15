@@ -52,6 +52,7 @@ public final class DynamicLightsOptionPage {
                             Arrays.stream(Mode.VALUES).map(DynamicLightsOptionPage::modeName).toArray(TextComponent[]::new)))
                         .setBinding((settings, value) -> settings.mode = value, settings -> settings.mode)
                         .build())
+                .add(toggle("enable_with_shaders", storage, (settings, value) -> settings.enableWithShaders = value, settings -> settings.enableWithShaders))
                 .add(toggle("self", storage, (settings, value) -> settings.selfLightSource = value, settings -> settings.selfLightSource))
                 .add(toggle("entities", storage, (settings, value) -> settings.entitiesLightSource = value, settings -> settings.entitiesLightSource))
                 .add(option("entity_types", Void.class, storage)
