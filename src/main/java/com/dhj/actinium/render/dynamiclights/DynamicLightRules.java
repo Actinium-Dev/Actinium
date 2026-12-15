@@ -106,10 +106,10 @@ public final class DynamicLightRules {
     }
 
     private static boolean isEntityLightEnabled(Entity entity, EntityPlayer localPlayer, DynamicLightsSettings settings) {
-        if (entity instanceof EntityPlayer player && player.isSpectator()) {
-            return false;
+        if (entity instanceof EntityPlayer player) {
+            return !player.isSpectator() && (player == localPlayer ? settings.selfLightSource : settings.entitiesLightSource);
         }
-        return entity == localPlayer ? settings.selfLightSource : settings.entitiesLightSource;
+        return settings.entitiesLightSource && !settings.isEntityTypeDisabled(entity.getClass());
     }
 
     private static BooleanSupplier eyesInLiquid(Entity entity, DynamicLightsSettings settings) {

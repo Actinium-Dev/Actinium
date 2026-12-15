@@ -8,6 +8,7 @@ import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.ExplosiveMode
 import com.dhj.actinium.render.dynamiclights.DynamicLightsSettings.Mode;
 import com.dhj.actinium.render.dynamiclights.rules.PackLightDefinitions;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import com.mojang.authlib.GameProfile;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.properties.PropertyInteger;
@@ -19,8 +20,10 @@ import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
-import net.minecraft.entity.item.EntityTNTPrimed;
 import net.minecraft.entity.item.EntityItem;
+import net.minecraft.entity.item.EntityTNTPrimed;
+import net.minecraft.entity.item.EntityXPOrb;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.projectile.EntitySpectralArrow;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
@@ -30,6 +33,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.EnumHand;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.GameType;
@@ -50,6 +54,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -123,10 +129,14 @@ class DynamicLightRulesTest {
         var world = new FixtureWorld(Blocks.AIR);
         var dropped = new EntityItem(world, 0, 0, 0, new ItemStack(Items.STICK));
         assertEquals(15, DynamicLightRules.entity(dropped, null, settings()));
+        var disabled = settings();
+        disabled.setDisabledEntityTypes(Set.of("minecraft:item", "minecraft:spectral_arrow"));
+        assertEquals(0, DynamicLightRules.entity(dropped, null, disabled));
         var arrow = new EntitySpectralArrow(world);
         assertEquals(0, DynamicLightRules.entity(arrow, null, settings()));
         arrow.setFire(2);
         assertEquals(15, DynamicLightRules.entity(arrow, null, settings()));
+        assertEquals(0, DynamicLightRules.entity(arrow, null, disabled));
         arrow.extinguish();
         assertEquals(-1, PackLightDefinitions.entity(new LightArrow(world)));
 
@@ -134,13 +144,73 @@ class DynamicLightRulesTest {
         reloadPacks(List.of(builtInPack(), pack));
         assertEquals(6, ItemLightSources.getLuminance(new ItemStack(Items.STICK), () -> false));
         assertEquals(15, DynamicLightRules.entity(arrow, null, settings()));
-        var disabled = settings();
+        assertEquals(0, DynamicLightRules.entity(arrow, null, disabled));
+        disabled.setDisabledEntityTypes(Set.of());
         disabled.entitiesLightSource = false;
         assertEquals(0, DynamicLightRules.entity(arrow, null, disabled));
 
         reloadPacks(List.of(builtInPack()));
         assertEquals(0, ItemLightSources.getLuminance(new ItemStack(Items.STICK), () -> false));
         assertEquals(8, DynamicLightRules.entity(arrow, null, settings()));
+    }
+
+    @Test
+    void changingDisabledTypesAffectsOnlyExactRegisteredClasses() {
+        var world = new FixtureWorld(Blocks.AIR);
+        var arrow = new EntitySpectralArrow(world);
+        var subclass = new LightArrow(world);
+        var orb = new EntityXPOrb(world, 0, 0, 0, 4);
+        UUID orbId = orb.getUniqueID();
+        DynamicLightHandlers.registerEntityDynamicLightHandler(EntityXPOrb.class,
+                entity -> orbId.equals(entity.getUniqueID()) ? entity.getXpValue() : 0);
+        var settings = settings();
+        int intrinsic = DynamicLightRules.entity(arrow, null, settings);
+        assertTrue(intrinsic > 0);
+
+        settings.setDisabledEntityTypes(Set.of("minecraft:spectral_arrow"));
+        assertEquals(0, DynamicLightRules.entity(arrow, null, settings));
+        assertTrue(DynamicLightRules.entity(subclass, null, settings) > 0);
+        assertEquals(orb.getXpValue(), DynamicLightRules.entity(orb, null, settings));
+
+        settings.setDisabledEntityTypes(Set.of("x:spectral_arrow", "minecraft:xp_orb"));
+        assertEquals(intrinsic, DynamicLightRules.entity(arrow, null, settings));
+        assertEquals(0, DynamicLightRules.entity(orb, null, settings));
+        orb.setGlowing(true);
+        assertEquals(0, DynamicLightRules.entity(orb, null, settings));
+        settings.setDisabledEntityTypes(Set.of());
+        assertTrue(DynamicLightRules.entity(orb, null, settings) > 0);
+    }
+
+    @Test
+    void playersAndHeldItemsUseThePlayerAndEntitySwitches() {
+        var world = new FixtureWorld(Blocks.AIR);
+        world.provider.setWorld(world);
+        var player = new EntityPlayer(world, new GameProfile(UUID.randomUUID(), "player")) {
+            @Override
+            public boolean isSpectator() {
+                return false;
+            }
+
+            @Override
+            public boolean isCreative() {
+                return false;
+            }
+        };
+        var torch = new ItemStack(Blocks.TORCH);
+        player.setHeldItem(EnumHand.MAIN_HAND, torch);
+        var settings = settings();
+        settings.setDisabledEntityTypes(Set.of("minecraft:player", "minecraft:item"));
+        settings.waterSensitiveCheck = false;
+        settings.entitiesLightSource = false;
+        assertTrue(DynamicLightRules.entity(player, player, settings) > 0);
+        assertTrue(DynamicLightRules.heldItems(player, torch, ItemStack.EMPTY, settings) > 0);
+        assertEquals(0, DynamicLightRules.entity(player, null, settings));
+
+        settings.entitiesLightSource = true;
+        settings.selfLightSource = false;
+        assertEquals(0, DynamicLightRules.entity(player, player, settings));
+        assertEquals(0, DynamicLightRules.heldItems(player, torch, ItemStack.EMPTY, settings));
+        assertTrue(DynamicLightRules.entity(player, null, settings) > 0);
     }
 
     @Test

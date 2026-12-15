@@ -8,6 +8,7 @@ import com.google.common.collect.ImmutableList;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
+import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
@@ -53,6 +54,10 @@ public final class DynamicLightsOptionPage {
                         .build())
                 .add(toggle("self", storage, (settings, value) -> settings.selfLightSource = value, settings -> settings.selfLightSource))
                 .add(toggle("entities", storage, (settings, value) -> settings.entitiesLightSource = value, settings -> settings.entitiesLightSource))
+                .add(option("entity_types", Void.class, storage)
+                        .setControl(option -> new ExternalButtonControl(option, parent -> DynamicLightEntityScreen.open(parent, storage)))
+                        .setBinding((settings, value) -> { }, settings -> null)
+                        .build())
                 .add(toggle("blockentities", storage, (settings, value) -> settings.blockEntitiesLightSource = value, settings -> settings.blockEntitiesLightSource))
                 .add(toggle("underwater", storage, (settings, value) -> settings.waterSensitiveCheck = value, settings -> settings.waterSensitiveCheck))
                 .add(explosive("tnt", storage, (settings, value) -> settings.tntLightingMode = value, settings -> settings.tntLightingMode))
