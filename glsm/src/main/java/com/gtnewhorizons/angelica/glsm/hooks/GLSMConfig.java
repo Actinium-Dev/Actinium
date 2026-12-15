@@ -4,7 +4,11 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 
+import java.util.function.BooleanSupplier;
+
 public final class GLSMConfig {
+    /** Terrain layout selection and binary cache partitioning share this preference. */
+    public static BooleanSupplier useVertexPulling = () -> true;
 
     /** Selects the FFP depth peel variant for draws in the current context. */
     public static boolean depthPeel() {
