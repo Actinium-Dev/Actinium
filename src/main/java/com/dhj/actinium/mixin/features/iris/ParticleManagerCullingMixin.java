@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.minecraft.client.particle.Particle;
@@ -69,7 +70,8 @@ public class ParticleManagerCullingMixin {
 
     @Unique
     private void actinium$setupCullingViewport() {
-        ActiniumWorldRenderer renderer = ActiniumWorldRenderer.instanceNullable();
+        ActiniumWorldRenderer renderer = ActiniumRuntime.options().advanced.useParticleCulling
+            ? ActiniumWorldRenderer.instanceNullable() : null;
         this.actinium$cullingViewport = renderer != null ? renderer.getLastViewport() : null;
     }
 }
