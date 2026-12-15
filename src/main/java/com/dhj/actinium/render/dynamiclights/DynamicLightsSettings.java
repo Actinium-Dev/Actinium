@@ -1,11 +1,16 @@
 package com.dhj.actinium.render.dynamiclights;
 
+import net.minecraft.entity.Entity;
 import net.minecraftforge.common.config.Configuration;
 import net.minecraftforge.common.config.Property;
+import net.minecraftforge.registries.GameData;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Client settings stored in the standalone addon's Forge configuration file. */
 public final class DynamicLightsSettings {
@@ -55,11 +60,19 @@ public final class DynamicLightsSettings {
     public int maxWaitTicks = 100;
 
     private final Configuration config;
+    private Set<String> disabledEntityTypes;
+    private Set<Class<? extends Entity>> disabledEntityClasses;
 
     DynamicLightsSettings(Configuration config) {
         this.config = config;
         mode = Mode.valueOf(property("dynamicLightsMode", mode.name(), Property.Type.STRING).getString());
         entitiesLightSource = readBoolean("entitiesLightSource", entitiesLightSource);
+        disabledEntityTypes = Set.copyOf(Arrays.asList(disabledEntityTypesProperty().getStringList()));
+        for (String id : disabledEntityTypes) {
+            if (id.indexOf(':') <= 0 || id.endsWith(":")) {
+                LOGGER.warn("Invalid disabled entity ID '{}' in {}, expected modid:name", id, config.getConfigFile());
+            }
+        }
         selfLightSource = readBoolean("selfLightSource", selfLightSource);
         blockEntitiesLightSource = readBoolean("blockEntitiesLightSource", blockEntitiesLightSource);
         waterSensitiveCheck = readBoolean("waterSensitiveCheck", waterSensitiveCheck);
@@ -82,6 +95,49 @@ public final class DynamicLightsSettings {
         }
     }
 
+    /** Includes IDs from absent mods so editing other entries preserves them. */
+    public Set<String> disabledEntityTypes() {
+        return disabledEntityTypes;
+    }
+
+    /** Forge silently skips writes to read-only configuration files. */
+    public boolean canSave() {
+        File file = config.getConfigFile();
+        if (file != null && file.getAbsoluteFile().getParentFile().canWrite()
+                && (!file.exists() || file.isFile() && file.canWrite())) {
+            return true;
+        }
+        LOGGER.error("Cannot write dynamic lights settings to {}", file);
+        return false;
+    }
+
+    /** Replaces the complete set of disabled Forge entity IDs. */
+    public void setDisabledEntityTypes(Set<String> ids) {
+        disabledEntityTypes = Set.copyOf(ids);
+        disabledEntityClasses = null;
+    }
+
+    boolean isEntityTypeDisabled(Class<? extends Entity> type) {
+        if (disabledEntityTypes.isEmpty()) {
+            return false;
+        }
+        if (disabledEntityClasses == null) {
+            disabledEntityClasses = resolveDisabledEntityClasses();
+        }
+        return disabledEntityClasses.contains(type);
+    }
+
+    // Resolve on first use because mods can register entities after the settings load.
+    private Set<Class<? extends Entity>> resolveDisabledEntityClasses() {
+        Set<Class<? extends Entity>> classes = new HashSet<>();
+        for (var entry : GameData.getEntityClassMap().values()) {
+            if (disabledEntityTypes.contains(entry.getRegistryName().toString())) {
+                classes.add(entry.getEntityClass());
+            }
+        }
+        return classes;
+    }
+
     /** Saves the known settings while retaining unrecognized Forge properties and categories. */
     public void save() {
         writeProperties();
@@ -91,6 +147,7 @@ public final class DynamicLightsSettings {
     void writeProperties() {
         property("dynamicLightsMode", mode.name(), Property.Type.STRING).set(mode.name());
         writeBoolean("entitiesLightSource", entitiesLightSource);
+        disabledEntityTypesProperty().set(disabledEntityTypes.stream().sorted().toArray(String[]::new));
         writeBoolean("selfLightSource", selfLightSource);
         writeBoolean("blockEntitiesLightSource", blockEntitiesLightSource);
         writeBoolean("waterSensitiveCheck", waterSensitiveCheck);
@@ -102,6 +159,10 @@ public final class DynamicLightsSettings {
         writePositiveInt("slowerDistance", slowerDistance);
         writePositiveInt("backgroundDistance", backgroundDistance);
         writePositiveInt("maxWaitTicks", maxWaitTicks);
+    }
+
+    private Property disabledEntityTypesProperty() {
+        return config.get(Configuration.CATEGORY_GENERAL, "disabledEntityTypes", new String[0]);
     }
 
     private boolean readBoolean(String key, boolean defaultValue) {
