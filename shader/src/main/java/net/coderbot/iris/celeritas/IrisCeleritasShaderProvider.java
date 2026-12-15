@@ -61,11 +61,15 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     }
 
     private ChunkVertexType extendedVertexType() {
-        return VertexFetchMode.isPullingSupported() ? this.pulledVertexType : this.attributeVertexType;
+        return VertexFetchMode.usePulling() ? this.pulledVertexType : this.attributeVertexType;
     }
 
     @Override
     public void setRenderPassConfiguration(RenderPassConfiguration<?> configuration) {
+        if (this.renderPassConfiguration != null && this.renderPassConfiguration.defaultSolidMaterial().pass.vertexType()
+                != configuration.defaultSolidMaterial().pass.vertexType()) {
+            this.overrides.deleteShaders();
+        }
         this.renderPassConfiguration = configuration;
     }
 

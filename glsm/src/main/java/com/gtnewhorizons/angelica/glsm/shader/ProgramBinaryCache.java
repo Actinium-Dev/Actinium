@@ -5,6 +5,7 @@ import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -111,7 +112,7 @@ public final class ProgramBinaryCache {
     }
 
     public static Key key() {
-        return new Key(ShaderDiskCache.key(packLayer).str(driverId()).b(ShaderManager.isEnabled()));
+        return new Key(ShaderDiskCache.key(terrainLayer(packLayer)).str(driverId()).b(ShaderManager.isEnabled()));
     }
 
     public static void markRetrievable(int program) {
@@ -210,7 +211,7 @@ public final class ProgramBinaryCache {
             if (keysInUse != null) {
                 LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", keysInUse.size());
             }
-            fullCompileLayer = packLayer;
+            fullCompileLayer = terrainLayer(packLayer);
             keysInUse = new ObjectOpenHashSet<>();
             fullCompileWrites = new ObjectArrayList<>();
             fullCompileGeneration = new Object();
@@ -317,7 +318,7 @@ public final class ProgramBinaryCache {
 
     /** True when the pack, its options and this driver were fully compiled before. */
     public static boolean wasCompiledFor(String settings) {
-        final String layer = packLayer;
+        final String layer = terrainLayer(packLayer);
         if (layer == null) return false;
         final ShaderDiskCache.Key marker = compiledSettingsKey(layer, settings);
         return completedSettingsMarkers.contains(marker.hex()) || ShaderDiskCache.getString(marker) != null;
@@ -333,7 +334,7 @@ public final class ProgramBinaryCache {
      * this folder. Runs alongside {@link #beginFullCompile()} without sharing its state.
      */
     public static void beginFolderCompile(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = terrainLayer(packLayer);
         if (layer == null) {
             LOGGER.warn("Folder compile for {} ignored: no shader pack layer is active", folder);
             return;
@@ -415,13 +416,13 @@ public final class ProgramBinaryCache {
 
     /** True when a folder marker exists for this settings hash and folder, in memory or on disk. */
     public static boolean isFolderCompiled(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = terrainLayer(packLayer);
         return layer != null && isFolderCompiledIn(layer, settings, folder);
     }
 
     /** Same check for a pack the player is not currently playing. */
     public static boolean isFolderCompiledFor(String packName, String settings, String folder) {
-        return isFolderCompiledIn(LAYER + '/' + folderName(packName), settings, folder);
+        return isFolderCompiledIn(terrainLayer(LAYER + '/' + folderName(packName)), settings, folder);
     }
 
     private static boolean isFolderCompiledIn(String layer, String settings, String folder) {
@@ -432,13 +433,13 @@ public final class ProgramBinaryCache {
 
     /** Deletes every cache entry the folder marker lists, then the marker itself. */
     public static void forgetFolder(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = terrainLayer(packLayer);
         if (layer != null) forgetFolderIn(layer, settings, folder);
     }
 
     /** Same removal for a pack the player is not currently playing. */
     public static void forgetFolderFor(String packName, String settings, String folder) {
-        forgetFolderIn(LAYER + '/' + folderName(packName), settings, folder);
+        forgetFolderIn(terrainLayer(LAYER + '/' + folderName(packName)), settings, folder);
     }
 
     private static void forgetFolderIn(String layer, String settings, String folder) {
@@ -497,6 +498,11 @@ public final class ProgramBinaryCache {
             this.settings = settings;
             this.folder = folder;
         }
+    }
+
+    /** Full compilation prunes unused binaries in its layer, so each layout needs its own layer. */
+    private static String terrainLayer(String layer) {
+        return layer == null || GLSMConfig.useVertexPulling.getAsBoolean() ? layer : layer + "/attributes";
     }
 
     private static String folderName(String packName) {

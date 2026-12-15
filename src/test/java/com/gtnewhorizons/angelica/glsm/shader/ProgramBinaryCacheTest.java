@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,32 @@ class ProgramBinaryCacheTest {
 
     private static void seed(ProgramBinaryCache.Key key, byte value) {
         ShaderDiskCache.putBlob(key.diskKey(), "1", new byte[] {value});
+    }
+
+    @Test
+    void compilingAttributeTerrainPreservesPulledProgramsAndTheirMarkers() {
+        var original = GLSMConfig.useVertexPulling;
+        try {
+            GLSMConfig.useVertexPulling = () -> true;
+            seed(key("pulled"), (byte) 1);
+            ProgramBinaryCache.beginFullCompile();
+            assertTrue(ProgramBinaryCache.saveRetained(key("pulled"), 0));
+            ProgramBinaryCache.finishFullCompile("first");
+
+            GLSMConfig.useVertexPulling = () -> false;
+            assertFalse(ProgramBinaryCache.wasCompiledFor("first"));
+            seed(key("attributes"), (byte) 2);
+            ProgramBinaryCache.beginFullCompile();
+            assertTrue(ProgramBinaryCache.saveRetained(key("attributes"), 0));
+            ProgramBinaryCache.finishFullCompile("settings");
+
+            GLSMConfig.useVertexPulling = () -> true;
+            assertFalse(ProgramBinaryCache.wasCompiledFor("settings"));
+            assertTrue(ProgramBinaryCache.wasCompiledFor("first"));
+            assertNotNull(ShaderDiskCache.getBlob(key("pulled").diskKey()));
+        } finally {
+            GLSMConfig.useVertexPulling = original;
+        }
     }
 
     @Test

@@ -18,6 +18,7 @@ import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import dhj.embeddedt.embeddium.impl.render.ShaderModBridge;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.List;
@@ -147,6 +148,18 @@ public class CommonOptionPages {
                         .setDefaultValue(true)
                         .build()
                 )
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create("actinium", "vertex_pulling", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.use_vertex_pulling.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.use_vertex_pulling.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setEnabled(VertexFetchMode.isPullingSupported())
+                        .setDisabledDisplayValue(false)
+                        .setBinding((opts, value) -> opts.performance.useVertexPulling = value, opts -> opts.performance.useVertexPulling)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(true)
+                        .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.FOG_OCCLUSION.cast())
                         .setName(TextComponent.translatable("sodium.options.use_fog_occlusion.name"))

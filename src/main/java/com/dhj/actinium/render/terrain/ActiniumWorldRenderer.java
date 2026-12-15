@@ -625,6 +625,6 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             return ChunkMeshFormats.VANILLA_LIKE;
         }
 
-        return VertexFetchMode.isPullingSupported() ? ChunkMeshFormats.QUAD_RELATIVE : ChunkMeshFormats.COMPACT;
+        return VertexFetchMode.usePulling() ? ChunkMeshFormats.QUAD_RELATIVE : ChunkMeshFormats.COMPACT;
     }
 }
