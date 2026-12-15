@@ -1,9 +1,10 @@
 package com.dhj.actinium.mixin.resourcepack.hd;
 
+import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.dhj.actinium.resourcepack.hd.HdFontDrawing;
 import com.dhj.actinium.resourcepack.hd.HdFontLayout;
+import com.dhj.actinium.resourcepack.hd.HdFontMetrics;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
-import com.dhj.actinium.compat.fontrenderer.FontBatcherCompat;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -55,7 +56,7 @@ abstract class MixinHdFontRenderer {
 
     @WrapOperation(method = "readGlyphSizes", at = @At(value = "INVOKE", target = "Ljava/io/InputStream;read([B)I"))
     private int actinium$readCompleteUnicodeWidths(InputStream input, byte[] widths, Operation<Integer> original) throws IOException {
-        return input.readNBytes(widths, 0, widths.length);
+        return HdFontMetrics.completeUnicodeWidths(input, widths, original.call(input, widths));
     }
 
     @WrapMethod(method = "bindTexture")

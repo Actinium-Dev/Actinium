@@ -1,11 +1,24 @@
 package com.dhj.actinium.resourcepack.hd;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-final class HdFontMetrics {
+/** Loads Unicode glyph widths and measures bitmap font atlases. */
+public final class HdFontMetrics {
     private HdFontMetrics() {}
+
+    /** Completes short reads without retrying zero-byte reads from placeholder fonts such as Xaero's. */
+    public static int completeUnicodeWidths(InputStream input, byte[] widths, int bytesRead) throws IOException {
+        while (bytesRead > 0 && bytesRead < widths.length) {
+            int count = input.read(widths, bytesRead, widths.length - bytesRead);
+            if (count <= 0) break;
+            bytesRead += count;
+        }
+        return bytesRead;
+    }
 
     static Map<Integer, Float> measure(BufferedImage image) {
         int w = image.getWidth() / 16, h = image.getHeight() / 16;

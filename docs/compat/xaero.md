@@ -1,6 +1,6 @@
 # Xaero 小地图 / 世界地图兼容
 
-最后更新：2026-10-23。原始修复分支：`fix/xaero-map-render`。对应
+最后更新：2026-12-16。原始修复分支：`fix/xaero-map-render`。对应
 [issue #175](https://github.com/DHJComical/Actinium/issues/175)（两张地图的地形渲染成纯色方块，
 以及开启实体雷达时世界地图图标按钮的白底）。
 
@@ -150,6 +150,25 @@ Xaero 的格式用到 `index` 2/3 → 返回 `-1` → `setupVertexFormatAttribut
   程序位于本地忽略目录 `build/issue237-probe/`，未纳入常规 JUnit 套件。
 - `./gradlew check build --no-daemon` 通过；根项目 783 项测试，0 失败、4 跳过，分发 jar 结构校验通过。
 - 2026-10-23，用户使用 `Actinium-issue237-pbo-readback.jar` 实机验证后确认通过。
+
+## 路径点编辑界面卡死（issue #439）
+
+[issue #439](https://github.com/Actinium-Dev/Actinium/issues/439) 的报告环境为
+Cleanroom 0.6.13、Java 25、无光影，XaeroLib 1.7.3、Minimap 26.6.0、
+World Map 1.47.0。编辑已有路径点时，客户端停在界面构造阶段。
+常规新建路径点也使用同一个 `GuiAddWaypoint` 构造器。
+
+`GuiAddWaypoint` 创建 `CustomTextFieldFontRendererWrapper`，其占位字体流的批量读取
+始终返回 `0`。Actinium 在 `FontRenderer.readGlyphSizes` 中使用 `InputStream.readNBytes`
+补全 Unicode 字宽表，零字节读取使该方法持续重试。修复改为保留首次原版读取，
+仅在读取到数据时继续补读，遇到 `0` 或 EOF 立即结束，读取异常继续交给调用方。
+
+独立 JVM 加载 Minimap `9067150` 的真实字体包装器，修复前在线程栈中复现
+`readNBytes` 循环，修复后包装器正常构造且文字宽度校验通过。
+开启和关闭字体批处理的验证均通过。字体集成测试的三组组合全部通过，
+`./gradlew check build --no-daemon` 及发行包 Forge 加载检查通过。
+
+游戏内新建、编辑、保存并重新打开路径点的实机验证待用户确认。
 
 ## 已知缺口（与本缺陷无关）
 
