@@ -370,6 +370,15 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
 
+### 光影包设置导航
+
+切回光影包列表时，界面原先会丢失子菜单位置，按 Esc 也会跳过应用设置和返回父界面的逻辑。
+现在同一个光影包保留子菜单位置，切换光影包时清除导航记录。Esc 优先关闭搜索，在设置页逐级返回，
+在列表页执行与完成按钮相同的操作。选项说明按客户端刻计时，显示延迟不再随帧率变化。
+
+2026-12-16，Windows、Java 25、Actinium `2a12ce2cf` 加本次修改。模拟界面测试复现了原先的导航记录丢失，
+修复后通过了菜单切换、Esc 返回、换包和悬停计时检查。游戏内交互待验证。
+
 ### 阴影地形可见列表重建
 
 `ShadowRenderer` 原先每帧都要求 Celeritas 重新搜索投影区块，即使相机静止、区块未变也会重复搜索。

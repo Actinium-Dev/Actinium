@@ -130,12 +130,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             }
         }
 
-        if (hoveredElement != null) {
-            hoveredElementCommentTimer++;
-        } else {
-            hoveredElementCommentTimer = 0;
-        }
-
         final float previousHoverTimer = this.guiButtonHoverTimer;
         super.drawScreen(mouseX, mouseY, delta);
         if (previousHoverTimer == this.guiButtonHoverTimer) {
@@ -409,11 +403,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         if (Iris.getCurrentPack().isPresent()) {
             final ShaderPack currentPack = Iris.getCurrentPack().get();
 
-            if (this.navigation == null || !optionMenuOpen) {
+            if (this.navigation == null) {
                 this.navigation = new NavigationController();
-            }
-
-            if (optionMenuOpen && this.shaderOptionList != null) {
+            } else if (optionMenuOpen && this.shaderOptionList != null) {
                 this.shaderOptionList.applyShaderPack(currentPack);
                 this.shaderOptionList.rebuild();
             }
@@ -455,15 +447,15 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             if (this.guiHidden) {
                 this.guiHidden = false;
                 this.initGui();
-                return;
-            } else if (this.navigation != null && this.navigation.hasHistory()) {
+            } else if (this.optionMenuOpen && this.navigation != null && this.navigation.hasHistory()) {
                 this.navigation.back();
-                return;
             } else if (this.optionMenuOpen) {
                 this.optionMenuOpen = false;
                 this.initGui();
-                return;
+            } else {
+                this.onClose();
             }
+            return;
         }
         super.keyTyped(typedChar, keyCode);
     }
@@ -479,6 +471,10 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        if (this.hoveredElement != null) {
+            this.hoveredElementCommentTimer++;
+        }
+
         if (searchBox != null) {
             searchBox.updateCursorCounter();
         }
@@ -609,10 +605,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
         final String name = entry.getPackName();
 
-        // If the pack is being changed, clear pending options from the previous pack to
-        // avoid possible undefined behavior from applying one pack's options to another pack
         if (!name.equals(Iris.getCurrentPackName())) {
             Iris.clearShaderPackOptionQueue();
+            this.navigation = null;
         }
 
         final String previousPackName = Iris.getIrisConfig().getShaderPackName().orElse(null);
