@@ -1,6 +1,5 @@
 package net.coderbot.iris.uniforms;
 
-import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gl.uniform.UniformHolder;
@@ -26,9 +25,7 @@ public final class MatrixUniforms {
 
 	public static void addMatrixUniforms(UniformHolder uniforms, PackDirectives directives) {
 		addMatrix(uniforms, "ModelView", MatrixUniforms::getGbufferModelView);
-		// TODO: In some cases, gbufferProjectionInverse takes on a value much different than OptiFine...
-		// We need to audit Mojang's linear algebra.
-		addMatrix(uniforms, "Projection", RenderingState.INSTANCE::getProjectionMatrix);
+		addMatrix(uniforms, "Projection", CapturedRenderingState.INSTANCE::getGbufferProjection);
 		addDHMatrix(uniforms, "Projection", DHCompat::getProjection);
 		addShadowMatrix(uniforms, "ModelView", () -> ShadowRenderer.createShadowModelView(directives.getSunPathRotation(), directives.getShadowDirectives().getIntervalSize()).peek().getModel());
 		addShadowMatrix(uniforms, "Projection", () -> ShadowMatrices.createOrthoMatrix(directives.getShadowDirectives().getDistance(), directives.getShadowDirectives().getNearPlane() < 0 ? -DHCompat.getRenderDistance() : directives.getShadowDirectives().getNearPlane(),

@@ -2,6 +2,7 @@ package net.coderbot.iris.compat.dh;
 
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -12,7 +13,6 @@ import com.mitchej123.lwjgl.MemoryStack;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
-import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3d;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBox;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShading;
@@ -27,6 +27,7 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.pipeline.ShadowRenderer;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -49,13 +50,12 @@ import java.util.List;
 import java.util.Map;
 
 public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgram {
-    // Uniforms
     public final int modelViewUniform;
     public final int modelViewInverseUniform;
     public final int projectionUniform;
     public final int projectionInverseUniform;
     public final int normalMatrix3fUniform;
-    // Fog/Clip Uniforms
+    private final boolean shadow;
     private final int id;
     private final ProgramUniforms uniforms;
     private final CustomUniforms customUniforms;
@@ -77,11 +77,16 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     private final int uBlockLight;
     private final int uSkyLight;
 
-    // This will bind  AbstractVertexAttribute
     private IrisGenericRenderProgram(String name, boolean isShadowPass, boolean translucent, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
+        shadow = isShadowPass;
         id = GLSMPrograms.glCreateProgram();
 
         GLSMPrograms.glBindAttribLocation(this.id, 0, "vPosition");
+        GLSMPrograms.glBindAttribLocation(this.id, 1, "iris_color");
+        GLSMPrograms.glBindAttribLocation(this.id, 2, "aScale");
+        GLSMPrograms.glBindAttribLocation(this.id, 3, "aTranslateChunk");
+        GLSMPrograms.glBindAttribLocation(this.id, 4, "aTranslateSubChunk");
+        GLSMPrograms.glBindAttribLocation(this.id, 5, "aMaterial");
 
         this.bufferBlendOverrides = bufferBlendOverrides;
 
@@ -190,7 +195,6 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         return new IrisGenericRenderProgram(name, isShadowPass, translucent, source.getDirectives().getBlendModeOverride().orElse(null), bufferOverrides.toArray(BufferBlendOverride[]::new), vertex, tessControl, tessEval, geometry, fragment, uniforms, pipeline, source);
     }
 
-    // Noise Uniforms
 
     private static int getChunkPosFromDouble(double value) {
         return (int) Math.floor(value / 16);
@@ -229,7 +233,6 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         }
     }
 
-    // Override ShaderProgram.bind()
     public void bind(DhApiRenderParam renderParam) {
         GLSMVertexInput.glBindVertexArray(va);
         GLSMPrograms.glUseProgram(id);
@@ -239,8 +242,13 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
             override.apply();
         }
 
-        toJOML(tempModel, renderParam.dhModelViewMatrix);
-        toJOML(tempProj, renderParam.dhProjectionMatrix);
+        if (shadow) {
+            tempModel.set(ShadowRenderer.MODELVIEW);
+            tempProj.set(ShadowRenderer.PROJECTION);
+        } else {
+            tempModel.set(Camera.INSTANCE.getModelViewMatrix());
+            tempProj.set(DHCompat.getProjection());
+        }
 
         setUniform(modelViewUniform, tempModel);
         setUniform(projectionUniform, tempProj);
@@ -291,7 +299,8 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         GLSMVertexInput.glDeleteVertexArrays(va);
     }
 
-    public void fillIndirectUniformData(DhApiRenderParam dhApiRenderParam, DhApiRenderableBoxGroupShading dhApiRenderableBoxGroupShading, IDhApiRenderableBoxGroup boxGroup, DhApiVec3d camPos) {
+    public void fillIndirectUniformData(DhApiRenderParam dhApiRenderParam, DhApiRenderableBoxGroupShading dhApiRenderableBoxGroupShading, IDhApiRenderableBoxGroup boxGroup, DhApiVec3d dhCameraPos) {
+        var camPos = Camera.INSTANCE.getPos();
         bind(dhApiRenderParam);
         GLStateManager.enableDepthTest();
         GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
@@ -331,10 +340,6 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     @Override
     public void fillDirectUniformData(DhApiRenderParam dhApiRenderParam, IDhApiRenderableBoxGroup iDhApiRenderableBoxGroup, DhApiRenderableBox dhApiRenderableBox, DhApiVec3d dhApiVec3d) {
         throw new IllegalStateException("Only indirect is supported with Iris.");
-    }
-
-    private void toJOML(Matrix4f target, DhApiMat4f mat4f) {
-        target.setTransposed(mat4f.getValuesAsArray());
     }
 
     private void setUniform(int index, int value) {

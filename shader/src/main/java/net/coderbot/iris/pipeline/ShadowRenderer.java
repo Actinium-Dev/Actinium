@@ -398,7 +398,8 @@ public class ShadowRenderer {
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
 
-			Matrix4fc projView = ((shouldRenderDH && DHCompat.hasRenderingEnabled()) ? DHCompat.getProjection() : RenderingState.INSTANCE.getProjectionMatrix());
+			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled()
+				? DHCompat.getProjection() : CapturedRenderingState.INSTANCE.getGbufferProjection();
 
 			if (hasSafeZone) {
 				BoxCuller distanceCuller = new BoxCuller(halfPlaneLength * renderMultiplier);
@@ -958,6 +959,10 @@ public class ShadowRenderer {
 
 		setupGlState(PROJECTION);
 
+		if (shouldRenderDH) {
+			DHCompat.renderShadow(false);
+		}
+
 		if (shouldRenderTerrain) {
             mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
 			final long opaqueTerrainStart = perfDebugEnabled
@@ -1028,10 +1033,10 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("translucent terrain");
 
-		// TODO (Iris): Prevent these calls from scheduling translucent sorting...
-		// It doesn't matter a ton, since this just means that they won't be sorted in the getNormal rendering pass.
-		// Just something to watch out for, however...
 		if (shouldRenderTranslucent) {
+			if (shouldRenderDH) {
+				DHCompat.renderShadow(true);
+			}
 			final long translucentTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_TRANSLUCENT_TERRAIN) : 0L;
 			try {

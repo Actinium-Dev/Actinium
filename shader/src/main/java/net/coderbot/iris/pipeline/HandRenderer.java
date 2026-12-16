@@ -30,18 +30,13 @@ public class HandRenderer {
     private @Getter boolean renderingSolid;
     public static final float DEPTH = 0.125F;
 
-    private void setupGlState(RenderGlobal gameRenderer, Camera camera, float tickDelta) {
+    private void setupGlState(float tickDelta) {
         final Minecraft mc = Minecraft.getMinecraft();
 
         GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
         GLSMMatrices.glLoadIdentity();
-        // We need to scale the matrix by 0.125 so the hand doesn't clip through blocks.
+        // OpenGL's [-1, 1] clip space already centers the hand depth range at zero.
         GLSMMatrices.glScalef(1.0F, 1.0F, DEPTH);
-
-        // TODO: Anaglyph
-        /*if (this.mc.gameSettings.anaglyph) {
-            GLSMMatrices.glTranslatef((float) (-(anaglyphChannel * 2 - 1)) * 0.07F, 0.0F, 0.0F);
-        }*/
 
         if (mc.entityRenderer.cameraZoom != 1.0D) {
             GLSMMatrices.glTranslatef((float) mc.entityRenderer.cameraYaw, (float) (-mc.entityRenderer.cameraPitch), 0.0F);
@@ -55,19 +50,15 @@ public class HandRenderer {
             GLSMMatrices.glScalef(1.0F, 2 / 3f, 1.0F);
         }
 
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glLoadIdentity();
-
-        // TODO: Anaglyph
-        /*if (mc.gameSettings.anaglyph) {
-            GL11.glTranslatef((float) (anaglyphChannel * 2 - 1) * 0.1F, 0.0F, 0.0F);
-        }*/
-
+        // Iris keeps camera effects in the hand projection so they do not rotate item normals.
         mc.entityRenderer.hurtCameraEffect(tickDelta);
 
         if (mc.gameSettings.viewBobbing) {
             mc.entityRenderer.applyBobbing(tickDelta);
         }
+
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMMatrices.glLoadIdentity();
     }
 
     private boolean canRender(Camera camera, RenderGlobal gameRenderer) {
@@ -119,7 +110,7 @@ public class HandRenderer {
 
         mc.profiler.startSection("iris_hand");
 
-        setupGlState(gameRenderer, camera, tickDelta);
+        setupGlState(tickDelta);
 
         GbufferPrograms.setBlockEntityDefaults();
 
@@ -155,7 +146,6 @@ public class HandRenderer {
         ACTIVE = false;
     }
 
-    // TODO: RenderType
     public void renderTranslucent(float tickDelta, Camera camera, RenderGlobal gameRenderer, WorldRenderingPipeline pipeline) {
         IrisGlDebug.markStage("hand-translucent:entry");
         if (!canRender(camera, gameRenderer) || !isAnyHandTranslucent() || !IrisApi.getInstance().isShaderPackInUse()) {
@@ -175,7 +165,7 @@ public class HandRenderer {
 
         mc.profiler.startSection("iris_hand_translucent");
 
-        setupGlState(gameRenderer, camera, tickDelta);
+        setupGlState(tickDelta);
 
         GbufferPrograms.setBlockEntityDefaults();
 
