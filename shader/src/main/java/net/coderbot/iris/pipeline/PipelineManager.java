@@ -17,6 +17,7 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
+import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -191,6 +192,7 @@ public class PipelineManager {
 		BlockRenderingSettings.INSTANCE.setWriteStainedGlassDepth(false);
 		updateGlsmHookConsumers();
 		clearStalePendingSelection();
+		PBRTextureManager.INSTANCE.clear();
 
 		// The lazy version-counter cleanup in the terrain shader provider only runs while
 		// shaders are enabled; delete the chunk programs here so disabling shaders does not
@@ -207,21 +209,12 @@ public class PipelineManager {
 	}
 
 	private void resetTextureState() {
-		// Unbind all textures
-		//
-		// This is necessary because we don't want destroyed render target textures to remain bound to certain texture
-		// units. Vanilla appears to properly rebind all textures as needed, and we do so too, so this does not cause
-		// issues elsewhere.
-		//
-		// Without this code, there will be weird issues when reloading certain shaderpacks.
+		// Release render target bindings before the pipeline deletes their textures.
 		for (int i = 0; i < 16; i++) {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
 			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}
 
-		// Set the active texture unit to unit 0
-		//
-		// This seems to be what most code expects. It's a sane default in any case.
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
 }

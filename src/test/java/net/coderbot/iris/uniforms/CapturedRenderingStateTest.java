@@ -40,6 +40,11 @@ class CapturedRenderingStateTest {
 
     @AfterEach
     void resetBlockEntity() {
+        this.state.getEntityIdNotifier().setListener(null);
+        this.state.getBlockEntityIdNotifier().setListener(null);
+        this.state.getItemIdNotifier().setListener(null);
+        this.state.getEntityColorNotifier().setListener(null);
+        this.state.setEntityIdsListener(null);
         BlockRenderingSettings.INSTANCE.setBlockMetaMatches(null);
         ItemMaterialHelper.clearCache();
         this.state.setStateRecorder(null);
@@ -64,6 +69,21 @@ class CapturedRenderingStateTest {
     @Test
     void unbalancedPopFailsImmediately() {
         assertThrows(NoSuchElementException.class, state::popCurrentBlockEntity);
+    }
+
+    @Test
+    void entityChangesReachAllActiveUniformsAndRespectUnregistration() {
+        int[] notifications = new int[2];
+        Runnable first = () -> notifications[0]++;
+        state.getEntityIdNotifier().setListener(first);
+        state.getEntityIdNotifier().setListener(() -> notifications[1]++);
+
+        state.setCurrentEntity(4);
+        state.getEntityIdNotifier().removeListener(first);
+        state.setCurrentEntity(7);
+
+        assertEquals(1, notifications[0]);
+        assertEquals(2, notifications[1]);
     }
 
     @Test

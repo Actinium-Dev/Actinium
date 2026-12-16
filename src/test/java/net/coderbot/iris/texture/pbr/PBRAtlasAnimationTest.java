@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * Drives the PBR atlas animation pass without a GL context. The atlas decides per animated sprite
@@ -99,6 +101,24 @@ class PBRAtlasAnimationTest {
         assertEquals(0, sprite.uploads, "a single-frame PBR sprite is never uploaded");
         assertEquals(0L, delta.updates, "nothing was counted as updated");
         assertEquals(0L, delta.dryRuns, "nothing was counted as skipped");
+    }
+
+    @Test
+    void clearingAtlasDetachesOnlySpritesStillOwnedByThatAtlas() {
+        TestAtlas atlas = new TestAtlas();
+        BaseSprite first = new BaseSprite("minecraft:stone", true);
+        BaseSprite second = new BaseSprite("minecraft:dirt", true);
+        PlainSprite normal = new PlainSprite("minecraft:stone_n", first);
+        PlainSprite replacement = new PlainSprite("minecraft:dirt_n", second);
+        atlas.addSprite(normal);
+        atlas.addSprite(new PlainSprite("minecraft:dirt_n", second));
+        first.getOrCreatePBRHolder().setNormalSprite(normal);
+        second.getOrCreatePBRHolder().setNormalSprite(replacement);
+
+        atlas.clear();
+
+        assertNull(first.getPBRHolder().getNormalSprite());
+        assertSame(replacement, second.getPBRHolder().getNormalSprite());
     }
 
     private static Delta cycle(AtlasPBRLoader.PBRTextureAtlasSprite sprite, boolean onlyVisible) {
@@ -186,8 +206,19 @@ class PBRAtlasAnimationTest {
         }
     }
 
-    /** Base atlas sprite; only its animation metadata matters to the PBR atlas. */
-    private static final class BaseSprite extends TextureAtlasSprite {
+    private static final class BaseSprite extends TextureAtlasSprite implements TextureAtlasSpriteExtension {
+        private final PBRSpriteHolder holder = new PBRSpriteHolder();
+
+        @Override
+        public PBRSpriteHolder getPBRHolder() {
+            return holder;
+        }
+
+        @Override
+        public PBRSpriteHolder getOrCreatePBRHolder() {
+            return holder;
+        }
+
         BaseSprite(String name, boolean animated) {
             super(name);
             if (animated) {

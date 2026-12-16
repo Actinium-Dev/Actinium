@@ -32,7 +32,7 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 	@Getter
     protected final PBRType type;
 	protected final ResourceLocation id;
-    protected final Map<ResourceLocation, TextureAtlasSprite> sprites = new Object2ObjectOpenHashMap<>();
+    protected final Map<ResourceLocation, AtlasPBRLoader.PBRTextureAtlasSprite> sprites = new Object2ObjectOpenHashMap<>();
     protected final List<SpriteAnimationTicker> gatedSprites = new ObjectArrayList<>();
     protected final List<TextureAtlasSprite> alwaysAnimatedSprites = new ObjectArrayList<>();
 
@@ -69,6 +69,18 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 	}
 
 	public void clear() {
+		for (var sprite : sprites.values()) {
+			PBRSpriteHolder holder = ((TextureAtlasSpriteExtension) sprite.getBaseSprite()).getPBRHolder();
+			if (holder == null) {
+				continue;
+			}
+			if (holder.getNormalSprite() == sprite) {
+				holder.setNormalSprite(null);
+			}
+			if (holder.getSpecularSprite() == sprite) {
+				holder.setSpecularSprite(null);
+			}
+		}
 		sprites.clear();
 		gatedSprites.clear();
 		alwaysAnimatedSprites.clear();

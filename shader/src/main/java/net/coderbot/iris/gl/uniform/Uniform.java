@@ -4,7 +4,8 @@ import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 
 public abstract class Uniform {
 	protected final int location;
-	protected final ValueUpdateNotifier notifier;
+	private final ValueUpdateNotifier notifier;
+	private final Runnable updateListener;
 
 	Uniform(int location) {
 		this(location, null);
@@ -13,9 +14,23 @@ public abstract class Uniform {
 	Uniform(int location, ValueUpdateNotifier notifier) {
 		this.location = location;
 		this.notifier = notifier;
+		this.updateListener = notifier == null ? null : this::updateValue;
 	}
 
-	public abstract void update();
+	public final void update() {
+		updateValue();
+		if (notifier != null) {
+			notifier.setListener(updateListener);
+		}
+	}
+
+	public final void removeListener() {
+		if (notifier != null) {
+			notifier.removeListener(updateListener);
+		}
+	}
+
+	protected abstract void updateValue();
 
 	public final int getLocation() {
 		return location;

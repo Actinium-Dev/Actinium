@@ -7,7 +7,6 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
@@ -26,7 +25,6 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.IntBuffer;
-import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 
@@ -35,19 +33,17 @@ public class ProgramUniforms {
 	private final ImmutableList<Uniform> perTick;
 	private final ImmutableList<Uniform> perFrame;
 	private final ImmutableList<Uniform> dynamic;
-	private final ImmutableList<ValueUpdateNotifier> notifiersToReset;
 
 	private ImmutableList<Uniform> once;
 	long lastTick = -1;
 	int lastFrame = -1;
 
 	public ProgramUniforms(ImmutableList<Uniform> once, ImmutableList<Uniform> perTick, ImmutableList<Uniform> perFrame,
-						   ImmutableList<Uniform> dynamic, ImmutableList<ValueUpdateNotifier> notifiersToReset) {
+							   ImmutableList<Uniform> dynamic) {
 		this.once = once;
 		this.perTick = perTick;
 		this.perFrame = perFrame;
 		this.dynamic = dynamic;
-		this.notifiersToReset = notifiersToReset;
 	}
 
 	private void updateStage(ImmutableList<Uniform> uniforms) {
@@ -61,7 +57,7 @@ public class ProgramUniforms {
 	}
 
 	public void update() {
-		if (active != null) {
+		if (active != null && active != this) {
 			active.removeListeners();
 		}
 
@@ -89,7 +85,6 @@ public class ProgramUniforms {
 			}
 		}
 
-		// TODO: Move the frame counter to a different place?
 		int currentFrame = SystemTimeUniforms.COUNTER.getAsInt();
 
 		if (lastFrame != currentFrame) {
@@ -100,10 +95,13 @@ public class ProgramUniforms {
 	}
 
 	public void removeListeners() {
+		if (active != this) {
+			return;
+		}
 		active = null;
 
-		for (ValueUpdateNotifier notifier : notifiersToReset) {
-			notifier.setListener(null);
+		for (Uniform uniform : dynamic) {
+			uniform.removeListener();
 		}
 	}
 
@@ -142,7 +140,6 @@ public class ProgramUniforms {
         private final Object2ObjectMap<String, Uniform> dynamic;
         private final Object2ObjectMap<String, UniformType> uniformNames;
         private final Object2ObjectMap<String, UniformType> externalUniformNames;
-		private final List<ValueUpdateNotifier> notifiersToReset;
 
 		protected Builder(String name, int program) {
 			this.name = name;
@@ -155,7 +152,6 @@ public class ProgramUniforms {
             dynamic = new Object2ObjectOpenHashMap<>();
             uniformNames = new Object2ObjectOpenHashMap<>();
             externalUniformNames = new Object2ObjectOpenHashMap<>();
-            notifiersToReset = new ObjectArrayList<>();
 		}
 
 		@Override
@@ -269,7 +265,7 @@ public class ProgramUniforms {
 			}
 
 			return new ProgramUniforms(ImmutableList.copyOf(once.values()), ImmutableList.copyOf(perTick.values()), ImmutableList.copyOf(perFrame.values()),
-					ImmutableList.copyOf(dynamic.values()), ImmutableList.copyOf(notifiersToReset));
+					ImmutableList.copyOf(dynamic.values()));
 		}
 
 		@Override
@@ -282,8 +278,6 @@ public class ProgramUniforms {
 			Objects.requireNonNull(notifier);
 
 			dynamic.put(locations.get(uniform.getLocation()), uniform);
-			notifiersToReset.add(notifier);
-
 			return this;
 		}
 

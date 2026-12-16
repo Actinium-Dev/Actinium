@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.Setter;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
+import net.coderbot.iris.gl.state.MultiListenerNotifier;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
@@ -168,21 +169,21 @@ public class CapturedRenderingState {
     private float tickDelta;
 	@Getter
     private int currentRenderedBlockEntity;
-	private Runnable blockEntityIdListener = null;
+	private final MultiListenerNotifier blockEntityIdListener = new MultiListenerNotifier();
 	private final IntArrayList blockEntityStack = new IntArrayList();
 
 	@Getter
     private int currentRenderedEntity = -1;
-	private Runnable entityIdListener = null;
+	private final MultiListenerNotifier entityIdListener = new MultiListenerNotifier();
 
 	@Getter
 	private int currentRenderedItem = -1;
-	private Runnable itemIdListener = null;
+	private final MultiListenerNotifier itemIdListener = new MultiListenerNotifier();
 	private Runnable entityIdsListener = null;
 
     @Getter
     private final Vector4f currentEntityColor = new Vector4f();
-    private Runnable entityColorListener = null;
+    private final MultiListenerNotifier entityColorListener = new MultiListenerNotifier();
 
 	private final IntArrayList itemStack = new IntArrayList();
 	private final IntArrayList entityStack = new IntArrayList();
@@ -261,9 +262,7 @@ public class CapturedRenderingState {
 		ModelDrawInputs.invalidateCurrent();
 		this.currentRenderedBlockEntity = entity;
 
-		if (this.blockEntityIdListener != null) {
-			this.blockEntityIdListener.run();
-		}
+		this.blockEntityIdListener.run();
 		notifyEntityIdsChanged();
 	}
 
@@ -325,17 +324,13 @@ public class CapturedRenderingState {
 		if (entityChanged) {
 			this.currentRenderedEntity = entity;
 
-			if (this.entityIdListener != null) {
-				this.entityIdListener.run();
-			}
+			this.entityIdListener.run();
 		}
 
 		if (itemChanged) {
 			this.currentRenderedItem = item;
 
-			if (this.itemIdListener != null) {
-				this.itemIdListener.run();
-			}
+			this.itemIdListener.run();
 		}
 
 		if (entityChanged || itemChanged) {
@@ -382,9 +377,7 @@ public class CapturedRenderingState {
 		ModelDrawInputs.invalidateCurrent();
 		this.currentEntityColor.set(r, g, b, a);
 
-		if (this.entityColorListener != null) {
-			this.entityColorListener.run();
-		}
+		this.entityColorListener.run();
 	}
 
 	/** Pushes the entity, block entity and color scopes a nested renderer has to restore. */
@@ -468,9 +461,7 @@ public class CapturedRenderingState {
 		ModelDrawInputs.invalidateCurrent();
 		this.currentRenderedItem = item;
 
-		if (this.itemIdListener != null) {
-			this.itemIdListener.run();
-		}
+		this.itemIdListener.run();
 		notifyEntityIdsChanged();
 	}
 
@@ -487,16 +478,18 @@ public class CapturedRenderingState {
 	}
 
 	public ValueUpdateNotifier getEntityIdNotifier() {
-		return listener -> this.entityIdListener = listener;
+		return this.entityIdListener;
 	}
 
 	public ValueUpdateNotifier getBlockEntityIdNotifier() {
-		return listener -> this.blockEntityIdListener = listener;
+		return this.blockEntityIdListener;
 	}
 
 	public ValueUpdateNotifier getItemIdNotifier() {
-		return listener -> this.itemIdListener = listener;
+		return this.itemIdListener;
 	}
 
-    public ValueUpdateNotifier getEntityColorNotifier() { return listener -> this.entityColorListener = listener; }
+	public ValueUpdateNotifier getEntityColorNotifier() {
+		return this.entityColorListener;
+	}
 }
