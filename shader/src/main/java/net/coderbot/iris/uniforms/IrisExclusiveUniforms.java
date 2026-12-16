@@ -4,16 +4,24 @@ import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
+import net.minecraft.block.material.Material;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.effect.EntityLightningBolt;
+import net.minecraft.entity.item.EntityBoat;
+import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import org.joml.Math;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.Vector4f;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 public class IrisExclusiveUniforms {
 	private static final Vector3d relativeEyePositionCache = new Vector3d();
@@ -22,8 +30,8 @@ public class IrisExclusiveUniforms {
 
 	public static void addIrisExclusiveUniforms(UniformHolder uniforms) {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
+		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
-		//All Iris-exclusive uniforms (uniforms which do not exist in either OptiFine or ShadersMod) should be registered here.
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHealth", IrisExclusiveUniforms::getCurrentHealth);
@@ -34,10 +42,69 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir", IrisExclusiveUniforms::getMaxAir);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "firstPersonCamera", IrisExclusiveUniforms::isFirstPersonCamera);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isSpectator", IrisExclusiveUniforms::isSpectator);
-		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRightHanded", () -> true); // 1.7.10 doesn't support left-handed mode
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRightHanded", () -> true);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "eyePosition", IrisExclusiveUniforms::getEyePosition);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "relativeEyePosition", IrisExclusiveUniforms::getRelativeEyePosition);
 		uniforms.uniform4f(UniformUpdateFrequency.PER_TICK, "lightningBoltPosition", IrisExclusiveUniforms::getLightningBoltPosition);
+	}
+
+	static void addWaterUniforms(UniformHolder uniforms, Supplier<Entity> player) {
+		Supplier<Entity> vehicle = () -> {
+			Entity rider = player.get();
+			return rider == null ? null : rider.getRidingEntity();
+		};
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "feetInWater", () -> isInShallowWater(player.get()));
+		// Vanilla 1.12.2 has no swimming pose.
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "inSwimmingAnimation", () -> false);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRiding", () -> vehicle.get() != null);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "vehicleInWater", () -> isInShallowWater(vehicle.get()));
+		uniforms.uniform1i(UniformUpdateFrequency.PER_TICK, "vehicleId", () -> EntityIdHelper.getVehicleId(vehicle.get()));
+		Vector3d direction = new Vector3d();
+		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "vehicleLookVector", () -> {
+			Entity mount = vehicle.get();
+			if (mount == null) return direction.zero();
+			Vec3d forward = mount.getForward();
+			return direction.set(forward.x, forward.y, forward.z);
+		});
+		Vector3d offset = new Vector3d();
+		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "relativeVehiclePosition", () -> {
+			Entity mount = vehicle.get();
+			if (mount == null) return offset.zero();
+			// RenderManager uses the spawn position until the vehicle has a previous tick.
+			double delta = mount.ticksExisted == 0 ? 1.0 : CapturedRenderingState.INSTANCE.getTickDelta();
+			return offset.set(CameraUniforms.getUnshiftedCameraPosition()).sub(
+				Math.lerp(mount.lastTickPosX, mount.posX, delta),
+				Math.lerp(mount.lastTickPosY, mount.posY, delta),
+				Math.lerp(mount.lastTickPosZ, mount.posZ, delta));
+		});
+	}
+
+	private static boolean isInShallowWater(Entity entity) {
+		if (entity == null || entity.getRidingEntity() instanceof EntityBoat) return false;
+		if (entity instanceof EntityBoat boat) return boat.status == EntityBoat.Status.IN_WATER;
+
+		// Legacy movement raises the water test by 0.4 blocks, missing the first contact with the surface.
+		AxisAlignedBB box = entity.getEntityBoundingBox().shrink(0.001);
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int y = MathHelper.floor(box.minY); y < box.maxY; y++) {
+			for (int x = MathHelper.floor(box.minX); x < box.maxX; x++) {
+				for (int z = MathHelper.floor(box.minZ); z < box.maxZ; z++) {
+					if (isWaterAt(entity, pos.setPos(x, y, z), Math.max(box.minY, y), false)) {
+						double eyeY = entity.posY + entity.getEyeHeight();
+						return !isWaterAt(entity, pos.setPos(entity.posX, eyeY, entity.posZ), eyeY, true);
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean isWaterAt(Entity entity, BlockPos pos, double y, boolean eyes) {
+		IBlockState state = entity.world.getBlockState(pos);
+		Boolean inside = state.getBlock().isEntityInsideMaterial(entity.world, pos, state, entity, y, Material.WATER, eyes);
+		if (inside != null) return inside;
+		return state.getMaterial() == Material.WATER
+			&& y <= pos.getY() + state.getBlock().getBlockLiquidHeight(entity.world, pos, state, Material.WATER);
 	}
 
 	private static float getThunderStrength() {
@@ -95,8 +162,7 @@ public class IrisExclusiveUniforms {
 	}
 
 	private static boolean isFirstPersonCamera() {
-		// If camera type is not explicitly third-person, assume it's first-person.
-        return !Camera.INSTANCE.isThirdPerson();
+		return !Camera.INSTANCE.isThirdPerson();
 	}
 
 	private static boolean isSpectator() {
