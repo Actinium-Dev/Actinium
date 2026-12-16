@@ -418,7 +418,8 @@ MakeUp Ultra Fast 9.4c 的雨雪与体积云都写入 `colortex1`。Minecraft 1.
 
 2026-12-16，在 Windows、Java 25、OpenGL 环境中使用临时 GLSL 330 片元着色器验证。
 Actinium `2a12ce2cf` 更新 uniform 后读回 `0.0`。修复后分别链接两个程序，两次更新后均读回 `1.0`。
-实际光影包的附魔装备画面待验证。
+用户在 Actinium `babd6c78d` 的主世界中完成了 `00_BSL_GlintTest` 测试。该测试包基于 BSL 10.1.8，
+在最终合成时用 `glintAlpha` 在纯红色和场景原色之间插值。
 
 ### 天空前的染色玻璃
 

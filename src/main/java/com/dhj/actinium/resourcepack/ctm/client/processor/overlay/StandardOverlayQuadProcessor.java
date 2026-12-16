@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.processor.overlay;
 
+import com.dhj.actinium.render.terrain.InvalidFluidRenderState;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -250,6 +252,9 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 
 	private static boolean matchesAny(Set<ResourceLocation> tiles, IBlockAccess level, BlockPos pos, IBlockState state, EnumFacing face) {
 		state = state.getActualState(level, pos);
+		if (InvalidFluidRenderState.shouldSkip(state, level, pos)) {
+			return false;
+		}
 		IBakedModel model = Minecraft.getMinecraft().getBlockRendererDispatcher().getBlockModelShapes().getModelForState(state);
 		if (model == null || MissingModelCompat.isMissingModel(model)) {
 			return false;
@@ -430,6 +435,9 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 
 	private static IBlockState getAppearanceState(IBlockAccess level, BlockPos pos, IBlockState state) {
 		IBlockState actualState = state.getActualState(level, pos);
+		if (InvalidFluidRenderState.shouldSkip(actualState, level, pos)) {
+			return Blocks.AIR.getDefaultState();
+		}
 		return actualState.getBlock().getExtendedState(actualState, level, pos);
 	}
 
