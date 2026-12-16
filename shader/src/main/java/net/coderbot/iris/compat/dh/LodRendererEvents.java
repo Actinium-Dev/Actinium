@@ -1,10 +1,10 @@
 package net.coderbot.iris.compat.dh;
 
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiRenderPass;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiFramebuffer;
@@ -46,7 +46,6 @@ public final class LodRendererEvents {
     private static boolean depthCleared;
     private static int textureWidth;
     private static int textureHeight;
-    private static final Matrix4f projection = new Matrix4f();
 
     public static void setupEventHandlers() {
         if (eventHandlersBound) return;
@@ -208,13 +207,11 @@ public final class LodRendererEvents {
         program.bind();
         if (shadowFrustum != null) {
             bound.getShadowFB().bind();
-            program.fillUniformData(ShadowRenderer.PROJECTION, ShadowRenderer.MODELVIEW, pass.worldYOffset, pass.partialTicks);
+            program.fillUniformData(ShadowRenderer.PROJECTION, ShadowRenderer.MODELVIEW, pass.worldYOffset, 0.0f);
         } else {
             boolean transparent = pass.renderPass == EDhApiRenderPass.TRANSPARENT;
             (transparent ? bound.getTranslucentFB() : bound.getSolidFB()).bind();
-            Matrix4f camera = RenderingState.INSTANCE.getProjectionMatrix();
-            projection.setPerspective(camera.perspectiveFov(), camera.m11() / camera.m00(), pass.nearClipPlane, pass.farClipPlane);
-            program.fillUniformData(projection, RenderingState.INSTANCE.getModelViewMatrix(), pass.worldYOffset, pass.partialTicks);
+            program.fillUniformData(DHCompat.getProjection(), Camera.INSTANCE.getModelViewMatrix(), pass.worldYOffset, DHCompat.getNearPlane());
         }
     }
 

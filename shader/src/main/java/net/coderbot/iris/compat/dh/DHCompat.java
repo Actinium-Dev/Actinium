@@ -1,8 +1,8 @@
 package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
-import com.gtnewhorizons.angelica.rendering.RenderingState;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -22,7 +22,7 @@ public class DHCompat {
     }
 
     public static Matrix4fc getProjection() {
-        Matrix4f projection = RenderingState.INSTANCE.getProjectionMatrix();
+        Matrix4fc projection = CapturedRenderingState.INSTANCE.getGbufferProjection();
         if (!dhPresent) {
             return projection;
         }

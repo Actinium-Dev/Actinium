@@ -2,6 +2,7 @@ package net.coderbot.iris.compat.dh;
 
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -12,7 +13,6 @@ import com.mitchej123.lwjgl.MemoryStack;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
-import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3d;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBox;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShading;
@@ -246,8 +246,8 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
             tempModel.set(ShadowRenderer.MODELVIEW);
             tempProj.set(ShadowRenderer.PROJECTION);
         } else {
-            toJOML(tempModel, renderParam.dhModelViewMatrix);
-            toJOML(tempProj, renderParam.dhProjectionMatrix);
+            tempModel.set(Camera.INSTANCE.getModelViewMatrix());
+            tempProj.set(DHCompat.getProjection());
         }
 
         setUniform(modelViewUniform, tempModel);
@@ -299,7 +299,8 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         GLSMVertexInput.glDeleteVertexArrays(va);
     }
 
-    public void fillIndirectUniformData(DhApiRenderParam dhApiRenderParam, DhApiRenderableBoxGroupShading dhApiRenderableBoxGroupShading, IDhApiRenderableBoxGroup boxGroup, DhApiVec3d camPos) {
+    public void fillIndirectUniformData(DhApiRenderParam dhApiRenderParam, DhApiRenderableBoxGroupShading dhApiRenderableBoxGroupShading, IDhApiRenderableBoxGroup boxGroup, DhApiVec3d dhCameraPos) {
+        var camPos = Camera.INSTANCE.getPos();
         bind(dhApiRenderParam);
         GLStateManager.enableDepthTest();
         GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
@@ -339,10 +340,6 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     @Override
     public void fillDirectUniformData(DhApiRenderParam dhApiRenderParam, IDhApiRenderableBoxGroup iDhApiRenderableBoxGroup, DhApiRenderableBox dhApiRenderableBox, DhApiVec3d dhApiVec3d) {
         throw new IllegalStateException("Only indirect is supported with Iris.");
-    }
-
-    private void toJOML(Matrix4f target, DhApiMat4f mat4f) {
-        target.setTransposed(mat4f.getValuesAsArray());
     }
 
     private void setUniform(int index, int value) {

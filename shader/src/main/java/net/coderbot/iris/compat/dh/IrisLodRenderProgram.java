@@ -2,10 +2,10 @@ package net.coderbot.iris.compat.dh;
 
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.mitchej123.lwjgl.MemoryStack;
-import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3f;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
@@ -31,6 +31,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
@@ -60,6 +61,7 @@ public class IrisLodRenderProgram {
     private final Matrix4f tempMat4a = new Matrix4f();
     private final Matrix4f tempMat4b = new Matrix4f();
     private final Matrix3f tempMat3 = new Matrix3f();
+    private final Vector3f viewerToCamera = new Vector3f();
 
     private IrisLodRenderProgram(String name, boolean isShadowPass, boolean translucent, AlphaTestOverride alphaTestOverride, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
         id = GLSMPrograms.glCreateProgram();
@@ -232,8 +234,13 @@ public class IrisLodRenderProgram {
         GLSMPrograms.glDeleteProgram(id);
     }
 
-    public void fillUniformData(Matrix4fc projection, Matrix4fc modelView, int worldYOffset, float partialTicks) {
+    public void fillUniformData(Matrix4fc projection, Matrix4fc modelView, int worldYOffset, float clipDistance) {
         GLSMPrograms.glUseProgram(id);
+
+        // DH 1.12.2 subtracts RenderManager's viewer position from each buffer origin, including in shadow passes.
+        var viewer = Minecraft.getMinecraft().getRenderManager();
+        var camera = Camera.INSTANCE.getPos();
+        viewerToCamera.set(camera.x - viewer.viewerPosX, camera.y - viewer.viewerPosY, camera.z - viewer.viewerPosZ);
 
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.LIGHTMAP_TEXTURE_UNIT);
         DynamicTexture lightmapTexture = PostProcessingBridge.getLightmapTexture(Minecraft.getMinecraft().entityRenderer);
@@ -248,8 +255,7 @@ public class IrisLodRenderProgram {
 
         if (worldYOffsetUniform != -1) setUniform(worldYOffsetUniform, (float) worldYOffset);
 
-        float dhNearClipDistance = DhApi.Delayed.renderProxy.getNearClipPlaneDistanceInBlocks(partialTicks);
-        setUniform(clipDistanceUniform, dhNearClipDistance);
+        setUniform(clipDistanceUniform, clipDistance);
 
         samplers.update();
         uniforms.update();
@@ -264,11 +270,8 @@ public class IrisLodRenderProgram {
     }
 
     public void setModelPos(DhApiVec3f modelPos) {
-        setUniform(modelOffsetUniform, modelPos);
-    }
-
-    private void setUniform(int index, DhApiVec3f pos) {
-        GLSMPrograms.glUniform3f(index, pos.x, pos.y, pos.z);
+        GLSMPrograms.glUniform3f(modelOffsetUniform, modelPos.x - viewerToCamera.x,
+            modelPos.y - viewerToCamera.y, modelPos.z - viewerToCamera.z);
     }
 
 }

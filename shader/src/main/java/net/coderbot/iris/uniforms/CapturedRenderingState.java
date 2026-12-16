@@ -18,6 +18,8 @@ import net.minecraft.entity.Entity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector4f;
 
 /**
@@ -159,6 +161,7 @@ public class CapturedRenderingState {
 
 	@Nullable
 	private StateRecorder stateRecorder;
+	private final Matrix4f gbufferProjection = new Matrix4f();
 
 	@Setter
     @Getter
@@ -186,6 +189,15 @@ public class CapturedRenderingState {
 	private final FloatArrayList entityColorStack = new FloatArrayList();
 
 	private CapturedRenderingState() {
+	}
+
+	/** Shadow draws temporarily replace the live projection with an orthographic matrix. */
+	public void setGbufferProjection(Matrix4fc projection) {
+		gbufferProjection.set(projection);
+	}
+
+	public Matrix4fc getGbufferProjection() {
+		return gbufferProjection;
 	}
 
 	/**

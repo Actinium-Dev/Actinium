@@ -398,7 +398,8 @@ public class ShadowRenderer {
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
 
-			Matrix4fc projView = ((shouldRenderDH && DHCompat.hasRenderingEnabled()) ? DHCompat.getProjection() : RenderingState.INSTANCE.getProjectionMatrix());
+			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled()
+				? DHCompat.getProjection() : CapturedRenderingState.INSTANCE.getGbufferProjection();
 
 			if (hasSafeZone) {
 				BoxCuller distanceCuller = new BoxCuller(halfPlaneLength * renderMultiplier);
