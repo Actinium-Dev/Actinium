@@ -828,22 +828,16 @@ public class Iris {
 
     public static boolean isValidShaderpack(Path pack) {
         if (Files.isDirectory(pack)) {
-            // Sometimes the shaderpack directory itself can be
-            // identified as a shader pack due to it containing
-            // folders which contain "shaders" folders, this is
-            // necessary to check against that
             if (pack.equals(getShaderpacksDirectory())) {
                 return false;
             }
-            try (Stream<Path> stream = Files.walk(pack)) {
-                return stream.filter(Files::isDirectory)
-                    // Prevent a pack simply named "shaders" from being
-                    // identified as a valid pack
-                    .filter(path -> !path.equals(pack)).anyMatch(path -> path.endsWith("shaders"));
+            try {
+                return Files.readAttributes(pack.resolve("shaders"), BasicFileAttributes.class).isDirectory();
+            } catch (NoSuchFileException e) {
+                return false;
             } catch (IOException e) {
-                // Not a valid pack, but never fail silently: this is what makes a
-                // configured pack vanish from the selection list.
                 logger.warn("Failed to inspect potential shaderpack folder \"{}\", it will be skipped", pack, e);
+                return false;
             }
         }
 
