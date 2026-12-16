@@ -122,6 +122,8 @@ public class StandardMacros {
 		define(standardDefines, "IS_ACTINIUM");
 		if (IrisDebugOptions.defineIsIris()) {
 			define(standardDefines, "IS_IRIS");
+			// Iris 1.10.4 introduced the player and vehicle inputs for water simulation.
+			define(standardDefines, "IRIS_VERSION", "11004");
 		}
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 

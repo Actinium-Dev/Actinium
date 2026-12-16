@@ -47,17 +47,17 @@ public final class EntityIdHelper {
         return entity instanceof EntityLightningBolt;
     }
 
+    // Iris identifies the vehicle by its registered type, independent of the rendered entity's NBT.
+    static int getVehicleId(Entity vehicle) {
+        if (vehicle == null) return 0;
+        Object2IntFunction<NamespacedId> ids = currentEntityIds();
+        return ids == null ? 0 : getNormalEntityId(vehicle, ids);
+    }
+
     public static int getEntityId(Entity entity) {
-        Object2IntFunction<NamespacedId> entityIdMap = BlockRenderingSettings.INSTANCE.getEntityIds();
+        Object2IntFunction<NamespacedId> entityIdMap = currentEntityIds();
         if (entityIdMap == null) {
             return -1;
-        }
-
-        if (entityIdMap != cachedEntityIdMap) {
-            ENTITY_ID_CACHE.clear();
-            ENTITY_NAME_CACHE.clear();
-            ENTITY_NBT_CACHE.clear();
-            cachedEntityIdMap = entityIdMap;
         }
 
         NbtConditionalIdMap<NamespacedId> entityNbtMap = BlockRenderingSettings.INSTANCE.getEntityNbtMap();
