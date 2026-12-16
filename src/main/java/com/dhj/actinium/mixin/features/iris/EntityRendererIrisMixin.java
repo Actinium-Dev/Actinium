@@ -169,6 +169,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         DHCompat.checkFrame();
         Iris.tryLoadShaderpackWhenPossible();
         if (!IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
+            DHCompat.updateRenderer();
             return;
         }
 
@@ -179,6 +180,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         Program.unbind();
 
         WorldRenderingPipeline pipeline = Iris.getPipelineManager().preparePipeline(Iris.getCurrentDimensionName());
+        DHCompat.updateRenderer();
         BlockRenderingSettings.INSTANCE.reloadRendererIfRequired();
         GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         pipeline.beginLevelRendering();

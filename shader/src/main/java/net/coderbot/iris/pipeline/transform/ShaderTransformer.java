@@ -339,6 +339,9 @@ public class ShaderTransformer {
             prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
         }
         CompatibilityTransformer.transformGrouped(types, parameters);
+        if (patchType == Patch.DH_TERRAIN) {
+            DHTerrainTransformer.connectTextureInputs(types);
+        }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             SamplerAliasDeduplicator.transformGrouped(types, parameters);
         }

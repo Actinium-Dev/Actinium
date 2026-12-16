@@ -702,7 +702,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
 
-        this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(true));
+        this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
         customUniforms.optimise();
     }
 

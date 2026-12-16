@@ -127,6 +127,9 @@ public class StandardMacros {
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");
+			if (DHCompat.supportsTextures()) {
+				define(standardDefines, "DISTANT_HORIZONS_TEXTURES");
+			}
 		}
 
 		define(standardDefines, "DH_BLOCK_UNKNOWN", String.valueOf(0));

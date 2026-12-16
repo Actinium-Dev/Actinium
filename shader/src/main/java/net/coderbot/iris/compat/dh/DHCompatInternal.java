@@ -1,11 +1,8 @@
 package net.coderbot.iris.compat.dh;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.seibel.distanthorizons.api.DhApi;
-import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiFramebuffer;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
-import com.seibel.distanthorizons.api.objects.math.DhApiVec3f;
-import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
@@ -20,9 +17,6 @@ import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.opengl.GL11;
 
-import java.io.IOException;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-
 public class DHCompatInternal {
     public static final DHCompatInternal SHADERLESS = new DHCompatInternal(null, false);
     static boolean dhEnabled;
@@ -33,6 +27,7 @@ public class DHCompatInternal {
     private GlFramebuffer dhGenericFramebuffer;
     private IrisLodRenderProgram solidProgram;
     private IrisGenericRenderProgram genericShader;
+    private IrisGenericRenderProgram genericShadowShader;
     private IrisLodRenderProgram translucentProgram;
     private IrisLodRenderProgram shadowProgram;
     private GlFramebuffer dhTerrainFramebuffer;
@@ -49,11 +44,11 @@ public class DHCompatInternal {
     public DHCompatInternal(DeferredWorldRenderingPipeline pipeline, boolean dhShadowEnabled) {
         this.pipeline = pipeline;
 
-        if (pipeline == null || !DhApi.Delayed.configs.graphics().renderingEnabled().getValue()) {
+        if (pipeline == null || !hasRenderingEnabled()) {
             return;
         }
 
-        if (pipeline.getDHTerrainShader().isEmpty() && pipeline.getDHWaterShader().isEmpty()) {
+        if (pipeline.getDHTerrainShader().isEmpty()) {
             Iris.logger.warn("No DH shader found in this pack.");
             incompatible = true;
             return;
@@ -62,8 +57,16 @@ public class DHCompatInternal {
         cachedVersion = ((IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer()).iris$getDepthBufferVersion();
 
         createDepthTex(Minecraft.getMinecraft().getFramebuffer().framebufferWidth, Minecraft.getMinecraft().getFramebuffer().framebufferHeight);
-        translucentDepthDirty = true;
 
+        try {
+            createPrograms(pipeline, dhShadowEnabled);
+        } catch (RuntimeException | Error failure) {
+            clear();
+            throw failure;
+        }
+    }
+
+    private void createPrograms(DeferredWorldRenderingPipeline pipeline, boolean dhShadowEnabled) {
         ProgramSource terrain = pipeline.getDHTerrainShader().get();
         solidProgram = IrisLodRenderProgram.createProgram(terrain.getName(), false, false, terrain, pipeline.getCustomUniforms(), pipeline);
 
@@ -71,37 +74,27 @@ public class DHCompatInternal {
         genericShader = IrisGenericRenderProgram.createProgram(generic.getName() + "_g", false, false, generic, pipeline.getCustomUniforms(), pipeline);
         dhGenericFramebuffer = pipeline.createDHFramebuffer(generic, false);
 
-        if (pipeline.getDHWaterShader().isPresent()) {
-            ProgramSource water = pipeline.getDHWaterShader().get();
-            translucentProgram = IrisLodRenderProgram.createProgram(water.getName(), false, true, water, pipeline.getCustomUniforms(), pipeline);
-            dhWaterFramebuffer = pipeline.createDHFramebuffer(water, true);
-        }
+        ProgramSource water = pipeline.getDHWaterShader().orElse(terrain);
+        translucentProgram = IrisLodRenderProgram.createProgram(water.getName(), false, true, water, pipeline.getCustomUniforms(), pipeline);
+        dhWaterFramebuffer = pipeline.createDHFramebuffer(water, true);
 
-        if (pipeline.getDHShadowShader().isPresent() && dhShadowEnabled) {
+        if (pipeline.getDHShadowShader().isPresent() && dhShadowEnabled && pipeline.hasShadowRenderTargets()) {
             ProgramSource shadow = pipeline.getDHShadowShader().get();
             shadowProgram = IrisLodRenderProgram.createProgram(shadow.getName(), true, false, shadow, pipeline.getCustomUniforms(), pipeline);
-            if (pipeline.hasShadowRenderTargets()) {
-                dhShadowFramebuffer = pipeline.createDHFramebufferShadow(shadow);
-                dhShadowFramebufferWrapper = new DhFrameBufferWrapper(dhShadowFramebuffer);
-            }
+            genericShadowShader = IrisGenericRenderProgram.createProgram(shadow.getName() + "_g", true, false, shadow, pipeline.getCustomUniforms(), pipeline);
+            dhShadowFramebuffer = pipeline.createDHFramebufferShadow(shadow);
+            dhShadowFramebufferWrapper = new DhFrameBufferWrapper(dhShadowFramebuffer);
             shouldOverrideShadow = true;
-        } else {
-            shouldOverrideShadow = false;
         }
 
         dhTerrainFramebuffer = pipeline.createDHFramebuffer(terrain, false);
         dhTerrainFramebufferWrapper = new DhFrameBufferWrapper(dhTerrainFramebuffer);
-
-        if (translucentProgram == null) {
-            translucentProgram = solidProgram;
-        }
 
         shouldOverride = true;
     }
 
     public static int getDhBlockRenderDistance() {
         if (DhApi.Delayed.configs == null || !dhEnabled) {
-            // Called before DH has finished setup
             return Minecraft.getMinecraft().gameSettings.renderDistanceChunks * 16;
         }
 
@@ -114,44 +107,37 @@ public class DHCompatInternal {
 
     public static float getFarPlane() {
         if (DhApi.Delayed.configs == null) {
-            // Called before DH has finished setup
             return 0;
         }
 
         int lodChunkDist = DhApi.Delayed.configs.graphics().chunkRenderDistance().getValue();
         int lodBlockDist = lodChunkDist * 16;
-        // sqrt 2 to prevent the corners from being cut off
         return (float) ((lodBlockDist + 512) * Math.sqrt(2));
     }
 
     public static float getNearPlane() {
         if (DhApi.Delayed.renderProxy == null) {
-            // Called before DH has finished setup
             return 0;
         }
 
         return DhApi.Delayed.renderProxy.getNearClipPlaneDistanceInBlocks(CapturedRenderingState.INSTANCE.getTickDelta());
     }
 
+    static boolean hasRenderingEnabled() {
+        return DhApi.Delayed.configs != null && DhApi.Delayed.configs.graphics().renderingEnabled().getValue();
+    }
+
     public static boolean checkFrame() {
-        if (guiScale == -1) {
-            guiScale = Minecraft.getMinecraft().gameSettings.guiScale;
+        if (DhApi.Delayed.configs == null) return false;
+        boolean enabled = hasRenderingEnabled();
+        int scale = Minecraft.getMinecraft().gameSettings.guiScale;
+        boolean changed = enabled != dhEnabled || (guiScale != -1 && guiScale != scale);
+        dhEnabled = enabled;
+        guiScale = scale;
+        if (changed && IrisApi.getInstance().isShaderPackInUse()) {
+            Iris.loadShaderpackWhenPossible();
         }
-
-        if (DhApi.Delayed.configs == null) return dhEnabled;
-
-        if ((dhEnabled != DhApi.Delayed.configs.graphics().renderingEnabled().getValue() || guiScale != Minecraft.getMinecraft().gameSettings.guiScale)
-            && IrisApi.getInstance().isShaderPackInUse()) {
-            guiScale = Minecraft.getMinecraft().gameSettings.guiScale;
-            dhEnabled = DhApi.Delayed.configs.graphics().renderingEnabled().getValue();
-            try {
-                Iris.reload();
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-        }
-
-        return dhEnabled;
+        return enabled;
     }
 
     public boolean incompatiblePack() {
@@ -188,6 +174,7 @@ public class DHCompatInternal {
     }
 
     public void clear() {
+        LodRendererEvents.unbind(this);
         if (solidProgram != null) {
             solidProgram.free();
             solidProgram = null;
@@ -202,6 +189,11 @@ public class DHCompatInternal {
         }
         if (genericShader != null) {
             genericShader.free();
+            genericShader = null;
+        }
+        if (genericShadowShader != null) {
+            genericShadowShader.free();
+            genericShadowShader = null;
         }
         if (depthTexNoTranslucent != null) {
             depthTexNoTranslucent.destroy();
@@ -215,20 +207,9 @@ public class DHCompatInternal {
         storedDepthTex = -1;
         translucentDepthDirty = true;
 
-        OverrideInjector.INSTANCE.unbind(IDhApiFramebuffer.class, dhTerrainFramebufferWrapper);
-        OverrideInjector.INSTANCE.unbind(IDhApiGenericObjectShaderProgram.class, genericShader);
-        OverrideInjector.INSTANCE.unbind(IDhApiFramebuffer.class, dhShadowFramebufferWrapper);
         dhTerrainFramebufferWrapper = null;
         dhShadowFramebufferWrapper = null;
-        genericShader = null;
-    }
-
-    public void setModelPos(DhApiVec3f modelPos) {
-        solidProgram.bind();
-        solidProgram.setModelPos(modelPos);
-        translucentProgram.bind();
-        translucentProgram.setModelPos(modelPos);
-        solidProgram.bind();
+        dhGenericFramebuffer = null;
     }
 
     public IrisLodRenderProgram getSolidShader() {
@@ -256,9 +237,6 @@ public class DHCompatInternal {
     }
 
     public IrisLodRenderProgram getTranslucentShader() {
-        if (translucentProgram == null) {
-            return solidProgram;
-        }
         return translucentProgram;
     }
 
@@ -307,8 +285,8 @@ public class DHCompatInternal {
         return depthTexNoTranslucent.getTextureId();
     }
 
-    public IDhApiGenericObjectShaderProgram getGenericShader() {
-        return genericShader;
+    public IDhApiGenericObjectShaderProgram getGenericShader(boolean shadow) {
+        return shadow ? genericShadowShader : genericShader;
     }
 
     public boolean avoidRenderingClouds() {
