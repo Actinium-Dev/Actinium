@@ -14,6 +14,8 @@ import com.gtnewhorizons.angelica.glsm.streaming.GlSoftwareVertexTransformsImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.ATIMeminfo;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
@@ -25,6 +27,7 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL46;
+import org.lwjgl.opengl.NVXGPUMemoryInfo;
 
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
@@ -44,6 +47,24 @@ public abstract class RenderBackend {
 
     /** Maximum queued frames shared by presentation and transient resource pools. */
     public static final int MAX_FRAMES_IN_FLIGHT = 3;
+
+    /** Backends without a memory query use the shader loader's 4 GiB budget. */
+    public long availableVideoMemoryBytes() {
+        return availableVideoMemoryBytes(false, false);
+    }
+
+    protected final long availableVideoMemoryBytes(boolean ati, boolean nvx) {
+        if (ati) {
+            // LWJGL 2 requires room for 16 integers. ATI reports the largest free blocks in slots 1 and 3.
+            IntBuffer free = BufferUtils.createIntBuffer(16);
+            getInteger(ATIMeminfo.GL_TEXTURE_FREE_MEMORY_ATI, free);
+            return Math.max(free.get(1), free.get(3)) * 1024L;
+        }
+        if (nvx) {
+            return getInteger(NVXGPUMemoryInfo.GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX) * 1024L;
+        }
+        return 4L << 30;
+    }
 
     /** Attaches backend resources after the window exists, before render context initialization. */
     public void onPostWindowCreate(long window) {}

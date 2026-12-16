@@ -41,12 +41,10 @@ public class ShaderStorageBuffer {
 		RenderSystem.deleteBuffers(id);
 		id = GLSMBuffers.glGenBuffers();
 
-		int newWidth = (int) (width * info.scaleX());
-		int newHeight = (int) (height * info.scaleY());
-		allocate(newHeight * newWidth * info.size());
+		allocate(info.allocationBytes(width, height));
 	}
 
-	void allocate(int size) {
+	void allocate(long size) {
 		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, id);
 		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
 		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, size, 0);
