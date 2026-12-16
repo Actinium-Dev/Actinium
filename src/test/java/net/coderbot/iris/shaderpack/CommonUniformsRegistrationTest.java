@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
@@ -12,10 +13,14 @@ import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
+import net.coderbot.iris.uniforms.MatrixUniforms;
+import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.math.Vec3d;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector2f;
 import org.joml.Vector2ic;
@@ -41,6 +46,7 @@ import java.util.function.DoubleSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommonUniformsRegistrationTest {
@@ -65,6 +71,35 @@ class CommonUniformsRegistrationTest {
         assertTrue(uniforms.names.contains("pi"));
     }
 
+    @Test
+    void shadowPassCannotReplaceMainProjectionInFrameHistory() throws IOException {
+        RecordingUniformHolder uniforms = new RecordingUniformHolder();
+        MatrixUniforms.addMatrixUniforms(uniforms, createDirectives());
+        var current = uniforms.matrices.get("gbufferProjection");
+        var previous = uniforms.matrices.get("gbufferPreviousProjection");
+        CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+        RenderingState live = RenderingState.INSTANCE;
+        Matrix4f savedProjection = new Matrix4f(state.getGbufferProjection());
+        Matrix4f savedLive = new Matrix4f(live.getProjectionMatrix());
+        Matrix4f main = new Matrix4f().perspective(1.2f, 1.6f, 0.05f, 180f);
+        SystemTimeUniforms.COUNTER.reset();
+        try {
+            live.setProjectionMatrix(main);
+            state.setGbufferProjection(live.getProjectionMatrix());
+            live.setProjectionMatrix(new Matrix4f().setOrtho(-32, 32, -32, 32, -64, 64));
+            previous.get();
+            assertEquals(main, current.get());
+
+            SystemTimeUniforms.COUNTER.beginFrame();
+            state.setGbufferProjection(new Matrix4f().perspective(0.9f, 1.6f, 0.05f, 180f));
+            assertEquals(main, previous.get());
+        } finally {
+            live.setProjectionMatrix(savedLive);
+            state.setGbufferProjection(savedProjection);
+            SystemTimeUniforms.COUNTER.reset();
+        }
+    }
+
     private PackDirectives createDirectives() throws IOException {
         Path entry = tempDir.resolve("entry.glsl");
         Files.writeString(entry, "void main() {}\n");
@@ -79,6 +114,7 @@ class CommonUniformsRegistrationTest {
 
     private static final class RecordingUniformHolder implements DynamicUniformHolder {
         private final Set<String> names = new HashSet<>();
+        private final Map<String, Supplier<Matrix4fc>> matrices = new HashMap<>();
 
         @Override
         public UniformHolder uniform1f(UniformUpdateFrequency frequency, String name, FloatSupplier value) {
@@ -152,6 +188,7 @@ class CommonUniformsRegistrationTest {
 
         @Override
         public UniformHolder uniformMatrix(UniformUpdateFrequency frequency, String name, Supplier<Matrix4fc> value) {
+            matrices.put(name, value);
             return record(name);
         }
 

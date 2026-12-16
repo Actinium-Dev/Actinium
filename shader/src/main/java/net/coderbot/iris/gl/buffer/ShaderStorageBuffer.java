@@ -1,12 +1,11 @@
 package net.coderbot.iris.gl.buffer;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL43;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 
 public class ShaderStorageBuffer {
 	protected final int index;
@@ -15,7 +14,6 @@ public class ShaderStorageBuffer {
 
 	public ShaderStorageBuffer(int index, ShaderStorageInfo info) {
 		this.id = RenderSystem.createBuffers();
-		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
 		this.index = index;
 		this.info = info;
 	}
@@ -41,17 +39,19 @@ public class ShaderStorageBuffer {
 		if (!info.relative()) return;
 
 		RenderSystem.deleteBuffers(id);
-		int newId = GLSMBuffers.glGenBuffers();
-		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, newId);
+		id = GLSMBuffers.glGenBuffers();
 
-		// Calculation time
 		int newWidth = (int) (width * info.scaleX());
 		int newHeight = (int) (height * info.scaleY());
-		int finalSize = (newHeight * newWidth) * info.size();
-		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, finalSize, 0);
-		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, finalSize, GL11.GL_RED, GL11.GL_BYTE, new int[]{0});
-		RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, newId);
-		id = newId;
+		allocate(newHeight * newWidth * info.size());
+	}
+
+	void allocate(int size) {
+		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, id);
+		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
+		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, size, 0);
+		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, size, GL11.GL_RED, GL11.GL_BYTE, new int[]{0});
+		bind();
 	}
 
 	public int getId() {

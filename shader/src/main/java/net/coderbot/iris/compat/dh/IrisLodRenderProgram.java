@@ -2,10 +2,10 @@ package net.coderbot.iris.compat.dh;
 
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.mitchej123.lwjgl.MemoryStack;
-import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3f;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
@@ -31,6 +31,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
@@ -40,7 +41,6 @@ import java.util.List;
 import java.util.Map;
 
 public class IrisLodRenderProgram {
-    // Uniforms
     public final int modelOffsetUniform;
     public final int worldYOffsetUniform;
     public final int mircoOffsetUniform;
@@ -49,7 +49,6 @@ public class IrisLodRenderProgram {
     public final int projectionUniform;
     public final int projectionInverseUniform;
     public final int normalMatrix3fUniform;
-    // Fog/Clip Uniforms
     public final int clipDistanceUniform;
     private final int id;
     private final ProgramUniforms uniforms;
@@ -62,14 +61,16 @@ public class IrisLodRenderProgram {
     private final Matrix4f tempMat4a = new Matrix4f();
     private final Matrix4f tempMat4b = new Matrix4f();
     private final Matrix3f tempMat3 = new Matrix3f();
+    private final Vector3f viewerToCamera = new Vector3f();
 
-    // This will bind  AbstractVertexAttribute
     private IrisLodRenderProgram(String name, boolean isShadowPass, boolean translucent, AlphaTestOverride alphaTestOverride, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
         id = GLSMPrograms.glCreateProgram();
 
         GLSMPrograms.glBindAttribLocation(this.id, 0, "vPosition");
         GLSMPrograms.glBindAttribLocation(this.id, 1, "iris_color");
         GLSMPrograms.glBindAttribLocation(this.id, 2, "irisExtra");
+        GLSMPrograms.glBindAttribLocation(this.id, 3, "irisOffsetData");
+        GLSMPrograms.glBindAttribLocation(this.id, 4, "irisUvNormal");
 
         this.bufferBlendOverrides = bufferBlendOverrides;
         this.alphaTestOverride = alphaTestOverride;
@@ -106,6 +107,7 @@ public class IrisLodRenderProgram {
             throw new RuntimeException(message);
         } else {
             GLSMPrograms.glUseProgram(this.id);
+            GLSMPrograms.glUniform1i(tryGetUniformLocation2("iris_DhHasOffsetData"), DhRenderer.HAS_RENDER_DEFINITIONS ? 1 : 0);
         }
 
         vert.destroy();
@@ -126,6 +128,9 @@ public class IrisLodRenderProgram {
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);
+        if (DhRenderer.HAS_RENDER_DEFINITIONS) {
+            samplerBuilder.addDynamicSampler(DhRenderer::blockAtlas, "dhBlockAtlas");
+        }
         customUniforms.mapholderToPass(uniformBuilder, this);
         this.uniforms = uniformBuilder.buildUniforms();
         this.customUniforms = customUniforms;
@@ -141,7 +146,6 @@ public class IrisLodRenderProgram {
         modelViewInverseUniform = tryGetUniformLocation2("iris_ModelViewMatrixInverse");
         normalMatrix3fUniform = tryGetUniformLocation2("iris_NormalMatrix");
 
-        // Fog/Clip Uniforms
         clipDistanceUniform = tryGetUniformLocation2("clipDistance");
     }
 
@@ -177,7 +181,6 @@ public class IrisLodRenderProgram {
             vertex, tessControl, tessEval, geometry, fragment, uniforms, pipeline, source);
     }
 
-    // Noise Uniforms
 
     public int tryGetUniformLocation2(CharSequence name) {
         return GLSMPrograms.glGetUniformLocation(this.id, name);
@@ -207,7 +210,6 @@ public class IrisLodRenderProgram {
         }
     }
 
-    // Override ShaderProgram.bind()
     public void bind() {
         GLSMPrograms.glUseProgram(id);
         if (alphaTestOverride != null) {
@@ -232,8 +234,13 @@ public class IrisLodRenderProgram {
         GLSMPrograms.glDeleteProgram(id);
     }
 
-    public void fillUniformData(Matrix4fc projection, Matrix4fc modelView, int worldYOffset, float partialTicks) {
+    public void fillUniformData(Matrix4fc projection, Matrix4fc modelView, int worldYOffset, float clipDistance) {
         GLSMPrograms.glUseProgram(id);
+
+        // DH 1.12.2 subtracts RenderManager's viewer position from each buffer origin, including in shadow passes.
+        var viewer = Minecraft.getMinecraft().getRenderManager();
+        var camera = Camera.INSTANCE.getPos();
+        viewerToCamera.set(camera.x - viewer.viewerPosX, camera.y - viewer.viewerPosY, camera.z - viewer.viewerPosZ);
 
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.LIGHTMAP_TEXTURE_UNIT);
         DynamicTexture lightmapTexture = PostProcessingBridge.getLightmapTexture(Minecraft.getMinecraft().entityRenderer);
@@ -244,13 +251,11 @@ public class IrisLodRenderProgram {
         setUniform(projectionInverseUniform, projection.invert(tempMat4b));
         setUniform(normalMatrix3fUniform, tempMat4a.set(modelView).invert().transpose3x3(tempMat3));
 
-        setUniform(mircoOffsetUniform, 0.01f); // 0.01 block offset
+        setUniform(mircoOffsetUniform, 0.01f);
 
         if (worldYOffsetUniform != -1) setUniform(worldYOffsetUniform, (float) worldYOffset);
 
-        // Fog/Clip Uniforms
-        float dhNearClipDistance = DhApi.Delayed.renderProxy.getNearClipPlaneDistanceInBlocks(partialTicks);
-        setUniform(clipDistanceUniform, dhNearClipDistance);
+        setUniform(clipDistanceUniform, clipDistance);
 
         samplers.update();
         uniforms.update();
@@ -265,11 +270,8 @@ public class IrisLodRenderProgram {
     }
 
     public void setModelPos(DhApiVec3f modelPos) {
-        setUniform(modelOffsetUniform, modelPos);
-    }
-
-    private void setUniform(int index, DhApiVec3f pos) {
-        GLSMPrograms.glUniform3f(index, pos.x, pos.y, pos.z);
+        GLSMPrograms.glUniform3f(modelOffsetUniform, modelPos.x - viewerToCamera.x,
+            modelPos.y - viewerToCamera.y, modelPos.z - viewerToCamera.z);
     }
 
 }
