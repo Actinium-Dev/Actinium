@@ -411,6 +411,15 @@ MakeUp Ultra Fast 9.4c 的雨雪与体积云都写入 `colortex1`。Minecraft 1.
 
 2026 年 11 月 25 日，Forge 1.12.2 实例在 SDL GPU（Vulkan）下完成 `BSL_v10.1p1.zip` 的主世界加载，日志未出现顶点属性槽位耗尽或着色器链接失败。此前实例化输入 `iris_InstEntity` 和 `iris_CubeTangent` 缺少显式绑定，SDL 会尝试为它们另行分配槽位。现于链接前将它们分别绑定到 `mc_Entity` 和 `at_tangent` 使用的位置，程序二进制缓存键也记录同一组绑定。
 
+### 附魔光效强度
+
+光影包将附魔颜色乘以 `glintAlpha` 时，缺少该 uniform 的赋值会使光效消失。Minecraft 1.12.2 使用固定强度，
+现在每个着色器程序首次更新时上传 `1.0`。
+
+2026-12-16，在 Windows、Java 25、OpenGL 环境中使用临时 GLSL 330 片元着色器验证。
+Actinium `2a12ce2cf` 更新 uniform 后读回 `0.0`。修复后分别链接两个程序，两次更新后均读回 `1.0`。
+实际光影包的附魔装备画面待验证。
+
 ### 天空前的染色玻璃
 
 Derivative Main d24.4.14 和 Revelation dev 在合成时用 `depthtex0` 判断像素是否属于天空。
