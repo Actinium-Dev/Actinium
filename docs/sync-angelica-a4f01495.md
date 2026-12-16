@@ -1,0 +1,57 @@
+# Angelica 光影兼容与界面改进计划（第二批）
+
+2026-12-16 以 Actinium `a821d8eea`（Minecraft 1.12.2）为基线，核对 Angelica 截至 `a4f01495` 的改动。[上游提交范围](https://github.com/GTNewHorizons/Angelica/compare/3854e73b...a4f01495)
+
+对照 NovaEngineering-Core-Circulate233 和 VintageFix 的客户端源码后，第二批保留以下六项待开发工作。六项可以独立合并。每项开始时从最新 `main` 建分支，完成验证后单独发 PR。
+
+## 第二批工作与验收
+
+### 1. 按显卡可用显存检查光影包缓冲区
+
+`RenderSystem.getVRAM()` 固定返回 4 GiB，`ShaderStorageBufferHolder` 据此检查单个缓冲区的申请大小。OpenGL 后端在 AMD 上通过 `GL_ATI_meminfo` 查询可用内存块，在 NVIDIA 上通过 `GL_NVX_gpu_memory_info` 查询当前可用显存。将 KiB 换算为字节后再比较。缺少查询扩展时沿用 4 GiB 默认值。[Angelica f53e3de4](https://github.com/GTNewHorizons/Angelica/commit/f53e3de4)
+
+**验证** 在两类显卡上分别核对驱动查询值和分配前的判定。用模拟值验证申请大小等于、超过可用量及缺少扩展的情况，避免实际耗尽显存。
+
+### 2. 支持光影包 SSBO 绑定点 0 至 12
+
+`ShaderProperties` 目前拒绝大于 8 的索引，SDL GPU 后端报告 8 个绑定点。将光影包声明范围扩展为 `bufferObject.0` 至 `bufferObject.12`，按设备实际支持的数量检查索引。同步核对 SDL GPU 的绑定表、Vulkan 着色器转换和内部纹理缓冲区占用的槽位。[Angelica dfac2bf4](https://github.com/GTNewHorizons/Angelica/commit/dfac2bf4)
+
+**验证** 在支持至少 13 个绑定点的环境中，分别向 0、8、12 写入不同数据并读回，确认内部缓冲区与光影包可同时使用。索引 13 应在解析时被拒绝。设备仅支持 8 个绑定点时，索引 7 可用，索引 8 应在分配前被拒绝。
+
+### 3. 滚动显示过长的光影包名称
+
+`ShaderPackEntry` 当前截断长名称并追加省略号，`HeaderEntry` 直接居中绘制标题。列表和设置页标题共用按可用宽度裁剪的滚动显示，计算宽度时考虑鼠标悬停加粗、两侧按钮和 GUI 缩放。[Angelica 7e63aa68](https://github.com/GTNewHorizons/Angelica/commit/7e63aa68)
+
+**验证** 使用仅版本号不同的两个长名称，确认能读到末尾。切换 GUI 缩放并缩小窗口，检查文字始终位于按钮之间，短名称保持居中静止。
+
+### 4. 在 SDL GPU 后端支持文件拖放
+
+`ShaderPackScreen` 通过渲染后端接收拖放事件。OpenGL 后端已委托给窗口后端，`SDLGPURenderBackend` 仍使用默认空实现。复用现有窗口后端的监听和事件队列，将文件交给当前页面的导入逻辑。[Angelica 48b8d875](https://github.com/GTNewHorizons/Angelica/commit/48b8d875)
+
+**验证** 在 SDL GPU 下向列表拖入光影包 ZIP 和解压目录，向设置页拖入配置文件。关闭并重新打开界面，确认每次拖放只触发一次导入，关闭期间的事件不会在下次打开时执行。用 OpenGL 重复上述操作。
+
+### 5. 允许光影包为实体脚下的阴影着色
+
+在原版实体脚下的圆形阴影绘制期间设置 `minecraft:entity_shadow` 标识，覆盖普通绘制和批量绘制。绘制结束后恢复原有实体和物品标识，避免后续模型也被着色。[Angelica 109971ca](https://github.com/GTNewHorizons/Angelica/commit/109971ca)
+
+**验证** 使用将该标识映射为醒目颜色的测试光影包，在普通绘制和批量绘制下观察相邻实体。仅脚下的圆形阴影应变色，实体模型、手持物品和后续绘制的对象应显示原色。
+
+### 6. 为实体和方块实体选择独立的投影程序
+
+在阴影贴图绘制阶段，为实体选择 `shadow_entities`，为方块实体选择 `shadow_block`。光影包缺少某个专用程序时，该类对象使用 `shadow`。检查程序发现、异步编译、绘制阶段切换和阴影重放。地形与半透明地形分别沿用 `shadow` 和 `shadow_water`。[Angelica a60cd131](https://github.com/GTNewHorizons/Angelica/commit/a60cd131)
+
+**验证** 在同一场景放置生物、箱子和水面，让两个专用程序分别隐藏对应投影。依次测试同时提供、只提供其中一个和两者都缺失的光影包，开关阴影重放并重载光影，核对投影和程序回退结果。
+
+## 第三批候选
+
+| 功能 | 改动范围与依赖 | 上游提交 |
+| --- | --- | --- |
+| 光影参数实时调整 | 解析 `realtime.properties`，通过 uniform 更新支持实时调整的选项。影响编译结果的选项仍需重载。 | [0c7c681f](https://github.com/GTNewHorizons/Angelica/commit/0c7c681f) |
+| 截图保存与恢复光影配置 | 将当前光影配置写入截图，支持从截图导入设置。 | [afc7a249](https://github.com/GTNewHorizons/Angelica/commit/afc7a249) |
+| 光影设置命令 | 拟由 `/actinium shaders` 提供操作入口。上游命令复用实时设置和截图导入逻辑，完整移植安排在前两项之后。 | [a1bc8fc1](https://github.com/GTNewHorizons/Angelica/commit/a1bc8fc1) |
+
+## 第一批进度
+
+截至上述基线，阴影投射对象筛选、光影包界面导航、目录识别和 `glintAlpha` 已合并。[#454](https://github.com/Actinium-Dev/Actinium/pull/454) · [#456](https://github.com/Actinium-Dev/Actinium/pull/456) · [#457](https://github.com/Actinium-Dev/Actinium/pull/457) · [#458](https://github.com/Actinium-Dev/Actinium/pull/458)
+
+自由相机进入不透明方块时的遮挡裁剪修复已提交 PR，待合并。[#455](https://github.com/Actinium-Dev/Actinium/pull/455)
