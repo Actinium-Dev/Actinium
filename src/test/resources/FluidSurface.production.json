@@ -3,6 +3,6 @@
   "minVersion": "0.8.5",
   "compatibilityLevel": "JAVA_21",
   "package": "com.dhj.actinium.mixin.vintage.core.terrain",
-  "mixins": ["MixinBlockLiquidHiddenSurface", "MixinBlockFluidBaseHiddenSurface", "MixinRenderGlobalFluidUpdates"],
+  "mixins": ["MixinBlockLiquidHiddenSurface", "MixinBlockFluidBaseHiddenSurface", "MixinBlockFluidBaseRenderHeight", "MixinRenderGlobalFluidUpdates"],
   "injectors": {"defaultRequire": 1}
 }

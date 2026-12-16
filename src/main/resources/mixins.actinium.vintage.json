@@ -57,6 +57,7 @@
     "core.terrain.MixinBiomeColorHelper",
     "core.terrain.MixinBlockLiquidHiddenSurface",
     "core.terrain.MixinBlockFluidBaseHiddenSurface",
+    "core.terrain.MixinBlockFluidBaseRenderHeight",
     "core.terrain.MixinBlockRendererDispatcher",
     "core.terrain.MixinClientChunkManager",
     "core.terrain.MixinRenderGlobal",
