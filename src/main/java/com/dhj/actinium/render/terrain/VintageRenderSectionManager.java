@@ -144,25 +144,23 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean shouldUseOcclusionCulling(Viewport positionedViewport, boolean spectator) {
+        // Shadow casters can lie outside the terrain reachable from the player's view.
         if (ShaderProviderHolder.isShadowPass()) {
-            // Shadow casters must not depend on paths reachable from the player's view.
-            // Sodium/Iris enumerate the shadow frustum independently of main-view
-            // occlusion; retaining the BFS here drops open terrain from the shadow map.
             return false;
         }
 
-        final boolean useOcclusionCulling;
-        var camBlockPos = positionedViewport.getBlockCoord();
-        BlockPos origin = new BlockPos(camBlockPos.x(), camBlockPos.y(), camBlockPos.z());
-
-        if (spectator && this.world.getBlockState(origin).isOpaqueCube())
-        {
-            useOcclusionCulling = false;
-        } else {
-            useOcclusionCulling = Minecraft.getMinecraft().renderChunksMany;
+        Minecraft client = Minecraft.getMinecraft();
+        if (!client.renderChunksMany) {
+            return false;
         }
 
-        return useOcclusionCulling;
+        var camera = client.getRenderViewEntity();
+        if (spectator || (camera != null && camera.noClip)) {
+            var pos = positionedViewport.getBlockCoord();
+            return !this.world.getBlockState(new BlockPos(pos.x(), pos.y(), pos.z())).isOpaqueCube();
+        }
+
+        return true;
     }
 
     @Override
