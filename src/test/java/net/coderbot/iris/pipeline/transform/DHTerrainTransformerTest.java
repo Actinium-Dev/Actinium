@@ -31,6 +31,7 @@ class DHTerrainTransformerTest {
                 #version 400
                 layout(triangles) in;
                 layout(triangle_strip, max_vertices = 3) out;
+                float unusedGeometryHelper() { return 1.0; }
                 void main() {
                     for (int i = 0; i < 3; i++) {
                         gl_Position = gl_in[i].gl_Position;
@@ -41,6 +42,7 @@ class DHTerrainTransformerTest {
             String fragment = """
                 #version 400
                 out vec4 color;
+                float unusedFragmentHelper() { return 1.0; }
                 void main() { color = dh_hasTexture() ? dh_sampleTexture() : vec4(1.0); }
                 """;
             var terrain = TransformPatcher.patchDHTerrain("dh_terrain", vertex, control, evaluation, geometry,
