@@ -505,6 +505,14 @@ public class ShadowRenderer {
 		targets.copyPreTranslucentDepth();
 	}
 
+	static boolean rendersInEitherPass(Entity entity) {
+		return entity.shouldRenderInPass(0) || entity.shouldRenderInPass(1);
+	}
+
+	static boolean rendersInEitherPass(TileEntity tile) {
+		return tile.shouldRenderInPass(0) || tile.shouldRenderInPass(1);
+	}
+
 	private void renderEntities(EntityRenderer levelRenderer, Frustum frustum, Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float tickDelta) {
 		profiler.startSection("cull");
 
@@ -520,6 +528,7 @@ public class ShadowRenderer {
 
 			// Proxy entities may reject range rendering until their target becomes available.
 			if (!renderManager.shouldRender(entity, frustum, cameraX, cameraY, cameraZ)) continue;
+			if (!rendersInEitherPass(entity)) continue;
 
 			renderedEntitiesList.add(entity);
 		}
@@ -548,7 +557,6 @@ public class ShadowRenderer {
 		profiler.endSection();
 	}
 
-	// Saved RenderManager position for shadow pass
     private double savedRenderPosX, savedRenderPosY, savedRenderPosZ;
     private double savedViewerPosX, savedViewerPosY, savedViewerPosZ;
     private boolean savedRenderShadow;
@@ -636,7 +644,6 @@ public class ShadowRenderer {
 		Entity player = Minecraft.getMinecraft().player;
 		RenderManager renderManager = Minecraft.getMinecraft().getRenderManager();
 
-		// Skip if spectating, or if the player would not be drawn in the main pass either
 		if (GameModeUtil.isSpectator()) {
 			profiler.endSection();
 			renderedShadowEntities = 0;
@@ -656,17 +663,21 @@ public class ShadowRenderer {
 		setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
 		try {
 			for (Entity passenger : player.getPassengers()) {
+				if (!rendersInEitherPass(passenger)) continue;
 				renderManager.renderEntityStatic(passenger, tickDelta, false);
 				shadowEntities++;
 			}
 
-			if (player.getRidingEntity() != null) {
-				renderManager.renderEntityStatic(player.getRidingEntity(), tickDelta, false);
+			Entity mount = player.getRidingEntity();
+			if (mount != null && rendersInEitherPass(mount)) {
+				renderManager.renderEntityStatic(mount, tickDelta, false);
 				shadowEntities++;
 			}
 
-			renderManager.renderEntityStatic(player, tickDelta, false);
-			shadowEntities++;
+			if (rendersInEitherPass(player)) {
+				renderManager.renderEntityStatic(player, tickDelta, false);
+				shadowEntities++;
+			}
 		} finally {
 			teardownEntityShadowState();
 		}
@@ -714,11 +725,11 @@ public class ShadowRenderer {
 		return state.getLightValue(world, pos) > 0;
 	}
 
-    private void renderTileEntity(TileEntity tile, double cameraX, double cameraY, double cameraZ, float partialTicks) {
-        BlockPos pos = tile.getPos();
-        if (tile.getDistanceSq(cameraX, cameraY, cameraZ) >= tile.getMaxRenderDistanceSquared()) {
-            return;
+    private boolean renderTileEntity(TileEntity tile, double cameraX, double cameraY, double cameraZ, float partialTicks) {
+        if (tile.getDistanceSq(cameraX, cameraY, cameraZ) >= tile.getMaxRenderDistanceSquared() || !rendersInEitherPass(tile)) {
+            return false;
         }
+        BlockPos pos = tile.getPos();
         int brightness = tile.getWorld().getCombinedLight(pos, 0);
         GLStateManager.setLightmapTextureCoords(GL13.GL_TEXTURE1, (float) brightness % 65536, (float) brightness / 65536);
         GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -728,6 +739,7 @@ public class ShadowRenderer {
             (double)pos.getZ() - cameraZ,
             partialTicks
         );
+        return true;
     }
 
 	private void renderTileEntities(Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float partialTicks, boolean hasEntityFrustum, boolean lightsOnly) {
@@ -761,9 +773,7 @@ public class ShadowRenderer {
                 if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
                     continue;
                 }
-                renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks);
-
-                shadowTileEntities++;
+                if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
             }
             final var globalTileEntitiesSize = globalTileEntities.size();
             final Object[] globalTileEntitiesArray = ((ObjectArrayList<TileEntity>) globalTileEntities).elements();
@@ -772,9 +782,7 @@ public class ShadowRenderer {
                 if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
                     continue;
                 }
-                renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks);
-
-                shadowTileEntities++;
+                if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
             }
 
             renderedShadowTileEntities = shadowTileEntities;
