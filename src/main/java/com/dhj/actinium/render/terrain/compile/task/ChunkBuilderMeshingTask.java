@@ -6,6 +6,7 @@ import com.dhj.actinium.compat.ctm.CtmLayerCompat;
 import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightCompat;
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.compat.snowrealmagic.SnowRealMagicCompat;
+import com.dhj.actinium.render.terrain.InvalidFluidRenderState;
 import com.dhj.actinium.render.terrain.compile.ChunkBufferBuilder;
 import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
 import com.dhj.actinium.render.terrain.deferred.DeferredBlock;
@@ -357,19 +358,13 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                 minX, minY, minZ, buildContext.getDeferredMask());
     }
 
-    /**
-     * Renders one render layer of a block.
-     *
-     * <p>This is the single place the vanilla layer decision and the two render paths live in, so the
-     * render-thread capture of a deferred block produces exactly the geometry the build thread would
-     * have produced.</p>
-     *
-     * @param shaderLayerOverride whether a shader pack replaced the block's vanilla layers
-     * @return whether the block rendered anything in {@code layer}
-     */
+    /** Keeps build-thread and deferred rendering on the same layer and validation rules. */
     private boolean renderBlockLayer(Block block, IBlockState blockState, BlockPos blockPos,
                                      ActiniumBlockAccess slice, net.minecraft.util.BlockRenderLayer layer,
                                      boolean shaderLayerOverride, VintageChunkBuildContext buildContext) {
+        if (InvalidFluidRenderState.shouldSkip(blockState, slice, blockPos)) {
+            return false;
+        }
         BlockRendererDispatcher dispatcher = Minecraft.getMinecraft().getBlockRendererDispatcher();
 
         if (shaderLayerOverride) {

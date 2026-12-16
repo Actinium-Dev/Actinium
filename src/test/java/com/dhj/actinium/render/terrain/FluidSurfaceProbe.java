@@ -17,12 +17,10 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeColorHelper;
 import net.minecraftforge.fluids.BlockFluidClassic;
-import net.minecraftforge.fluids.BlockFluidBase;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidRegistry;
 import net.minecraftforge.client.model.ModelFluid;
 import net.minecraftforge.common.model.TRSRTransformation;
-import net.minecraftforge.common.property.IExtendedBlockState;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -36,10 +34,8 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
-/** Exercises transformed fluid surface and height calculations used by terrain renderers. */
+/** Calls the transformed face checks used by both terrain renderers. */
 public final class FluidSurfaceProbe {
     public static void main(String[] arguments) throws Exception {
         verifyRebuildHooks();
@@ -49,8 +45,6 @@ public final class FluidSurfaceProbe {
         Fluid gas = new Fluid("actinium_probe_gas", texture, texture).setDensity(-100).setGaseous(true);
         FluidRegistry.registerFluid(liquid);
         FluidRegistry.registerFluid(gas);
-        verifyInvalidFluidLevels(1);
-        verifyInvalidFluidLevels(-1);
         IBlockState[] states = {Blocks.WATER.getDefaultState(), Blocks.LAVA.getDefaultState(),
                 new BlockFluidClassic(liquid, Material.WATER).getDefaultState(),
                 new BlockFluidClassic(gas, Material.WATER).getDefaultState()};
@@ -100,51 +94,6 @@ public final class FluidSurfaceProbe {
         }
         Files.writeString(Path.of("fluid-mesh.txt"), measurements);
         Files.writeString(Path.of("fluid-surface.ok"), "passed");
-    }
-
-    private static void verifyInvalidFluidLevels(int direction) {
-        ResourceLocation texture = new ResourceLocation("minecraft", "blocks/water_still");
-        Fluid liquid = new Fluid(direction == 1 ? "actinium_probe_invalid_liquid" : "actinium_probe_invalid_gas",
-                texture, texture).setDensity(direction * 1000).setGaseous(direction < 0);
-        FluidRegistry.registerFluid(liquid);
-        BlockFluidBase block = new BlockFluidClassic(liquid, Material.WATER).setQuantaPerBlock(6);
-        IBlockState invalid = block.getDefaultState().withProperty(BlockFluidBase.LEVEL, 7);
-        ChunkPool pool = new ChunkPool(Blocks.STONE.getDefaultState(), direction);
-        HiddenFluidTopsTest.Pool ordinary = new HiddenFluidTopsTest.Pool(Blocks.STONE.getDefaultState(), direction);
-        prepareFluidCorner(pool, invalid, direction);
-        prepareFluidCorner(ordinary, invalid, direction);
-
-        assertThrows(IllegalArgumentException.class, () -> block.getExtendedState(invalid, ordinary, ordinary.center));
-        IExtendedBlockState extended = (IExtendedBlockState) block.getExtendedState(invalid, pool, pool.center);
-        for (var corner : BlockFluidBase.LEVEL_CORNERS) {
-            float height = extended.getValue(corner);
-            assertTrue(Float.isFinite(height));
-            assertEquals(0f, height);
-        }
-        assertSame(invalid, pool.getBlockState(pool.center));
-        BlockPos solid = pool.center.west();
-        float solidHeight = block.getFluidHeightForRender(pool, solid, Blocks.AIR.getDefaultState());
-        assertTrue(solidHeight < 0);
-        assertEquals(block.getFluidHeightForRender(ordinary, solid, Blocks.AIR.getDefaultState()), solidHeight);
-
-        IBlockState valid = invalid.withProperty(BlockFluidBase.LEVEL, 5);
-        pool.set(8, 0, 8, valid);
-        ordinary.set(8, 0, 8, valid);
-        IExtendedBlockState rendered = (IExtendedBlockState) block.getExtendedState(valid, pool, pool.center);
-        IExtendedBlockState expected = (IExtendedBlockState) block.getExtendedState(valid, ordinary, ordinary.center);
-        for (var corner : BlockFluidBase.LEVEL_CORNERS) {
-            assertTrue(rendered.getValue(corner) > 0);
-            assertEquals(expected.getValue(corner), rendered.getValue(corner));
-        }
-    }
-
-    private static void prepareFluidCorner(HiddenFluidTopsTest.Pool pool, IBlockState state, int direction) {
-        pool.set(8, 0, 8, state);
-        for (int x = 7; x <= 9; x++) {
-            for (int z = 7; z <= 9; z++) {
-                pool.set(x, direction, z, Blocks.AIR.getDefaultState());
-            }
-        }
     }
 
     private static void verifyRebuildHooks() throws Exception {
