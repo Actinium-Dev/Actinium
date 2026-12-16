@@ -32,6 +32,7 @@ public class IrisExclusiveUniforms {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
 		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
+		uniforms.uniform1f(UniformUpdateFrequency.ONCE, "glintAlpha", () -> 1.0f);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHealth", IrisExclusiveUniforms::getCurrentHealth);
