@@ -365,9 +365,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             forcedShadowRenderDistanceChunks = OptionalInt.empty();
         }
 
+        final var realtimeSettings = programs.getPack().getShaderPackOptions().getRealtimeSettings();
         this.customUniforms = programs.getPack().customUniforms.build(
-            holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier)
-        );
+            holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
+            realtimeSettings::registerUniforms);
 
         final BlockMaterialMapping.BlockIdMaps blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
             programs.getPack().getIdMap().getBlockProperties(),
@@ -601,6 +602,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     final Vector4f fogColor = new Vector4f(1.0F, 1.0F, 1.0F, 1.0F);
                     clearPassesFull.forEach(clearPass -> clearPass.execute(fogColor));
                 }
+                if (!realtimeSettings.isEmpty()) {
+                    customUniforms.initializeSetupInputs(program, realtimeSettings);
+                }
                 program.use();
                 customUniforms.push(program);
                 program.dispatch(1, 1);
@@ -703,7 +707,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 
         this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
-        customUniforms.optimise();
+        customUniforms.optimise(realtimeSettings);
     }
 
     private static float resolveAmbientOcclusionLevel(ProgramSet programs) {

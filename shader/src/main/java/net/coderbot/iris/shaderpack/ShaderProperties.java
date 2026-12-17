@@ -31,6 +31,7 @@ import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
@@ -113,7 +114,6 @@ public class ShaderProperties {
     private List<String> sliderOptions = new ObjectArrayList<>();
 	@Getter private int fallbackTex = 0;
 	// TODO: private Map<String, String> optifineVersionRequirements;
-	// TODO: Parse custom uniforms / variables
 	@Getter private final Object2ObjectMap<String, AlphaTestOverride> alphaTestOverrides = new Object2ObjectOpenHashMap<>();
 	@Getter private final Object2ObjectMap<String, ViewportData> viewportScaleOverrides = new Object2ObjectOpenHashMap<>();
 	@Getter private final Object2ObjectMap<String, TextureScaleOverride> textureScaleOverrides = new Object2ObjectOpenHashMap<>();
@@ -134,11 +134,35 @@ public class ShaderProperties {
 	@Getter private final Object2ObjectMap<String, TextureDefinition> irisCustomTextures = new Object2ObjectOpenHashMap<>();
 	private int customTexAmount;
 
-	private ShaderProperties() {
-		// empty
+	private ShaderProperties() {}
+
+	private static Properties loadProperties(String contents) {
+		final Properties properties = new OrderBackedProperties();
+		try {
+			properties.load(new StringReader(contents));
+		} catch (IOException e) {
+			Iris.logger.error("Error loading shaders.properties!", e);
+		}
+		return properties;
 	}
 
-	// TODO: Is there a better solution than having ShaderPack pass a root path to ShaderProperties to be able to read textures?
+	private void parseCustomUniforms(Properties properties) {
+		properties.forEach((keyObject, value) -> {
+			final String key = (String) keyObject;
+			final boolean uniform = key.startsWith("uniform.");
+			if (!uniform && !key.startsWith("variable.")) {
+				return;
+			}
+
+			final String[] parts = key.split("\\.");
+			if (parts.length != 3) {
+				Iris.logger.warn("Expected {}.<type>.<name> = <expression>. Ignoring {}", parts[0], key);
+				return;
+			}
+			customUniforms.addVariable(parts[1], parts[2], (String) value, uniform);
+		});
+	}
+
 	public ShaderProperties(String contents, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines,
 							BufferBlendingSupport bufferBlendingSupport) {
         final String preprocessedContents = PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines);
@@ -152,14 +176,12 @@ public class ShaderProperties {
 			}
 		}
 
-        final Properties preprocessed = new OrderBackedProperties();
-        final Properties original = new OrderBackedProperties();
-		try {
-			preprocessed.load(new StringReader(preprocessedContents));
-			original.load(new StringReader(contents));
-		} catch (IOException e) {
-			Iris.logger.error("Error loading shaders.properties!", e);
-		}
+		final Properties preprocessed = loadProperties(preprocessedContents);
+		final Properties original = loadProperties(contents);
+		final RealtimeSettings realtime = shaderPackOptions.getRealtimeSettings();
+		// Only custom expressions can reference uniforms. Render state needs the option values at load time.
+		parseCustomUniforms(realtime.isEmpty() ? preprocessed : loadProperties(
+			PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines, realtime)));
 
 		preprocessed.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
@@ -257,9 +279,6 @@ public class ShaderProperties {
 					throw new RuntimeException("Failed to parse particle rendering order! " + value);
 				}
 			}
-
-			// TODO: Min optifine versions, shader options layout / appearance / profiles
-			// TODO: Custom uniforms
 
 			handlePassDirective("scale.", key, value, pass -> {
 				float scale, offsetX = 0.0f, offsetY = 0.0f;
@@ -369,7 +388,6 @@ public class ShaderProperties {
 
 			handleTwoArgDirective("texture.", key, value, (stageName, samplerName) -> {
 				String[] parts = value.split(" ");
-				// Handle sampler names with dots by taking only the first part
 				samplerName = samplerName.split("\\.")[0];
 
 				final Optional<TextureStage> optionalTextureStage = TextureStage.parse(stageName);
@@ -382,14 +400,11 @@ public class ShaderProperties {
 				final TextureStage stage = optionalTextureStage.get();
 
 				if (parts.length > 1) {
-					// Raw texture - create internal sampler name and store mapping
 					String newSamplerName = "customtex" + customTexAmount;
 					customTexAmount++;
 					TextureType type = null;
 
-					// Raw texture handling based on number of parts
 					if (parts.length == 6) {
-						// 1D texture handling
 						type = TextureType.TEXTURE_1D;
 						irisCustomTextures.put(newSamplerName, new TextureDefinition.RawDefinition(parts[0],
 							TextureType.valueOf(parts[1].toUpperCase(Locale.ROOT)),
@@ -398,7 +413,6 @@ public class ShaderProperties {
 							PixelFormat.fromString(parts[4]).orElseThrow(IllegalArgumentException::new),
 							PixelType.fromString(parts[5]).orElseThrow(IllegalArgumentException::new)));
 					} else if (parts.length == 7) {
-						// 2D texture handling
 						type = TextureType.valueOf(parts[1].toUpperCase(Locale.ROOT));
 						irisCustomTextures.put(newSamplerName, new TextureDefinition.RawDefinition(parts[0],
 							TextureType.valueOf(parts[1].toUpperCase(Locale.ROOT)),
@@ -407,7 +421,6 @@ public class ShaderProperties {
 							PixelFormat.fromString(parts[5]).orElseThrow(IllegalArgumentException::new),
 							PixelType.fromString(parts[6]).orElseThrow(IllegalArgumentException::new)));
 					} else if (parts.length == 8) {
-						// 3D texture handling
 						type = TextureType.TEXTURE_3D;
 						irisCustomTextures.put(newSamplerName, new TextureDefinition.RawDefinition(parts[0],
 							TextureType.valueOf(parts[1].toUpperCase(Locale.ROOT)),
@@ -425,7 +438,6 @@ public class ShaderProperties {
 					return;
 				}
 
-				// PNG texture
 				customTextures.computeIfAbsent(stage, _stage -> new Object2ObjectOpenHashMap<>())
 						.put(samplerName, new TextureDefinition.PNGDefinition(value));
 			});
@@ -451,29 +463,6 @@ public class ShaderProperties {
 					Iris.logger.debug("[CustomTextures] Parsed customTexture.{} = {}", samplerName, value);
 				}
 			});
-
-            handlePassDirective("variable.", key, value, pass -> {
-                String[] parts = pass.split("\\.");
-                if (parts.length != 2) {
-                    Iris.logger.warn("Custom variables should take the form of `variable.<type>.<name> = <expression>. Ignoring " + key);
-                    return;
-                }
-
-                customUniforms.addVariable(parts[0], parts[1], value, false);
-            });
-
-			handlePassDirective("uniform.", key, value, pass -> {
-				String[] parts = pass.split("\\.");
-				if (parts.length != 2) {
-					Iris.logger.warn("Custom uniforms sould take the form of `uniform.<type>.<name> = <expression>. Ignoring " + key);
-					return;
-				}
-
-				customUniforms.addVariable(parts[0], parts[1], value, true);
-			});
-
-			// TODO: Buffer size directives
-			// TODO: Conditional program enabling directives
 		});
 
 		// Per-buffer blend directives that the pack only enables for Iris-era MC_VERSIONs go after the ones found above.
@@ -481,7 +470,7 @@ public class ShaderProperties {
 			.adopt(contents, shaderPackOptions, environmentDefines, bufferBlendOverrides)
 			.forEach(directive -> bufferBlendOverrides.computeIfAbsent(directive.program(), list -> new ArrayList<>()).add(directive.information()));
 
-		// We need to use a non-preprocessed property file here since we don't want any weird preprocessor changes to be applied to the screen/value layout.
+		// Menu layouts and profiles refer to option names before macro expansion.
 		original.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
             final String value = (String) valueObject;

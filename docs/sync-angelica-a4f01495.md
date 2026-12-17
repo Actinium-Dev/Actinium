@@ -46,7 +46,7 @@
 
 | 功能 | 改动范围与依赖 | 上游提交 |
 | --- | --- | --- |
-| 光影参数实时调整 | 解析 `realtime.properties`，通过 uniform 更新支持实时调整的选项。影响编译结果的选项仍需重载。 | [0c7c681f](https://github.com/GTNewHorizons/Angelica/commit/0c7c681f) |
+| 光影参数实时调整 | 已支持 `shaders/realtime.properties` 声明的 `float`、`int`、`bool`。拖动滑块时预览，松开后保存。改变预处理分支或程序选择时重载。 | [0c7c681f](https://github.com/GTNewHorizons/Angelica/commit/0c7c681f) |
 | 截图保存与恢复光影配置 | 将当前光影配置写入截图，支持从截图导入设置。 | [afc7a249](https://github.com/GTNewHorizons/Angelica/commit/afc7a249) |
 | 光影设置命令 | 拟由 `/actinium shaders` 提供操作入口。上游命令复用实时设置和截图导入逻辑，完整移植安排在前两项之后。 | [a1bc8fc1](https://github.com/GTNewHorizons/Angelica/commit/a1bc8fc1) |
 

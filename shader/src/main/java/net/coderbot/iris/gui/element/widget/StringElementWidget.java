@@ -4,6 +4,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.NavigationController;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.StringOption;
 import net.coderbot.iris.shaderpack.option.menu.OptionMenuStringOptionElement;
 
@@ -26,11 +27,7 @@ public class StringElementWidget extends BaseOptionElementWidget<OptionMenuStrin
 	public void init(ShaderPackScreen screen, NavigationController navigation) {
 		super.init(screen, navigation);
 
-		// The yet-to-be-applied value that has been queued (if that is the case)
-		// Might be equal to the applied value
 		final String actualPendingValue = this.element.getPendingOptionValues().getStringValueOrDefault(this.option.getName());
-
-		// The value currently in use by the shader pack
 		this.appliedValue = this.element.getAppliedOptionValues().getStringValueOrDefault(this.option.getName());
 
 		this.setLabel(GuiUtil.translateOrDefault(this.option.getName(), "option." + this.option.getName()));
@@ -72,8 +69,19 @@ public class StringElementWidget extends BaseOptionElementWidget<OptionMenuStrin
 		return this.option.getAllowedValues().get(this.valueIndex);
 	}
 
+	ShaderOptionEdit beginEdit() {
+		RealtimeSettings settings = Iris.getCurrentPack()
+			.map(pack -> pack.getShaderPackOptions().getRealtimeSettings()).orElse(RealtimeSettings.NONE);
+		return new ShaderOptionEdit(settings, option.getName(), appliedValue);
+	}
+
+	void commit(ShaderOptionEdit edit, boolean closing) {
+		edit.commit(getValue(), Iris.getShaderPackOptionQueue(), Iris::saveShaderPackConfig,
+			closing || Iris.shouldResetShaderPackOptionsOnNextReload() ? null : screen::applyChanges);
+	}
+
 	protected void queue() {
-		Iris.getShaderPackOptionQueue().put(this.option.getName(), this.getValue());
+		commit(beginEdit(), false);
 	}
 
 	@Override

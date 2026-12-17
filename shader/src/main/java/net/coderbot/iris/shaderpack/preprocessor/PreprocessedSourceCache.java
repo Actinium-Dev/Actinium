@@ -2,6 +2,7 @@ package net.coderbot.iris.shaderpack.preprocessor;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import net.coderbot.iris.shaderpack.StringPair;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -30,6 +31,13 @@ final class PreprocessedSourceCache {
 		}
 
 		return withDefines(ShaderDiskCache.key("iris-preprocess").str(kind).bytes(contentHash), defines);
+	}
+
+	@Nullable
+	static ShaderDiskCache.Key key(String kind, byte[] contentHash, Iterable<StringPair> defines, RealtimeSettings realtime) {
+		// Identical expanded option names can require different GLSL uniform types.
+		final ShaderDiskCache.Key key = key(kind, contentHash, defines);
+		return key == null || realtime.isEmpty() ? key : key.sortedStrs(realtime.signature());
 	}
 
 	/**

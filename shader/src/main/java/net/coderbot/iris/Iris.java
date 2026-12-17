@@ -69,6 +69,7 @@ import java.io.UncheckedIOException;
 import java.lang.ref.SoftReference;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemAlreadyExistsException;
@@ -80,6 +81,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -622,22 +624,13 @@ public class Iris {
             final PreparedPack prepared = takePreparedPack(name, packState);
             currentPack = prepared != null ? prepared.pack() : new ShaderPack(shaderPackPath, changedConfigs, environmentDefines);
             currentPackState = packState;
-            RetainedPrograms.useConfiguration(packState);
-
-            final MutableOptionValues changedConfigsValues = currentPack.getShaderPackOptions().getOptionValues().mutableCopy();
-
-            final Properties configsToSave = new Properties();
-            for (var iterator = FastutilIterators.fastIterator(changedConfigsValues.getBooleanValues()); iterator.hasNext(); ) {
-                var entry = iterator.next();
-                configsToSave.setProperty(entry.getKey(), Boolean.toString(entry.getBooleanValue()));
-            }
-            changedConfigsValues.getStringValues().forEach(configsToSave::setProperty);
-
-            tryUpdateConfigPropertiesFile(shaderPackConfigTxt, configsToSave);
-
+            final var options = currentPack.getShaderPackOptions();
+            final Properties configsToSave = saveShaderPackConfig(options.getOptionValues(), shaderPackConfigTxt);
+            final var realtime = options.getRealtimeSettings();
             currentPackSettings = irisConfig.shouldSaveCompiledShaders()
-                ? describeSettings(name, shaderPackRoot, configsToSave, environmentDefines, false)
+                ? describeSettings(name, shaderPackRoot, realtime.withSourceValues(configsToSave), environmentDefines, false)
                 : null;
+            RetainedPrograms.useConfiguration(currentPackSettings != null ? currentPackSettings : packState);
         } catch (Exception e) {
             logger.error("Failed to load the shaderpack \"{}\"!", name);
             logger.error("", e);
@@ -807,23 +800,48 @@ public class Iris {
         return properties;
     }
 
-    private static void tryUpdateConfigPropertiesFile(Path path, Properties properties) {
+    /** Save applied values without committing pending changes that need a reload. */
+    public static void saveShaderPackConfig() {
+        if (currentPack == null) return;
+        // The modified pack can no longer be reused under its original configuration.
+        currentPackState = null;
+        final PackPreview preview = packPreviews.remove(currentPackName);
+        if (preview != null) closeQuietly(preview.fileSystem);
+        currentPack.refreshProfileInfo();
+        saveShaderPackConfig(currentPack.getShaderPackOptions().getOptionValues(), getShaderpacksDirectory().resolve(currentPackName + ".txt"));
+    }
+
+    static Properties saveShaderPackConfig(OptionValues options, Path path) {
+        final MutableOptionValues values = options.mutableCopy();
+        final Properties properties = new Properties();
+        for (var iterator = FastutilIterators.fastIterator(values.getBooleanValues()); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            properties.setProperty(entry.getKey(), Boolean.toString(entry.getBooleanValue()));
+        }
+        values.getStringValues().forEach(properties::setProperty);
+
         try {
             if (properties.isEmpty()) {
-                // Delete the file or don't create it if there are no changed configs
-                if (Files.exists(path)) {
-                    Files.delete(path);
-                }
-
-                return;
+                Files.deleteIfExists(path);
+                return properties;
             }
-
-            try (OutputStream out = Files.newOutputStream(path)) {
-                properties.store(out, null);
+            final Path temp = Files.createTempFile(path.getParent(), "shader-options-", ".tmp");
+            try {
+                try (OutputStream out = Files.newOutputStream(temp)) {
+                    properties.store(out, null);
+                }
+                try {
+                    Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temp);
             }
         } catch (IOException e) {
-            // TODO: Better error handling
+            logger.error("Failed to save shader pack configuration at {}", path, e);
         }
+        return properties;
     }
 
     public static boolean isValidShaderpack(Path pack) {
@@ -1210,7 +1228,7 @@ public class Iris {
     private static final class PackPreview {
         private final String packName;
         private final Path root;
-        private final String settings;
+        private String settings;
         private List<String> folderNames;
         private final Properties configs;
         private final List<StringPair> defines;
@@ -1260,7 +1278,8 @@ public class Iris {
         final Map<String, ProgramSet> programs = ensurePrograms(preview);
         if (programs == null) return null;
         final ObjectArrayList<String> folderNames = new ObjectArrayList<>(programs.keySet());
-        writeFolderList(packName, settings, folderNames);
+        // Realtime packs need their parsed option types and comparison baselines to identify compiled folders.
+        if (settings.equals(preview.settings)) writeFolderList(packName, settings, folderNames);
         preview.folderNames = folderNames;
         return preview;
     }
@@ -1275,7 +1294,10 @@ public class Iris {
     }
 
     @Nullable
-    private static LoadedPrograms loadPrograms(String packName, Path root, Properties configs, List<StringPair> defines) {
+    private static Map<String, ProgramSet> ensurePrograms(PackPreview preview) {
+        if (preview.programs != null) return preview.programs;
+        final String packName = preview.packName;
+        final Path root = preview.root;
         FileSystem fileSystem = null;
         try {
             final Path shaders;
@@ -1292,27 +1314,26 @@ public class Iris {
             }
 
             final Map<String, String> changedConfigs = new Object2ObjectOpenHashMap<>();
-            for (String key : configs.stringPropertyNames()) {
-                changedConfigs.put(key, configs.getProperty(key));
+            for (String key : preview.configs.stringPropertyNames()) {
+                changedConfigs.put(key, preview.configs.getProperty(key));
             }
 
-            final ShaderPack pack = new ShaderPack(shaders, changedConfigs, defines);
-            return new LoadedPrograms(new LinkedHashMap<>(pack.getEveryProgramSet()), fileSystem);
+            final ShaderPack pack = new ShaderPack(shaders, changedConfigs, preview.defines);
+            final var realtime = pack.getShaderPackOptions().getRealtimeSettings();
+            if (!realtime.isEmpty()) {
+                final Properties sourceValues = realtime.withSourceValues(preview.configs);
+                final String settings = describeSettings(packName, root, sourceValues, preview.defines, false);
+                if (settings == null) throw new IOException("Cannot fingerprint shader pack " + packName);
+                preview.settings = settings;
+            }
+            preview.programs = new LinkedHashMap<>(pack.getEveryProgramSet());
+            preview.fileSystem = fileSystem;
+            return preview.programs;
         } catch (Exception e) {
             logger.error("Failed to read shader pack '{}' for precompiling", packName, e);
             closeQuietly(fileSystem);
             return null;
         }
-    }
-
-    @Nullable
-    private static Map<String, ProgramSet> ensurePrograms(PackPreview preview) {
-        if (preview.programs != null) return preview.programs;
-        final LoadedPrograms loaded = loadPrograms(preview.packName, preview.root, preview.configs, preview.defines);
-        if (loaded == null) return null;
-        preview.programs = loaded.programs();
-        preview.fileSystem = loaded.fileSystem();
-        return preview.programs;
     }
 
     @Nullable
@@ -1359,9 +1380,6 @@ public class Iris {
         }
     }
 
-    private record LoadedPrograms(Map<String, ProgramSet> programs, FileSystem fileSystem) {
-    }
-
     private record PreparedPack(String settings, ShaderPack pack, @Nullable FileSystem fileSystem) {
     }
 
@@ -1372,7 +1390,8 @@ public class Iris {
             for (byte b : digest) {
                 hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
             }
-            return hex.toString();
+            // Older folder lists used raw option values even for packs declaring realtime options.
+            return "v2:" + hex;
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
