@@ -50,7 +50,7 @@ public class HeaderEntry extends BaseEntry {
         this.exportButton = new IrisElementRow.IconButtonElement(GuiUtil.Icon.EXPORT, GuiUtil.Icon.EXPORT_COLORED, this::exportSettingsButtonClicked);
 
         this.utilityButtons.add(this.importButton, 15).add(this.exportButton, 15)
-            .add(this.resetButton, Math.max(MIN_SIDE_BUTTON_WIDTH, Minecraft.getMinecraft().fontRenderer.getStringWidth((RESET_BUTTON_TEXT_INACTIVE) + 8)));
+            .add(this.resetButton, Math.max(MIN_SIDE_BUTTON_WIDTH, Minecraft.getMinecraft().fontRenderer.getStringWidth(RESET_BUTTON_TEXT_INACTIVE) + 8));
 
         this.screen = screen;
         this.text = text;
@@ -61,7 +61,9 @@ public class HeaderEntry extends BaseEntry {
         final int tickDelta = 0;
         final FontRenderer font = Minecraft.getMinecraft().fontRenderer;
 
-        this.screen.drawCenteredString(font, text, x + (int) (slotWidth * 0.5), y + 5, 0xFFFFFF);
+        int left = x + (backButton == null ? 0 : backButton.getWidth()) + 5;
+        int right = x + slotWidth - 3 - utilityButtons.getWidth();
+        screen.drawScrollingText(text, x + slotWidth / 2, left, right - 5, y + 5, 0xFFFFFF);
 
         GuiUtil.bindIrisWidgetsTexture();
 
@@ -125,8 +127,6 @@ public class HeaderEntry extends BaseEntry {
     }
 
     private boolean importSettingsButtonClicked(IrisElementRow.IconButtonElement button) {
-        //			// Displaying a dialog when the game is full-screened can cause severe issues
-        //			// https://github.com/IrisShaders/Iris/issues/1258
         return true;
     }
 

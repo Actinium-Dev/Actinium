@@ -24,6 +24,8 @@
 
 **验证** 使用仅版本号不同的两个长名称，确认能读到末尾。切换 GUI 缩放并缩小窗口，检查文字始终位于按钮之间，短名称保持居中静止。
 
+**验证记录** 滚动位置测试覆盖短标题居中、两侧按钮占位、加粗后溢出及往返显示首尾。6 项 OpenGL 裁剪测试通过。不同 GUI 缩放下的列表与设置页显示效果待实机确认。
+
 ### 4. 在 SDL GPU 后端支持文件拖放
 
 `ShaderPackScreen` 通过渲染后端接收拖放事件。OpenGL 后端已委托给窗口后端，`SDLGPURenderBackend` 仍使用默认空实现。复用现有窗口后端的监听和事件队列，将文件交给当前页面的导入逻辑。[Angelica 48b8d875](https://github.com/GTNewHorizons/Angelica/commit/48b8d875)
