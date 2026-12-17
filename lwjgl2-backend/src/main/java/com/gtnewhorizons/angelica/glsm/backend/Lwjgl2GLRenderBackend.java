@@ -1458,6 +1458,11 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public long availableVideoMemoryBytes() {
+        return availableVideoMemoryBytes(caps != null && caps.GL_ATI_meminfo, caps != null && caps.GL_NVX_gpu_memory_info);
+    }
+
+    @Override
     public int getInteger(int pname) {
         return GL11.glGetInteger(pname);
     }

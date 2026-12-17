@@ -12,6 +12,8 @@
 
 **验证** 在两类显卡上分别核对驱动查询值和分配前的判定。用模拟值验证申请大小等于、超过可用量及缺少扩展的情况，避免实际耗尽显存。
 
+2026-12-17，基于 `5ec97e43d` 接入 LWJGL 2 和 LWJGL 3 的可用显存查询。加载光影包时逐个检查缓冲区，按实际分辨率计算相对尺寸。Windows、Java 25、RTX 5070 Laptop 上，OpenGL 测试中后端与 NVX 驱动查询均返回 6,433,951,744 字节。AMD 查询和缺少扩展的情况使用模拟数据验证，AMD 实机待测。
+
 ### 2. 支持光影包 SSBO 绑定点 0 至 12
 
 `ShaderProperties` 目前拒绝大于 8 的索引，SDL GPU 后端报告 8 个绑定点。将光影包声明范围扩展为 `bufferObject.0` 至 `bufferObject.12`，按设备实际支持的数量检查索引。同步核对 SDL GPU 的绑定表、Vulkan 着色器转换和内部纹理缓冲区占用的槽位。[Angelica dfac2bf4](https://github.com/GTNewHorizons/Angelica/commit/dfac2bf4)

@@ -696,7 +696,7 @@ public class RenderSystem {
     }
 
     public static long getVRAM() {
-        return 4294967296L;
+        return RENDER_BACKEND.availableVideoMemoryBytes();
     }
 
     public static void clearTexImage(int texture, int target, int level, int format, int type) {

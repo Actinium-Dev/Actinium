@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-16。
+最后更新：2026-12-17。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -374,6 +374,16 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Solas Shader                      | V3.7b         | 部分    | Immersive Engineering 0.12-98 Garden Cloche（泥土 + 种子）玻璃半透明，issue #197，用户确认（2026-09-30） | 其他渲染路径未验证 | `fix/ie-cloche-transparency` (`c318ed54` 基线) |
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
+
+### 光影包 SSBO 清零
+
+光影包首次分配 SSBO 或在窗口缩放后重建相对尺寸的 SSBO 时，
+`ShaderStorageBuffer.allocate()` 使用 `GL_BYTE` 向 `GL_R8` 写入零值。在 NVIDIA 621.47 上，
+驱动转换后每个字节读回 `0x01`。改用与目标格式匹配的 `GL_UNSIGNED_BYTE` 后，每个字节均为零。
+
+2026-12-17，Windows、Java 25、RTX 5070 Laptop、OpenGL 4.6，基于 `d3aedbce1` 加本次修复。
+`ShaderStorageBufferGLTest` 在修复前读回 `0x01010101`，修复后通过。使用 `465-Relative-SSBO.zip`
+在 5 个分辨率下逐字节核对固定和相对尺寸的缓冲区，结果均为零。用户已在游戏内确认修复。
 
 ### 开启光影后实体纹理错乱
 
