@@ -45,7 +45,8 @@ public final class ContextState {
     /** Reuses CPU texture conversion memory after each upload copies it into transfer storage. */
     public final PixelUploadWorkspace pixelUploads = new PixelUploadWorkspace();
 
-    public static final int MAX_INDEXED_BUFFERS = 16;
+    // Voxelization and vertex replay use GL bindings 16 to 20 before SDL remaps them to dense slots.
+    public static final int MAX_INDEXED_BUFFERS = 32;
     public static final int MAX_IMAGE_UNITS = 8;
     public static final int MAX_SAMPLERS = 16;
     public static final int MAX_STORAGE_BUFFERS_PER_STAGE = 8;

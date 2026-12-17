@@ -12,6 +12,7 @@ import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
@@ -23,12 +24,15 @@ import java.nio.ByteBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ChunkVoxelizationInputsGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
     @CsvSource({"vec3,at_midBlock,false", "vec4,at_midBlock,false", "vec4,sampleValue,false",
         "vec3,at_midBlock,true", "vec4,at_midBlock,true", "vec4,sampleValue,true"})
     void computeFetchMatchesTheVertexStageAcrossLayouts(String type, String name, boolean macros) {
+        assumeTrue(GL.getCapabilities().OpenGL43 && GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)
+            > RwImageStoreExtractor.VG_RANGES_SSBO_BINDING);
         String source = """
             #version 430 core
             %s

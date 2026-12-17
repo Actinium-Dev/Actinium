@@ -263,6 +263,8 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
 
     private void assertBindingsRestored(boolean ranged) {
         assumeTrue(GL.getCapabilities().OpenGL43, "SSBO bindings require OpenGL 4.3");
+        assumeTrue(GLSMQueries.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)
+            > RwImageStoreExtractor.VG_RANGES_SSBO_BINDING);
         RenderRegion region = this.populate(0, SOLID).getRegion();
         int vertexSlot = RwImageStoreExtractor.VG_VBUF_SSBO_BINDING;
         int rangeSlot = RwImageStoreExtractor.VG_RANGES_SSBO_BINDING;
