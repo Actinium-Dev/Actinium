@@ -36,6 +36,8 @@
 
 **验证** 使用将该标识映射为醒目颜色的测试光影包，在普通绘制和批量绘制下观察相邻实体。仅脚下的圆形阴影应变色，实体模型、手持物品和后续绘制的对象应显示原色。
 
+**验证记录** 实体阴影投影测试覆盖 `minecraft:entity_shadow` 映射，模拟更新 uniform 失败后，实体和物品 ID 均恢复至绘制前的值。8 项 OpenGL 阴影实例测试通过。普通与批量绘制的实际着色待实机确认。
+
 ### 6. 为实体和方块实体选择独立的投影程序
 
 在阴影贴图绘制阶段，为实体选择 `shadow_entities`，为方块实体选择 `shadow_block`。光影包缺少某个专用程序时，该类对象使用 `shadow`。检查程序发现、异步编译、绘制阶段切换和阴影重放。地形与半透明地形分别沿用 `shadow` 和 `shadow_water`。[Angelica a60cd131](https://github.com/GTNewHorizons/Angelica/commit/a60cd131)
