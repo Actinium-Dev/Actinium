@@ -20,9 +20,17 @@ public enum RenderCondition {
 	HAND_TRANSLUCENT,
 	RAIN_SNOW,
 	WORLD_BORDER,
+	SHADOW_ENTITIES,
+	SHADOW_BLOCK,
 	SHADOW_TRANSLUCENT,
-	// NB: Must be last due to implementation details of DeferredWorldRenderingPipeline
-    SHADOW;
+	SHADOW;
+
+	public boolean isShadow() {
+		return switch (this) {
+			case SHADOW, SHADOW_ENTITIES, SHADOW_BLOCK, SHADOW_TRANSLUCENT -> true;
+			default -> false;
+		};
+	}
 
     /**
      * Shared declaration-order values; callers must not modify this array.
