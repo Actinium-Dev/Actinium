@@ -48,7 +48,7 @@ public class ShaderStorageBuffer {
 		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, id);
 		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
 		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, size, 0);
-		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, size, GL11.GL_RED, GL11.GL_BYTE, new int[]{0});
+		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, size, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, new int[]{0});
 		bind();
 	}
 
