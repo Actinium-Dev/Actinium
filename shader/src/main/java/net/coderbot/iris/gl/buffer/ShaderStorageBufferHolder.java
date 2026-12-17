@@ -20,22 +20,27 @@ public class ShaderStorageBufferHolder {
 		cachedHeight = height;
 		buffers = new ShaderStorageBuffer[Collections.max(overrides.keySet()) + 1];
 		try {
-			overrides.forEach((index, bufferInfo) -> {
-				if (index > SamplerLimits.get().getMaxShaderStorageUnits()) {
-					throw new IllegalStateException("SSBO index " + index + " exceeds device limit "
-						+ SamplerLimits.get().getMaxShaderStorageUnits());
-				}
-				long bytes = bufferInfo.allocationBytes(width, height);
-				checkAvailableMemory(bytes, RenderSystem.getVRAM());
-				buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
-				buffers[index].allocate(bytes);
-			});
+			allocateBuffers(overrides, width, height);
 		} catch (RuntimeException e) {
 			destroyBuffers();
 			throw e;
 		} finally {
 			GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
 		}
+	}
+
+	private void allocateBuffers(Int2ObjectArrayMap<ShaderStorageInfo> overrides, int width, int height) {
+		overrides.forEach((index, bufferInfo) -> {
+			long bytes = bufferInfo.allocationBytes(width, height);
+			checkAvailableMemory(bytes, RenderSystem.getVRAM());
+
+			if (index > SamplerLimits.get().getMaxShaderStorageUnits()) {
+				throw new IllegalStateException("We don't have enough SSBO units??? (index: " + index + ", max: " + SamplerLimits.get().getMaxShaderStorageUnits());
+			}
+
+			buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
+			buffers[index].allocate(bytes);
+		});
 	}
 
 	static void checkAvailableMemory(long requested, long available) {
