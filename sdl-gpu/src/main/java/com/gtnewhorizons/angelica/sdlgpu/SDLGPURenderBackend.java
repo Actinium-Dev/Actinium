@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.MainThreadPump;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.backend.SdlFileDropWatcher;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -548,9 +549,30 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
+    public boolean supportsFileDrop() {
+        return true;
+    }
+
+    @Override
+    public void startFileDrop() {
+        SdlFileDropWatcher.start(device.getClaimedWindow());
+    }
+
+    @Override
+    public void stopFileDrop() {
+        SdlFileDropWatcher.stop();
+    }
+
+    @Override
+    public List<String> pollDroppedFiles() {
+        return SdlFileDropWatcher.pollDroppedFiles();
+    }
+
+    @Override
     public void shutdown() {
         if (shutdown) return;
         shutdown = true;
+        stopFileDrop();
         if (presenter != null) presenter.drain();
         frameManager.destroyFinalTarget();
         if (splashTarget != null) {
