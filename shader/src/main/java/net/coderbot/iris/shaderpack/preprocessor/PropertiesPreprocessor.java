@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.StringPair;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import org.anarres.cpp.Feature;
 import org.anarres.cpp.LexerException;
@@ -18,16 +19,25 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 public class PropertiesPreprocessor {
 	// Derived from ShaderProcessor.glslPreprocessSource, which is derived from GlShader from Canvas, licenced under LGPL
 	public static String preprocessSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
+		return preprocessSource(source, shaderPackOptions, environmentDefines, RealtimeSettings.NONE);
+	}
+
+	public static String preprocessSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines,
+										  RealtimeSettings realtime) {
 		if (source.contains(PropertyCollectingListener.PROPERTY_MARKER) || source.contains("IRIS_PASSTHROUGHBACKSLASH")) {
 			throw new RuntimeException("Some shader author is trying to exploit internal Iris implementation details, stop!");
 		}
 
         final ObjectArrayList<String> booleanValues = getBooleanValues(shaderPackOptions);
 		final Map<String, String> stringValues = getStringValues(shaderPackOptions);
+		if (!realtime.isEmpty()) {
+			stringValues.replaceAll((name, value) -> Objects.requireNonNullElse(realtime.sourceValue(name), value));
+		}
 
         final List<StringPair> macros = new ObjectArrayList<>();
         final var booleanValuesSize = booleanValues.size();
@@ -48,12 +58,7 @@ public class PropertiesPreprocessor {
 		}
 
 		try (Preprocessor pp = new Preprocessor()) {
-			// jcpp lexes macro values inside addMacro through an internal lexer source that has
-			// no listener attached, so lexer warnings (e.g. "Decimal constant starts with 0, but
-			// not octal") throw LexerException from addMacro itself; the preprocessor listener is
-			// never consulted there. A single bad define must not fail the whole pack load
-			// (production: ACTINIUM_VERSION=000058359 from version alpha-0.0.5-da83c59), so the
-			// offending macro is skipped with a warning and processing continues.
+			// jcpp lexes macro values without a listener, so malformed octal literals throw even on warnings.
             for (int valueIndex = 0; valueIndex < booleanValuesSize; valueIndex++) {
                 String value = (String) booleanValuesArray[valueIndex];
 				pp.addMacro(value);
@@ -93,8 +98,6 @@ public class PropertiesPreprocessor {
 
 		final Preprocessor preprocessor = new Preprocessor();
 
-		// See the comment in the other preprocessSource overload: addMacro throws on lexer
-		// warnings regardless of any listener, so skip the offending macro instead of failing.
 		for (StringPair envDefine : environmentDefines) {
 			try {
 				preprocessor.addMacro(envDefine.getKey(), envDefine.getValue());
@@ -111,11 +114,8 @@ public class PropertiesPreprocessor {
 		PropertyCollectingListener listener = new PropertyCollectingListener();
 		preprocessor.setListener(listener);
 
-		// This removes trailing whitespace on lines, fixing an issue with whitespace after
-		// line continuations (see PreprocessorTest#testWeirdPropertiesLineContinuation)
-		// Required for Voyager Shader
+		// Voyager has whitespace after continuation markers. Preserve those markers for Properties.load.
 		source = cleanLines(source);
-		// TODO: This is a horrible fix to trick the preprocessor into not seeing the backslashes during processing. We need a better way to do this.
 		source = source.replace("\\", "IRIS_PASSTHROUGHBACKSLASH");
 
 		preprocessor.addInput(new StringLexerSource(source, true));
@@ -143,20 +143,21 @@ public class PropertiesPreprocessor {
 		.map(command -> "#" + command.name().replace("PP_", "").toLowerCase(Locale.ROOT))
 		.toArray(String[]::new);
 
-	/**
-	 * Trims every line, drops the empty ones and joins the rest with {@code \n} plus a trailing newline, without
-	 * allocating a list and a string per line the way the stream pipeline did.
-	 *
-	 * <p>Every separator {@code \R} matches also breaks a line here: a pack that ships a file with vertical tabs or
-	 * a Unicode line separator must split at the same places it always did.
-	 */
+	/** Keeps directive line numbers intact for realtime option diagnostics. */
+	public static String directiveLines(String source) {
+		return cleanLines(source, true);
+	}
+
 	static String cleanLines(String source) {
+		return cleanLines(source, false);
+	}
+
+	private static String cleanLines(String source, boolean directivesOnly) {
 		final StringBuilder out = new StringBuilder(source.length());
-		boolean first = true;
 		int start = 0;
 		final int length = source.length();
 
-		while (start <= length) {
+		while (start < length) {
 			int end = start;
 
 			while (end < length && !isLineBreak(source.charAt(end))) {
@@ -165,13 +166,10 @@ public class PropertiesPreprocessor {
 
 			final String line = source.substring(start, end).trim();
 
-			if (!line.isEmpty()) {
-				if (!first) {
-					out.append('\n');
-				}
-
-				first = false;
-				out.append(cleanLine(line));
+			if (directivesOnly) {
+				out.append(isDirective(line) ? line : "").append('\n');
+			} else if (!line.isEmpty()) {
+				out.append(cleanLine(line)).append('\n');
 			}
 
 			// \R matches \r\n as one break, so the \n must not start another empty line.
@@ -182,27 +180,29 @@ public class PropertiesPreprocessor {
 			start = end + 1;
 		}
 
-		return out.append('\n').toString();
+		return out.isEmpty() ? "\n" : out.toString();
 	}
 
 	private static boolean isLineBreak(char c) {
 		return c == '\n' || c == '\r' || c == '\u000B' || c == '\f' || c == '\u0085' || c == '\u2028' || c == '\u2029';
 	}
 
+	private static boolean isDirective(String line) {
+		if (!line.startsWith("#")) {
+			return false;
+		}
+		for (String prefix : DIRECTIVE_PREFIXES) {
+			if (line.startsWith(prefix)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static String cleanLine(String line) {
 		if (line.startsWith("#")) {
-			for (String prefix : DIRECTIVE_PREFIXES) {
-				if (line.startsWith(prefix)) {
-					return line;
-				}
-			}
-
-			return "";
+			return isDirective(line) ? line : "";
 		}
-
-		// In PropertyCollectingListener we suppress "unknown preprocessor directive errors" and
-		// assume the line to be a comment, since in .properties files `#` also functions as a comment
-		// marker.
 		return line.indexOf('#') < 0 ? line : line.replace("#", "");
 	}
 

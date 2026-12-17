@@ -5,11 +5,13 @@ import net.coderbot.iris.shaderpack.option.menu.OptionMenuStringOptionElement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
+import org.jetbrains.annotations.Nullable;
 
 public class SliderElementWidget extends StringElementWidget {
 	private static final int PREVIEW_SLIDER_WIDTH = 4;
 
-	private boolean mouseDown = false;
+	private @Nullable ShaderOptionEdit drag;
+	private int x, y, width, height;
 
 	public SliderElementWidget(OptionMenuStringOptionElement element) {
 		super(element);
@@ -17,12 +19,20 @@ public class SliderElementWidget extends StringElementWidget {
 
 	@Override
 	public void drawScreen(int x, int y, int width, int height, int mouseX, int mouseY, float tickDelta, boolean hovered) {
+		this.x = x;
+		this.y = y;
+		this.width = width;
+		this.height = height;
+		if (drag != null) {
+			drawDragged(mouseX);
+			return;
+		}
 		this.updateRenderParams(width, 35);
 
 		if (!hovered) {
 			this.renderOptionWithValue(x, y, width, height, false, (float)valueIndex / (valueCount - 1), PREVIEW_SLIDER_WIDTH);
 		} else {
-			this.renderSlider(x, y, width, height, mouseX, mouseY, tickDelta);
+			this.renderSlider();
 		}
 
 		if (GuiScreen.isShiftKeyDown()) {
@@ -30,45 +40,55 @@ public class SliderElementWidget extends StringElementWidget {
 		} else if (!this.screen.isDisplayingComment()) {
 			renderTooltip(this.unmodifiedLabel, mouseX, mouseY, hovered);
 		}
-
-		if (this.mouseDown) {
-			// The drag keeps tracking the cursor even when it leaves the row or widget,
-			// so the handle follows the mouse one-to-one; it only ends on mouse release
-			// (release events are broadcast to every widget, see ElementRowEntry).
-			whileDragging(x, width, mouseX);
-		}
 	}
 
-	private void renderSlider(int x, int y, int width, int height, int mouseX, int mouseY, float tickDelta) {
+	public boolean isRealtimeDrag() {
+		return drag != null && drag.canPreview();
+	}
+
+	public void drawDragged(int mouseX) {
+		int index = indexAt(mouseX);
+		if (index != valueIndex) {
+			preview(index);
+		}
+		renderSlider();
+	}
+
+	private void renderSlider() {
 		GuiUtil.bindIrisWidgetsTexture();
 
 		GuiUtil.drawButton(x, y, width, height, false, false);
 		GuiUtil.drawButton(x + 2, y + 2, width - 4, height - 4, false, true);
 
 		final int sliderPos = SliderGeometry.sliderXForIndex(x, width, valueIndex, valueCount);
-		GuiUtil.drawButton(sliderPos, y + 4, SliderGeometry.ACTIVE_SLIDER_WIDTH, height - 8, this.mouseDown, false);
+		GuiUtil.drawButton(sliderPos, y + 4, SliderGeometry.ACTIVE_SLIDER_WIDTH, height - 8, drag != null, false);
 
 		final FontRenderer font = Minecraft.getMinecraft().fontRenderer;
 		font.drawStringWithShadow(this.valueLabel, (int)(x + (width * 0.5)) - (int)(font.getStringWidth(this.valueLabel) * 0.5), y + 7, 0xFFFFFF);
 	}
 
-	private void whileDragging(int x, int width, int mouseX) {
-		final int newValueIndex = SliderGeometry.valueIndexForMouseX(mouseX, x, width, valueCount);
+	private int indexAt(int mouseX) {
+		return SliderGeometry.valueIndexForMouseX(mouseX, x, width, valueCount);
+	}
 
-		if (valueIndex != newValueIndex) {
-			this.valueIndex = newValueIndex;
+	private void preview(int index) {
+		valueIndex = index;
+		drag.preview(getValue());
+		updateLabels();
+	}
 
-			this.updateLabels();
+	public void finishDrag(boolean closing) {
+		ShaderOptionEdit edit = drag;
+		drag = null;
+		commit(edit, closing);
+		if (!closing) {
+			navigation.refresh();
 		}
 	}
 
-	private void onReleased() {
-		mouseDown = false;
-
-		this.queue();
-		this.navigation.refresh();
-
-		GuiUtil.playButtonClickSound();
+	public void cancelDrag() {
+		drag.cancel();
+		drag = null;
 	}
 
 	@Override
@@ -83,20 +103,23 @@ public class SliderElementWidget extends StringElementWidget {
 				return true;
 			}
 
-			mouseDown = true;
+			drag = beginEdit();
+			screen.startDrag(this);
+			preview(indexAt(mouseX));
 			GuiUtil.playButtonClickSound();
 
 			return true;
 		}
 
-		// Do not use base widget's button click behavior
 		return false;
 	}
 
 	@Override
 	public boolean mouseReleased(double mx, double my, int button) {
-		if (button == 0 && this.mouseDown) {
-			this.onReleased();
+		if (button == 0 && drag != null) {
+			valueIndex = indexAt((int) mx);
+			finishDrag(false);
+			GuiUtil.playButtonClickSound();
 
 			return true;
 		}

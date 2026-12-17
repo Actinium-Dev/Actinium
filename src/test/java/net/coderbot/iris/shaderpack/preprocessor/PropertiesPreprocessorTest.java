@@ -76,6 +76,14 @@ class PropertiesPreprocessorTest {
     }
 
     @Test
+    void directiveLinesPreserveLocationsAndIgnorePropertyText() {
+        String source = "# 08/33/58 - Cyan-blue\r\n\r\n  #define LIMIT 1  \u0085#if QUALITY > LIMIT\n"
+            + "block.1 = stone #if OTHER\n  #endif\n";
+
+        assertEquals("\n\n#define LIMIT 1\n#if QUALITY > LIMIT\n\n#endif\n", PropertiesPreprocessor.directiveLines(source));
+    }
+
+    @Test
     void cleanLinesSplitsOnEveryLineBreakRegexSeparator() {
         // \R covers more than \r and \n; a pack using any of these must still be split into the same lines.
         String result = PropertiesPreprocessor.cleanLines(

@@ -10,18 +10,22 @@ import net.coderbot.iris.shaderpack.option.values.OptionValues;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 
-/**
- * A helper class that dispatches all the heavy lifting needed to discover, merge, and apply shader pack options to
- * an existing {@link IncludeGraph}.
- */
+/** Shares the pack's resolved options between source transforms and live uniforms. */
 public class ShaderPackOptions {
 	private final OptionSet optionSet;
-	private final OptionValues optionValues;
+	private final MutableOptionValues optionValues;
 	private final IncludeGraph includes;
+	private final RealtimeSettings realtimeSettings;
 
 	public ShaderPackOptions(IncludeGraph graph, Map<String, String> changedConfigs) {
+		this(graph, changedConfigs, new Properties(), Map.of());
+	}
+
+	public ShaderPackOptions(IncludeGraph graph, Map<String, String> changedConfigs,
+			Properties realtimeProperties, Map<String, String> propertiesSources) {
         Map<AbsolutePackPath, OptionAnnotatedSource> allAnnotations = new Object2ObjectOpenHashMap<>();
 		OptionSet.Builder setBuilder = OptionSet.builder();
 
@@ -48,8 +52,12 @@ public class ShaderPackOptions {
 
 		this.optionSet = setBuilder.build();
 		this.optionValues = new MutableOptionValues(optionSet, changedConfigs);
+		this.realtimeSettings = RealtimeSettings.create(realtimeProperties, optionSet, graph, propertiesSources, optionValues);
+		this.includes = graph.map(path -> allAnnotations.get(path).asTransform(optionValues, realtimeSettings));
+	}
 
-		this.includes = graph.map(path -> allAnnotations.get(path).asTransform(optionValues));
+	public RealtimeSettings getRealtimeSettings() {
+		return realtimeSettings;
 	}
 
 	public OptionSet getOptionSet() {
