@@ -2,22 +2,41 @@ package net.coderbot.iris.pipeline;
 
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
+import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
+import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DeferredWorldRenderingPipelineInputTest {
-    @Test
-    void shadowProgramsAlwaysReceiveTextureAndLightmapInputs() {
-        InputAvailability liveInputs = new InputAvailability(true, false, false);
+    @ParameterizedTest
+    @CsvSource({
+        "TERRAIN_SOLID,,              SHADOW,             Shadow",
+        "TERRAIN_CUTOUT,,             SHADOW,             Shadow",
+        "TERRAIN_CUTOUT_MIPPED,,      SHADOW,             Shadow",
+        "TERRAIN_TRANSLUCENT,,        SHADOW_TRANSLUCENT, ShadowWater",
+        "TRIPWIRE,,                   SHADOW_TRANSLUCENT, ShadowWater",
+        "ENTITIES,,                   SHADOW_ENTITIES,    ShadowEntities",
+        "BLOCK_ENTITIES,,             SHADOW_BLOCK,       ShadowBlock",
+        "BLOCK_ENTITIES, BEACON_BEAM, SHADOW_ENTITIES,    ShadowEntities"
+    })
+    void shadowPhasesSelectProgramsWithTextureAndLightmap(WorldRenderingPhase phase, SpecialCondition special,
+                                                         RenderCondition expectedCondition, ProgramId expectedProgram) {
+        RenderCondition condition = DeferredWorldRenderingPipeline.shadowCondition(phase, special);
+        assertEquals(expectedCondition, condition);
+        assertTrue(condition.isShadow());
 
-        for (RenderCondition condition : new RenderCondition[] {
-                RenderCondition.SHADOW, RenderCondition.SHADOW_TRANSLUCENT}) {
-            InputAvailability shadowInputs = DeferredWorldRenderingPipeline.inputsFor(condition, liveInputs);
-
-            assertTrue(shadowInputs.texture);
-            assertTrue(shadowInputs.lightmap);
+        for (InputAvailability liveInputs : DeferredWorldRenderingPipeline.INPUT_AVAILABILITIES) {
+            InputAvailability inputs = DeferredWorldRenderingPipeline.inputsFor(condition, liveInputs);
+            assertTrue(inputs.texture);
+            assertTrue(inputs.lightmap);
+            assertEquals(expectedProgram, DeferredWorldRenderingPipeline.gbufferProgramId(
+                DeferredWorldRenderingPipeline.PROGRAM_IDS, condition, inputs));
         }
     }
 
@@ -25,6 +44,10 @@ class DeferredWorldRenderingPipelineInputTest {
     void nonShadowProgramsKeepLiveInputs() {
         InputAvailability liveInputs = new InputAvailability(true, false, false);
 
-        assertSame(liveInputs, DeferredWorldRenderingPipeline.inputsFor(RenderCondition.ENTITIES, liveInputs));
+        for (RenderCondition condition : new RenderCondition[] {
+                RenderCondition.ENTITIES, RenderCondition.BLOCK_ENTITIES, RenderCondition.BEACON_BEAM}) {
+            assertFalse(condition.isShadow());
+            assertSame(liveInputs, DeferredWorldRenderingPipeline.inputsFor(condition, liveInputs));
+        }
     }
 }

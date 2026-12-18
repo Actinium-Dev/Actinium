@@ -3,6 +3,10 @@ package com.dhj.actinium.render.tesr;
 import com.gtnewhorizons.angelica.rendering.tesr.ProjectedShadowWriter;
 import com.gtnewhorizons.angelica.rendering.tesr.ShadowInstanceWriter;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
+import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
@@ -31,6 +35,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EntityShadowProjectionTest {
     @BeforeAll
@@ -38,6 +43,33 @@ class EntityShadowProjectionTest {
 
     @BeforeEach
     void clearSamples() { TesrLightCache.clear(); }
+
+    @Test
+    void restoresEntityAndItemWhenUpdatingShadowUniformsFails() {
+        var settings = BlockRenderingSettings.INSTANCE;
+        var previous = settings.getEntityIds();
+        var state = CapturedRenderingState.INSTANCE;
+        state.pushCurrentEntityAndItem();
+        try {
+            settings.setEntityIds(Object2IntMaps.singleton(new NamespacedId("minecraft:entity_shadow"), 42));
+            state.setCurrentEntityAndItem(7, 19);
+            var changes = new ArrayList<List<Integer>>();
+            state.setEntityIdsListener(() -> {
+                changes.add(List.of(state.getCurrentRenderedEntity(), state.getCurrentRenderedItem()));
+                if (state.getCurrentRenderedEntity() == 42) throw new IllegalStateException("uniform update failed");
+            });
+            changes.clear();
+            var renderer = new EntityShadowRendererImpl();
+            assertThrows(IllegalStateException.class, () -> renderer.drawTagged(null, 1, null, 0, 0, 0, 1, 0));
+            assertEquals(List.of(List.of(42, 0), List.of(7, 19)), changes);
+            assertEquals(7, state.getCurrentRenderedEntity());
+            assertEquals(19, state.getCurrentRenderedItem());
+        } finally {
+            state.setEntityIdsListener(null);
+            settings.setEntityIds(previous);
+            state.popCurrentEntityAndItem();
+        }
+    }
 
     @Test
     void reproducesVanillaReceiverSelectionProjectionAndOrder() {

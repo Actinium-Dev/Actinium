@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-16。
+最后更新：2026-12-17。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -375,6 +375,16 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
 
+### 光影包 SSBO 清零
+
+光影包首次分配 SSBO 或在窗口缩放后重建相对尺寸的 SSBO 时，
+`ShaderStorageBuffer.allocate()` 使用 `GL_BYTE` 向 `GL_R8` 写入零值。在 NVIDIA 621.47 上，
+驱动转换后每个字节读回 `0x01`。改用与目标格式匹配的 `GL_UNSIGNED_BYTE` 后，每个字节均为零。
+
+2026-12-17，Windows、Java 25、RTX 5070 Laptop、OpenGL 4.6，基于 `d3aedbce1` 加本次修复。
+`ShaderStorageBufferGLTest` 在修复前读回 `0x01010101`，修复后通过。使用 `465-Relative-SSBO.zip`
+在 5 个分辨率下逐字节核对固定和相对尺寸的缓冲区，结果均为零。用户已在游戏内确认修复。
+
 ### 开启光影后实体纹理错乱
 
 Windows 上的 Intel 显卡使用非 DSA 绑定路径。实体底图首次上传时，PBR 采样器回调会切换活动纹理单元，后续分配存储和上传像素可能写入高光贴图。关闭光影后，游戏仍会复用已加载的底图。修复后，回调会恢复原纹理单元，管线在底图恢复后刷新所有关联的动态 uniform。
@@ -391,6 +401,16 @@ Windows 上的 Intel 显卡使用非 DSA 绑定路径。实体底图首次上传
 
 2026-12-16，Windows、Java 25、Actinium `2a12ce2cf` 加本次修改。模拟界面测试复现了原先的导航记录丢失，
 修复后通过了菜单切换、Esc 返回、换包和悬停计时检查。游戏内交互待验证。
+
+### 光影参数实时调整
+
+光影包可以在 `shaders/realtime.properties` 中用 `GAIN=float`、`MODE=int` 或 `TINT=bool` 声明带候选值列表的 `#define` 选项。
+Actinium 将这些参数作为 uniform 传给着色器和自定义表达式。进入世界后拖动滑块可预览画面，松开后保存，拖动中按 Esc 撤销本次预览。
+
+整数选项改变 `#if` 或 `#elif` 的比较结果、预设切换改变程序启用状态，或参数参与首次 `setup` 计算时，提交修改会重载光影。
+渲染属性和 ID 映射直接引用的参数、`const` 选项及不支持的预处理表达式沿用普通选项的应用流程。
+
+2026-12-17，Windows、Java 25。OpenGL 集成测试在同一程序上读回三种类型的修改值，验证了延迟绑定、自定义表达式、首次计算的输入和配置保存。游戏内拖动与 SDL GPU 画面待实测。
 
 ### 阴影地形可见列表重建
 

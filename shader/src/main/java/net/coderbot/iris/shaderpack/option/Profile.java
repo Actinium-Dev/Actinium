@@ -23,6 +23,10 @@ public final class Profile {
 	}
 
 	public boolean matches(OptionSet options, OptionValues values) {
+		return matches(options, values, null, null);
+	}
+
+	boolean matches(OptionSet options, OptionValues values, String editedName, String editedValue) {
 		for (Map.Entry<String, String> entry : this.optionValues.entrySet()) {
 			String option = entry.getKey();
 			String value = entry.getValue();
@@ -35,7 +39,7 @@ public final class Profile {
 				}
 			}
 			if (options.getStringOptions().containsKey(option)) {
-				String currentValue = values.getStringValueOrDefault(option);
+				String currentValue = option.equals(editedName) ? editedValue : values.getStringValueOrDefault(option);
 
 				if (!value.equals(currentValue)) {
 					return false;

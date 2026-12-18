@@ -18,29 +18,33 @@ public class ShaderStorageBufferHolder {
 		destroyed = false;
 		cachedWidth = width;
 		cachedHeight = height;
+		checkBindings(overrides, SamplerLimits.get().getMaxShaderStorageUnits());
 		buffers = new ShaderStorageBuffer[Collections.max(overrides.keySet()) + 1];
-		overrides.forEach((index, bufferInfo) -> {
-			if (bufferInfo.size() > RenderSystem.getVRAM()) {
-				throw new OutOfVideoMemoryError("We only have " + toMib(RenderSystem.getVRAM()) + "MiB of RAM to work with, but the pack is requesting " + bufferInfo.size() + "! Can't continue.");
-			}
-
-			if (index > SamplerLimits.get().getMaxShaderStorageUnits()) {
-				throw new IllegalStateException("We don't have enough SSBO units??? (index: " + index + ", max: " + SamplerLimits.get().getMaxShaderStorageUnits());
-			}
-
-			buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
-
-			if (bufferInfo.relative()) {
-				buffers[index].resizeIfRelative(width, height);
-			} else {
-				buffers[index].allocate(bufferInfo.size());
-			}
-		});
-		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+		try {
+			allocateBuffers(overrides, width, height);
+		} catch (RuntimeException e) {
+			destroyBuffers();
+			throw e;
+		} finally {
+			GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+		}
 	}
 
-	private static long toMib(long x) {
-		return x / 1024L / 1024L;
+	private void allocateBuffers(Int2ObjectArrayMap<ShaderStorageInfo> overrides, int width, int height) {
+		overrides.forEach((index, bufferInfo) -> {
+			long bytes = bufferInfo.allocationBytes(width, height);
+			checkAvailableMemory(bytes, RenderSystem.getVRAM());
+
+			buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
+			buffers[index].allocate(bytes);
+		});
+	}
+
+	static void checkAvailableMemory(long requested, long available) {
+		if (requested > available) {
+			throw new OutOfVideoMemoryError("Shader storage buffer requires " + requested
+				+ " bytes, but only " + available + " bytes of video memory are available");
+		}
 	}
 
 	public void hasResizedScreen(int width, int height) {
@@ -67,9 +71,19 @@ public class ShaderStorageBufferHolder {
 		}
 	}
 
+	static void checkBindings(Int2ObjectArrayMap<ShaderStorageInfo> overrides, int bindingCount) {
+		for (int index : overrides.keySet()) {
+			if (index < 0 || index >= bindingCount) {
+				throw new IllegalStateException("SSBO binding " + index + " unavailable on a device with "
+					+ bindingCount + " binding points");
+			}
+		}
+	}
+
 	public int getBufferIndex(int index) {
-		if (buffers.length < index || buffers[index] == null)
-			throw new RuntimeException("Tried to query a buffer for indirect dispatch that doesn't exist!");
+		if (index < 0 || index >= buffers.length || buffers[index] == null) {
+			throw new IllegalArgumentException("Missing SSBO binding for indirect dispatch: " + index);
+		}
 
 		return buffers[index].getId();
 	}

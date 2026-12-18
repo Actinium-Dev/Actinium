@@ -132,8 +132,11 @@ public class GbufferPrograms {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call endEntities when entities = false");
 		}
 
-		setPhase(WorldRenderingPhase.NONE);
-		entities = false;
+		try {
+			setPhase(WorldRenderingPhase.NONE);
+		} finally {
+			entities = false;
+		}
 	}
 
 	public static void beginOutline() {
@@ -163,8 +166,11 @@ public class GbufferPrograms {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call endBlockEntities when blockEntities = false");
 		}
 
-		setPhase(WorldRenderingPhase.NONE);
-		blockEntities = false;
+		try {
+			setPhase(WorldRenderingPhase.NONE);
+		} finally {
+			blockEntities = false;
+		}
 	}
 
 	/**

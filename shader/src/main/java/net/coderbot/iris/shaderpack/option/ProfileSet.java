@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
 public class ProfileSet {
@@ -54,6 +56,18 @@ public class ProfileSet {
 
         return new ProfileSet(profiles);
     }
+
+	boolean controlsPrograms() {
+		return sortedProfiles.stream().anyMatch(profile -> !profile.disabledPrograms.isEmpty());
+	}
+
+	/** Resolve the program set for a proposed edit without mutating the live pack. */
+	Set<String> disabledProgramsFor(OptionValues values, @Nullable String name, @Nullable String value) {
+		for (Profile profile : sortedProfiles) {
+			if (profile.matches(values.getOptionSet(), values, name, value)) return new TreeSet<>(profile.disabledPrograms);
+		}
+		return Set.of();
+	}
 
 	public ProfileResult scan(OptionSet options, OptionValues values) {
 		if (sortedProfiles.size() <= 0) {

@@ -2,6 +2,7 @@ package net.coderbot.iris.gui.screen;
 
 import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -15,6 +16,7 @@ import net.coderbot.iris.gui.element.widget.AbstractElementWidget;
 import net.coderbot.iris.gui.element.widget.CommentedElementWidget;
 import net.coderbot.iris.gui.element.widget.IrisButton;
 import net.coderbot.iris.gui.element.widget.IrisImageButton;
+import net.coderbot.iris.gui.element.widget.SliderElementWidget;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.minecraftforge.client.ime.TextFieldHandler;
 import net.irisshaders.iris.api.v0.IrisApi;
@@ -23,6 +25,7 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.Sys;
@@ -46,9 +49,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 public class ShaderPackScreen extends GuiScreen implements HudHideable {
-    /**
-     * Queue rendering to happen on top of all elements. Useful for tooltips or dialogs.
-     */
     public static final Set<Runnable> TOP_LAYER_RENDER_QUEUE = new ObjectOpenHashSet<>();
 
     private static final String SELECT_TITLE = I18n.format("pack.iris.select.title");
@@ -56,6 +56,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private static final int COMMENT_PANEL_WIDTH = 314;
 
     private final GuiScreen parent;
+    private int guiScale;
+    private long scrollStart;
     private final String title;
 
     private final String irisTextComponent;
@@ -67,6 +69,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private GuiButton screenSwitchButton;
     private GuiButton searchButton;
     private @Nullable GuiTextField searchBox;
+    private @Nullable SliderElementWidget draggedSlider;
 
     private String notificationDialog = null;
     private int notificationDialogTimer = 0;
@@ -78,7 +81,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     private boolean optionMenuOpen = false;
 
-    private boolean dropChanges = false;
     private String developmentComponent;
     private String updateComponent;
 
@@ -105,16 +107,47 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
         refreshForChangedPack();
     }
+
+    public void startDrag(SliderElementWidget slider) {
+        draggedSlider = slider;
+        clearHoveredElement();
+    }
+
+    private SliderElementWidget takeDraggedSlider() {
+        SliderElementWidget slider = draggedSlider;
+        draggedSlider = null;
+        return slider;
+    }
+
+    private void finishDragBeforeRebuild() {
+        if (draggedSlider != null) {
+            takeDraggedSlider().finishDrag(true);
+        }
+    }
+
     @Override
     public void drawScreen(int mouseX, int mouseY, float delta) {
         GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            if (draggedSlider != null && draggedSlider.isRealtimeDrag() && mc.world != null) {
+                draggedSlider.drawDragged(mouseX);
+            } else {
+                drawMenu(mouseX, mouseY, delta);
+            }
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
 
+    private void drawMenu(int mouseX, int mouseY, float delta) {
         if(dirty) {
             dirty = false;
             this.initGui();
         }
 
-        handleDroppedFiles();
+        if (draggedSlider == null) {
+            handleDroppedFiles();
+        }
 
         if (this.mc.world == null) {
             super.drawDefaultBackground();
@@ -178,13 +211,14 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         } else {
             this.fontRenderer.drawStringWithShadow(irisTextComponent, 2, this.height - 10, 0xFFFFFF);
         }
-
-        GLSMAttribStack.glPopAttrib();
     }
 
     @Override
     public void initGui() {
+        finishDragBeforeRebuild();
         super.initGui();
+        guiScale = new ScaledResolution(mc).getScaleFactor();
+        scrollStart = Minecraft.getSystemTime();
 
         BackendManager.RENDER_BACKEND.startFileDrop();
 
@@ -335,6 +369,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
+        if (draggedSlider != null) {
+            return;
+        }
         if (searchBox != null && searchBox.mouseClicked(mouseX, mouseY, mouseButton)) {
             return;
         }
@@ -353,6 +390,11 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     protected void mouseReleased(int mouseX, int mouseY, int state) {
+        // A threshold crossing can rebuild the option list during the release handler.
+        if (state == 0 && draggedSlider != null) {
+            takeDraggedSlider().mouseReleased(mouseX, mouseY, state);
+            return;
+        }
         boolean handled = false;
         if (!this.guiHidden) {
             if (optionMenuOpen && this.shaderOptionList != null) {
@@ -370,7 +412,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     public void handleMouseInput() throws IOException {
         super.handleMouseInput();
 
-        if (this.guiHidden) {
+        if (this.guiHidden || draggedSlider != null) {
             return;
         }
 
@@ -428,6 +470,13 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
+        if (draggedSlider != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) {
+                takeDraggedSlider().cancelDrag();
+                navigation.refresh();
+            }
+            return;
+        }
         if (optionMenuOpen && !guiHidden && keyCode == Keyboard.KEY_F && isCtrlKeyDown()) {
             if (!Keyboard.isRepeatEvent()) {
                 toggleSearch();
@@ -564,6 +613,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
     @Override
     public void onGuiClosed() {
+        finishDragBeforeRebuild();
         closeSearch();
         BackendManager.RENDER_BACKEND.stopFileDrop();
 
@@ -571,30 +621,26 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void onClose() {
-        if (!dropChanges) {
-            applyChanges();
-        } else {
-            discardChanges();
-        }
-
+        applyChanges();
         this.mc.displayGuiScreen(parent);
     }
 
     private void dropChangesAndClose() {
-        dropChanges = true;
-        onClose();
+        if (draggedSlider != null) {
+            takeDraggedSlider().cancelDrag();
+        }
+        Iris.clearShaderPackOptionQueue();
+        this.mc.displayGuiScreen(parent);
     }
 
     public void applyChanges() {
+        finishDragBeforeRebuild();
         final ShaderPackEntry entry = this.shaderPackList.getSelected();
 
         final boolean enabled = this.shaderPackList.getTopButtonRow().shadersEnabled;
 
         if (entry == null) {
-            // No pack entry is selected (e.g. the configured pack vanished from the
-            // shaderpacks folder). Enabling is already blocked in the UI because there
-            // is no pack to load, but turning shaders off must still reach the config
-            // instead of being silently dropped.
+            // The selected pack may have disappeared while shaders were enabled.
             if (!enabled && Iris.getIrisConfig().areShadersEnabled()) {
                 IrisApi.getInstance().getConfig().setShadersEnabledAndApply(false);
             }
@@ -621,10 +667,6 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         }
 
         refreshForChangedPack();
-    }
-
-    private void discardChanges() {
-        Iris.clearShaderPackOptionQueue();
     }
 
     private void openShaderPackFolder() {
@@ -723,6 +765,38 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             this.hoveredElementCommentTitle != null &&
             !this.hoveredElementCommentBody.isEmpty();
     }
+    public void drawScrollingText(String text, int centerX, int left, int right, int y, int color) {
+        if (right <= left) return;
+        int textWidth = fontRenderer.getStringWidth(text);
+        int x = GuiUtil.scrollingTextX(centerX, left, right, textWidth, Minecraft.getSystemTime() - scrollStart);
+        if (textWidth <= right - left) {
+            fontRenderer.drawStringWithShadow(text, x, y, color);
+            return;
+        }
+
+        int minX = left * guiScale;
+        int maxX = right * guiScale;
+        int bottom = 0;
+        int height = mc.displayHeight;
+        if (GLSMRasterizer.getScissorTest().isEnabled()) {
+            var parent = GLSMRasterizer.getScissorState();
+            minX = Math.max(minX, parent.x);
+            maxX = Math.min(maxX, parent.x + parent.width);
+            bottom = parent.y;
+            height = parent.height;
+        }
+        if (maxX <= minX) return;
+
+        GLSMAttribStack.glPushAttrib(GL11.GL_SCISSOR_BIT);
+        try {
+            GLSMRasterizer.enableScissorTest();
+            GLSMRasterizer.glScissor(minX, bottom, maxX - minX, height);
+            fontRenderer.drawStringWithShadow(text, x, y, color);
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
     public void drawCenteredString(String text, int x, int y, int color) {
         this.drawCenteredString(this.fontRenderer, text, x, y, color);
     }

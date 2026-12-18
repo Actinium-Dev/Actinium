@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,6 +28,20 @@ class ShaderPropertiesTest {
     static void initializeLaunchEnvironment() {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
+    }
+
+    @Test
+    void acceptsSparseStorageBindingsInTheShaderPackRange() throws IOException {
+        var properties = parse("""
+            bufferObject.-1=32
+            bufferObject.0=32
+            bufferObject.7=32
+            bufferObject.8=32
+            bufferObject.9=32
+            bufferObject.12=32
+            bufferObject.13=32
+            """);
+        assertEquals(Set.of(0, 7, 8, 9, 12), properties.getBufferObjects().keySet());
     }
 
     @Test

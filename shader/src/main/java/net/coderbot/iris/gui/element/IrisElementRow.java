@@ -11,16 +11,13 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Function;
 
-/**
- * Intended to make very simple rows of buttons easier to make
- */
 public class IrisElementRow {
     private final Object2IntMap<Element> elements = new Object2IntOpenHashMap<>();
     private final ObjectArrayList<Element> orderedElements = new ObjectArrayList<>();
 	private final int spacing;
 	private int x;
 	private int y;
-	private int width;
+	@Getter private int width;
 	private int height;
 
 	public IrisElementRow(int spacing) {
