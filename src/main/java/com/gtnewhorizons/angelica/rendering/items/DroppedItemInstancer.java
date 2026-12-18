@@ -2,9 +2,11 @@ package com.gtnewhorizons.angelica.rendering.items;
 
 import com.dhj.actinium.compat.batch.celeritasextra.CeleritasExtraBatchCompatibility;
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
+import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -222,33 +224,37 @@ public final class DroppedItemInstancer {
         return part = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
     }
 
-    /** Runs after Forge applies the camera transform, with vanilla still owning the outer render state. */
+    /** Only a queued instance replaces the original, possibly redirected, draw. */
     public static void renderHeldItem(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
-                                      TransformType transform) {
+                                      TransformType transform, Runnable original) {
+        if (stack.getItem() instanceof CustomHeldItemRenderer || ItemPackRendering.requiresImmediate(stack, model)) {
+            original.run();
+            return;
+        }
         final boolean entityBatchActive = ModelPartBatcher.INSTANCE.entitiesActive();
         final String bypassReason = transform != TransformType.THIRD_PERSON_LEFT_HAND
             && transform != TransformType.THIRD_PERSON_RIGHT_HAND ? "transform"
             : scopeDepth != 0 ? "item_scope" : !entityBatchActive ? "batch_inactive" : null;
         if (bypassReason != null) {
-            drawHeldItemVanilla(renderer, stack, model, transform, bypassReason, entityBatchActive);
+            drawHeldItemImmediate(original, stack, model, transform, bypassReason, entityBatchActive);
             return;
         }
         final long drawnFrom = queueItem(renderer, renderer.actinium$itemColors(), stack, model, EntityMaterials.ITEM_GLINT);
         if (drawnFrom != SKIP) {
             try {
-                drawHeldItemVanilla(renderer, stack, model, transform, "instancing_fallback", entityBatchActive);
+                drawHeldItemImmediate(original, stack, model, transform, "instancing_fallback", entityBatchActive);
             } finally {
                 reportFallback(drawnFrom);
             }
         }
     }
 
-    private static void drawHeldItemVanilla(ItemRenderCalls renderer, ItemStack stack, IBakedModel model, TransformType transform,
-                                            String route, boolean entityBatchActive) {
+    private static void drawHeldItemImmediate(Runnable original, ItemStack stack, IBakedModel model, TransformType transform,
+                                              String route, boolean entityBatchActive) {
         final boolean logDiagnostics = entityBatchActive && RenderCaptures.wants(CaptureEvidence.STATE);
         final long drawsBefore = logDiagnostics ? GLSMDraws.drawCalls : 0L;
         try {
-            renderer.actinium$renderItem(stack, model);
+            original.run();
         } finally {
             final long draws = logDiagnostics ? GLSMDraws.drawCalls - drawsBefore : 0L;
             if (logDiagnostics && draws > 0L) {

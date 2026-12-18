@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -30,7 +32,6 @@ class TesrMixinSignatureTest {
     private static final String WRAP_METHOD = "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;";
     private static final String WRAP_OPERATION = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
     private static final String REDIRECT = "Lorg/spongepowered/asm/mixin/injection/Redirect;";
-    private static final String CONDITION = "Lcom/llamalad7/mixinextras/injector/v2/WrapWithCondition;";
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String CALLBACK_INFO = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;";
     private static final String CALLBACK_RETURNABLE = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;";
@@ -113,16 +114,30 @@ class TesrMixinSignatureTest {
     }
 
     @Test
-    void heldItemDrawCanBeGuardedAlongsideAnotherModsRedirect() throws Exception {
+    void heldItemWrapperReceivesTheOriginalOperationAndCameraTransform() {
         final ClassNode mixin = classes.get("com/dhj/actinium/mixin/features/tesr/MixinRenderItemHeldInstancing");
-        assertTrue(annotatedMethods(mixin, REDIRECT).isEmpty());
-        final List<MethodNode> guards = annotatedMethods(mixin, CONDITION);
-        assertEquals(1, guards.size());
-        final AnnotationNode guard = annotation(guards.getFirst(), CONDITION);
-        assertEquals("renderItemModel", value(guard, "method"));
-        assertEquals(1, value(guard, "require"));
-        assertEquals(1, value(guard, "allow"));
-        verifyCallHandlers(CONDITION);
+        final List<MethodNode> wrappers = annotatedMethods(mixin, WRAP_OPERATION);
+        assertEquals(1, wrappers.size());
+        final MethodNode handler = wrappers.getFirst();
+        final AnnotationNode wrapper = annotation(handler, WRAP_OPERATION);
+        assertEquals("renderItemModel", value(wrapper, "method"));
+        assertEquals(1, value(wrapper, "require"));
+        assertEquals(1, value(wrapper, "allow"));
+        assertEquals(Type.VOID_TYPE, Type.getReturnType(handler.desc));
+        assertEquals(List.of("L" + OPERATION + ";", "Lnet/minecraft/client/renderer/block/model/ItemCameraTransforms$TransformType;"),
+            parameterTypes(handler.desc).subList(handlerParameterTypes(handler.desc).size(), Type.getArgumentTypes(handler.desc).length));
+    }
+
+    @Test
+    void bothWhimCraftApiVersionsMarkTheirImplementationsForImmediateRendering() throws IOException {
+        final ClassNode marker = readClass("com/dhj/actinium/mixin/mod/whimcraft/MixinItemDrawable");
+        assertTrue(marker.interfaces.contains(Type.getInternalName(CustomHeldItemRenderer.class)));
+        assertNotNull(annotation(marker, "Lorg/spongepowered/asm/mixin/Pseudo;"));
+        final AnnotationNode mixin = annotation(marker, MIXIN);
+        final int targets = mixin.values.indexOf("targets");
+        assertTrue(targets >= 0);
+        assertEquals(Set.of("com.xinyihl.whimcraft.common.api.IItemDrawable", "com.xinyihl.whimcraft.api.IItemDrawable"),
+            Set.copyOf((List<?>) mixin.values.get(targets + 1)));
     }
 
     private static void verifyCallHandlers(String annotationDescriptor) throws Exception {
@@ -160,8 +175,8 @@ class TesrMixinSignatureTest {
                     assertTrue(actual.size() >= expected.size(), label + " omits called method parameters");
                     assertEquals(expected, actual.subList(0, expected.size()),
                         label + " must keep the called method's receiver and primitive parameters");
-                    final Type returnType = annotationDescriptor.equals(CONDITION) ? Type.BOOLEAN_TYPE : Type.getReturnType(call.desc);
-                    assertEquals(returnType, Type.getReturnType(handler.desc), label + " has the wrong return type");
+                    assertEquals(Type.getReturnType(call.desc), Type.getReturnType(handler.desc),
+                        label + " must return the called method's original type");
                     assertEquals((body.access & Opcodes.ACC_STATIC) != 0, (handler.access & Opcodes.ACC_STATIC) != 0,
                         label + " must match the containing method's staticness");
                 }
