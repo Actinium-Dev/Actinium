@@ -4,7 +4,6 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.NavigationController;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
-import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.StringOption;
 import net.coderbot.iris.shaderpack.option.menu.OptionMenuStringOptionElement;
 
@@ -70,9 +69,7 @@ public class StringElementWidget extends BaseOptionElementWidget<OptionMenuStrin
 	}
 
 	ShaderOptionEdit beginEdit() {
-		RealtimeSettings settings = Iris.getCurrentPack()
-			.map(pack -> pack.getShaderPackOptions().getRealtimeSettings()).orElse(RealtimeSettings.NONE);
-		return new ShaderOptionEdit(settings, option.getName(), appliedValue);
+		return new ShaderOptionEdit(Iris.getRealtimeSettings(), option.getName(), appliedValue);
 	}
 
 	void commit(ShaderOptionEdit edit, boolean closing) {

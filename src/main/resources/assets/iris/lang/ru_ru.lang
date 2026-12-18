@@ -16,6 +16,25 @@ iris.shaders.pipelineFailed=Не удалось создать конвейер 
 iris.shaders.noPackSelected=Не удалось включить шейдеры: не выбран ни один действительный пак шейдеров.
 iris.shaders.configSaveFailed=Не удалось сохранить файл конфигурации шейдеров! Ваши изменения могут быть потеряны.
 
+iris.command.noPack=Сначала выберите шейдерпак командой /actinium shaders pack <имя>.
+iris.command.unknownPack=Шейдерпак «%s» не найден. Доступные шейдерпаки: %s
+iris.command.active=Шейдерпак «%s» уже активен.
+iris.command.noProfiles=В этом шейдерпаке нет профилей.
+iris.command.unknownProfile=Профиль «%s» не найден. Доступные профили: %s
+iris.command.profile=Применён профиль «%s».
+iris.command.unknownOption=Неизвестный параметр шейдеров «%s».
+iris.command.invalidValue=Для %s недопустимо значение %s. Возможные значения: %s
+iris.command.value=%s = %s
+iris.command.pending=%s = %s (ожидает применения: %s)
+iris.command.live=%s = %s (применено сразу)
+iris.command.applied=%s = %s (шейдеры перезагружены)
+iris.command.reset=Все параметры шейдеров сброшены до значений по умолчанию.
+iris.command.debug=Режим отладки шейдеров: %s
+iris.command.cache=Сохранение скомпилированных шейдеров: %s
+iris.command.screenshots=Запись настроек шейдеров в снимки экрана: %s
+iris.command.reloaded=Шейдеры перезагружены.
+options.iris.shaderPackSelection.applyFailed=Не удалось применить настройки шейдеров. Подробности в журнале.
+
 options.iris.apply=Применить
 options.iris.title=Iris
 options.iris.refresh=Обновить
@@ -38,6 +57,9 @@ options.iris.shaders.disabled=Шейдеры: Отключены
 options.iris.shaders.enabled=Шейдеры: Включены
 options.iris.shaders.nonePresent=Шейдеры: Нет паков
 options.iris.shaders.selectPackFirst=Сначала выберите пак шейдеров!
+options.iris.shaderSettingsInScreenshots=В снимки: %s
+options.iris.shaderSettingsInScreenshots.tooltip=Встраивает применённые настройки активного шейдерпака в снимки экрана, сделанные клавишей F2. Чтобы импортировать настройки, перетащите снимок на страницу настроек того же шейдерпака.
+options.iris.shaderSettingsInScreenshots.saveFailed=Не удалось сохранить параметр снимков экрана.
 options.iris.back=Назад
 options.iris.search.button=Поиск (%s+F)
 options.iris.clear.button=Очистить (Esc)

@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.config.IrisConfig;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.NavigationController;
 import net.coderbot.iris.gui.element.ShaderPackOptionList;
@@ -17,9 +18,9 @@ import net.coderbot.iris.gui.element.widget.CommentedElementWidget;
 import net.coderbot.iris.gui.element.widget.IrisButton;
 import net.coderbot.iris.gui.element.widget.IrisImageButton;
 import net.coderbot.iris.gui.element.widget.SliderElementWidget;
+import net.coderbot.iris.screenshot.ShaderSettingsScreenshots;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.minecraftforge.client.ime.TextFieldHandler;
-import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
@@ -34,7 +35,6 @@ import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -67,6 +68,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private @Nullable ShaderPackOptionList shaderOptionList = null;
     private @Nullable NavigationController navigation = null;
     private GuiButton screenSwitchButton;
+    private @Nullable GuiButton screenshotSettingsButton;
     private GuiButton searchButton;
     private @Nullable GuiTextField searchBox;
     private @Nullable SliderElementWidget draggedSlider;
@@ -181,6 +183,11 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
                 drawCenteredString(notificationDialogTimer > 0 ? notificationDialog : subtitle, width / 2, 21, 0xFFFFFF);
             }
 
+            if (screenshotSettingsButton != null && screenshotSettingsButton.isMouseOver()) {
+                String tooltip = I18n.format("options.iris.shaderSettingsInScreenshots.tooltip");
+                drawHoveringText(fontRenderer.listFormattedStringToWidth(tooltip, 200), mouseX, mouseY + 44);
+            }
+
             if (this.isDisplayingComment()) {
                 final int panelHeight = Math.max(50, 18 + (this.hoveredElementCommentBody.size() * 10));
                 int x = mouseX + 5;
@@ -228,6 +235,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
         this.shaderPackList = new ShaderPackSelectionList(this, this.mc, this.width, this.height, 32, this.height - 58, 0, this.width);
         this.buttonList.clear();
+        this.screenshotSettingsButton = null;
         String previousQuery = searchBox == null ? null : searchBox.getText();
         closeSearch();
 
@@ -276,18 +284,18 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
 
             this.screenSwitchButton = new IrisButton(topCenter + 78, this.height - 51, 152, 20,
                 I18n.format("options.iris.shaderPackList"), button -> {
-                    this.optionMenuOpen = !this.optionMenuOpen;
-
-                    // The settings must belong to the selected pack, even before the user clicks Apply.
-                    this.applyChanges();
-
-                    initGui();
+                    if (tryApplyChanges()) {
+                        this.optionMenuOpen = !this.optionMenuOpen;
+                        initGui();
+                    }
                 }
             );
             this.buttonList.add(this.screenSwitchButton);
             // GuiScreen continues iterating the rebuilt button list after the switch handler returns.
             if (optionMenuOpen) {
                 this.buttonList.add(searchButton);
+            } else {
+                addScreenshotSettingsButton();
             }
 
             refreshScreenSwitchButton();
@@ -318,6 +326,25 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         }
 
         clearHoveredElement();
+    }
+
+    private void addScreenshotSettingsButton() {
+        String on = I18n.format("options.iris.shaderSettingsInScreenshots", I18n.format("options.on"));
+        String off = I18n.format("options.iris.shaderSettingsInScreenshots", I18n.format("options.off"));
+        int buttonWidth = Math.max(fontRenderer.getStringWidth(on), fontRenderer.getStringWidth(off)) + 12;
+        IrisConfig config = Iris.getIrisConfig();
+        this.screenshotSettingsButton = new IrisButton(width - buttonWidth - 6, 1, buttonWidth, 20,
+            config.shouldEmbedShaderSettingsInScreenshots() ? on : off, button -> {
+                boolean embed = !config.shouldEmbedShaderSettingsInScreenshots();
+                try {
+                    config.setShaderSettingsInScreenshots(embed);
+                    button.displayString = embed ? on : off;
+                } catch (IOException e) {
+                    Iris.logger.error("Failed to save shader settings screenshot option", e);
+                    displayNotification(I18n.format("options.iris.shaderSettingsInScreenshots.saveFailed"));
+                }
+            });
+        this.buttonList.add(this.screenshotSettingsButton);
     }
 
     private static String searchButtonLabel() {
@@ -550,6 +577,19 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void onPackListFilesDrop(List<Path> paths) {
+        final ShaderPackEntry selected = this.shaderPackList.getSelected();
+        if (paths.size() == 1 && selected != null && selected.getPackName().equals(Iris.getCurrentPackName())
+                && Iris.getCurrentPack().isPresent()) {
+            final Path file = paths.getFirst();
+            if (Files.isRegularFile(file)) {
+                final String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+                if (name.endsWith(".png") || name.endsWith(".txt")) {
+                    importPackOptions(file);
+                    return;
+                }
+            }
+        }
+
         final List<Path> packs = paths.stream().filter(Iris::isValidShaderpack).collect(Collectors.toList());
 
         for (Path pack : packs) {
@@ -590,24 +630,24 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             displayNotification(I18n.format("options.iris.shaderPackOptions.tooManyFiles"));
             return;
         }
-        importPackOptions(paths.get(0));
+        importPackOptions(paths.getFirst());
     }
 
     public void importPackOptions(Path settingFile) {
-        try (InputStream in = Files.newInputStream(settingFile)) {
-            final Properties properties = new Properties();
-            properties.load(in);
-
+        final String fileName = settingFile.getFileName().toString();
+        try {
+            final ShaderPack currentPack = Iris.getCurrentPack().orElseThrow(() -> new IOException("No shader pack is loaded"));
+            final Properties properties = ShaderSettingsScreenshots.readImport(settingFile, currentPack.getShaderPackOptions().getOptionSet());
             Iris.queueShaderPackOptionsFromProperties(properties);
 
-            displayNotification(I18n.format("options.iris.shaderPackOptions.importedSettings", settingFile.getFileName().toString()));
+            displayNotification(I18n.format("options.iris.shaderPackOptions.importedSettings", fileName));
 
             if (this.navigation != null) {
                 this.navigation.refresh();
             }
-        } catch (Exception e) {
+        } catch (IOException e) {
             Iris.logger.error("Error importing shader settings file \"" + settingFile + "\"", e);
-            displayNotification(I18n.format("options.iris.shaderPackOptions.failedImport", settingFile.getFileName().toString()));
+            displayNotification(I18n.format("options.iris.shaderPackOptions.failedImport", fileName));
         }
     }
 
@@ -621,8 +661,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void onClose() {
-        applyChanges();
-        this.mc.displayGuiScreen(parent);
+        if (tryApplyChanges()) {
+            this.mc.displayGuiScreen(parent);
+        }
     }
 
     private void dropChangesAndClose() {
@@ -634,39 +675,34 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     }
 
     public void applyChanges() {
+        tryApplyChanges();
+    }
+
+    private boolean tryApplyChanges() {
         finishDragBeforeRebuild();
         final ShaderPackEntry entry = this.shaderPackList.getSelected();
-
         final boolean enabled = this.shaderPackList.getTopButtonRow().shadersEnabled;
-
-        if (entry == null) {
-            // The selected pack may have disappeared while shaders were enabled.
-            if (!enabled && Iris.getIrisConfig().areShadersEnabled()) {
-                IrisApi.getInstance().getConfig().setShadersEnabledAndApply(false);
-            }
-            return;
+        if (entry == null && enabled) {
+            return true;
         }
 
-        this.shaderPackList.setApplied(entry);
-
-        final String name = entry.getPackName();
-
-        if (!name.equals(Iris.getCurrentPackName())) {
-            Iris.clearShaderPackOptionQueue();
+        final String name = entry != null ? entry.getPackName() : Iris.getIrisConfig().getShaderPackName().orElse(null);
+        if (entry != null && !name.equals(Iris.getCurrentPackName())) {
             this.navigation = null;
         }
 
-        final String previousPackName = Iris.getIrisConfig().getShaderPackName().orElse(null);
-        final boolean previousShadersEnabled = Iris.getIrisConfig().areShadersEnabled();
-
-        if (ShaderPackApplyLogic.shouldReloadOnApply(name, previousPackName, enabled, previousShadersEnabled,
-                Iris.getShaderPackOptionQueue().isEmpty(), Iris.shouldResetShaderPackOptionsOnNextReload(),
-                Iris.getCurrentPack().isPresent(), Iris.isFallback())) {
-            Iris.getIrisConfig().setShaderPackName(name);
-            IrisApi.getInstance().getConfig().setShadersEnabledAndApply(enabled);
+        try {
+            Iris.applySelection(name, enabled);
+            this.shaderPackList.setApplied(entry);
+        } catch (IOException e) {
+            Iris.logger.error("Failed to apply shader pack selection", e);
+            refreshForChangedPack();
+            displayNotification(I18n.format("options.iris.shaderPackSelection.applyFailed"));
+            return false;
         }
 
         refreshForChangedPack();
+        return true;
     }
 
     private void openShaderPackFolder() {

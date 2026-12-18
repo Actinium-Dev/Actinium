@@ -30,6 +30,7 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
@@ -91,6 +92,7 @@ class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
         }
 
         Path config = root.resolve("pack.txt");
+        assertThrows(IOException.class, () -> Iris.saveShaderPackConfig(options.getOptionValues(), root));
         Iris.saveShaderPackConfig(options.getOptionValues(), config);
         Properties saved = new Properties();
         try (var input = Files.newInputStream(config)) {
@@ -102,6 +104,7 @@ class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
         assertTrue(settings.set("GAIN", "0.5"));
         assertTrue(settings.set("TINT", "true"));
         assertTrue(settings.set("MODE", "1"));
+        assertThrows(IOException.class, () -> Iris.saveShaderPackConfig(options.getOptionValues(), root));
         Iris.saveShaderPackConfig(options.getOptionValues(), config);
         assertFalse(Files.exists(config));
 

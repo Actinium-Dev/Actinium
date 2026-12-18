@@ -1,20 +1,70 @@
 package net.coderbot.iris.config;
 
+import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IrisConfigTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void screenshotSettingsDefaultToEnabledAndBothPreferencesSurviveReload() throws IOException {
+        Path properties = Files.createFile(tempDir.resolve("shaders.properties"));
+        IrisConfig config = new IrisConfig(properties);
+        assertTrue(config.shouldEmbedShaderSettingsInScreenshots());
+        config.load();
+        assertTrue(config.shouldEmbedShaderSettingsInScreenshots());
+
+        config.setShaderSettingsInScreenshots(false);
+        config.setDebugOptionsEnabled(true);
+
+        IrisConfig reloaded = new IrisConfig(properties);
+        reloaded.load();
+        assertFalse(reloaded.shouldEmbedShaderSettingsInScreenshots());
+        assertTrue(reloaded.areDebugOptionsEnabled());
+    }
+
+    @Test
+    void failedWritesPreservePreferencesAndCompiledPrograms() throws IOException {
+        Path properties = tempDir.resolve("shaders.properties");
+        IrisConfig config = new IrisConfig(properties);
+        try {
+            config.setSaveCompiledShaders(true);
+            ShaderDiskCache.configure(tempDir.resolve("cache"), "iris-config-test");
+            ProgramBinaryCache.useDriverIdForTesting("test-driver");
+            ProgramBinaryCache.usePackForPrecompile("pack");
+            ProgramBinaryCache.beginFullCompile();
+            ProgramBinaryCache.finishFullCompile("settings");
+            assertTrue(ProgramBinaryCache.wasCompiledFor("settings"));
+
+            Files.delete(properties);
+            Files.createDirectory(properties);
+
+            assertThrows(IOException.class, () -> config.setShaderSettingsInScreenshots(false));
+            assertThrows(IOException.class, () -> config.setDebugOptionsEnabled(true));
+            assertThrows(IOException.class, () -> config.setSaveCompiledShaders(false));
+            assertTrue(config.shouldEmbedShaderSettingsInScreenshots());
+            assertFalse(config.areDebugOptionsEnabled());
+            assertTrue(config.shouldSaveCompiledShaders());
+            assertTrue(ProgramBinaryCache.wasCompiledFor("settings"));
+        } finally {
+            ProgramBinaryCache.resetForTesting();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
 
     @Test
     void shadowGraphSettingsSurviveReloadAndOlderFilesUseDefaults() throws Exception {

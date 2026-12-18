@@ -54,13 +54,31 @@
 
 **验证记录** 临时光影包测试覆盖 `shadow_entities` 和 `shadow_block` 的四种组合及 `shadow_water` 缺失时的回退。程序选择测试覆盖地形、实体、方块实体和信标光束。22 项 OpenGL 测试覆盖模型提交、FastTESR、阴影批次与重放。不同光影包重载后的投影效果待实机确认。
 
-## 第三批候选
+## 第三批
 
 | 功能 | 改动范围与依赖 | 上游提交 |
 | --- | --- | --- |
 | 光影参数实时调整 | 已支持 `shaders/realtime.properties` 声明的 `float`、`int`、`bool`。拖动滑块时预览，松开后保存。改变预处理分支或程序选择时重载。 | [0c7c681f](https://github.com/GTNewHorizons/Angelica/commit/0c7c681f) |
-| 截图保存与恢复光影配置 | 将当前光影配置写入截图，支持从截图导入设置。 | [afc7a249](https://github.com/GTNewHorizons/Angelica/commit/afc7a249) |
-| 光影设置命令 | 拟由 `/actinium shaders` 提供操作入口。上游命令复用实时设置和截图导入逻辑，完整移植安排在前两项之后。 | [a1bc8fc1](https://github.com/GTNewHorizons/Angelica/commit/a1bc8fc1) |
+| 截图保存与恢复光影配置 | F2 默认将当前光影包已生效的非默认设置写入 PNG。将原图或 TXT 设置文件拖入当前光影包的设置页，点击应用即可恢复。 | [afc7a249](https://github.com/GTNewHorizons/Angelica/commit/afc7a249) |
+| 光影设置命令 | 客户端命令 `/actinium shaders` 支持 Tab 补全。实时选项立即生效，其他选项通过重载光影包生效。 | [a1bc8fc1](https://github.com/GTNewHorizons/Angelica/commit/a1bc8fc1) |
+
+### 光影设置命令
+
+在聊天栏输入 `/actinium shaders` 后接以下子命令。光影包名和文件路径可以包含空格。
+
+| 子命令 | 操作 |
+| --- | --- |
+| `pack <名称或 off>` | 切换光影包或关闭光影。 |
+| `get <选项>`、`set <选项> <值>` | 查询或修改当前光影包的选项。 |
+| `reset [选项]` | 恢复指定选项的默认值。省略选项时重置全部设置。 |
+| `profile <预设名>` | 应用光影包预设。 |
+| `import <文件>` | 从 PNG 原图或 TXT 文件恢复当前光影包的设置并立即应用。相对路径从游戏目录算起，例如 `screenshots/示例.png`。 |
+| `screenshots on\|off` | 开关截图中的光影设置写入。 |
+| `debug on\|off` | 开关光影调试模式并重载。 |
+| `cache on\|off` | 开关已编译光影缓存。关闭时清除已有缓存。 |
+| `reload` | 重新加载光影。 |
+
+光影包列表右上角的 `写入截图` 开关与 `screenshots on|off` 共用同一项配置。所有选项均为默认值时，F2 截图会跳过写入。恢复设置时先启用对应光影包，再将 PNG 原图或 TXT 文件拖入列表或设置页并点击应用。经缩放或有损压缩的图片可能丢失设置。
 
 ## 第一批进度
 
