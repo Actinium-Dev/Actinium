@@ -5190,6 +5190,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL43.GL_MAX_DEBUG_GROUP_STACK_DEPTH -> 64;
             case GL43.GL_MAX_LABEL_LENGTH -> 256;
             case GL43.GL_MAX_DEBUG_MESSAGE_LENGTH -> 1024;
+            case GL30.GL_DRAW_FRAMEBUFFER_BINDING -> cs.boundFboId == cs.defaultFboId ? 0 : cs.boundFboId;
+            case GL30.GL_READ_FRAMEBUFFER_BINDING -> cs.boundReadFboId == cs.defaultFboId ? 0 : cs.boundReadFboId;
             case GL11.GL_DRAW_BUFFER -> drawBufferEnum(cs.boundFboId, cs.defaultFboId);
             case GL11.GL_READ_BUFFER -> readBufferEnum(cs.boundReadFboId, cs.defaultFboId);
             case GL11.GL_TEXTURE_BINDING_2D, GL11.GL_TEXTURE_BINDING_1D, GL12.GL_TEXTURE_BINDING_3D,

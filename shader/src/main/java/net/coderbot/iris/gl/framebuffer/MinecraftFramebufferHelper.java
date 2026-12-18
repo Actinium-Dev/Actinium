@@ -3,7 +3,6 @@ package net.coderbot.iris.gl.framebuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -38,8 +37,9 @@ public final class MinecraftFramebufferHelper {
     }
 
     public static void restoreDefaultFramebufferBuffers() {
-        GLSMFramebuffer.glDrawBuffer(GL11.GL_BACK);
-        GLSMFramebuffer.glReadBuffer(GL11.GL_BACK);
+        // Single-buffered drawables have no back buffer. Keep the display's initial selections.
+        GLSMFramebuffer.glDrawBuffer(GLStateManager.DEFAULT_DRAW_BUFFER);
+        GLSMFramebuffer.glReadBuffer(GLStateManager.DEFAULT_READ_BUFFER);
     }
 
     public static void bindDefaultFramebuffer() {
