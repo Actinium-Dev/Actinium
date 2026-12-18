@@ -86,6 +86,18 @@ public class RenderSystem {
         return coreProfile;
     }
 
+    static void setContextProfile(int profileMask) {
+        coreProfile = (profileMask & GL32.GL_CONTEXT_CORE_PROFILE_BIT) != 0;
+    }
+
+    /** These flags have no driver state to query in a desktop core profile. */
+    public static boolean isRasterCapabilityEmulated(int cap) {
+        return coreProfile && switch (cap) {
+            case GL11.GL_POINT_SMOOTH, GL11.GL_LINE_STIPPLE, GL11.GL_POLYGON_STIPPLE, GL11.GL_INDEX_LOGIC_OP -> true;
+            default -> false;
+        };
+    }
+
     static boolean disableDsaForDriver(Vendor vendor, String osName) {
         return vendor == Vendor.INTEL && osName.regionMatches(true, 0, "Windows", 0, 7);
     }
@@ -190,8 +202,7 @@ public class RenderSystem {
             GLStateManager.LOGGER.info("GL ES context detected, enabling shader transformer.");
             ShaderManager.getInstance().enable();
         } else if (GLStateManager.capabilities.OpenGL32) {
-            final int profileMask = RENDER_BACKEND.getInteger(GL32.GL_CONTEXT_PROFILE_MASK);
-            coreProfile = (profileMask & GL32.GL_CONTEXT_CORE_PROFILE_BIT) != 0;
+            setContextProfile(RENDER_BACKEND.getInteger(GL32.GL_CONTEXT_PROFILE_MASK));
             if (coreProfile) {
                 GLStateManager.LOGGER.info("GL 3.3 core profile detected, enabling FFP shader emulation.");
                 ShaderManager.getInstance().enable();
