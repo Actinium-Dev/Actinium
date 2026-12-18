@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 
@@ -9,8 +10,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercise a legacy program whose only active compatibility uniform is the scale. */
 class CompatNormalScaleIntegrationTest extends GLStateManagerIntegrationFixture {
-    @Test
-    void linkedProgramReceivesScaleWhenTheNormalMatrixIsOptimizedOut() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "#version 120\nvoid main() { gl_Position = vec4(gl_NormalScale, 0.0, 0.0, 1.0); }",
+        "#version 120\n#define SCALE gl_NormalScale\nvoid main() { gl_Position = vec4(SCALE); }",
+        "#version 120\n#define SCALE(x) ((x) * gl_NormalScale)\nvoid main() { gl_Position = vec4(SCALE(gl_NormalScale)); }",
+        """
+        #version 120
+        #define USE_SCALE (1)
+        #define SCALE(value) \\
+            ((value) * gl_NormalScale)
+        #ifdef USE_SCALE
+        #if defined(SCALE) && USE_SCALE
+        void main() { gl_Position = vec4(SCALE(1.0)); }
+        #else
+        void main() { gl_Position = vec4(0.0); }
+        #endif
+        #else
+        void main() { gl_Position = vec4(-1.0); }
+        #endif
+        """,
+        """
+        #version 120
+        #define SCALE(x) ((x) * gl_NormalScale)
+        #ifndef SCALE
+        void main() { gl_Position = vec4(0.0); }
+        #else
+        void main() { gl_Position = vec4(SCALE(1.0)); }
+        #endif
+        """
+    })
+    void linkedProgramReceivesScaleWhenTheNormalMatrixIsOptimizedOut(String source) {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
         final int previousMode = GLSMMatrices.getMatrixMode().getMode();
@@ -20,12 +50,7 @@ class CompatNormalScaleIntegrationTest extends GLStateManagerIntegrationFixture 
         GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
         GLSMMatrices.glPushMatrix();
         try {
-            GL20.glShaderSource(shader, CompatShaderTransformer.transform("""
-                #version 120
-                void main() {
-                    gl_Position = vec4(gl_NormalScale, 0.0, 0.0, 1.0);
-                }
-                """, false));
+            GL20.glShaderSource(shader, CompatShaderTransformer.transform(source, false));
             GLSMPrograms.glCompileShader(shader);
             assertEquals(GL11.GL_TRUE, GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS), GL20.glGetShaderInfoLog(shader));
             GLSMPrograms.glAttachShader(program, shader);
