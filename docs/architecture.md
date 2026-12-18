@@ -997,6 +997,8 @@ OpenGL 状态恢复、画面正确性、驱动差异和性能仍需运行客户�
 
 ## 文档索引
 
+- [世界渲染扩展与超分架构提案](world-rendering-extension-api.md)：世界目标、时序输入、第三方输出回调与后端互操作要求。
+- [世界渲染扩展开发计划](world-rendering-extension-plan.md)：实现依赖、PR 范围、自动化测试与联调验收。
 - `docs/collection-audit.md`：枚举、集合与 Optional 替换及保留依据。
 - `docs/accelerated-rendering-research.md`：上游 mesh 缓存、compute、物品、字体和 GUI 与 0.1.1 的路径对照。
 - `docs/rendering-baseline-cleanup.md`：未提交批处理实验清理与构建验证记录。
