@@ -176,8 +176,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void finish() {GL11C.glFinish();}
 
     private static boolean capAllowed(int cap) {
-        if (!RenderSystem.isGLES()) return true;
-        return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        if (RenderSystem.isGLES()) return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        return !RenderSystem.isRasterCapabilityEmulated(cap);
     }
 
     @Override

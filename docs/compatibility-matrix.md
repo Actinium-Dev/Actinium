@@ -569,6 +569,11 @@ GLSM 在选择 DSA 实现前读取 `GL_VENDOR`，对 Windows Intel 桌面 OpenGL
 ## 第三人称相机与阴影
 
 2026-11-26，修复相机眼高重复计算、主视图世界坐标重建参考点不一致，以及 viewport 和阴影视锥裁剪的重复平移。自动化数值与可见性回归覆盖第一人称、第三人称和不同相机朝向。游戏画面与性能尚未实测，验证场景见[第三人称阴影说明](compat/third-person-shadows.md)。
+
+## 桌面 OpenGL 核心上下文的旧光栅状态
+
+桌面核心上下文已移除点平滑、线点画、多边形点画和索引逻辑操作。把这些开关发给驱动会产生 `GL_INVALID_ENUM`，绕过缓存时直接查询驱动又会丢失模拟值。GLSM 在两种缓存设置下都记录并查询这四个开关和已移除的提示。原生状态和非法提示模式仍交给驱动。OpenGL 3.3 Core 回归覆盖启用、禁用、查询、属性栈恢复和错误报告，开发客户端手测通过。兼容上下文和 GLES 未做实机回归。
+
 ## Outlands 首次创建 OpenGL 上下文
 
 Outlands 在 `Display.create()` 返回前调用 `ContextGL.makeCurrent()`。此时 GLSM 正在为

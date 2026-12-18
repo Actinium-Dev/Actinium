@@ -208,9 +208,14 @@ public final class GLSMEnable {
         }
     }
 
+    static boolean isEmulatedCapability(int cap) {
+        return RenderSystem.isRasterCapabilityEmulated(cap)
+            || (ClipPlaneBooleanState.isClipPlane(cap) && RenderSystem.isClipDistanceEmulated());
+    }
+
     public static boolean glIsEnabled(int cap) {
         rejectExitCapture();
-        if (shouldBypassCache() && !(ClipPlaneBooleanState.isClipPlane(cap) && RenderSystem.isClipDistanceEmulated())) {
+        if (shouldBypassCache() && !isEmulatedCapability(cap)) {
             return RENDER_BACKEND.getBoolean(cap);
         }
         if (ClipPlaneBooleanState.isClipPlane(cap)) {

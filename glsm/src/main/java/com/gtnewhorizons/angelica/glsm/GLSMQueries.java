@@ -51,6 +51,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.hintMode;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.indexedIntegerOrBackend;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.isDriverHint;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isEnableCap;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.maxPointSize;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.queryDriverVector;
@@ -63,9 +64,9 @@ public final class GLSMQueries {
 
     private GLSMQueries() {}
 
-    private static boolean isEmulatedClipQuery(int pname) {
-        return (pname == GL11.GL_MAX_CLIP_PLANES || ClipPlaneBooleanState.isClipPlane(pname))
-            && RenderSystem.isClipDistanceEmulated();
+    private static boolean isEmulatedQuery(int pname) {
+        if (pname == GL11.GL_MAX_CLIP_PLANES) return RenderSystem.isClipDistanceEmulated();
+        return GLSMEnable.isEmulatedCapability(pname) || (RenderSystem.isCoreProfile() && !isDriverHint(pname));
     }
 
     /** Reads a full-width indexed offset or length from the active rendering backend. */
@@ -78,7 +79,7 @@ public final class GLSMQueries {
     public static boolean glGetBoolean(int pname) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             return RENDER_BACKEND.getBoolean(pname);
         }
         if (ClipPlaneBooleanState.isClipPlane(pname)) {
@@ -167,7 +168,7 @@ public final class GLSMQueries {
     public static void glGetBoolean(int pname, ByteBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             RENDER_BACKEND.getBoolean(pname, params);
             return;
         }
@@ -193,7 +194,7 @@ public final class GLSMQueries {
     public static int glGetInteger(int pname) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             return RENDER_BACKEND.getInteger(pname);
         }
 
@@ -312,7 +313,7 @@ public final class GLSMQueries {
     public static void glGetInteger(int pname, IntBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             RENDER_BACKEND.getInteger(pname, params);
             return;
         }
@@ -348,7 +349,7 @@ public final class GLSMQueries {
         DeferredTextureBinding.consume();
         rejectExitCapture();
         if (params.length == 0) return;
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             queryDriverVector(pname, params);
             return;
         }
@@ -371,7 +372,7 @@ public final class GLSMQueries {
     public static void glGetFloat(int pname, FloatBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             RENDER_BACKEND.getFloat(pname, params);
             return;
         }
@@ -485,7 +486,7 @@ public final class GLSMQueries {
         DeferredTextureBinding.consume();
         rejectExitCapture();
         final GLContextState glCtx = ctx();
-        if (!isCachingEnabled() && !isEmulatedClipQuery(pname)) {
+        if (!isCachingEnabled() && !isEmulatedQuery(pname)) {
             RENDER_BACKEND.getDouble(pname, params);
             return;
         }
@@ -530,7 +531,7 @@ public final class GLSMQueries {
     public static float glGetFloat(int pname) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        if (shouldBypassCache() && !isEmulatedClipQuery(pname)) {
+        if (shouldBypassCache() && !isEmulatedQuery(pname)) {
             return RENDER_BACKEND.getFloat(pname);
         }
         if (isEnableCap(pname)) {
