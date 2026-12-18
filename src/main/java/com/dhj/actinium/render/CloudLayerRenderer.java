@@ -717,12 +717,9 @@ final class CloudLayerRenderer {
 
     void delete() {
         invalidateGeometry();
-        vertexMesh.deleteVao();
-        vertexMesh.deleteEbo();
-        spareMesh.deleteVao();
-        spareMesh.deleteEbo();
-        interiorMesh.deleteVao();
-        interiorMesh.deleteEbo();
+        vertexMesh.delete();
+        spareMesh.delete();
+        interiorMesh.delete();
         faceMesh.delete();
         program = null;
     }
