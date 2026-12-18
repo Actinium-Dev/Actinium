@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.ffp.Uniforms;
 import com.gtnewhorizons.angelica.glsm.stacks.FogStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightStateStack;
 import com.gtnewhorizons.angelica.glsm.states.ClipPlaneState;
@@ -10,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.states.MaterialState;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -57,7 +59,8 @@ public class CompatUniformManager {
     static final int LOC_MAT_BASE = LOC_LIGHT_BASE + 2 * LIGHT_FIELDS;
 
     static final int LOC_CLIP_PLANE_MASK = LOC_MAT_BASE + MAT_FIELDS;
-    static final int LOC_COUNT = LOC_CLIP_PLANE_MASK + 1;
+    static final int LOC_NORMAL_SCALE = LOC_CLIP_PLANE_MASK + 1;
+    static final int LOC_COUNT = LOC_NORMAL_SCALE + 1;
 
     private static final String[] LIGHT_FIELD_NAMES = {
         "ambient", "diffuse", "specular", "position", "halfVector",
@@ -77,6 +80,7 @@ public class CompatUniformManager {
         UNIFORM_NAMES[LOC_PROJECTION] = "actinium_ProjectionMatrix";
         UNIFORM_NAMES[LOC_PROJECTION_INVERSE] = "actinium_ProjectionMatrixInverse";
         UNIFORM_NAMES[LOC_NORMAL] = "actinium_NormalMatrix";
+        UNIFORM_NAMES[LOC_NORMAL_SCALE] = "actinium_NormalScale";
         UNIFORM_NAMES[LOC_LIGHTMAP_TEXTURE_MATRIX] = "actinium_LightmapTextureMatrix";
         UNIFORM_NAMES[LOC_FOG_DENSITY] = "actinium_FogDensity";
         UNIFORM_NAMES[LOC_FOG_START] = "actinium_FogStart";
@@ -249,8 +253,16 @@ public class CompatUniformManager {
             }
 
             // Normal Matrix (inverse-transpose of upper-left 3x3 of ModelView)
-            if (locs[LOC_NORMAL] != -1 || locs[LOC_IRIS_NORMAL] != -1) {
+            // A shader may read gl_NormalScale without ever using gl_NormalMatrix.
+            final boolean uploadNormalMatrix = locs[LOC_NORMAL] != -1 || locs[LOC_IRIS_NORMAL] != -1;
+            if (uploadNormalMatrix || locs[LOC_NORMAL_SCALE] != -1) {
                 mv.normal(buffers.normalMatrix);
+            }
+            if (locs[LOC_NORMAL_SCALE] != -1) {
+                RENDER_BACKEND.uniform1f(locs[LOC_NORMAL_SCALE],
+                    Uniforms.rescaleFactor(buffers.normalMatrix, buffers.normalColumn));
+            }
+            if (uploadNormalMatrix) {
                 buffers.normalMatrix.get(buffers.mat3Buf);
                 if (locs[LOC_NORMAL] != -1) {
                     RENDER_BACKEND.uniformMatrix3(locs[LOC_NORMAL], false, buffers.mat3Buf);
@@ -459,6 +471,7 @@ public class CompatUniformManager {
         private final FloatBuffer clipPlaneBuf = BufferUtils.createFloatBuffer(32);
         private final FloatBuffer lightmapMatrixBuf = BufferUtils.createFloatBuffer(16);
         private final Matrix3f normalMatrix = new Matrix3f();
+        private final Vector3f normalColumn = new Vector3f();
         private final Matrix4f scratchMatrix = new Matrix4f();
 
         private UploadBuffers() {

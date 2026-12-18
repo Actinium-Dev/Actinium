@@ -9,10 +9,13 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.misc.Interval;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
+import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.Locale;
@@ -74,6 +77,9 @@ public class CompatShaderTransformer {
     );
     private static final Pattern DIRECTIVE_NAME_PATTERN = Pattern.compile("[ \\t]*([A-Za-z]+)");
     private static final Pattern MACRO_NAME_PATTERN = Pattern.compile("[ \\t]*(?:define|undef)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)");
+    private static final Pattern NORMAL_SCALE_TOKEN = Pattern.compile("\\bgl_NormalScale\\b");
+    private static final Pattern CONDITIONAL_DIRECTIVE = Pattern.compile("#[ \\t]*if(?:n?def)?\\b");
+    private static final Pattern MACRO_OPERAND = Pattern.compile("[ \\t]*([A-Za-z_][A-Za-z0-9_]*)");
 
     /** Compat builtins that trigger AST transformation. */
     private static final Set<String> COMPAT_BUILTINS = Set.of(
@@ -172,9 +178,16 @@ public class CompatShaderTransformer {
     }
 
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
-        // "compat2": the reserved-word restore is version-gated, so entries written by earlier
-        // builds can hold sources that violate their own #version directive.
-        return ShaderDiskCache.key("compat2").str(source).b(isFragment).i(minGlslVersion());
+        // Previously evaluated conditionals may have selected the wrong branch, even without a normal scale.
+        final String layer;
+        if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
+            layer = "compat5";
+        } else if (source.contains("gl_NormalScale")) {
+            layer = "compat4";
+        } else {
+            layer = source.contains("gl_Normal") ? "compat3" : "compat2";
+        }
+        return ShaderDiskCache.key(layer).str(source).b(isFragment).i(minGlslVersion());
     }
 
     private static boolean needsTransformation(String source) {
@@ -218,7 +231,9 @@ public class CompatShaderTransformer {
         }
         final Transformer transformer = new Transformer(parsedShader.full());
 
-        injectMatrixUniforms(transformer);
+        final String preamble = separatedSource.preprocessor().trim();
+        final String preprocessor = rewriteNormalScaleMacros(preamble);
+        injectMatrixUniforms(transformer, !preprocessor.equals(preamble));
 
         transformFog(transformer, isFragment, source);
 
@@ -297,7 +312,6 @@ public class CompatShaderTransformer {
         transformer.renameAndWrapShadow("shadow1DLod", "textureLod");
 
         final String versionDirective = "#version " + targetVersion + " core\n";
-        final String preprocessor = separatedSource.preprocessor().trim();
         final String header = versionDirective + (preprocessor.isEmpty() ? "" : "\n" + preprocessor + "\n");
         final StringBuilder result = new StringBuilder();
         final GLSLParser.Translation_unitContext[] treeRef = new GLSLParser.Translation_unitContext[1];
@@ -495,12 +509,26 @@ public class CompatShaderTransformer {
         final Map<String, String> macros = new Object2ObjectOpenHashMap<>();
 
         for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-            final String line = lines[lineIndex];
+            String line = lines[lineIndex];
             final LineClassification classification = classifyLine(line, inBlockComment);
             inBlockComment = classification.inBlockComment();
 
             if (classification.trailingBackslash()) {
-                throw unsafePreprocessorLayout(lineIndex, "unterminated directive continuation");
+                if (!classification.directive() || !"define".equals(directiveName(line, classification.directiveOffset()))) {
+                    throw unsafePreprocessorLayout(lineIndex, "unsupported continuation outside #define");
+                }
+                // Splice before evaluating the macro, including definitions in a skipped branch.
+                final StringBuilder definition = new StringBuilder();
+                LineClassification part = classification;
+                while (part.trailingBackslash()) {
+                    definition.append(lines[lineIndex], 0, lastNonWhitespace(lines[lineIndex]));
+                    if (++lineIndex == lines.length) {
+                        throw unsafePreprocessorLayout(lineIndex - 1, "unterminated directive continuation");
+                    }
+                    part = classifyLine(lines[lineIndex], part.inBlockComment());
+                }
+                line = definition.append(lines[lineIndex]).toString();
+                inBlockComment = part.inBlockComment();
             }
 
             final boolean live = conditionals.isEmpty() || conditionals.get(conditionals.size() - 1).active;
@@ -614,21 +642,15 @@ public class CompatShaderTransformer {
             Map<String, String> macros,
             int targetVersion
     ) {
-        final String expression = switch (directiveName) {
-            case "ifdef" -> "defined(" + macroOperand(line, directiveOffset) + ")";
-            case "ifndef" -> "!defined(" + macroOperand(line, directiveOffset) + ")";
-            default -> line.substring(directiveOffset + 1 + directiveName.length());
-        };
-        return new GlslConditionalExpression(expression, macros, targetVersion).evaluate() != 0;
-    }
-
-    private static String macroOperand(String line, int directiveOffset) {
-        final Matcher matcher = Pattern.compile("[ \\t]*([A-Za-z_][A-Za-z0-9_]*)")
-                .matcher(line.substring(directiveOffset + 1));
-        if (!matcher.lookingAt()) {
-            throw new IllegalArgumentException("Malformed macro operand in directive: " + line.trim());
+        final String operand = line.substring(directiveOffset + 1).stripLeading().substring(directiveName.length());
+        if ("ifdef".equals(directiveName) || "ifndef".equals(directiveName)) {
+            final Matcher name = MACRO_OPERAND.matcher(operand);
+            if (!name.lookingAt()) {
+                throw new IllegalArgumentException("Malformed macro operand in directive: " + line.trim());
+            }
+            return macros.containsKey(name.group(1)) == "ifdef".equals(directiveName);
         }
-        return matcher.group(1);
+        return new GlslConditionalExpression(operand, macros, targetVersion).evaluate() != 0;
     }
 
     private static void applyMacroDirective(
@@ -646,13 +668,9 @@ public class CompatShaderTransformer {
             return;
         }
         final String body = line.substring(directiveOffset + 1 + matcher.end());
-        // Value-less macros exist for defined()/ifdef only; function-like macros stay opaque (their
-        // use inside an #if expression will then fail evaluation and fall back, as before).
+        // Only an adjacent '(' starts a parameter list. Both kinds are visible to defined().
         final String trimmed = body.trim();
-        if (trimmed.startsWith("(")) {
-            return;
-        }
-        macros.put(matcher.group(1), trimmed.isEmpty() ? null : trimmed);
+        macros.put(matcher.group(1), body.startsWith("(") || trimmed.isEmpty() ? null : trimmed);
     }
 
     /**
@@ -1035,10 +1053,36 @@ public class CompatShaderTransformer {
         int directiveOffset
     ) {}
 
-    /**
-     * Inject matrix uniforms and rename compat builtins.
-     */
-    private static void injectMatrixUniforms(Transformer transformer) {
+    /** The parser never sees the replacement lists kept in the preamble. */
+    private static String rewriteNormalScaleMacros(String preamble) {
+        if (!preamble.contains("gl_NormalScale")) return preamble;
+        final GLSLLexer lexer = GlslTransformUtils.quietLexer(preamble);
+        final StringBuilder result = new StringBuilder(preamble.length());
+        int copied = 0;
+        boolean skipBody = false;
+        for (Token token = lexer.nextToken(); token.getType() != Token.EOF; token = lexer.nextToken()) {
+            if (token.getType() == GLSLLexer.MACRO_NAME) {
+                // The lexer includes formal parameters in the name token. A parameter shadows the builtin.
+                skipBody = NORMAL_SCALE_TOKEN.matcher(token.getText()).find();
+            } else if (token.getType() == GLSLLexer.MACRO_TEXT && !skipBody) {
+                final String text = token.getText();
+                // Line comments in a replacement list can span several MACRO_TEXT tokens.
+                if (text.startsWith("//")) {
+                    skipBody = true;
+                    continue;
+                }
+                final Matcher matcher = NORMAL_SCALE_TOKEN.matcher(text);
+                if (!matcher.find()) continue;
+                result.append(lexer.getInputStream().getText(Interval.of(copied, token.getStartIndex() - 1)));
+                result.append(matcher.replaceAll("actinium_NormalScale"));
+                copied = token.getStopIndex() + 1;
+            }
+        }
+        if (copied == 0) return preamble;
+        return result.append(lexer.getInputStream().getText(Interval.of(copied, lexer.getInputStream().size() - 1))).toString();
+    }
+
+    private static void injectMatrixUniforms(Transformer transformer, boolean normalScaleInMacros) {
         transformer.injectVariable("uniform mat4 actinium_ModelViewMatrix;");
         transformer.injectVariable("uniform mat4 actinium_ModelViewMatrixInverse;");
         transformer.injectVariable("uniform mat4 actinium_ProjectionMatrix;");
@@ -1047,6 +1091,10 @@ public class CompatShaderTransformer {
         transformer.injectVariable("uniform mat4 actinium_LightmapTextureMatrix;");
 
         transformer.rename(MATRIX_RENAMES);
+        if (normalScaleInMacros || transformer.containsCall("gl_NormalScale")) {
+            transformer.injectVariable("uniform float actinium_NormalScale;");
+            transformer.rename("gl_NormalScale", "actinium_NormalScale");
+        }
 
         // Expression replacements
         transformer.replaceExpression("gl_ModelViewProjectionMatrix", "(actinium_ProjectionMatrix * actinium_ModelViewMatrix)");
@@ -1124,7 +1172,7 @@ public class CompatShaderTransformer {
             transformer.injectVariable("layout(location = 3) in vec4 actinium_MultiTexCoord1;");
             transformer.rename("gl_MultiTexCoord1", "actinium_MultiTexCoord1");
         }
-        if (source.contains("gl_Normal")) {
+        if (transformer.containsCall("gl_Normal")) {
             transformer.injectVariable("layout(location = 4) in vec3 actinium_Normal;");
             transformer.rename("gl_Normal", "actinium_Normal");
         }
