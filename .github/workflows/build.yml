@@ -30,7 +30,6 @@ jobs:
       run: ./gradlew build
 
     - name: Upload Actinium JAR
-      if: github.event_name == 'push'
       uses: actions/upload-artifact@v7
       with:
         path: |
@@ -41,35 +40,31 @@ jobs:
         archive: false
         if-no-files-found: error
     - name: Upload Actinium debugger JAR
-      if: github.event_name == 'push'
       uses: actions/upload-artifact@v7
       with:
         path: build/libs/actinium-debugger-*.jar
         archive: false
         if-no-files-found: error
     - name: Upload thin JAR
-      if: github.event_name == 'push'
       uses: actions/upload-artifact@v7
       with:
         path: build/libs/Actinium-*-thin.jar
         archive: false
         if-no-files-found: error
     - name: Upload sources JAR
-      if: github.event_name == 'push'
       uses: actions/upload-artifact@v7
       with:
         path: build/libs/Actinium-*-sources.jar
         archive: false
         if-no-files-found: error
     - name: Upload Javadoc JAR
-      if: github.event_name == 'push' && hashFiles('build/libs/Actinium-*-javadoc.jar') != ''
+      if: ${{ hashFiles('build/libs/Actinium-*-javadoc.jar') != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: build/libs/Actinium-*-javadoc.jar
         archive: false
         if-no-files-found: error
     - name: Upload MoltenVK JAR
-      if: github.event_name == 'push'
       uses: actions/upload-artifact@v7
       with:
         path: build/libs/actinium-moltenvk-*.jar
