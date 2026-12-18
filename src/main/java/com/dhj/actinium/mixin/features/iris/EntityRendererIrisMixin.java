@@ -1,10 +1,5 @@
 package com.dhj.actinium.mixin.features.iris;
 
-import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
-import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
-import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
-import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
-
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -14,6 +9,7 @@ import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.dhj.actinium.render.world.WorldPass;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
@@ -51,12 +47,12 @@ import net.minecraft.client.renderer.debug.DebugRenderer;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.client.settings.GameSettings;
+import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Vector3d;
-import org.lwjgl.opengl.GL11;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -72,7 +68,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 @Mixin(EntityRenderer.class)
 public abstract class EntityRendererIrisMixin implements IResourceManagerReloadListener {
     @Unique
-    private boolean actinium$wireframeActive;
+    private final WorldPass actinium$worldPass = new WorldPass();
 
     @Shadow
     public Minecraft mc;
@@ -96,62 +92,21 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     }
 
     @WrapMethod(method = "renderWorldPass(IFJ)V")
-    private void actinium$guardRenderWorldPassRecursion(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
-        long view = GpuTimings.beginView(RenderViewKind.WORLD);
-        long cpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD);
-        RenderWorldRecursionGuard.enter();
-        boolean outerPass = !RenderWorldRecursionGuard.isNested();
-        boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
-        long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
-        try {
-            if (layerFrame) {
-                TranslucencyLayers.INSTANCE.beginFrame();
-            }
-            if (outerPass) {
-                original.call(pass, partialTicks, finishTimeNano);
-            } else {
-                TranslucencyLayers.INSTANCE.renderNested(() -> original.call(pass, partialTicks, finishTimeNano));
-            }
-        } finally {
-            try {
-                if (layerFrame) {
-                    TranslucencyLayers.INSTANCE.endFrame();
-                }
-            } finally {
-                RenderWorldRecursionGuard.exit();
-                try {
-                    GpuTimings.endView(view);
-                } finally {
-                    try {
-                        IrisGlDebug.finishWorldPassTiming(stageScope);
-                    } finally {
-                        RenderProfiling.endCpu(cpuToken);
-                    }
-                }
-            }
-        }
+    private void actinium$renderWorldPass(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
+        this.actinium$worldPass.render(this.mc, pass, partialTicks, () -> original.call(pass, partialTicks, finishTimeNano));
+    }
+
+    @WrapOperation(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/GlStateManager;viewport(IIII)V", ordinal = 0))
+    private void actinium$bindWorldTargetBeforeClear(int x, int y, int width, int height, Operation<Void> original) {
+        Framebuffer target = WorldPass.bindBeforeClear();
+        original.call(x, y, target == null ? width : target.framebufferWidth,
+            target == null ? height : target.framebufferHeight);
     }
 
     @Inject(method = "renderWorldPass(IFJ)V", at = @At("HEAD"))
     private void actinium$beginWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            return;
-        }
-        if (Iris.shouldActivateWireframe() && this.mc.isSingleplayer()) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
-            this.actinium$wireframeActive = true;
-        }
-    }
-
-    @Inject(method = "renderWorldPass(IFJ)V", at = @At("RETURN"))
-    private void actinium$finishWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            return;
-        }
-        if (this.actinium$wireframeActive) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
-            this.actinium$wireframeActive = false;
-        }
+        this.actinium$worldPass.beginWireframe(this.mc);
     }
 
     @Inject(
@@ -642,11 +597,12 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/client/ForgeHooksClient;dispatchRenderLast(Lnet/minecraft/client/renderer/RenderGlobal;F)V", remap = false)
     )
     private void actinium$finalizeIrisWorld(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
-            return;
-        }
-        TranslucencyLayers.INSTANCE.composite();
+        this.actinium$worldPass.finish(() -> this.actinium$finishWorldRendering(partialTicks, pass),
+            () -> ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks)));
+    }
+
+    @Unique
+    private void actinium$finishWorldRendering(float partialTicks, int pass) {
         if (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
             ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
             return;

@@ -44,6 +44,7 @@ import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.ShadowCullState;
 import net.coderbot.iris.shadow.ShadowMatrices;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shadows.CullingDataCache;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
@@ -398,8 +399,8 @@ public class ShadowRenderer {
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
 
-			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled()
-				? DHCompat.getProjection() : CapturedRenderingState.INSTANCE.getGbufferProjection();
+			Matrix4fc stable = WorldViewBridge.stableProjection(new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferProjection()));
+			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled() ? DHCompat.getStableProjection(stable) : stable;
 
 			if (hasSafeZone) {
 				BoxCuller distanceCuller = new BoxCuller(halfPlaneLength * renderMultiplier);
@@ -495,9 +496,7 @@ public class ShadowRenderer {
 
 		RenderSystem.restoreProjectionMatrix();
 
-		Minecraft mc = Minecraft.getMinecraft();
-		MinecraftFramebufferHelper.restoreMainFramebuffer(false);
-		GLSMRasterizer.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+		MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
 	}
 
 	private void copyPreTranslucentDepth() {
@@ -1132,6 +1131,7 @@ public class ShadowRenderer {
 			try {
 				compositeRenderer.renderAll();
 			} finally {
+				MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
 				if (perfDebugEnabled) {
 					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_COMPOSITE, compositeStart);
 				}

@@ -30,9 +30,11 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
 
@@ -69,6 +71,9 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
     private int colorTex;
     private int depthTex;
     private GlFramebuffer main;
+    private GlFramebuffer scene;
+    private int sceneDepthTex;
+    private int sceneWidth;
     private int quadProgram;
     private int splitProgram;
     private int vao;
@@ -90,14 +95,17 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         main.drawBuffers(new int[] { 0 });
         main.readBuffer(0);
         main.bind();
+        scene = main;
+        sceneDepthTex = depthTex;
+        sceneWidth = WIDTH;
         GLSMRasterizer.glViewport(0, 0, WIDTH, 1);
         quadProgram = linkProgram(QUAD_VS, QUAD_FS);
         splitProgram = linkProgram(QUAD_VS, SPLIT_FS);
         vao = GLSMVertexInput.glGenVertexArrays();
         layers = new TranslucencyLayers(new TranslucencyLayers.MainTarget() {
-            @Override public int framebuffer() { return main.getId(); }
-            @Override public int depthTexture() { return depthTex; }
-            @Override public int width() { return WIDTH; }
+            @Override public int framebuffer() { return scene.getId(); }
+            @Override public int depthTexture() { return sceneDepthTex; }
+            @Override public int width() { return sceneWidth; }
             @Override public int height() { return 1; }
             @Override public int depthVersion() { return 0; }
         }, () -> true);
@@ -129,11 +137,15 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static int texture(int internalFormat, int format, int type) {
+        return texture(internalFormat, format, type, WIDTH);
+    }
+
+    private static int texture(int internalFormat, int format, int type, int width) {
         final int tex = GLSMTextures.glGenTextures();
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, tex);
         GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat, WIDTH, 1, 0, format, type, (ByteBuffer) null);
+        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat, width, 1, 0, format, type, (ByteBuffer) null);
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         return tex;
     }
@@ -172,7 +184,7 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         GLSMVertexInput.glBindVertexArray(0);
         GLSMPrograms.glUseProgram(0);
-        GLSMRasterizer.glViewport(0, 0, WIDTH, 1);
+        GLSMRasterizer.glViewport(0, 0, sceneWidth, 1);
     }
 
     private static void assertColumn(ByteBuffer rgba, int column, int r, int g, int b) {
@@ -183,14 +195,22 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static ByteBuffer readColor() {
-        final ByteBuffer rgba = BufferUtils.createByteBuffer(WIDTH * 4);
-        GLSMFramebuffer.glReadPixels(0, 0, WIDTH, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba);
+        return readColor(WIDTH);
+    }
+
+    private static ByteBuffer readColor(int width) {
+        final ByteBuffer rgba = BufferUtils.createByteBuffer(width * 4);
+        GLSMFramebuffer.glReadPixels(0, 0, width, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba);
         return rgba;
     }
 
     private static FloatBuffer readDepth() {
-        final FloatBuffer depth = BufferUtils.createFloatBuffer(WIDTH);
-        GLSMFramebuffer.glReadPixels(0, 0, WIDTH, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, depth);
+        return readDepth(WIDTH);
+    }
+
+    private static FloatBuffer readDepth(int width) {
+        final FloatBuffer depth = BufferUtils.createFloatBuffer(width);
+        GLSMFramebuffer.glReadPixels(0, 0, width, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, depth);
         return depth;
     }
 
@@ -204,18 +224,14 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         assertTrue(GLSMBlend.isLayerBlending());
         GLSMRasterizer.glViewport(0, 0, WIDTH, 1);
         int layerFramebuffer = GLSMFramebuffer.getDrawFramebuffer();
-        RenderWorldRecursionGuard.enter();
-        try {
-            layers.renderNested(() -> {
-                assertFalse(layers.active());
-                assertFalse(layers.redirectsMainBind());
-                assertFalse(GLSMBlend.isLayerBlending());
-                assertEquals(main.getId(), GLSMFramebuffer.getDrawFramebuffer());
-                GLSMRasterizer.glViewport(0, 0, 1, 1);
-            });
-        } finally {
-            RenderWorldRecursionGuard.exit();
-        }
+        layers.renderNested(null, () -> {
+            assertTrue(RenderWorldRecursionGuard.isNested());
+            assertFalse(layers.active());
+            assertFalse(layers.redirectsMainBind());
+            assertFalse(GLSMBlend.isLayerBlending());
+            assertEquals(main.getId(), GLSMFramebuffer.getDrawFramebuffer());
+            GLSMRasterizer.glViewport(0, 0, 1, 1);
+        });
         assertEquals(layerFramebuffer, GLSMFramebuffer.getDrawFramebuffer());
         assertTrue(GLSMBlend.isLayerBlending());
         assertArrayEquals(new int[] { 0, 0, WIDTH, 1 }, viewport());
@@ -226,6 +242,96 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(main.getId(), GLSMFramebuffer.getDrawFramebuffer());
         assertEquals(0, GLSMFramebuffer.getReadFramebuffer());
         assertArrayEquals(new int[] { 1, 2, 3, 4 }, viewport());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void recursiveFailureRestoresOuterWorldBindingsAndViewport(boolean captureOpen) {
+        layers.beginFrame();
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+        int[] worldViewport = { 1, 2, WIDTH - 1, 1 };
+        GLSMRasterizer.glViewport(worldViewport[0], worldViewport[1], worldViewport[2], worldViewport[3]);
+        GLSMPrograms.glUseProgram(quadProgram);
+        long outerPass = RenderWorldRecursionGuard.outerPassId();
+        if (captureOpen) layers.begin(TranslucentLayer.TERRAIN);
+        int outerDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int outerRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int[] outerViewport = viewport();
+        var failure = new IllegalStateException("nested world render failed");
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> layers.renderNested(null, () -> {
+            assertTrue(RenderWorldRecursionGuard.isNested());
+            assertEquals(main.getId(), GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.getId());
+            GLSMPrograms.glUseProgram(splitProgram);
+            GLSMRasterizer.glViewport(1, 2, 2, 3);
+            throw failure;
+        })));
+        assertEquals(outerPass, RenderWorldRecursionGuard.outerPassId());
+        assertTrue(layers.active());
+        assertEquals(captureOpen, layers.isOpenLayer(TranslucentLayer.TERRAIN));
+        assertEquals(outerDraw, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+        assertEquals(outerRead, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+        assertArrayEquals(outerViewport, viewport());
+        assertEquals(quadProgram, GLSMPrograms.getActiveProgram());
+
+        layers.endFrame();
+        assertEquals(main.getId(), GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+        assertEquals(0, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+        assertArrayEquals(worldViewport, viewport());
+    }
+
+    @Test
+    void switchingToASmallerSceneCompositesOnlyIntoTheNewTarget() {
+        layers.beginFrame();
+        drawInto(TranslucentLayer.TERRAIN, 0, 0.3f, 0f, 1f, 0f, 0.5f);
+        layers.endFrame();
+
+        sceneWidth = WIDTH - 1;
+        int scaledColor = texture(GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, sceneWidth);
+        sceneDepthTex = texture(GL30.GL_DEPTH24_STENCIL8, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8, sceneWidth);
+        scene = new GlFramebuffer();
+        try {
+            scene.addColorAttachment(0, scaledColor);
+            scene.addDepthAttachment(sceneDepthTex);
+            scene.drawBuffers(new int[] { 0 });
+            scene.readBuffer(0);
+            scene.bind();
+            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            layers.beginFrame();
+            layers.begin(TranslucentLayer.TERRAIN);
+            try {
+                assertArrayEquals(new int[] { 0, 0, sceneWidth, 1 }, viewport());
+                GLSMRasterizer.glViewport(0, 0, WIDTH, 1);
+                layers.bindOpenLayer(true);
+                assertArrayEquals(new int[] { 0, 0, sceneWidth, 1 }, viewport());
+                drawBlended(quadProgram, sceneWidth - 1, 0.4f, 0f, 0f, 1f, 0.5f,
+                    GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            } finally {
+                layers.end();
+            }
+
+            main.bind();
+            layers.composite();
+            assertEquals(main.getId(), GLSMFramebuffer.getDrawFramebuffer());
+            assertEquals(main.getId(), GLSMFramebuffer.getReadFramebuffer());
+            assertArrayEquals(new int[] { 0, 0, WIDTH, 1 }, viewport());
+            assertColumn(readColor(), sceneWidth - 1, 255, 0, 0);
+            assertEquals(0.9f, readDepth().get(sceneWidth - 1), 1e-4f);
+
+            scene.bind();
+            ByteBuffer color = readColor(sceneWidth);
+            assertColumn(color, 0, 255, 0, 0);
+            assertColumn(color, sceneWidth - 1, 127, 0, 128);
+            assertEquals(0.4f, readDepth(sceneWidth).get(sceneWidth - 1), 1e-4f);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            layers.endFrame();
+            main.bind();
+            scene.destroy();
+            GLSMTextures.glDeleteTextures(scaledColor);
+            GLSMTextures.glDeleteTextures(sceneDepthTex);
+        }
     }
 
     @Test
@@ -281,6 +387,8 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
             main.drawBuffers(new int[] { 0 });
             main.readBuffer(0);
             main.bind();
+            scene = main;
+            sceneDepthTex = depthTex;
             GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         } else {
             GLSMDepthStencilAlpha.glClearStencil(0x35);

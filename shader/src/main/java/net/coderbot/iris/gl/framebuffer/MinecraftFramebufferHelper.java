@@ -1,38 +1,63 @@
 package net.coderbot.iris.gl.framebuffer;
 
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
-import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 public final class MinecraftFramebufferHelper {
     private MinecraftFramebufferHelper() {
     }
 
     public static void bindMainFramebuffer(boolean setViewport) {
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-        main.bindFramebuffer(setViewport);
+        bindMinecraftFramebuffer(Minecraft.getMinecraft().getFramebuffer(), setViewport);
+    }
 
-        restoreMinecraftFramebufferBuffers();
+    public static void bindWorldFramebuffer(boolean setViewport) {
+        bindMinecraftFramebuffer(WorldViewBridge.framebuffer(), setViewport);
+    }
+
+    private static void bindMinecraftFramebuffer(Framebuffer target, boolean setViewport) {
+        if (!OpenGlHelper.isFramebufferEnabled()) {
+            return;
+        }
+        // Vanilla binds can redirect to the active world target or an open translucency layer.
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target.framebufferObject);
+        if (target.framebufferObject == 0) {
+            restoreDefaultFramebufferBuffers();
+        } else {
+            restoreMinecraftFramebufferBuffers();
+        }
+        if (setViewport) {
+            GLSMRasterizer.glViewport(0, 0, target.framebufferWidth, target.framebufferHeight);
+        }
     }
 
     public static void restoreMainFramebuffer(boolean setViewport) {
         bindMainFramebuffer(setViewport);
+        resetDrawState();
+    }
+
+    public static void restoreWorldFramebuffer(boolean setViewport) {
+        bindWorldFramebuffer(setViewport);
+        resetDrawState();
+    }
+
+    private static void resetDrawState() {
         GLSMPrograms.glUseProgram(0);
         GLSMVertexInput.glBindVertexArray(0);
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
     }
 
     public static void restoreMinecraftFramebufferBuffers() {
-        // Iris uses custom FBOs with explicit COLOR_ATTACHMENT draw/read buffers.
-        // Minecraft's own framebuffer is also an FBO on 1.12, so restore its single color attachment
-        // whenever Minecraft binds it directly.
         GLSMFramebuffer.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
         GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
     }

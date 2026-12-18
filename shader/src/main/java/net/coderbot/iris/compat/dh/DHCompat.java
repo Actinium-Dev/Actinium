@@ -2,6 +2,7 @@ package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
@@ -27,7 +28,18 @@ public class DHCompat {
             return projection;
         }
 
-        return tempProj.setPerspective(projection.perspectiveFov(), projection.m11() / projection.m00(), DHCompat.getNearPlane(), DHCompat.getFarPlane());
+        Matrix4fc stable = WorldViewBridge.stableProjection(new Matrix4f(projection));
+        return perspective(stable)
+            .m20(projection.m20() - stable.m20())
+            .m21(projection.m21() - stable.m21());
+    }
+
+    public static Matrix4fc getStableProjection(Matrix4fc stableProjection) {
+        return dhPresent ? perspective(stableProjection) : stableProjection;
+    }
+
+    private static Matrix4f perspective(Matrix4fc projection) {
+        return tempProj.setPerspective(projection.perspectiveFov(), projection.m11() / projection.m00(), getNearPlane(), getFarPlane());
     }
 
     public static void run() {

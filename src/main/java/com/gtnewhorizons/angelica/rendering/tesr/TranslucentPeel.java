@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
@@ -20,7 +21,6 @@ import net.coderbot.batchedentityrendering.impl.TransparencyType;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraftforge.client.MinecraftForgeClient;
 import org.lwjgl.opengl.GL11;
@@ -154,7 +154,7 @@ public final class TranslucentPeel {
             if (models) ModelPartBatcher.INSTANCE.drawPeeled(replay);
             if (tesrs) TesrBatchRenderer.INSTANCE.drawPeeled(replay);
         };
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+        final Framebuffer main = WorldRenderFrames.target();
         final int target = GLSMFramebuffer.getDrawFramebuffer();
         if (!(main instanceof IRenderTargetExt ext) || target == 0
             || target != main.framebufferObject && target != TranslucencyLayers.INSTANCE.openFramebuffer()

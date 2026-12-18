@@ -22,6 +22,7 @@ import com.dhj.actinium.render.entity.LivingRenderEvents;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
+import com.dhj.actinium.render.world.WorldViewImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.resourcepack.ResourcePackOptions;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
@@ -67,6 +68,7 @@ import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.InstancingSupportProvider;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.uniforms.CloudAnimationCycle;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiMainMenu;
@@ -135,6 +137,7 @@ public class Actinium {
             (entity, partialTicks) -> ((AccessorEntityRenderer) Minecraft.getMinecraft().entityRenderer)
                 .invokeGetNightVisionBrightness(entity, partialTicks));
         WorldRendererCompatBridge.setProvider(ActiniumWorldRenderer::instanceNullable);
+        WorldViewBridge.setView(new WorldViewImpl());
         InstancingSupportProvider.setProvider(new InstancingSupportProvider.Provider() {
             @Override
             public boolean cubeInstancingEnabled() {

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.fps;
 
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.minecraft.client.Minecraft;
@@ -12,6 +13,7 @@ import java.util.Locale;
 
 /** Owns the completed world image between display frames on the render thread. */
 public final class GuiWorldFrames {
+    private static Framebuffer displayTarget;
     private static WorldFrameCache cache;
     private static Scene saved;
     private static Scene rendering;
@@ -31,6 +33,7 @@ public final class GuiWorldFrames {
 
     public static boolean restoreIfReusable() {
         Minecraft mc = Minecraft.getMinecraft();
+        if (!isDisplayTarget(mc.getFramebuffer())) return false;
         int limit = FpsReducer.guiWorldFrameLimit(mc);
         if (limit == 0) {
             discard();
@@ -42,6 +45,7 @@ public final class GuiWorldFrames {
         if (continuous && now - nextRender < 0) {
             cache.restore(scene.target);
             if (scene.target != 0) mc.getFramebuffer().bindFramebuffer(true);
+            WorldRenderFrames.skip();
             reused = true;
             return true;
         }
@@ -61,6 +65,8 @@ public final class GuiWorldFrames {
         if (rendering == null) return;
         Scene scene = rendering;
         rendering = null;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.world == null || !scene.equals(Scene.current(mc))) return;
         if (cache == null || cache.width != scene.width || cache.height != scene.height) {
             if (cache != null) cache.close();
             cache = new WorldFrameCache(scene.width, scene.height);
@@ -70,8 +76,18 @@ public final class GuiWorldFrames {
     }
 
     public static void beginDisplayFrame() {
+        rendering = null;
         reused = false;
         frameStart = Minecraft.getMinecraft().gameSettings.showDebugInfo ? System.nanoTime() : 0;
+    }
+
+    /** Identifies the framebuffer owned by the display render, before mods swap in view targets. */
+    public static void setDisplayTarget(Framebuffer target) {
+        displayTarget = target;
+    }
+
+    public static boolean isDisplayTarget(Framebuffer target) {
+        return displayTarget != null && displayTarget == target;
     }
 
     public static void displayed() {
@@ -130,7 +146,7 @@ public final class GuiWorldFrames {
 
     private record Scene(WorldClient world, int dimension, Framebuffer framebuffer, int target, int colorTexture,
                          int colorVersion, int width, int height, int displayWidth, int displayHeight,
-                         int shaderRevision, ShaderGroup postProcessing) {
+                         boolean anaglyph, int shaderRevision, long worldRevision, ShaderGroup postProcessing) {
         static Scene current(Minecraft mc) {
             Framebuffer fb = mc.getFramebuffer();
             boolean offscreen = OpenGlHelper.isFramebufferEnabled();
@@ -139,7 +155,7 @@ public final class GuiWorldFrames {
             return new Scene(mc.world, mc.world.provider.getDimension(), fb, offscreen ? fb.framebufferObject : 0,
                 fb.framebufferTexture, version, offscreen ? fb.framebufferWidth : mc.displayWidth,
                 offscreen ? fb.framebufferHeight : mc.displayHeight, mc.displayWidth, mc.displayHeight,
-                revision, mc.entityRenderer.getShaderGroup());
+                mc.gameSettings.anaglyph, revision, WorldRenderFrames.revision(), mc.entityRenderer.getShaderGroup());
         }
     }
 }

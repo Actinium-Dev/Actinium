@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.rendering.RenderingState;
 import lombok.Getter;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderGlobal;
@@ -106,7 +107,7 @@ public class HandRenderer {
         IrisGlDebug.markStage("hand-solid:set-phase");
 
         GLSMMatrices.glPushMatrix();
-        GLSMDepthStencilAlpha.glDepthMask(true); // actually write to the depth buffer, it's normally disabled at this point
+        GLSMDepthStencilAlpha.glDepthMask(true);
 
         mc.profiler.startSection("iris_hand");
 
@@ -117,6 +118,7 @@ public class HandRenderer {
         renderingSolid = true;
         mc.entityRenderer.enableLightmap();
         try {
+            WorldViewBridge.applyHandJitter();
             this.handRenderCancelled = isHandRenderingCancelled(gameRenderer, tickDelta);
             if (!this.handRenderCancelled) {
                 IrisGlDebug.logWorldPassState("before-render-item", WorldRenderingPhase.HAND_SOLID.name(), "hand-solid");
@@ -173,6 +175,7 @@ public class HandRenderer {
         try {
             IrisGlDebug.logCurrentFramebufferSamples("hand:before-render-item", 1);
             mc.entityRenderer.enableLightmap();
+            WorldViewBridge.applyHandJitter();
             mc.entityRenderer.itemRenderer.renderItemInFirstPerson(tickDelta);
             IrisGlDebug.markStage("hand-translucent:render-item");
             IrisGlDebug.logCurrentFramebufferSamples("hand:after-render-item", 1);

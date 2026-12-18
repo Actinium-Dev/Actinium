@@ -693,23 +693,22 @@ public class GLStateManager {
     }
 
     static int getBoundTextureForGpuDiagnostics() {
-        if (!hasGpuCommandRecorder() || !isGpuDiagnosticCacheTrusted()) {
+        if (!isGpuDiagnosticCacheTrusted()) {
             return GpuCommandDiagnostics.UNKNOWN;
         }
         return getBoundTexture();
     }
 
-    /**
-     * Reports whether a recorder is installed, which is the precondition for every command-metadata value the upload
-     * paths compute. Skipping the probe when diagnostics are off also keeps them independent of the capability facade,
-     * which the SDL integration harness cannot load.
-     */
     private static boolean hasGpuCommandRecorder() {
         final GLSMInitConfig config = initConfig;
         return config != null && config.getGpuCommandRecorder() != null && config.getGpuCommandRecorder().isEnabled();
     }
 
     static boolean isGpuDiagnosticCacheTrusted() {
+        // The legacy capability lookup can initialize Display, which requires the host main-thread executor.
+        if (!hasGpuCommandRecorder()) {
+            return false;
+        }
         return GpuCommandDiagnostics.isCacheTrusted(
             isCachingEnabled(),
             BYPASS_CACHE,
