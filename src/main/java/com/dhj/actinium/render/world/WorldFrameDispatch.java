@@ -7,6 +7,7 @@ import com.dhj.actinium.api.render.upscaling.ProjectionJitter;
 import com.dhj.actinium.api.render.upscaling.RenderCapability;
 import com.dhj.actinium.api.render.upscaling.TemporalSession;
 import com.dhj.actinium.api.render.upscaling.UpscalingSession;
+import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
 import com.dhj.actinium.api.render.world.FrameTiming;
 import com.dhj.actinium.api.render.world.RenderSize;
 import com.dhj.actinium.api.render.world.WorldRenderContext;
@@ -72,16 +73,22 @@ final class WorldFrameDispatch {
 
         String stage = "checking capabilities";
         try {
-            if (active == null) {
-                if (!open(requested, context)) {
-                    return;
-                }
-            } else {
-                String unsupported = environment.unsupported(active.requirements(), active.temporal() != null);
-                if (unsupported != null) {
-                    refuse(requested, CloseReason.UNSUPPORTED, unsupported, context);
-                    return;
-                }
+            WorldRenderProvider provider = requested.entry().provider();
+            Set<RenderCapability> requirements = active == null
+                ? Set.copyOf(provider.requirements()) : active.requirements();
+            String unsupported = environment.unsupported(requirements);
+            if (unsupported != null) {
+                refuse(requested, CloseReason.UNSUPPORTED, unsupported, context);
+                return;
+            }
+            String taaOption = environment.shaderPackTemporalAAOption();
+            boolean temporal = active == null ? requirements.stream().anyMatch(TEMPORAL_INPUTS::contains)
+                : active.temporal() != null;
+            if (temporal && rejectTemporalAA(requested, context, taaOption)) {
+                return;
+            }
+            if (active == null && !open(requested, context, requirements, temporal, taaOption)) {
+                return;
             }
 
             Framebuffer main = environment.nativeTarget();
@@ -89,7 +96,8 @@ final class WorldFrameDispatch {
             long start = System.nanoTime();
             FrameTiming timing = new FrameTiming(frameIndex, frameIndex == 0 ? 0 : start - lastSuccessStart, partialTicks);
             stage = "planning the frame";
-            FramePlan plan = Objects.requireNonNull(active.algorithm().plan(new WorldRenderContext(output, timing)), "plan");
+            WorldRenderContext frame = new WorldRenderContext(output, timing, taaOption != null);
+            FramePlan plan = Objects.requireNonNull(active.algorithm().plan(frame), "plan");
             if (!plan.processing()) {
                 skip();
                 return;
@@ -115,15 +123,17 @@ final class WorldFrameDispatch {
         }
     }
 
-    private boolean open(Selection requested, long context) {
-        Set<RenderCapability> requirements = Set.copyOf(requested.entry().provider().requirements());
-        boolean requiresTemporal = requirements.stream().anyMatch(TEMPORAL_INPUTS::contains);
-        String unsupported = environment.unsupported(requirements, requiresTemporal);
-        if (unsupported != null) {
-            refuse(requested, CloseReason.UNSUPPORTED, unsupported, context);
+    private boolean rejectTemporalAA(Selection requested, long context, String option) {
+        if (option == null || requested.entry().provider().toleratesShaderPackTemporalAA()) {
             return false;
         }
+        refuse(requested, CloseReason.UNSUPPORTED,
+            "Disable the shader pack's " + option + " option before enabling temporal upscaling", context);
+        return true;
+    }
 
+    private boolean open(Selection requested, long context, Set<RenderCapability> requirements,
+                         boolean requiresTemporal, String taaOption) {
         UpscalingSession algorithm = Objects.requireNonNull(requested.entry().provider().open(), "session");
         TemporalSession temporal = algorithm instanceof TemporalSession session ? session : null;
         active = new Session(requested, algorithm, temporal, requirements, context);
@@ -131,12 +141,9 @@ final class WorldFrameDispatch {
             refuse(requested, CloseReason.UNSUPPORTED, "The required temporal inputs need a TemporalSession", context);
             return false;
         }
-        if (temporal != null && !requiresTemporal) {
-            unsupported = environment.unsupported(requirements, true);
-            if (unsupported != null) {
-                refuse(requested, CloseReason.UNSUPPORTED, unsupported, context);
-                return false;
-            }
+        // A provider may open a temporal session without declaring any temporal inputs.
+        if (!requiresTemporal && temporal != null) {
+            return !rejectTemporalAA(requested, context, taaOption);
         }
         return true;
     }
@@ -314,8 +321,11 @@ final class WorldFrameDispatch {
         /** Identifies the current graphics context for resource ownership and context-loss checks. */
         long contextHandle();
 
-        /** Returns a reason to reject the requested capabilities or temporal mode, or null when supported. */
-        String unsupported(Set<RenderCapability> requirements, boolean temporal);
+        /** Returns a reason to reject the requested capabilities, or null when supported. */
+        String unsupported(Set<RenderCapability> requirements);
+
+        /** Returns the enabled temporal AA option name, or null when none was detected. */
+        String shaderPackTemporalAAOption();
 
         /** Checks whether the input size fits the backend texture and viewport limits. */
         boolean supports(RenderSize size);

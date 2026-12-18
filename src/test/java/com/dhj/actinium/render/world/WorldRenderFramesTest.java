@@ -18,6 +18,7 @@ import net.minecraft.client.shader.Framebuffer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockMakers;
@@ -162,7 +163,7 @@ final class WorldRenderFramesTest {
         Set<RenderCapability> requirements = Set.of(RenderCapability.COMPUTE_SHADERS);
         WorldRenderProvider provider = stub(WorldRenderProvider.class);
         when(provider.requirements()).thenReturn(requirements);
-        when(environment.unsupported(requirements, false)).thenReturn("Compute is unavailable");
+        when(environment.unsupported(requirements)).thenReturn("Compute is unavailable");
         registrations.register("compute", provider);
         registrations.activate("compute");
 
@@ -173,6 +174,93 @@ final class WorldRenderFramesTest {
         verify(provider, never()).open();
         verifyNoInteractions(targets, history);
         assertFalse(dispatch.active());
+    }
+
+    @Test
+    void rejectsDeclaredTemporalInputsBeforeOpeningUnlessTheProviderOptsIn() {
+        WorldRenderProvider provider = register("temporal", stub(TemporalSession.class),
+            Set.of(RenderCapability.CAMERA_MATRICES));
+        when(provider.toleratesShaderPackTemporalAA()).thenCallRealMethod();
+        when(environment.shaderPackTemporalAAOption()).thenReturn("TAA");
+        registrations.activate("temporal");
+
+        dispatch.begin(0.5f);
+
+        verify(provider, never()).open();
+        verifyNoInteractions(targets, history);
+        assertFalse(dispatch.active());
+    }
+
+    @Test
+    void closesAnUndeclaredTemporalSessionWhenShaderPackAAIsDetected() {
+        TemporalSession algorithm = stub(TemporalSession.class);
+        register("temporal", algorithm, Set.of());
+        when(environment.shaderPackTemporalAAOption()).thenReturn("TEMPORAL_AA");
+        registrations.activate("temporal");
+
+        dispatch.begin(0.5f);
+
+        verify(algorithm).close(CloseReason.UNSUPPORTED);
+        verify(algorithm, never()).plan(any());
+        verifyNoInteractions(targets);
+    }
+
+    @Test
+    void rechecksShaderPackAAForAnActiveTemporalSession() {
+        TemporalSession algorithm = registerTemporal();
+        when(environment.shaderPackTemporalAAOption()).thenReturn(null, "TAA");
+        registrations.activate("temporal");
+
+        dispatch.begin(0.25f);
+        dispatch.finish();
+        dispatch.begin(0.5f);
+
+        verify(algorithm).plan(new WorldRenderContext(OUTPUT, new FrameTiming(0, 0, 0.25f)));
+        verify(algorithm).close(CloseReason.UNSUPPORTED);
+        verify(targets).close();
+        assertFalse(dispatch.active());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void optInReportsEachFramesDetectionAndPreservesProviderJitter(boolean declared) {
+        TemporalSession algorithm = stub(TemporalSession.class);
+        WorldRenderProvider provider = register("temporal", algorithm,
+            declared ? Set.of(RenderCapability.PROJECTION_JITTER) : Set.of());
+        when(provider.toleratesShaderPackTemporalAA()).thenReturn(true);
+        when(environment.shaderPackTemporalAAOption()).thenReturn("TAA", null, "TEMPORAL_ANTIALIASING");
+        ProjectionJitter jitter = new ProjectionJitter(0.25f, -0.25f);
+        when(algorithm.jitter(any(), eq(INPUT))).thenReturn(jitter);
+        when(history.appliedJitter()).thenReturn(jitter);
+        registrations.activate("temporal");
+
+        for (int i = 0; i < 3; i++) {
+            dispatch.begin(0.5f);
+            dispatch.finish();
+        }
+
+        ArgumentCaptor<WorldRenderContext> contexts = ArgumentCaptor.forClass(WorldRenderContext.class);
+        verify(algorithm, times(3)).plan(contexts.capture());
+        assertTrue(contexts.getAllValues().getFirst().shaderPackTemporalAADetected());
+        assertFalse(contexts.getAllValues().get(1).shaderPackTemporalAADetected());
+        assertTrue(contexts.getAllValues().getLast().shaderPackTemporalAADetected());
+        verify(history, times(3)).begin(jitter, INPUT);
+        verify(algorithm, times(3)).upscale(any());
+        verify(provider).open();
+    }
+
+    @Test
+    void spatialSessionReceivesDetectionWithoutOptingIn() {
+        UpscalingSession algorithm = registerSpatial("spatial");
+        when(environment.shaderPackTemporalAAOption()).thenReturn("TAA");
+        registrations.activate("spatial");
+
+        dispatch.begin(0.5f);
+        dispatch.finish();
+
+        verify(algorithm).plan(new WorldRenderContext(OUTPUT, new FrameTiming(0, 0, 0.5f), true));
+        verify(algorithm).upscale(any());
+        verifyNoInteractions(history);
     }
 
     @Test

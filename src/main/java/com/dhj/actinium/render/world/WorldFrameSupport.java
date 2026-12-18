@@ -36,7 +36,7 @@ final class WorldFrameSupport implements WorldFrameDispatch.Environment {
     }
 
     @Override
-    public String unsupported(Set<RenderCapability> requirements, boolean temporal) {
+    public String unsupported(Set<RenderCapability> requirements) {
         if (RENDER_BACKEND.isSDLGPU() || !RENDER_BACKEND.hasContextOnThread() || RenderSystem.isGLES()
             || !LWJGL.isOpenGLVersionSupported(3, 0)) {
             return "World rendering extensions need a current desktop OpenGL 3.0 or newer context";
@@ -52,14 +52,16 @@ final class WorldFrameSupport implements WorldFrameDispatch.Environment {
         if (requirements.contains(RenderCapability.COMPUTE_SHADERS) && !RenderSystem.supportsCompute()) {
             return "The provider requires OpenGL compute shaders";
         }
-        if (temporal && Iris.enabled) {
-            Iris.tryLoadShaderpackWhenPossible();
-            String option = Iris.getCurrentPack().map(WorldFrameSupport::enabledTemporalOption).orElse(null);
-            if (option != null) {
-                return "Disable the shader pack's " + option + " option before enabling temporal upscaling";
-            }
-        }
         return null;
+    }
+
+    @Override
+    public String shaderPackTemporalAAOption() {
+        if (!Iris.enabled) {
+            return null;
+        }
+        Iris.tryLoadShaderpackWhenPossible();
+        return Iris.getCurrentPack().map(WorldFrameSupport::enabledTemporalOption).orElse(null);
     }
 
     @Override

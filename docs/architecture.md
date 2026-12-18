@@ -347,10 +347,18 @@ Addon 通过 `WorldRenderingApi.register(id, provider)` 注册算法，通过 `a
 中止未呈现的帧，客户端退出时调用 `shutdown()`。
 
 扩展要求桌面 OpenGL 3.0 或更新版本及纹理化的原生颜色和深度附件，所声明的 compute 能力也必须
-可用。SDL GPU、OpenGL ES、立体色差视图和嵌套视图不执行放大回调。时序模式会拒绝启用了
-`TAA`、`TEMPORAL_AA` 或 `TEMPORAL_ANTIALIASING` 选项的光影包，其他命名或内置抖动需由 addon
-和光影包配合处理。常规 GL 状态须经 GLSM 修改。Addon 必须在回调退出时恢复绕开 GLSM 或未受其
-跟踪的状态，包括 image 与 SSBO 绑定，并在返回前发出输出写入所需的内存屏障。
+可用。SDL GPU、OpenGL ES、立体色差视图和嵌套视图不执行放大回调。常规 GL 状态须经 GLSM 修改。
+Addon 必须在回调退出时恢复绕开 GLSM 或未受其跟踪的状态，包括 image 与 SSBO 绑定，并在返回前
+发出输出写入所需的内存屏障。
+
+Actinium 每帧检查光影包的 `TAA`、`TEMPORAL_AA` 和 `TEMPORAL_ANTIALIASING` 选项。检测到任一选项
+启用时，默认拒绝时序超分。允许两次时域滤波的 provider 可让 `toleratesShaderPackTemporalAA()`
+返回 `true`。空间超分始终可以与光影 TAA 共存。
+
+Addon 可在 `plan()` 中读取 `WorldRenderContext.shaderPackTemporalAADetected()`，再由时序算法
+通过 `jitter()` 选择投影偏移。检测结果为 `false` 时，光影包仍可能通过其他选项或着色器代码启用 TAA。
+`WorldRenderFrame.appliedJitter()` 只记录 Actinium 应用的投影偏移，光影包在着色器中额外施加的偏移
+需要 addon 与光影包协调。
 
 ## 根项目包详解（`com.dhj.actinium`）
 
