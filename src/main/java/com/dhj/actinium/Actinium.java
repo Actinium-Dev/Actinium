@@ -3,6 +3,7 @@ package com.dhj.actinium;
 import java.util.Map;
 import java.util.LinkedHashMap;
 
+import com.dhj.actinium.command.ShaderSettingsCommand;
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
@@ -256,6 +257,7 @@ public class Actinium {
             IrisGLSMBridge.register();
             Iris.INSTANCE.fmlInitEvent();
             MinecraftForge.EVENT_BUS.register(Iris.INSTANCE);
+            ClientCommandHandler.instance.registerCommand(new ShaderSettingsCommand());
         }
 
     }

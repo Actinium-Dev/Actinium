@@ -16,6 +16,25 @@ iris.shaders.pipelineFailed=光影渲染管线创建失败，光影已禁用！�
 iris.shaders.noPackSelected=无法启用光影：未选择有效的光影包。
 iris.shaders.configSaveFailed=光影配置文件保存失败！你的更改可能会丢失。
 
+iris.command.noPack=请先用 /actinium shaders pack <名称> 启用光影包。
+iris.command.unknownPack=找不到光影包 %s。可用光影包有 %s
+iris.command.active=光影包 %s 已启用。
+iris.command.noProfiles=当前光影包没有预设。
+iris.command.unknownProfile=找不到预设 %s。可用预设有 %s
+iris.command.profile=已应用预设 %s。
+iris.command.unknownOption=找不到光影选项 %s。
+iris.command.invalidValue=%s 的值不能设为 %s。可选值有 %s
+iris.command.value=%s = %s
+iris.command.pending=%s = %s（待应用值为 %s）
+iris.command.live=%s = %s（已实时生效）
+iris.command.applied=%s = %s（已重载光影）
+iris.command.reset=已将所有光影选项恢复为默认值。
+iris.command.debug=光影调试模式（%s）
+iris.command.cache=保存已编译光影（%s）
+iris.command.screenshots=将光影设置写入截图（%s）
+iris.command.reloaded=已重载光影。
+options.iris.shaderPackSelection.applyFailed=应用光影设置失败，详情见日志。
+
 options.iris.apply=应用
 options.iris.title=Iris
 options.iris.refresh=刷新
@@ -38,6 +57,9 @@ options.iris.shaders.disabled=光影：已禁用
 options.iris.shaders.enabled=光影：已启用
 options.iris.shaders.nonePresent=光影：无光影包
 options.iris.shaders.selectPackFirst=请先选择一个光影包！
+options.iris.shaderSettingsInScreenshots=写入截图：%s
+options.iris.shaderSettingsInScreenshots.tooltip=开启后，F2 截图会包含当前光影包已应用的设置。将截图拖入同一光影包的设置页即可导入。
+options.iris.shaderSettingsInScreenshots.saveFailed=无法保存截图设置。
 options.iris.back=返回
 options.iris.search.button=搜索 (%s+F)
 options.iris.clear.button=清空 (Esc)

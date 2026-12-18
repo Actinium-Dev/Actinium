@@ -62,4 +62,16 @@ class ShaderPackApplyLogicTest {
             "BSL", "BSL", false, false, true, false, false, false),
             "disabled shaders with no pack loaded and no fallback must not reload");
     }
+
+    @Test
+    void disabledWithoutASelectionDoesNotReload() {
+        assertFalse(ShaderPackApplyLogic.shouldReloadOnApply(
+            null, null, false, false, true, false, false, false));
+    }
+
+    @Test
+    void disabledWithPackStillLoadedRetriesReload() {
+        assertTrue(ShaderPackApplyLogic.shouldReloadOnApply(
+            "BSL", "BSL", false, false, true, false, true, false));
+    }
 }

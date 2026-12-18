@@ -26,6 +26,7 @@ import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.RetainedPrograms;
 import net.coderbot.iris.gl.shader.StandardMacros;
+import net.coderbot.iris.gui.screen.ShaderPackApplyLogic;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.FixedFunctionWorldRenderingPipeline;
@@ -33,6 +34,7 @@ import net.coderbot.iris.pipeline.PipelineManager;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.ShaderTransformer;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
+import net.coderbot.iris.screenshot.ShaderSettingsScreenshots;
 import net.coderbot.iris.shaderpack.DimensionId;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.ProgramSet;
@@ -41,6 +43,7 @@ import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.shaderpack.discovery.ShaderpackDirectoryManager;
 import net.coderbot.iris.shaderpack.option.OptionSet;
 import net.coderbot.iris.shaderpack.option.Profile;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
@@ -53,8 +56,10 @@ import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
+import net.minecraftforge.client.event.ScreenshotEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.client.registry.ClientRegistry;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.InputEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
@@ -64,12 +69,10 @@ import org.lwjgl.input.Keyboard;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.lang.ref.SoftReference;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemAlreadyExistsException;
@@ -81,7 +84,6 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -397,6 +399,11 @@ public class Iris {
                 && wireframeKeybind.isKeyDown();
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onScreenshot(ScreenshotEvent event) {
+        ShaderSettingsScreenshots.onScreenshot(event.getImage());
+    }
+
     @SubscribeEvent
     public void onRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
@@ -611,12 +618,10 @@ public class Iris {
         final Map<String, String> changedConfigs = readChangedConfigs(shaderPackConfigTxt);
 
         changedConfigs.putAll(shaderPackOptionQueue);
-        clearShaderPackOptionQueue();
 
         if (resetShaderPackOptions) {
             changedConfigs.clear();
         }
-        resetShaderPackOptions = false;
 
         try {
             final Iterable<StringPair> environmentDefines = StandardMacros.createStandardEnvironmentDefines();
@@ -625,10 +630,9 @@ public class Iris {
             currentPack = prepared != null ? prepared.pack() : new ShaderPack(shaderPackPath, changedConfigs, environmentDefines);
             currentPackState = packState;
             final var options = currentPack.getShaderPackOptions();
-            final Properties configsToSave = saveShaderPackConfig(options.getOptionValues(), shaderPackConfigTxt);
             final var realtime = options.getRealtimeSettings();
             currentPackSettings = irisConfig.shouldSaveCompiledShaders()
-                ? describeSettings(name, shaderPackRoot, realtime.withSourceValues(configsToSave), environmentDefines, false)
+                ? describeSettings(name, shaderPackRoot, realtime.withSourceValues(shaderPackProperties(options.getOptionValues())), environmentDefines, false)
                 : null;
             RetainedPrograms.useConfiguration(currentPackSettings != null ? currentPackSettings : packState);
         } catch (Exception e) {
@@ -638,6 +642,7 @@ public class Iris {
             return false;
         }
 
+        clearShaderPackOptionQueue();
         fallback = false;
         currentPackName = name;
         ProgramBinaryCache.usePack(name);
@@ -803,15 +808,28 @@ public class Iris {
     /** Save applied values without committing pending changes that need a reload. */
     public static void saveShaderPackConfig() {
         if (currentPack == null) return;
+        refreshLiveOptions();
+        try {
+            saveShaderPackConfig(currentPack.getShaderPackOptions().getOptionValues(), currentOptionsPath());
+        } catch (IOException e) {
+            logger.error("Failed to save shader pack configuration at {}", currentOptionsPath(), e);
+            notifyPlayer(I18n.format("iris.shaders.configSaveFailed"));
+        }
+    }
+
+    private static Path currentOptionsPath() {
+        return getShaderpacksDirectory().resolve(currentPackName + ".txt");
+    }
+
+    private static void refreshLiveOptions() {
         // The modified pack can no longer be reused under its original configuration.
         currentPackState = null;
         final PackPreview preview = packPreviews.remove(currentPackName);
         if (preview != null) closeQuietly(preview.fileSystem);
         currentPack.refreshProfileInfo();
-        saveShaderPackConfig(currentPack.getShaderPackOptions().getOptionValues(), getShaderpacksDirectory().resolve(currentPackName + ".txt"));
     }
 
-    static Properties saveShaderPackConfig(OptionValues options, Path path) {
+    public static Properties shaderPackProperties(OptionValues options) {
         final MutableOptionValues values = options.mutableCopy();
         final Properties properties = new Properties();
         for (var iterator = FastutilIterators.fastIterator(values.getBooleanValues()); iterator.hasNext(); ) {
@@ -819,29 +837,16 @@ public class Iris {
             properties.setProperty(entry.getKey(), Boolean.toString(entry.getBooleanValue()));
         }
         values.getStringValues().forEach(properties::setProperty);
-
-        try {
-            if (properties.isEmpty()) {
-                Files.deleteIfExists(path);
-                return properties;
-            }
-            final Path temp = Files.createTempFile(path.getParent(), "shader-options-", ".tmp");
-            try {
-                try (OutputStream out = Files.newOutputStream(temp)) {
-                    properties.store(out, null);
-                }
-                try {
-                    Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temp);
-            }
-        } catch (IOException e) {
-            logger.error("Failed to save shader pack configuration at {}", path, e);
-        }
         return properties;
+    }
+
+    static void saveShaderPackConfig(OptionValues options, Path path) throws IOException {
+        Properties properties = shaderPackProperties(options);
+        if (properties.isEmpty()) {
+            Files.deleteIfExists(path);
+        } else {
+            IrisConfig.storeProperties(path, properties, null);
+        }
     }
 
     public static boolean isValidShaderpack(Path pack) {
@@ -911,6 +916,7 @@ public class Iris {
 
     public static void clearShaderPackOptionQueue() {
         getShaderPackOptionQueue().clear();
+        resetShaderPackOptions = false;
     }
 
     public static void resetShaderPackOptionsOnNextReload() {
@@ -919,6 +925,80 @@ public class Iris {
 
     public static boolean shouldResetShaderPackOptionsOnNextReload() {
         return resetShaderPackOptions;
+    }
+
+    public static RealtimeSettings getRealtimeSettings() {
+        return currentPack == null ? RealtimeSettings.NONE : currentPack.getShaderPackOptions().getRealtimeSettings();
+    }
+
+    /** Applies and saves a live option, or queues it for the next reload. */
+    public static boolean setShaderPackOption(String name, String value) throws IOException {
+        final RealtimeSettings settings = getRealtimeSettings();
+        if (!fallback && settings.canApplyLive(name, value)) {
+            final MutableOptionValues updated = currentPack.getShaderPackOptions().getOptionValues().mutableCopy();
+            updated.addAll(Map.of(name, value));
+            saveShaderPackConfig(updated, currentOptionsPath());
+            settings.set(name, value);
+            shaderPackOptionQueue.remove(name);
+            refreshLiveOptions();
+            return true;
+        }
+
+        shaderPackOptionQueue.put(name, value);
+        return false;
+    }
+
+    /** Returns whether a reload completed and throws if saving or applying the selection fails. */
+    public static boolean applySelection(@Nullable String name, boolean enabled) throws IOException {
+        final String previousName = irisConfig.getShaderPackName().orElse(null);
+        final boolean previouslyEnabled = irisConfig.areShadersEnabled();
+        final boolean packLoaded = currentPack != null && (!enabled || Objects.equals(name, currentPackName));
+        if (!ShaderPackApplyLogic.shouldReloadOnApply(name, previousName, enabled, previouslyEnabled,
+                shaderPackOptionQueue.isEmpty(), resetShaderPackOptions, packLoaded, fallback)) {
+            return false;
+        }
+
+        final boolean selectionChanged = !Objects.equals(name, previousName) || enabled != previouslyEnabled;
+        if (selectionChanged) {
+            clearShaderPackOptionQueue();
+            irisConfig.setShaderPackName(name);
+            irisConfig.setShadersEnabled(enabled);
+        }
+
+        try {
+            final boolean optionsChanged = !shaderPackOptionQueue.isEmpty() || resetShaderPackOptions;
+            reloadSelection(name, enabled);
+            if (selectionChanged) {
+                irisConfig.save();
+            } else if (enabled && optionsChanged) {
+                saveShaderPackConfig(currentPack.getShaderPackOptions().getOptionValues(), currentOptionsPath());
+            }
+        } catch (IOException | RuntimeException e) {
+            clearShaderPackOptionQueue();
+            if (selectionChanged) {
+                irisConfig.setShaderPackName(previousName);
+                irisConfig.setShadersEnabled(previouslyEnabled);
+            }
+            try {
+                reloadSelection(previousName, previouslyEnabled);
+            } catch (IOException | RuntimeException restoreError) {
+                e.addSuppressed(restoreError);
+            }
+            throw new IOException("Failed to apply shader pack selection: " + name, e);
+        }
+        return true;
+    }
+
+    private static void reloadSelection(@Nullable String name, boolean enabled) throws IOException {
+        reloadPipeline();
+        if (fallback || (enabled ? currentPack == null || !Objects.equals(name, currentPackName) : currentPack != null)) {
+            throw new IOException("Failed to load shader pack: " + name);
+        }
+        BlockRenderingSettings.INSTANCE.reloadRendererIfRequired();
+        final Minecraft minecraft = Minecraft.getMinecraft();
+        if (minecraft.renderGlobal != null) {
+            minecraft.renderGlobal.loadRenderers();
+        }
     }
 
     /** Restores the active world pipeline after throwaway precompile pipelines changed global render settings. */
@@ -933,9 +1013,15 @@ public class Iris {
     }
 
     public static void reload() throws IOException {
-        // allows shaderpacks to be changed at runtime
         irisConfig.initialize();
+        final boolean optionsChanged = !shaderPackOptionQueue.isEmpty() || resetShaderPackOptions;
+        reloadPipeline();
+        if (optionsChanged && !fallback && currentPack != null) {
+            saveShaderPackConfig(currentPack.getShaderPackOptions().getOptionValues(), currentOptionsPath());
+        }
+    }
 
+    private static void reloadPipeline() {
         destroyEverything();
 
         loadShaderpack();

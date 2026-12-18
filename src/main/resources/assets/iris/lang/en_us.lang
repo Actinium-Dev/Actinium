@@ -16,6 +16,25 @@ iris.shaders.pipelineFailed=Failed to create the shader rendering pipeline, shad
 iris.shaders.noPackSelected=Shaders could not be enabled: no valid shader pack is selected.
 iris.shaders.configSaveFailed=Failed to save the shader configuration file! Your changes may be lost.
 
+iris.command.noPack=Select a shader pack with /actinium shaders pack <name> first.
+iris.command.unknownPack=Unknown shader pack "%s". Available packs: %s
+iris.command.active=Shader pack "%s" is already active.
+iris.command.noProfiles=This shader pack has no profiles.
+iris.command.unknownProfile=Unknown profile "%s". Available profiles: %s
+iris.command.profile=Applied profile "%s".
+iris.command.unknownOption=Unknown shader option "%s".
+iris.command.invalidValue=%s cannot be set to %s. Allowed values: %s
+iris.command.value=%s = %s
+iris.command.pending=%s = %s (pending: %s)
+iris.command.live=%s = %s (applied live)
+iris.command.applied=%s = %s (shaders reloaded)
+iris.command.reset=Restored all shader options to their defaults.
+iris.command.debug=Shader debug mode: %s
+iris.command.cache=Save compiled shaders: %s
+iris.command.screenshots=Embed shader settings in screenshots: %s
+iris.command.reloaded=Shaders reloaded.
+options.iris.shaderPackSelection.applyFailed=Failed to apply shader settings. Check the log for details.
+
 options.iris.apply=Apply
 options.iris.title=Iris
 options.iris.refresh=Refresh
@@ -38,6 +57,9 @@ options.iris.shaders.disabled=Shaders: Disabled
 options.iris.shaders.enabled=Shaders: Enabled
 options.iris.shaders.nonePresent=Shaders: No Packs Present
 options.iris.shaders.selectPackFirst=Select a shader pack first!
+options.iris.shaderSettingsInScreenshots=Embed in PNG: %s
+options.iris.shaderSettingsInScreenshots.tooltip=Embeds the active shader pack's applied settings in F2 screenshots. Drop the screenshot onto that shader pack's settings page to import them.
+options.iris.shaderSettingsInScreenshots.saveFailed=Could not save the screenshot setting.
 options.iris.back=Back
 options.iris.search.button=Search (%s+F)
 options.iris.clear.button=Clear (Esc)
