@@ -489,6 +489,7 @@ public class GLStateManager {
 
     // This setting varies depending on driver, so it gets queried at runtime
     public static int DEFAULT_DRAW_BUFFER = 0x0405; // GL_BACK
+    public static int DEFAULT_READ_BUFFER = 0x0405; // GL_BACK
     /**
      * Largest point size the driver accepts, queried once at init. Read through {@link #maxPointSize()} so a
      * caller that runs before {@code init} still sees a real value instead of the initial NaN.
@@ -762,6 +763,7 @@ public class GLStateManager {
         RenderSystem.initRenderer();
 
         DEFAULT_DRAW_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
+        DEFAULT_READ_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_READ_BUFFER);
 
         final String glRenderer = RENDER_BACKEND.getString(GL11.GL_RENDERER);
         final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
