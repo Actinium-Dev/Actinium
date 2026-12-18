@@ -757,13 +757,34 @@ public class GLStateManager {
         }
     }
 
+    static void captureDefaultFramebufferBuffers() {
+        // Mods may have bound an FBO before GLSM started tracking this context.
+        final int drawFbo = RENDER_BACKEND.getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        final int readFbo = RENDER_BACKEND.getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        if (drawFbo != 0 || readFbo != 0) {
+            RENDER_BACKEND.bindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        }
+        try {
+            DEFAULT_DRAW_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
+            DEFAULT_READ_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_READ_BUFFER);
+        } finally {
+            if (drawFbo != 0) RENDER_BACKEND.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
+            if (readFbo != 0) RENDER_BACKEND.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFbo);
+        }
+
+        // A stale zero would make the first bindDefaultFramebuffer() skip the driver call.
+        final GLContextState state = ctx();
+        state.drawFramebuffer = drawFbo;
+        state.readFramebuffer = readFbo;
+        state.drawBuffer.setValue(drawFbo == 0 ? DEFAULT_DRAW_BUFFER : RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER));
+    }
+
     static void init(Runnable initCallback) {
         final String glVendor = RENDER_BACKEND.getString(GL11.GL_VENDOR);
         VENDOR = glVendor == null ? Vendor.UNKNOWN : Vendor.getVendor(glVendor.toLowerCase(Locale.ROOT));
         RenderSystem.initRenderer();
 
-        DEFAULT_DRAW_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
-        DEFAULT_READ_BUFFER = RENDER_BACKEND.getInteger(GL11.GL_READ_BUFFER);
+        captureDefaultFramebufferBuffers();
 
         final String glRenderer = RENDER_BACKEND.getString(GL11.GL_RENDERER);
         final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
