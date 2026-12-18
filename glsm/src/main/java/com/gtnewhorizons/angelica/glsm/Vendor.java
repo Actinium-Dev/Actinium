@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import java.util.regex.Pattern;
+
 public enum Vendor {
     AMD("amd", "ati"),
     INTEL("intel"),
@@ -17,6 +19,9 @@ public enum Vendor {
      */
     public static final Vendor[] VALUES = values();
 
+    // "ati" also occurs in "Corporation" and "Imagination".
+    private static final Pattern ATI = Pattern.compile("\\bati\\b");
+
     final String[] names;
 
     Vendor(String... names) {
@@ -26,7 +31,7 @@ public enum Vendor {
     public static Vendor getVendor(String vendorString) {
         for (var v : VALUES) {
             for (var name : v.names) {
-                if (vendorString.contains(name)) return v;
+                if (name.equals("ati") ? ATI.matcher(vendorString).find() : vendorString.contains(name)) return v;
             }
         }
 

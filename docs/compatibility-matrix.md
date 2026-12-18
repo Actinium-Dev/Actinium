@@ -540,6 +540,10 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | Farmers-Future-Delight | 已验证 | 兼容门控（`compat/farmersfuturedelight`：mesher 补含水方块的 translucent 层，含水渲染按水身份与 fluid 材质写出） | 含水方块的水面在光影下按承载方块材质渲染（没有波浪/反射/折射，包侧水下雾与水体合成不生效）：模组的水面 quads 只在 TRANSLUCENT 层输出，而它让原版方块进入该层、让水面带上水的 `mc_Entity` 各靠一处 OptiFine 侧 ASM，Actinium 的区块管线都不经过；识别依据为 `waterlogged` 属性、`Material.WATER` 与水面模型类名，不引用模组类。1.5.1 已由用户实机确认（Actinium `ef89ffd9`、Complementary Unbound r5.9.3 与 MakeUp-UltraFast 9.4c，2026-11-05）；stored-fluid 路径与非水流体见 [docs/compat/farmersfuturedelight.md](compat/farmersfuturedelight.md) |
 | Journey Into The Light | 已验证 | 无模组注入（延迟管线未启用 `gbuffers_entities_translucent` 且未开启 `separateEntityDraws` 时，将主视图 Forge pass 1 实体前置到 `deferred` 之前绘制） | 1.0.5：Boss 战利品水晶 `EntityBossCrystal` 仅在 Forge pass 1 绘制，Photon v1.2a 默认关闭 `USE_SEPARATE_ENTITY_DRAWS` 并禁用 `gbuffers_entities_translucent`，实体回退至写 G-Buffer 的 `gbuffers_entities` 导致 pass 1 绘制晚于 `deferred` 阶段而不显示；2026-12-06 用户在 Photon v1.2a 与 ComplementaryUnbound r5.10 下实机确认修复通过，详见 [docs/compat/journey-into-the-light.md](compat/journey-into-the-light.md) |
 
+## OpenGL 厂商字符串识别
+
+`Vendor` 先检查 AMD。按子串查找 `ati` 会误中 `Corporation` 和 `Imagination`，使部分 NVIDIA 和 Intel 驱动走错厂商分支。现在只对 ATI 别名要求完整单词，仍识别 `ATI Technologies Inc.`。11 个单元用例通过，另在菜单、重载和进世界时复核了 7 个字符串。实机显卡为 NVIDIA，其他厂商仅验证字符串分类。
+
 ## Windows Intel OpenGL 低帧
 
 在 Windows 上使用 Intel Arc A310（驱动 `32.0.101.9261`、OpenGL 4.6 Core）时，关闭光影、视距 2、使用 `Individual` 和 CPU 剔除仍持续低帧。
