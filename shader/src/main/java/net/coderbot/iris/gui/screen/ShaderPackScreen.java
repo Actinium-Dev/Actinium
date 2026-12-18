@@ -2,6 +2,7 @@ package net.coderbot.iris.gui.screen;
 
 import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -24,6 +25,7 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.Sys;
@@ -54,6 +56,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     private static final int COMMENT_PANEL_WIDTH = 314;
 
     private final GuiScreen parent;
+    private int guiScale;
+    private long scrollStart;
     private final String title;
 
     private final String irisTextComponent;
@@ -213,6 +217,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
     public void initGui() {
         finishDragBeforeRebuild();
         super.initGui();
+        guiScale = new ScaledResolution(mc).getScaleFactor();
+        scrollStart = Minecraft.getSystemTime();
 
         BackendManager.RENDER_BACKEND.startFileDrop();
 
@@ -759,6 +765,38 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             this.hoveredElementCommentTitle != null &&
             !this.hoveredElementCommentBody.isEmpty();
     }
+    public void drawScrollingText(String text, int centerX, int left, int right, int y, int color) {
+        if (right <= left) return;
+        int textWidth = fontRenderer.getStringWidth(text);
+        int x = GuiUtil.scrollingTextX(centerX, left, right, textWidth, Minecraft.getSystemTime() - scrollStart);
+        if (textWidth <= right - left) {
+            fontRenderer.drawStringWithShadow(text, x, y, color);
+            return;
+        }
+
+        int minX = left * guiScale;
+        int maxX = right * guiScale;
+        int bottom = 0;
+        int height = mc.displayHeight;
+        if (GLSMRasterizer.getScissorTest().isEnabled()) {
+            var parent = GLSMRasterizer.getScissorState();
+            minX = Math.max(minX, parent.x);
+            maxX = Math.min(maxX, parent.x + parent.width);
+            bottom = parent.y;
+            height = parent.height;
+        }
+        if (maxX <= minX) return;
+
+        GLSMAttribStack.glPushAttrib(GL11.GL_SCISSOR_BIT);
+        try {
+            GLSMRasterizer.enableScissorTest();
+            GLSMRasterizer.glScissor(minX, bottom, maxX - minX, height);
+            fontRenderer.drawStringWithShadow(text, x, y, color);
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
     public void drawCenteredString(String text, int x, int y, int color) {
         this.drawCenteredString(this.fontRenderer, text, x, y, color);
     }
