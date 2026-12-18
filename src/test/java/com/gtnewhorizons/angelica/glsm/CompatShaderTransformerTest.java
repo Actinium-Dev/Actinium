@@ -24,6 +24,47 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CompatShaderTransformerTest {
 
     @Test
+    void legacyNormalScaleDoesNotRequireANormalAttributeOrReuseOldGlsl(@TempDir Path dir) {
+        final String source = """
+            #version 120
+            varying float scale;
+            void main() {
+                scale = gl_NormalScale;
+                gl_Position = ftransform();
+            }
+            """;
+        try {
+            ShaderDiskCache.configure(dir, "normal-scale");
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.putString(ShaderDiskCache.key("compat2").str(source).b(false).i(330), source);
+            final String transformed = CompatShaderTransformer.transform(source, false);
+            assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+            assertFalse(hasIdentifier(transformed, "gl_NormalScale"), transformed);
+            assertFalse(hasIdentifier(transformed, "actinium_Normal"), transformed);
+            assertOrdered(transformed, "uniform float actinium_NormalScale", "void main", "actinium_NormalScale");
+            CompatShaderTransformer.clearCache();
+            assertEquals(transformed, ShaderDiskCache.getString(CompatShaderTransformer.diskKey(source, false)));
+        } finally {
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
+    void normalMatrixAttributeAndScaleCanBeReadTogether() {
+        final String transformed = CompatShaderTransformer.transform("""
+            #version 120
+            void main() {
+                gl_Position = vec4(gl_NormalMatrix * gl_Normal * gl_NormalScale, 1.0);
+            }
+            """, false);
+        assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+        assertOrdered(transformed, "void main", "actinium_NormalMatrix", "actinium_Normal", "actinium_NormalScale");
+        assertTrue(hasIdentifier(transformed, "actinium_Normal"), transformed);
+        assertFalse(hasIdentifier(transformed, "gl_NormalScale"), transformed);
+    }
+
+    @Test
     void portalGunStyleFragmentDropsGlesPrecisionGuardForDesktopCore() {
         String source = """
             #ifdef GL_ES

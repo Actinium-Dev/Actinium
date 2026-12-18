@@ -172,9 +172,9 @@ public class CompatShaderTransformer {
     }
 
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
-        // "compat2": the reserved-word restore is version-gated, so entries written by earlier
-        // builds can hold sources that violate their own #version directive.
-        return ShaderDiskCache.key("compat2").str(source).b(isFragment).i(minGlslVersion());
+        // Older entries can still reference gl_NormalScale or declare an unused normal attribute.
+        final String layer = source.contains("gl_Normal") ? "compat3" : "compat2";
+        return ShaderDiskCache.key(layer).str(source).b(isFragment).i(minGlslVersion());
     }
 
     private static boolean needsTransformation(String source) {
@@ -1047,6 +1047,10 @@ public class CompatShaderTransformer {
         transformer.injectVariable("uniform mat4 actinium_LightmapTextureMatrix;");
 
         transformer.rename(MATRIX_RENAMES);
+        if (transformer.containsCall("gl_NormalScale")) {
+            transformer.injectVariable("uniform float actinium_NormalScale;");
+            transformer.rename("gl_NormalScale", "actinium_NormalScale");
+        }
 
         // Expression replacements
         transformer.replaceExpression("gl_ModelViewProjectionMatrix", "(actinium_ProjectionMatrix * actinium_ModelViewMatrix)");
@@ -1124,7 +1128,7 @@ public class CompatShaderTransformer {
             transformer.injectVariable("layout(location = 3) in vec4 actinium_MultiTexCoord1;");
             transformer.rename("gl_MultiTexCoord1", "actinium_MultiTexCoord1");
         }
-        if (source.contains("gl_Normal")) {
+        if (transformer.containsCall("gl_Normal")) {
             transformer.injectVariable("layout(location = 4) in vec3 actinium_Normal;");
             transformer.rename("gl_Normal", "actinium_Normal");
         }
