@@ -25,15 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstancedTransformSelectionTest {
 
-    /**
-     * The render conditions the batched tile-entity path draws. Glint always draws textured, so its
-     * availability only varies by lightmap.
-     */
     private static final List<RenderCondition> BATCHED_CONDITIONS = List.of(
         RenderCondition.ENTITIES, RenderCondition.ENTITIES_TRANSLUCENT,
         RenderCondition.BLOCK_ENTITIES, RenderCondition.BLOCK_ENTITIES_TRANSLUCENT,
         RenderCondition.GLINT,
-        RenderCondition.SHADOW, RenderCondition.SHADOW_TRANSLUCENT);
+        RenderCondition.SHADOW, RenderCondition.SHADOW_TRANSLUCENT,
+        RenderCondition.SHADOW_ENTITIES, RenderCondition.SHADOW_BLOCK);
 
     @Test
     void everyBatchedPassResolvesToAProgramTheInstancedLayoutsTransform() {
