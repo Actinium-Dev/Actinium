@@ -874,6 +874,10 @@ public final class ShaderManager {
             return stage + " shader needs " + storageTextures + " read-only texture slots but SDL_GPU binds at most "
                 + SamplerOverflow.TEXTURE_SLOTS + " per stage";
         }
+        if (counts.numStorageBuffers() > ContextState.MAX_STORAGE_BUFFERS_PER_STAGE) {
+            return stage + " shader reads " + counts.numStorageBuffers() + " storage buffers but SDL_GPU binds at most "
+                + ContextState.MAX_STORAGE_BUFFERS_PER_STAGE + " per stage";
+        }
         return null;
     }
 
@@ -2249,6 +2253,7 @@ public final class ShaderManager {
             overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
+            releaseProgramGpuResources(prog);
             prog.linked = false;
             prog.infoLog = overBudget;
             return;
