@@ -17,6 +17,7 @@ import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
@@ -176,8 +177,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void finish() {GL11C.glFinish();}
 
     private static boolean capAllowed(int cap) {
-        if (!RenderSystem.isGLES()) return true;
-        return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        if (RenderSystem.isGLES()) return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        // GLSM tracks these flags for legacy queries and shader emulation even on core contexts.
+        return !RenderSystem.isCoreProfile() || switch (cap) {
+            case GL11.GL_POINT_SMOOTH, GL11.GL_LINE_STIPPLE, GL11.GL_POLYGON_STIPPLE, GL11.GL_INDEX_LOGIC_OP -> false;
+            default -> true;
+        };
     }
 
     @Override

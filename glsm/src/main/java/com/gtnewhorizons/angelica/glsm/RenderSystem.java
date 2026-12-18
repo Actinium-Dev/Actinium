@@ -80,6 +80,11 @@ public class RenderSystem {
     private RenderSystem() {}
 
     private static boolean rendererInitialized;
+    private static boolean coreProfile;
+
+    public static boolean isCoreProfile() {
+        return coreProfile;
+    }
 
     static boolean disableDsaForDriver(Vendor vendor, String osName) {
         return vendor == Vendor.INTEL && osName.regionMatches(true, 0, "Windows", 0, 7);
@@ -186,7 +191,8 @@ public class RenderSystem {
             ShaderManager.getInstance().enable();
         } else if (GLStateManager.capabilities.OpenGL32) {
             final int profileMask = RENDER_BACKEND.getInteger(GL32.GL_CONTEXT_PROFILE_MASK);
-            if ((profileMask & GL32.GL_CONTEXT_CORE_PROFILE_BIT) != 0) {
+            coreProfile = (profileMask & GL32.GL_CONTEXT_CORE_PROFILE_BIT) != 0;
+            if (coreProfile) {
                 GLStateManager.LOGGER.info("GL 3.3 core profile detected, enabling FFP shader emulation.");
                 ShaderManager.getInstance().enable();
             }
