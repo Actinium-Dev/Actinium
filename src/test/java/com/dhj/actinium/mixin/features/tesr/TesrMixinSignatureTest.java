@@ -30,6 +30,7 @@ class TesrMixinSignatureTest {
     private static final String WRAP_METHOD = "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;";
     private static final String WRAP_OPERATION = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
     private static final String REDIRECT = "Lorg/spongepowered/asm/mixin/injection/Redirect;";
+    private static final String CONDITION = "Lcom/llamalad7/mixinextras/injector/v2/WrapWithCondition;";
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String CALLBACK_INFO = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;";
     private static final String CALLBACK_RETURNABLE = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;";
@@ -111,6 +112,19 @@ class TesrMixinSignatureTest {
         verifyCallHandlers(REDIRECT);
     }
 
+    @Test
+    void heldItemDrawCanBeGuardedAlongsideAnotherModsRedirect() throws Exception {
+        final ClassNode mixin = classes.get("com/dhj/actinium/mixin/features/tesr/MixinRenderItemHeldInstancing");
+        assertTrue(annotatedMethods(mixin, REDIRECT).isEmpty());
+        final List<MethodNode> guards = annotatedMethods(mixin, CONDITION);
+        assertEquals(1, guards.size());
+        final AnnotationNode guard = annotation(guards.getFirst(), CONDITION);
+        assertEquals("renderItemModel", value(guard, "method"));
+        assertEquals(1, value(guard, "require"));
+        assertEquals(1, value(guard, "allow"));
+        verifyCallHandlers(CONDITION);
+    }
+
     private static void verifyCallHandlers(String annotationDescriptor) throws Exception {
         for (String mixinName : MIXINS) {
             final ClassNode mixin = classes.get(mixinName);
@@ -146,8 +160,8 @@ class TesrMixinSignatureTest {
                     assertTrue(actual.size() >= expected.size(), label + " omits called method parameters");
                     assertEquals(expected, actual.subList(0, expected.size()),
                         label + " must keep the called method's receiver and primitive parameters");
-                    assertEquals(Type.getReturnType(call.desc), Type.getReturnType(handler.desc),
-                        label + " must return the called method's original type");
+                    final Type returnType = annotationDescriptor.equals(CONDITION) ? Type.BOOLEAN_TYPE : Type.getReturnType(call.desc);
+                    assertEquals(returnType, Type.getReturnType(handler.desc), label + " has the wrong return type");
                     assertEquals((body.access & Opcodes.ACC_STATIC) != 0, (handler.access & Opcodes.ACC_STATIC) != 0,
                         label + " must match the containing method's staticness");
                 }

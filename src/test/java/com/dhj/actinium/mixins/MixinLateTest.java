@@ -126,11 +126,21 @@ class MixinLateTest {
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
+                "mixins.actinium.whimcraft.json",
                 "mixins.actinium.librarianlib.json",
                 "mixins.actinium.evilcraft.json"
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void whimCraftRequiresTheDrawableApiUsedByItsHeldItemRedirect() {
+        String api = "com.xinyihl.whimcraft.common.api.IItemDrawable";
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("whimcraft"::equals, name -> false)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(mod -> false, api::equals)));
+        assertEquals(Set.of("mixins.actinium.whimcraft.json"),
+            Set.copyOf(MixinLate.configsFor("whimcraft"::equals, api::equals)));
     }
 
     @Test
