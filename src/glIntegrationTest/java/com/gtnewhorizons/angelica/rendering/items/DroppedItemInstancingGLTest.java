@@ -1,7 +1,8 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
-import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
+import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -65,6 +66,8 @@ import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.Z_
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -284,21 +287,90 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long baseBefore = DroppedItemInstancer.statInstanced();
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         try {
-            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
-            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
             assertEquals(0, renderer.immediateDraws);
 
-            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.FIRST_PERSON_RIGHT_HAND);
-            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.GUI);
-            GLSMDepthStencilAlpha.glDepthMask(false);
-            DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
-            assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
+            renderer.draw(stack, model, TransformType.FIRST_PERSON_RIGHT_HAND);
+            renderer.draw(stack, model, TransformType.GUI);
+            renderer.draw(stack, model, TransformType.FIXED);
             assertEquals(3, renderer.immediateDraws);
+            GLSMDepthStencilAlpha.glDepthMask(false);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
+            assertEquals(4, renderer.immediateDraws);
         } finally {
             GLSMDepthStencilAlpha.glDepthMask(true);
             BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         }
+    }
+
+    @Test
+    void drawableAndInactiveBatchLeaveExactlyOneDrawToTheRedirect() {
+        DroppedItemInstancer.exitScope();
+        final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
+        final HeldItemProbe renderer = new HeldItemProbe();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        try {
+            final ItemStack drawable = new ItemStack(new DrawableItem());
+            renderer.draw(drawable, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(1, renderer.immediateDraws);
+            assertEquals(baseBefore, DroppedItemInstancer.statInstanced());
+            renderer.draw(drawable, model, TransformType.FIRST_PERSON_LEFT_HAND);
+            assertEquals(2, renderer.immediateDraws);
+            ModelPartBatcher.INSTANCE.clear();
+            renderer.draw(stack(false), model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(3, renderer.immediateDraws);
+            assertEquals(baseBefore, DroppedItemInstancer.statInstanced());
+        } finally {
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        }
+    }
+
+    @Test
+    void failedFallbackReportsTheDrawOnceAndPropagatesTheOriginalException() {
+        DroppedItemInstancer.exitScope();
+        final HeldItemProbe renderer = new HeldItemProbe();
+        final ItemStack stack = stack(false);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
+        final IllegalStateException failure = new IllegalStateException("redirect failed after drawing");
+        BatchEligibility.begin(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
+        try {
+            final IllegalStateException thrown = assertThrows(IllegalStateException.class, () ->
+                DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_LEFT_HAND, () -> {
+                    renderer.immediateDraws++;
+                    vanillaDraw();
+                    throw failure;
+                }));
+            assertSame(failure, thrown);
+            assertEquals(1, renderer.immediateDraws);
+        } finally {
+            assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+        }
+    }
+
+    @Test
+    void heldItemFallbackAccountsForTheRedirectedDrawBeforeBatchingTheNextFrame() {
+        DroppedItemInstancer.exitScope();
+        final ItemStack stack = stack(false);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
+        final HeldItemProbe renderer = new HeldItemProbe();
+        final long baseBefore = DroppedItemInstancer.statInstanced();
+        BatchEligibility.begin(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
+        DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, () -> {
+            renderer.immediateDraws++;
+            vanillaDraw();
+        });
+        assertEquals(1, renderer.immediateDraws);
+        assertEquals(baseBefore, DroppedItemInstancer.statInstanced());
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+        assertEquals(1, renderer.immediateDraws);
+        assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced());
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
     }
 
     @Test
@@ -387,12 +459,13 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         };
     }
 
+    private static final class DrawableItem extends Item implements CustomHeldItemRenderer {}
+
     private static final class HeldItemProbe implements ItemRenderCalls {
         private int immediateDraws;
 
-        @Override
-        public void actinium$renderItem(ItemStack stack, IBakedModel model) {
-            immediateDraws++;
+        void draw(ItemStack stack, IBakedModel model, TransformType transform) {
+            DroppedItemInstancer.renderHeldItem(this, stack, model, transform, () -> immediateDraws++);
         }
 
         @Override

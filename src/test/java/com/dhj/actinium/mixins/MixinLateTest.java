@@ -2,6 +2,7 @@ package com.dhj.actinium.mixins;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -126,11 +127,24 @@ class MixinLateTest {
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
+                "mixins.actinium.whimcraft.json",
                 "mixins.actinium.librarianlib.json",
                 "mixins.actinium.evilcraft.json"
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void whimCraftRequiresTheDrawableApiUsedByItsHeldItemRedirect() {
+        Set<String> apis = Set.of("com.xinyihl.whimcraft.common.api.IItemDrawable", "com.xinyihl.whimcraft.api.IItemDrawable");
+        List<String> config = List.of("mixins.actinium.whimcraft.json");
+        assertEquals(List.of(), MixinLate.configsFor("whimcraft"::equals, name -> false));
+        assertEquals(List.of(), MixinLate.configsFor(mod -> false, apis::contains));
+        for (String api : apis) {
+            assertEquals(config, MixinLate.configsFor("whimcraft"::equals, api::equals), api);
+        }
+        assertEquals(config, MixinLate.configsFor("whimcraft"::equals, apis::contains));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -109,6 +111,33 @@ class TesrMixinSignatureTest {
     @Test
     void redirectHandlersKeepPrimitiveParametersAndReturnTypes() throws Exception {
         verifyCallHandlers(REDIRECT);
+    }
+
+    @Test
+    void heldItemWrapperReceivesTheOriginalOperationAndCameraTransform() {
+        final ClassNode mixin = classes.get("com/dhj/actinium/mixin/features/tesr/MixinRenderItemHeldInstancing");
+        final List<MethodNode> wrappers = annotatedMethods(mixin, WRAP_OPERATION);
+        assertEquals(1, wrappers.size());
+        final MethodNode handler = wrappers.getFirst();
+        final AnnotationNode wrapper = annotation(handler, WRAP_OPERATION);
+        assertEquals("renderItemModel", value(wrapper, "method"));
+        assertEquals(1, value(wrapper, "require"));
+        assertEquals(1, value(wrapper, "allow"));
+        assertEquals(Type.VOID_TYPE, Type.getReturnType(handler.desc));
+        assertEquals(List.of("L" + OPERATION + ";", "Lnet/minecraft/client/renderer/block/model/ItemCameraTransforms$TransformType;"),
+            parameterTypes(handler.desc).subList(handlerParameterTypes(handler.desc).size(), Type.getArgumentTypes(handler.desc).length));
+    }
+
+    @Test
+    void bothWhimCraftApiVersionsMarkTheirImplementationsForImmediateRendering() throws IOException {
+        final ClassNode marker = readClass("com/dhj/actinium/mixin/mod/whimcraft/MixinItemDrawable");
+        assertTrue(marker.interfaces.contains(Type.getInternalName(CustomHeldItemRenderer.class)));
+        assertNotNull(annotation(marker, "Lorg/spongepowered/asm/mixin/Pseudo;"));
+        final AnnotationNode mixin = annotation(marker, MIXIN);
+        final int targets = mixin.values.indexOf("targets");
+        assertTrue(targets >= 0);
+        assertEquals(Set.of("com.xinyihl.whimcraft.common.api.IItemDrawable", "com.xinyihl.whimcraft.api.IItemDrawable"),
+            Set.copyOf((List<?>) mixin.values.get(targets + 1)));
     }
 
     private static void verifyCallHandlers(String annotationDescriptor) throws Exception {
