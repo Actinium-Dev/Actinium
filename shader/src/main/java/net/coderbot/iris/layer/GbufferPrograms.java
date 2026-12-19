@@ -30,7 +30,8 @@ public class GbufferPrograms {
 	private static SpecialCondition currentSpecial;
 	private static final ObjectArrayList<WorldRenderingPhase> overridePhaseStack = new ObjectArrayList<>();
 	private static final ObjectArrayList<SpecialCondition> specialConditionStack = new ObjectArrayList<>();
-	private static final PhaseOperations PHASE_OPERATIONS = new PhaseOperations() {
+	private static final ObjectArrayList<Boolean> passTranslucencies = new ObjectArrayList<>();
+	static final PhaseOperations PHASE_OPERATIONS = new PhaseOperations() {
 		@Override
 		public OwnedPhase getOwnedPhase() {
 			return getOwnedProgramPhase();
@@ -85,11 +86,11 @@ public class GbufferPrograms {
 			}
 		}
 	};
-	
+
 	static {
 		StateUpdateNotifiers.phaseChangeNotifier = phaseChangeListener;
 	}
-	
+
 	private static void checkReentrancy() {
 		if (entities || blockEntities || outline) {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call begin function when entities = "
@@ -265,6 +266,66 @@ public class GbufferPrograms {
 		}
 	}
 
+	/** Each setter may call the shader pipeline after changing its local state. */
+	static void applyPassOverride(PhaseOperations operations, SpecialCondition special, Boolean translucent,
+		WorldRenderingPhase phase) {
+		final int specialDepth = specialConditionStack.size();
+		final int declarationDepth = passTranslucencies.size();
+		final int phaseDepth = overridePhaseStack.size();
+		try {
+			setupSpecialRenderCondition(operations, special);
+			recordTranslucencyScope(translucent, true);
+			passTranslucencies.add(declaredTranslucent);
+			applyDeclaredTranslucency(operations, translucent);
+			pushOverridePhase(operations, phase);
+		} catch (RuntimeException | Error failure) {
+			restorePassOverride(operations, overridePhaseStack.size() > phaseDepth,
+				passTranslucencies.size() > declarationDepth, specialConditionStack.size() > specialDepth, failure);
+			throw failure;
+		}
+	}
+
+	static void clearPassOverride(PhaseOperations operations) {
+		if (passTranslucencies.isEmpty()) {
+			throw new IllegalStateException("No pass override to clear");
+		}
+		final Throwable failure = restorePassOverride(operations, true, true, true, null);
+		if (failure instanceof RuntimeException runtime) throw runtime;
+		if (failure instanceof Error error) throw error;
+	}
+
+	private static Throwable restorePassOverride(PhaseOperations operations, boolean phase, boolean declaration,
+		boolean special, Throwable failure) {
+		if (phase) {
+			try {
+				popOverridePhase(operations);
+			} catch (RuntimeException | Error cleanup) {
+				failure = collectFailure(failure, cleanup);
+			}
+		}
+		if (declaration) {
+			try {
+				endTranslucencyDeclaration(operations, passTranslucencies.pop());
+			} catch (RuntimeException | Error cleanup) {
+				failure = collectFailure(failure, cleanup);
+			}
+		}
+		if (special) {
+			try {
+				teardownSpecialRenderCondition(operations);
+			} catch (RuntimeException | Error cleanup) {
+				failure = collectFailure(failure, cleanup);
+			}
+		}
+		return failure;
+	}
+
+	private static Throwable collectFailure(Throwable failure, Throwable cleanup) {
+		if (failure == null) return cleanup;
+		if (failure != cleanup) failure.addSuppressed(cleanup);
+		return failure;
+	}
+
 	public static void setOverridePhase(WorldRenderingPhase phase) {
 		setOverridePhase(PHASE_OPERATIONS, phase);
 	}
@@ -300,8 +361,11 @@ public class GbufferPrograms {
 	}
 
 	static void popOverridePhase(PhaseOperations operations) {
-		recordPhaseScope(null, false);
-		applyPopOverridePhase(operations);
+		try {
+			recordPhaseScope(null, false);
+		} finally {
+			applyPopOverridePhase(operations);
+		}
 	}
 
 	private static void applyPopOverridePhase(PhaseOperations operations) {
@@ -338,8 +402,11 @@ public class GbufferPrograms {
 	}
 
 	static void endTranslucencyDeclaration(PhaseOperations operations, Boolean previous) {
-		recordTranslucencyScope(null, false);
-		applyDeclaredTranslucency(operations, previous);
+		try {
+			recordTranslucencyScope(null, false);
+		} finally {
+			applyDeclaredTranslucency(operations, previous);
+		}
 	}
 
     /**
@@ -421,11 +488,14 @@ public class GbufferPrograms {
 	}
 
 	static void teardownSpecialRenderCondition(PhaseOperations operations) {
-		recordSpecialCondition(null, false);
 		if (specialConditionStack.isEmpty()) {
 			throw new IllegalStateException("GbufferPrograms special condition stack is empty");
 		}
-		applySpecialCondition(operations, specialConditionStack.pop());
+		try {
+			recordSpecialCondition(null, false);
+		} finally {
+			applySpecialCondition(operations, specialConditionStack.pop());
+		}
 	}
 
 	private static void applySpecialCondition(PhaseOperations operations, SpecialCondition condition) {
@@ -508,9 +578,8 @@ public class GbufferPrograms {
 	public static void runPhaseChangeNotifier() {
 		phaseChangeListener.run();
 	}
-	
+
 	public static void init() {
-		// Empty initializer to run static
 	}
 
 	/**

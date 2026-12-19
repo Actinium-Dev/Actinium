@@ -38,10 +38,16 @@ public final class RenderLayer implements BlendingStateHolder {
     static final class Hook {
         final Runnable begin;
         final Runnable end;
+        final Runnable rollback;
 
         Hook(Runnable begin, Runnable end) {
+            this(begin, end, end);
+        }
+
+        Hook(Runnable begin, Runnable end, Runnable rollback) {
             this.begin = begin;
             this.end = end;
+            this.rollback = rollback;
         }
     }
 
@@ -202,6 +208,9 @@ public final class RenderLayer implements BlendingStateHolder {
                 } else if (packHook != null) {
                     packHook.end.run();
                 }
+            }, () -> {
+                // PassOverride rolls back its own failed bind. Custom shaders still need release.
+                if (!packDrew[0]) release.run();
             });
             byLightmap[slot] = hook;
         }
@@ -211,7 +220,7 @@ public final class RenderLayer implements BlendingStateHolder {
     private static Hook passHook(PassOverride pass) {
         Hook hook = PASS_HOOKS.get(pass);
         if (hook == null) {
-            hook = new Hook(pass::apply, pass::clear);
+            hook = new Hook(pass::apply, pass::clear, null);
             PASS_HOOKS.put(pass, hook);
         }
         return hook;
@@ -224,7 +233,7 @@ public final class RenderLayer implements BlendingStateHolder {
 
     public void startDrawing() {
         boolean filtering = false;
-        boolean hookActive = false;
+        Runnable rollback = null;
         try {
             state.apply();
             if (VanillaEntityEffects.SHADOW_TEXTURE.equals(textureId) && state.getBlend() == DrawState.TRANSLUCENT) {
@@ -241,13 +250,13 @@ public final class RenderLayer implements BlendingStateHolder {
                 GLSMTextures.disableTexture();
             }
             if (hook != null) {
-                hookActive = true;
+                rollback = hook.rollback;
                 hook.begin.run();
             }
         } catch (Throwable failure) {
-            if (hookActive) {
+            if (rollback != null) {
                 try {
-                    hook.end.run();
+                    rollback.run();
                 } catch (Throwable cleanup) {
                     RenderFailures.suppress(failure, cleanup);
                 }

@@ -3,14 +3,11 @@ package com.dhj.actinium.mixin.features.iris;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
-import net.coderbot.iris.Iris;
-import net.coderbot.iris.apiimpl.IrisApiV0Impl;
-import net.coderbot.iris.pipeline.WorldRenderingPhase;
-import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.particle.ParticleManager;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -18,30 +15,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ParticleManager.class)
 public class ParticleManagerIrisMixin {
-    @Unique
-    private WorldRenderingPhase actinium$previousParticlePhase;
-
-    @Inject(method = "renderParticles", at = @At("HEAD"))
-    private void actinium$beginParticles(Entity entityIn, float partialTicks, CallbackInfo ci) {
-        this.actinium$beginParticlePhase();
-        ParticleRunSplitter.beginParticles();
+    @WrapMethod(method = "renderParticles")
+    private void actinium$renderParticles(Entity entity, float partialTicks, Operation<Void> original) {
+        ParticleRunSplitter.renderPass(false, () -> original.call(entity, partialTicks));
     }
 
-    @Inject(method = "renderParticles", at = @At("RETURN"))
-    private void actinium$endParticles(Entity entityIn, float partialTicks, CallbackInfo ci) {
-        DeferredDrawBatcher.exitAndFlush();
-        ParticleRunSplitter.endParticles();
-        this.actinium$endParticlePhase();
-    }
-
-    @Inject(method = "renderLitParticles", at = @At("HEAD"))
-    private void actinium$beginLitParticles(Entity entityIn, float partialTicks, CallbackInfo ci) {
-        this.actinium$beginParticlePhase();
-    }
-
-    @Inject(method = "renderLitParticles", at = @At("RETURN"))
-    private void actinium$endLitParticles(Entity entityIn, float partialTicks, CallbackInfo ci) {
-        this.actinium$endParticlePhase();
+    @WrapMethod(method = "renderLitParticles")
+    private void actinium$renderLitParticles(Entity entity, float partialTicks, Operation<Void> original) {
+        ParticleRunSplitter.renderPass(true, () -> original.call(entity, partialTicks));
     }
 
     @Inject(
@@ -79,36 +60,5 @@ public class ParticleManagerIrisMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;depthMask(Z)V", ordinal = 0)
     )
     private void actinium$skipFirstParticleDepthMask(boolean flag) {
-    }
-
-    @Unique
-    private void actinium$beginParticlePhase() {
-        if (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
-            this.actinium$previousParticlePhase = null;
-            return;
-        }
-
-        WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
-        if (pipeline == null) {
-            this.actinium$previousParticlePhase = null;
-            return;
-        }
-
-        this.actinium$previousParticlePhase = pipeline.getPhase();
-        pipeline.setPhase(WorldRenderingPhase.PARTICLES);
-    }
-
-    @Unique
-    private void actinium$endParticlePhase() {
-        if (this.actinium$previousParticlePhase == null) {
-            return;
-        }
-
-        WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
-        if (pipeline != null) {
-            pipeline.setPhase(this.actinium$previousParticlePhase);
-        }
-
-        this.actinium$previousParticlePhase = null;
     }
 }

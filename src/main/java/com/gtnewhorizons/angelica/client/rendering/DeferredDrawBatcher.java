@@ -121,6 +121,13 @@ public final class DeferredDrawBatcher {
         return true;
     }
 
+    /** Releases pending particle ranges when the owning renderer fails. */
+    public static void discard() {
+        active = false;
+        RANGES.clear();
+        batchPosition = 0;
+    }
+
     public static void exitAndFlush() {
         if (!active) {
             return;
@@ -138,8 +145,7 @@ public final class DeferredDrawBatcher {
             RANGES.sort(Comparator.comparingLong(DrawRange::stateKey));
             flushSorted(RANGES);
         } finally {
-            RANGES.clear();
-            batchPosition = 0;
+            discard();
             flushing = false;
             // Custom particles may be the only captured range and leave no trailing vanilla draw.
             applyDepthTest(depthTestEnabled);
