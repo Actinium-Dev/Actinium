@@ -23,7 +23,6 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
-import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
@@ -75,7 +74,6 @@ import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.FogMode;
-import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -87,9 +85,9 @@ import net.coderbot.iris.postprocess.CompositeRenderer;
 import net.coderbot.iris.postprocess.FinalPassRenderer;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.postprocess.ProgramBuildContext;
-import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.rendertarget.NativeImageBackedSingleColorTexture;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.CloudSetting;
@@ -342,15 +340,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         this.packDirectives = programs.getPackDirectives();
         this.activeFeatures = programs.getPack().getActiveFeatures();
 
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+        final Framebuffer main = WorldViewBridge.framebuffer();
 
-        final int depthTextureId = ((IRenderTargetExt) main).iris$getDepthTextureId();
-        final int internalFormat = TextureInfoCache.INSTANCE.getInfo(depthTextureId).getInternalFormat();
-        final DepthBufferFormat depthBufferFormat = DepthBufferFormat.fromGlEnumOrDefault(internalFormat);
-
-        this.renderTargets = new RenderTargets(main.framebufferWidth, main.framebufferHeight, depthTextureId,
-            ((IRenderTargetExt) main).iris$getDepthBufferVersion(), depthBufferFormat,
-            programs.getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings(), programs.getPackDirectives());
+        this.renderTargets = new RenderTargets(main, packDirectives);
 
         this.sunPathRotation = programs.getPackDirectives().getSunPathRotation();
 
@@ -1938,6 +1930,47 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private void prepareRenderTargets() {
 		// Make sure we're using texture unit 0 for this.
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        final Framebuffer main = WorldViewBridge.framebuffer();
+
+        final boolean changed = renderTargets.resizeIfNeeded(main, packDirectives);
+
+		if (changed) {
+			beginRenderer.recalculateSizes();
+			prepareRenderer.recalculateSizes();
+			deferredRenderer.recalculateSizes();
+			compositeRenderer.recalculateSizes();
+			finalPassRenderer.recalculateSwapPassSize();
+
+			this.clearPassesFull.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
+			this.clearPasses.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
+
+			this.clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, packDirectives.getRenderTargetDirectives());
+			this.clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, packDirectives.getRenderTargetDirectives());
+
+			for (GlImage image : customImages) {
+				image.updateNewSize(main.framebufferWidth, main.framebufferHeight);
+			}
+
+			if (ssboHolder != null) {
+				ssboHolder.hasResizedScreen(main.framebufferWidth, main.framebufferHeight);
+			}
+
+			// Re-run setup computes after resize (SETUP dispatches with 1,1 workgroups)
+			boolean ranSetup = false;
+			for (ComputeProgram program : setup) {
+				if (program != null) {
+					ranSetup = true;
+					program.use();
+					customUniforms.push(program);
+					program.dispatch(1, 1);
+				}
+			}
+			if (ranSetup) {
+				ComputeProgram.unbind();
+				RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+			}
+		}
+
 		final Vector4f emptyClearColor = new Vector4f(1.0F);
 
 		if (shadowRenderTargets != null) {
@@ -1980,51 +2013,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			}
 		}
 
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-
-        final int depthTextureId = ((IRenderTargetExt)main).iris$getDepthTextureId();
-		final int internalFormat = TextureInfoCache.INSTANCE.getInfo(depthTextureId).getInternalFormat();
-		final DepthBufferFormat depthBufferFormat = DepthBufferFormat.fromGlEnumOrDefault(internalFormat);
-
-		final boolean changed = renderTargets.resizeIfNeeded(((IRenderTargetExt)main).iris$getDepthBufferVersion(), depthTextureId, main.framebufferWidth,
-            main.framebufferHeight, depthBufferFormat, packDirectives);
-
-		if (changed) {
-			beginRenderer.recalculateSizes();
-			prepareRenderer.recalculateSizes();
-			deferredRenderer.recalculateSizes();
-			compositeRenderer.recalculateSizes();
-			finalPassRenderer.recalculateSwapPassSize();
-
-			this.clearPassesFull.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
-			this.clearPasses.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
-
-			this.clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, packDirectives.getRenderTargetDirectives());
-			this.clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, packDirectives.getRenderTargetDirectives());
-
-			for (GlImage image : customImages) {
-				image.updateNewSize(main.framebufferWidth, main.framebufferHeight);
-			}
-
-			if (ssboHolder != null) {
-				ssboHolder.hasResizedScreen(main.framebufferWidth, main.framebufferHeight);
-			}
-
-			// Re-run setup computes after resize (SETUP dispatches with 1,1 workgroups)
-			boolean ranSetup = false;
-			for (ComputeProgram program : setup) {
-				if (program != null) {
-					ranSetup = true;
-					program.use();
-					customUniforms.push(program);
-					program.dispatch(1, 1);
-				}
-			}
-			if (ranSetup) {
-				ComputeProgram.unbind();
-				RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-			}
-		}
 
 		final ImmutableList<ClearPass> passes;
 
@@ -2045,7 +2033,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			clearPass.execute(fogColor);
         }
 
-        MinecraftFramebufferHelper.restoreMainFramebuffer(true);
+        MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
     }
 
     public IntSet getFlippedBeforeShadow() {
@@ -2742,7 +2730,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             if (shadowViewport) {
                 GLSMRasterizer.glViewport(0, 0, shadowMapResolution, shadowMapResolution);
             } else {
-                final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+                final Framebuffer main = WorldViewBridge.framebuffer();
                 GLSMRasterizer.glViewport(0, 0, main.framebufferWidth, main.framebufferHeight);
             }
 

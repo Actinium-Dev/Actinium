@@ -4,8 +4,8 @@ import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -19,6 +19,7 @@ import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
+import net.minecraft.client.shader.Framebuffer;
 import org.joml.Vector2i;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
@@ -52,13 +53,21 @@ public class RenderTargets {
 	private int cachedHeight;
 	@Getter
     private boolean fullClearRequired;
-	private boolean translucentDepthDirty;
-	private boolean handDepthDirty;
 	private boolean preTranslucentDepthCopied;
 
+	private Object depthOwner;
 	private int cachedDepthBufferVersion;
 
-    public RenderTargets(int width, int height, int depthTexture, int depthBufferVersion, DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets, PackDirectives packDirectives) {
+    public RenderTargets(Framebuffer target, PackDirectives packDirectives) {
+        this(target, target.framebufferWidth, target.framebufferHeight, ((IRenderTargetExt) target).iris$getDepthTextureId(),
+            ((IRenderTargetExt) target).iris$getDepthBufferVersion(), getDepthFormat(((IRenderTargetExt) target).iris$getDepthTextureId()),
+            packDirectives);
+    }
+
+    RenderTargets(Object depthOwner, int width, int height, int depthTexture, int depthBufferVersion,
+                  DepthBufferFormat depthFormat, PackDirectives packDirectives) {
+        Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets =
+            packDirectives.getRenderTargetDirectives().getRenderTargetSettings();
         targets = new RenderTarget[renderTargets.size()];
 
         for (var iterator = FastutilIterators.fastIterator(renderTargets); iterator.hasNext(); ) {
@@ -84,27 +93,20 @@ public class RenderTargets {
 
 		this.cachedWidth = width;
 		this.cachedHeight = height;
+		this.depthOwner = depthOwner;
 		this.cachedDepthBufferVersion = depthBufferVersion;
 
         this.ownedFramebuffers = new ObjectArrayList<>();
 
-		// NB: Make sure all buffers are cleared so that they don't contain undefined
-		// data. Otherwise very weird things can happen.
 		fullClearRequired = true;
 
-		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
-
+		// Depth copies use the full world extent even when colortex0 has a custom size.
+		this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
 		this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
 		this.noHand = new DepthTexture(width, height, currentDepthFormat);
+		this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
+		this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
 
-		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
-		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
-
-		this.noHandDestFb = createFramebufferWritingToMain(new int[] {0});
-		this.noHandDestFb.addDepthAttachment(this.noHand.getTextureId());
-
-		this.translucentDepthDirty = true;
-		this.handDepthDirty = true;
 	}
 
 	public void destroy() {
@@ -143,59 +145,42 @@ public class RenderTargets {
 		return noHand;
 	}
 
-    public boolean resizeIfNeeded(int newDepthBufferVersion, int newDepthTextureId, int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
-        boolean recreateDepth = false;
-        if (cachedDepthBufferVersion != newDepthBufferVersion) {
-            recreateDepth = true;
-            currentDepthTexture = newDepthTextureId;
-            cachedDepthBufferVersion = newDepthBufferVersion;
-        }
+    public boolean resizeIfNeeded(Framebuffer target, PackDirectives packDirectives) {
+        IRenderTargetExt attachments = (IRenderTargetExt) target;
+        int depthTexture = attachments.iris$getDepthTextureId();
+        return resizeIfNeeded(target, attachments.iris$getDepthBufferVersion(), depthTexture,
+            target.framebufferWidth, target.framebufferHeight, getDepthFormat(depthTexture), packDirectives);
+    }
 
+    boolean resizeIfNeeded(Object newDepthOwner, int newDepthBufferVersion, int newDepthTextureId,
+                           int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
         boolean sizeChanged = newWidth != cachedWidth || newHeight != cachedHeight;
         boolean depthFormatChanged = newDepthFormat != currentDepthFormat;
+        boolean depthChanged = depthOwner != newDepthOwner || cachedDepthBufferVersion != newDepthBufferVersion
+            || currentDepthTexture != newDepthTextureId || depthFormatChanged;
 
-        if (depthFormatChanged) {
-            currentDepthFormat = newDepthFormat;
-            // Might need a new copy strategy
-            copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
-        }
-
-        if (recreateDepth) {
-            // Re-attach the depth textures with the new depth texture ID, since Minecraft re-creates
-            // the depth texture when resizing its render targets.
-            //
-            // I'm not sure if our framebuffers holding on to the old depth texture between frames
-            // could be a concern, in the case of resizing and similar. I think it should work
-            // based on what I've seen of the spec, though - it seems like deleting a texture
-            // automatically detaches it from its framebuffers.
-            final var ownedFramebuffersSize = ownedFramebuffers.size();
-            final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
-            for (int framebufferIndex = 0; framebufferIndex < ownedFramebuffersSize; framebufferIndex++) {
-                GlFramebuffer framebuffer = (GlFramebuffer) ownedFramebuffersArray[framebufferIndex];
-                if (framebuffer == noHandDestFb || framebuffer == noTranslucentsDestFb) {
-                    // NB: Do not change the depth attachment of these framebuffers
-                    // as it is intentionally different
-                    continue;
-                }
-
-                if (framebuffer.isDepthAttachmentManagedExternally()) {
-                    // NB: Distant Horizons framebuffers re-attach DH's own depth texture via
-                    // DHCompatInternal.reconnectDHTextures on the next LOD pass; attaching the
-                    // window depth here leaves them broken until a full shader reload.
-                    continue;
-                }
-
-                if (framebuffer.hasDepthAttachment()) {
+        if (depthChanged) {
+            depthOwner = newDepthOwner;
+            cachedDepthBufferVersion = newDepthBufferVersion;
+            currentDepthTexture = newDepthTextureId;
+            for (GlFramebuffer framebuffer : ownedFramebuffers) {
+                if (framebuffer != noHandDestFb && framebuffer != noTranslucentsDestFb
+                    && !framebuffer.isDepthAttachmentManagedExternally() && framebuffer.hasDepthAttachment()) {
                     framebuffer.addDepthAttachment(newDepthTextureId);
                 }
             }
         }
 
-        if (depthFormatChanged || sizeChanged)  {
+        if (depthFormatChanged) {
+            currentDepthFormat = newDepthFormat;
+            copyStrategy = DepthCopyStrategy.fastest(newDepthFormat.isCombinedStencil());
+        }
+
+        if (depthFormatChanged || sizeChanged) {
             noTranslucents.resize(newWidth, newHeight, newDepthFormat);
             noHand.resize(newWidth, newHeight, newDepthFormat);
-            this.translucentDepthDirty = true;
-            this.handDepthDirty = true;
+            noTranslucentsDestFb.addDepthAttachment(noTranslucents.getTextureId());
+            noHandDestFb.addDepthAttachment(noHand.getTextureId());
         }
 
         if (sizeChanged) {
@@ -209,11 +194,24 @@ public class RenderTargets {
             fullClearRequired = true;
         }
 
-        if (recreateDepth || depthFormatChanged || sizeChanged) {
+        if (depthChanged || sizeChanged) {
             preTranslucentDepthCopied = false;
         }
 
         return sizeChanged;
+    }
+
+    private static DepthBufferFormat getDepthFormat(int depthTexture) {
+        return DepthBufferFormat.fromGlEnumOrDefault(TextureInfoCache.INSTANCE.getInfo(depthTexture).getInternalFormat());
+    }
+
+    private GlFramebuffer createDepthFramebuffer(int texture) {
+        GlFramebuffer framebuffer = new GlFramebuffer();
+        ownedFramebuffers.add(framebuffer);
+        framebuffer.addDepthAttachment(texture);
+        framebuffer.noDrawBuffers();
+        framebuffer.noReadBuffer();
+        return framebuffer;
     }
 
 	public void copyPreTranslucentDepth() {
@@ -221,27 +219,12 @@ public class RenderTargets {
 			return;
 		}
 		preTranslucentDepthCopied = true;
+        copyStrategy.copy(depthSourceFb, currentDepthTexture, noTranslucentsDestFb, noTranslucents.getTextureId(), cachedWidth, cachedHeight);
+    }
 
-		if (translucentDepthDirty) {
-			translucentDepthDirty = false;
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noTranslucents.getTextureId());
-			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
-		} else {
-			copyStrategy.copy(depthSourceFb, getDepthTexture(), noTranslucentsDestFb, noTranslucents.getTextureId(), getCurrentWidth(), getCurrentHeight());
-		}
-	}
-
-	public void copyPreHandDepth() {
-		if (handDepthDirty) {
-			handDepthDirty = false;
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noHand.getTextureId());
-			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
-		} else {
-			copyStrategy.copy(depthSourceFb, getDepthTexture(), noHandDestFb, noHand.getTextureId(), getCurrentWidth(), getCurrentHeight());
-		}
-	}
+    public void copyPreHandDepth() {
+        copyStrategy.copy(depthSourceFb, currentDepthTexture, noHandDestFb, noHand.getTextureId(), cachedWidth, cachedHeight);
+    }
 
     public void onFullClear() {
 		fullClearRequired = false;
@@ -310,9 +293,7 @@ public class RenderTargets {
 			framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
 		}
 
-		// Distant Horizons owns the depth attachment of these framebuffers: its LOD pass
-		// re-attaches DH's own depth texture via DHCompatInternal.reconnectDHTextures, so
-		// window-depth rebuilds on resize must leave them alone.
+		// DH attaches its own depth texture before the opaque LOD pass.
 		framebuffer.setDepthAttachmentManagedExternally(true);
 		return framebuffer;
 	}

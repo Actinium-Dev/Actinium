@@ -22,6 +22,7 @@ public class GlFramebuffer extends GlResource {
 	private final int maxDrawBuffers;
 	private final int maxColorAttachments;
 	private boolean hasDepthAttachment;
+	private boolean hasStencilAttachment;
 	private boolean depthAttachmentManagedExternally;
 
 	public GlFramebuffer() {
@@ -41,15 +42,19 @@ public class GlFramebuffer extends GlResource {
 
 		if (depthBufferFormat.isCombinedStencil()) {
 			RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
+			hasStencilAttachment = true;
+			hasDepthAttachment = true;
 		} else {
-			RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
+			addDepthAttachmentBypass(texture);
 		}
-
-		this.hasDepthAttachment = true;
 	}
 
 	public void addDepthAttachmentBypass(int texture) {
 		final int fb = getGlId();
+		if (hasStencilAttachment) {
+			RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
+			hasStencilAttachment = false;
+		}
 		RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
 		this.hasDepthAttachment = true;
 	}
@@ -67,6 +72,10 @@ public class GlFramebuffer extends GlResource {
             buffer.put(GL11.GL_NONE);
             RenderSystem.drawBuffers(getGlId(), buffer);
         }
+	}
+
+	public void noReadBuffer() {
+		RenderSystem.readBuffer(getGlId(), GL11.GL_NONE);
 	}
 
 	public void drawBuffers(int[] buffers) {

@@ -1,8 +1,14 @@
 package com.dhj.actinium.render.iris;
 
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import net.coderbot.iris.gbuffer_overrides.state.RenderTargetStateListener;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
-/** Suspends Iris pass selection while vanilla owns the entity outline targets. */
+/** Isolates the vanilla entity outline targets from the active world pass. */
 public final class EntityOutlinePass {
     private Runnable restore;
 
@@ -27,13 +33,36 @@ public final class EntityOutlinePass {
             throw new IllegalStateException("Entity outline pass is already active");
         }
         this.restore = () -> {
-            targets.endPostChain();
-            restoreWorldPass.run();
+            try {
+                targets.endPostChain();
+            } finally {
+                restoreWorldPass.run();
+            }
         };
         targets.beginPostChain();
     }
 
-    /** Rebinds the Iris pass after vanilla rebinds the Minecraft framebuffer. */
+    /** Captures the world bindings before the outline target sets its own viewport. */
+    public void beginFramebuffer(RenderTargetStateListener targets, Runnable restoreWorldPass) {
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        int read = GLSMFramebuffer.getReadFramebuffer();
+        int program = GLSMPrograms.getActiveProgram();
+        int[] viewport = new int[4];
+        GLSMQueries.glGetInteger(GL11.GL_VIEWPORT, viewport);
+        this.begin(targets, () -> {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            if (targets == RenderTargetStateListener.NOP) GLSMPrograms.glUseProgram(program);
+            restoreWorldPass.run();
+        });
+    }
+
+    public boolean isActive() {
+        return this.restore != null;
+    }
+
+    /** Restores the enclosing world bindings after vanilla finishes the outline pass. */
     public void finish() {
         Runnable restore = this.restore;
         if (restore != null) {

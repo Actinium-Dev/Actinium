@@ -4,7 +4,9 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
@@ -35,6 +37,7 @@ import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureAccess;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
@@ -55,7 +58,7 @@ import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.minecraft.client.Minecraft;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -78,7 +81,9 @@ public class FinalPassRenderer {
 	private final Pass finalPass;
 	private final ImmutableList<SwapPass> swapPasses;
 	private final GlFramebuffer baseline;
+	@Nullable private final Program integerColorCopy;
 	private final GlFramebuffer colorHolder;
+	private Framebuffer colorOwner;
 	private int lastColorTextureId;
 	private int lastColorTextureVersion;
 	private final TextureAccess noiseTexture;
@@ -136,20 +141,15 @@ public class FinalPassRenderer {
 
 		final IntList buffersToBeCleared = pack.getPackDirectives().getRenderTargetDirectives().getBuffersToBeCleared();
 
-		// The name of this method might seem a bit odd here, but we want a framebuffer with color attachments that line
-		// up with whatever was written last (since we're reading from these framebuffers) instead of trying to create
-		// a framebuffer with color attachments different from what was written last (as we do with normal composite
-		// passes that write to framebuffers).
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-        this.baseline = renderTargets.createGbufferFramebuffer(flippedBuffersSnapshot, new int[]{0});
-		this.colorHolder = new GlFramebuffer();
-        this.lastColorTextureId = main.framebufferTexture;
-		this.lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
-		this.colorHolder.addColorAttachment(0, lastColorTextureId);
+        final Framebuffer world = WorldViewBridge.framebuffer();
+        this.baseline = renderTargets.createColorFramebuffer(flippedBuffersSnapshot.contains(0) ? IntSets.EMPTY_SET : IntSets.singleton(0), new int[]{0});
+        this.colorHolder = new GlFramebuffer();
+        this.colorHolder.drawBuffers(new int[]{0});
+        attachWorldColor(world);
 
-		// TODO: We don't actually fully swap the content, we merely copy it from alt to main
-		// This works for the most part, but it's not perfect. A better approach would be creating secondary
-		// framebuffers for every other frame, but that would be a lot more complex...
+        RenderTarget color = renderTargets.get(0);
+        this.integerColorCopy = finalPass == null && color.getInternalFormat().getPixelFormat().isInteger()
+            ? createIntegerColorCopy(color.getInternalFormat().name().endsWith("UI")) : null;
 
 		final ImmutableList.Builder<SwapPass> swapPasses = ImmutableList.builder();
 
@@ -166,7 +166,6 @@ public class FinalPassRenderer {
 			swap.target = target;
 			swap.width = target1.getWidth();
 			swap.height = target1.getHeight();
-			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
             swap.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
 			swap.targetTexture = renderTargets.get(target).getMainTexture();
 
@@ -277,32 +276,14 @@ public class FinalPassRenderer {
         GLStateManager.disableAlphaTest();
         GLSMDepthStencilAlpha.glDepthMask(false);
 
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-		final int baseWidth = main.framebufferWidth;
-		final int baseHeight = main.framebufferHeight;
+        final Framebuffer world = WorldViewBridge.framebuffer();
+        final int baseWidth = world.framebufferWidth;
+        final int baseHeight = world.framebufferHeight;
 
-		// Note that since DeferredWorldRenderingPipeline uses the depth texture of the main Minecraft framebuffer,
-		// we'll be writing to that depth buffer directly automatically and won't need to futz around with copying
-		// depth buffer content.
-		//
-		// Previously, we had our own depth texture and then copied its content to the main Minecraft framebuffer.
-		// This worked with vanilla, but broke with mods that used the stencil buffer.
-		//
-		// This approach is a fairly succinct solution to the issue of having to deal with the main Minecraft
-		// framebuffer potentially having a depth-stencil buffer or similar - we'll automatically enable that to
-		// work properly since we re-use the depth buffer instead of trying to make our own.
-		//
-		// This is not a concern for depthtex1 / depthtex2 since the copy call extracts the depth values, and the
-		// shader pack only ever uses them to read the depth values.
-		if (((IRenderTargetExt)main).iris$getColorBufferVersion() != lastColorTextureVersion || main.framebufferTexture != lastColorTextureId) {
-			lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
-			this.lastColorTextureId = main.framebufferTexture;
-			colorHolder.addColorAttachment(0, lastColorTextureId);
-		}
+        attachWorldColor(world);
 
 		if (this.finalPass != null) {
             IrisGlDebug.markStage("final:draw");
-			// If there is a final pass, we use the shader-based full screen quad rendering pathway instead of just copying the color buffer.
 
 			colorHolder.bind();
             IrisGlDebug.check("final:bind-color-holder");
@@ -366,24 +347,10 @@ public class FinalPassRenderer {
 
 			FullScreenQuadRenderer.end();
             IrisGlDebug.check("final:quad-end");
-		} else {
+        } else {
             IrisGlDebug.markStage("final:copy");
-			// If there are no passes, we somehow need to transfer the content of the Iris color render targets into
-			// the main Minecraft framebuffer.
-			//
-			// Thus, the following call transfers the content of colortex0 into the main Minecraft framebuffer.
-			//
-			// Note that glCopyTexSubImage2D is not as strict as glBlitFramebuffer, so we don't have to worry about
-			// colortex0 having a weird format. This should just work.
-			//
-			// We could have used a shader here, but it should be about the same performance either way:
-			// https://stackoverflow.com/a/23994979/18166885
-			this.baseline.bindAsReadBuffer();
-            IrisGlDebug.check("final:bind-baseline-read");
-
-			RenderSystem.copyTexSubImage2D(main.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, baseWidth, baseHeight);
-            IrisGlDebug.check("final:copy-main");
-		}
+            copyColorToWorld(world);
+        }
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
@@ -393,14 +360,7 @@ public class FinalPassRenderer {
 
 		for (SwapPass swapPass : swapPasses) {
             IrisGlDebug.markStage("final:swap");
-			// NB: We need to use bind(), not bindAsReadBuffer()... Previously we used bindAsReadBuffer() here which
-			//     broke TAA on many packs and on many drivers.
-			//
-			// Note that glCopyTexSubImage2D reads from the current GL_READ_BUFFER (given by glReadBuffer()) for the
-			// current framebuffer bound to GL_FRAMEBUFFER, but that is distinct from the current GL_READ_FRAMEBUFFER,
-			// which is what bindAsReadBuffer() binds.
-			//
-			// Also note that RenderTargets already calls readBuffer(0) for us.
+            // Keep both framebuffer bindings on the swap source for driver compatibility.
 			swapPass.from.bind();
             IrisGlDebug.check("final:swap-bind");
 
@@ -409,10 +369,8 @@ public class FinalPassRenderer {
             IrisGlDebug.check("final:swap-copy");
 		}
 
-		// Make sure to reset the viewport to how it was before... Otherwise weird issues could occur.
-		// Also bind the "main" framebuffer if it isn't already bound.
         IrisGlDebug.check("final:before-restore-main");
-        MinecraftFramebufferHelper.restoreMainFramebuffer(true);
+        MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
         IrisGlDebug.check("final:restore-main");
 		ProgramUniforms.clearActiveUniforms();
 		ProgramSamplers.clearActiveSamplers();
@@ -431,6 +389,79 @@ public class FinalPassRenderer {
         GLSMBlend.glColorMask(true, true, true, true);
         IrisGlDebug.markStage("final:end");
 	}
+
+    private void attachWorldColor(Framebuffer world) {
+        int version = ((IRenderTargetExt) world).iris$getColorBufferVersion();
+        if (colorOwner != world || lastColorTextureVersion != version || lastColorTextureId != world.framebufferTexture) {
+            colorHolder.addColorAttachment(0, world.framebufferTexture);
+            colorOwner = world;
+            lastColorTextureVersion = version;
+            lastColorTextureId = world.framebufferTexture;
+        }
+    }
+
+    private void copyColorToWorld(Framebuffer world) {
+        RenderTarget color = renderTargets.get(0);
+        int width = world.framebufferWidth;
+        int height = world.framebufferHeight;
+        if (integerColorCopy == null && color.getWidth() == width && color.getHeight() == height) {
+            baseline.bindAsReadBuffer();
+            RenderSystem.copyTexSubImage2D(world.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+            return;
+        }
+
+        if (integerColorCopy != null) {
+            colorHolder.bind();
+        }
+        int state = GL11.GL_SCISSOR_BIT;
+        if (integerColorCopy != null) {
+            state |= GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_ENABLE_BIT | GL11.GL_POLYGON_BIT;
+        }
+        GLSMAttribStack.glPushAttrib(state);
+        try {
+            GLSMRasterizer.disableScissorTest();
+            if (integerColorCopy != null) {
+                GLSMRasterizer.glViewport(0, 0, width, height);
+                GLSMRasterizer.disableCull();
+                GLSMRasterizer.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
+                GLSMEnable.glDisable(GL30.GL_RASTERIZER_DISCARD);
+                GLStateManager.disableColorLogic();
+                GLSMBlend.glColorMask(true, true, true, true);
+                integerColorCopy.use();
+                FullScreenQuadRenderer.INSTANCE.render();
+            } else {
+                RenderSystem.blitFramebuffer(baseline.getId(), colorHolder.getId(), 0, 0, color.getWidth(), color.getHeight(),
+                    0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
+            }
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
+    private Program createIntegerColorCopy(boolean unsigned) {
+        // GL framebuffer copies require integer color attachments at both ends when the source is integer.
+        String vertex = """
+            #version 130
+            out vec2 uv;
+            void main() {
+                uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+                gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+            }
+            """;
+        String fragment = """
+            #version 130
+            uniform %s inputColor;
+            in vec2 uv;
+            out vec4 color;
+            void main() {
+                ivec2 pixel = ivec2(uv * vec2(textureSize(inputColor, 0)));
+                color = vec4(texelFetch(inputColor, pixel, 0));
+            }
+            """.formatted(unsigned ? "usampler2D" : "isampler2D");
+        ProgramBuilder builder = ProgramBuilder.begin("iris_copy_integer_color", vertex, null, fragment, IntSets.EMPTY_SET);
+        builder.addDynamicSampler(TextureType.TEXTURE_2D, () -> baseline.getColorAttachment(0), "inputColor");
+        return builder.build();
+    }
 
     private static void resetRenderTarget(RenderTarget target) {
         // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
@@ -451,7 +482,6 @@ public class FinalPassRenderer {
             final RenderTarget target = renderTargets.get(swapPass.target);
             renderTargets.destroyFramebuffer(swapPass.from);
             // Match constructor logic - swap passes are only for non-flipped buffers
-            // Copy ALT→MAIN to preserve data written to ALT
             swapPass.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{swapPass.target});
             swapPass.width = target.getWidth();
             swapPass.height = target.getHeight();
@@ -627,6 +657,9 @@ public class FinalPassRenderer {
 		if (finalPass != null) {
 			finalPass.destroy();
 		}
+        if (integerColorCopy != null) {
+            integerColorCopy.destroy();
+        }
 		colorHolder.destroy();
 	}
 }

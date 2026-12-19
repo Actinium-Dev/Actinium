@@ -2,7 +2,6 @@ package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.seibel.distanthorizons.api.DhApi;
@@ -46,6 +45,7 @@ public final class LodRendererEvents {
     private static boolean depthCleared;
     private static int textureWidth;
     private static int textureHeight;
+    private static long textureGeneration;
 
     public static void setupEventHandlers() {
         if (eventHandlersBound) return;
@@ -99,6 +99,7 @@ public final class LodRendererEvents {
             public void onResize(DhApiEventParam<DhApiTextureCreatedParam> event) {
                 textureWidth = event.value.newWidth;
                 textureHeight = event.value.newHeight;
+                textureGeneration++;
             }
         });
         DhApi.events.bind(DhApiBeforeRenderSetupEvent.class, new DhApiBeforeRenderSetupEvent() {
@@ -128,10 +129,7 @@ public final class LodRendererEvents {
                 if (depthCleared || shadowFrustum != null || event.value.renderPass != EDhApiRenderPass.OPAQUE) return;
                 var depth = DhApi.Delayed.renderProxy.getDhDepthTextureId();
                 if (!depth.success) throw new IllegalStateException(depth.message);
-                bound.reconnectDHTextures(depth.payload);
-                bound.getSolidFB().bind();
-                GLSMDepthStencilAlpha.glClearDepth(1.0);
-                GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+                bound.prepareOpaqueDepth(depth.payload, textureWidth, textureHeight, textureGeneration);
                 depthCleared = true;
             }
         });
@@ -178,7 +176,7 @@ public final class LodRendererEvents {
                 if (bound == null) return;
                 try {
                     programFor(event.value.renderPass).unbind();
-                    if (depthCleared) bound.copyTranslucents(textureWidth, textureHeight);
+                    if (depthCleared) bound.copyOpaqueDepth();
                 } finally {
                     unbind(bound);
                 }
