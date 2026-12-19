@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.particles;
 
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
@@ -104,7 +105,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
         try {
             assertFalse(ParticleRunSplitter.ownsIndependentBoundary(laser));
             ParticleRunSplitter.renderIndependent(laser, run, null, 0.5F,
-                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ);
+                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ, Particle::renderParticle);
             assertFalse(ParticleRunSplitter.ownsIndependentBoundary(laser));
             assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());
         } finally {
@@ -162,7 +163,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
         try {
             render(billboard, run);
             ParticleRunSplitter.renderParticle(new ErrorMarker(), null, run, null, 0.5F,
-                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, Particle::renderParticle);
             assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());
             render(billboard, run);
         } finally {
@@ -176,6 +177,30 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
 
         assertEquals(List.of(atlas, markerTexture, atlas), textures);
         assertEquals(List.of(false, false, false), depthTests);
+    }
+
+    @Test
+    void captureKeepsTheRedirectEvenInsideAnInstanceLayer() {
+        BufferBuilder run = new ParticleTestBuffer();
+        Particle particle = new CaptureParticle();
+        List<Particle> calls = new ArrayList<>();
+        beginRun(run);
+        try {
+            ReplayCapture.renderWorld(true, 0L, 0.5F, 0, args -> {
+                ParticleRunSplitter.beginBatching(true);
+                assertFalse(DeferredDrawBatcher.isActive());
+                ParticleRunSplitter.renderParticle(particle, null, run, null, 0.5F,
+                    ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, (p, buffer, view, tick, x, xz, z, yz, xy) -> {
+                        calls.add(p);
+                        p.renderParticle(buffer, view, tick, x, xz, z, yz, xy);
+                    });
+                return null;
+            });
+            assertEquals(List.of(particle), calls);
+            assertEquals(4, run.getVertexCount());
+        } finally {
+            endRun(run);
+        }
     }
 
     @Test
@@ -231,7 +256,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
                 }
             };
             ParticleRunSplitter.renderIndependent(collection, run, null, 0.5F,
-                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ);
+                ROT_X, ROT_Z, ROT_YZ, ROT_XY, ROT_XZ, Particle::renderParticle);
 
             assertEquals(drawsBefore + 1, ParticleInstancer.getDraws());
             assertSame(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP, run.getVertexFormat());

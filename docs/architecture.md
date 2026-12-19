@@ -259,9 +259,13 @@ pipeline 时先调用 `compileInstancedVariants()` 再编译地形程序，使�
 `ParticleManagerIrisMixin` 在 `renderParticles` 的每个 `BufferBuilder.begin` 之后开启
 批次、在对应 `Tessellator.draw` 之前收尾，所以批次边界就是原版 6 个 run。
 `ParticleManagerCullingMixin` 在普通与 lit 两个 `Particle.renderParticle` 调用点通过
-`@Redirect` 将 primitive 参数直接交给 `ParticleRunSplitter`。普通入口先做本地视锥判断，
+`@WrapOperation` 接入 `ParticleRunSplitter`。普通入口先做本地视锥判断，
 可见粒子再按独立绘制、实例化或原 renderer 路径执行；lit 入口保留粒子自有缓冲和提交规则。
 实现 `IndependentParticleDraw` 的粒子使用独立 draw 边界，返回后恢复所属 run。
+ReplayMod 全景和 Blender 导出需要逐粒子回调。仅在这两种捕获期间，通过 `Operation` 调用
+ReplayMod 的重定向，暂停主视角剔除、实例化和延迟合批。普通录制、回放、平面视频和游戏画面
+使用 `Particle::renderParticle`。Blender 导出时模型部件走含原版显示列表调用的路径。
+ReplayMod 导出时，地形构建器会等当前视角的搜索完成，按队列上限分批构建并上传新发现的区块。
 同一入口里 `ParticleRunSplitter` 按 sprite 透明度切换 `gbuffers_particles(_translucent)` 的
 声明并在 `renderParticles` 返回时恢复，切分只取决于是否存在延迟管线，与批次开关无关：
 关闭批次时 translucent 粒子仍会切到 translucent 程序。粒子 quad 网格只有位置与角点 UV，
@@ -318,7 +322,7 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 实体调用由 `EntityRenderCalls` 与 `TesrBrackets` 接收 primitive 参数，直接执行主模型、layer、颜色、nameplate、RenderManager 模型/effects/bounds/multipass，并管理掉落物 scope。普通/fast TESR 与 Beacon、chest、ender chest、sign、skull 经 typed `TileEntityRenderCalls` 和访问接口执行；手持物品与 armor glint 使用 typed `ItemRenderCalls`。粒子的逐对象选择与直接调用位于 `ParticleRunSplitter`，shadow pass 的逐实体和方块实体调用同样保留 primitive 签名。阴影、火焰和 TESR 光照缓存直接调用 `World`，未改变的 `EntityPhase` 共用不变实例。
 
-逐实体、部件、layer、particle 和 TESR 热路径必须使用 typed 入口，禁止通过 `Operation.call(Object...)` 传递 primitive，禁止逐次创建捕获 callback；否则会生成 `Object[]`、装箱值和 closure。Mixin 只连接 typed 调用与访问接口，业务逻辑放在 mixin 包外。每 pass 外围的 `WrapMethod` 继续管理整体 scope，glow 重放使用既有 entry 自身的 `Runnable` 实现。
+除上述导出回调外，逐实体、部件、layer、particle 和 TESR 热路径必须使用 typed 入口，禁止通过 `Operation.call(Object...)` 传递 primitive，禁止逐次创建捕获 callback；否则会生成 `Object[]`、装箱值和 closure。Mixin 只连接 typed 调用与访问接口，业务逻辑放在 mixin 包外。每 pass 外围的 `WrapMethod` 继续管理整体 scope，glow 重放使用既有 entry 自身的 `Runnable` 实现。
 
 `InstancedTemplateRenderer` 从 `InstanceRing.reserve` 取得现有持久 ring 的 mapped 地址，TEMPLATE/CUBE gather 直接写入该范围；`commit` 调用后端的 `onPersistentBufferWrite` 发布已完成的写入。原列数据继续服务 retained、分组与重放，slice 沿已有 fence 回收。持久映射不可用或 ring 范围不足时，按原 staging/upload/orphan 选择规则执行。
 

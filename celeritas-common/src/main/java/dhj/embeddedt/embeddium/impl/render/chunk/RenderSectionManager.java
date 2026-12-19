@@ -718,6 +718,34 @@ public abstract class RenderSectionManager {
             return;
         }
 
+        this.submitChunkUpdates(updateImmediately);
+    }
+
+    /**
+     * The first search for a capture view can discover sections after this frame's scheduling step.
+     * Publish that search and drain its bounded batches before the view is read back. Uploading a
+     * mesh can uncover more sections, so repeat the search without advancing the frame budget.
+     */
+    public void finishImmediateUpdates(Viewport viewport, int frame, boolean spectator) {
+        this.finishAllGraphUpdates();
+        this.uploadChunks();
+
+        // Each batch should resolve at least one section. Never chase continuously dirtied geometry forever.
+        for (int remaining = this.getTotalSections(); remaining >= 0; remaining--) {
+            if (this.needsUpdate()) {
+                this.update(viewport, frame, spectator);
+                this.finishAllGraphUpdates();
+            }
+            if (!this.rebuildListHasUpdates()) {
+                return;
+            }
+            this.submitChunkUpdates(true);
+            this.uploadChunks();
+        }
+        LOGGER.warn("Immediate terrain updates did not converge for frame {}", frame);
+    }
+
+    private void submitChunkUpdates(boolean updateImmediately) {
         var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
         var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
 

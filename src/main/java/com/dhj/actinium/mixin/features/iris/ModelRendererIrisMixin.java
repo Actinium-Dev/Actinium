@@ -1,13 +1,15 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelRenderState;
 import com.dhj.actinium.render.model.ModelPartRenderer;
 import com.gtnewhorizons.angelica.mixins.interfaces.IModelRenderer;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.model.ModelRenderer;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
@@ -22,22 +24,17 @@ public abstract class ModelRendererIrisMixin implements IModelRenderer, Actinium
         return actinium$renderer;
     }
 
-    /**
-     * @author Actinium contributors
-     * @reason Submit hierarchical poses without updating the fixed-function matrix stack per part.
-     */
-    @Overwrite
-    public void render(float scale) {
-        actinium$renderer.render(scale);
+    // ReplayMod's Blender exporter pairs HEAD/RETURN and samples the pose at each vanilla callList.
+    @WrapMethod(method = "render(F)V")
+    private void actinium$render(float scale, Operation<Void> original) {
+        if (ReplayCapture.exportingBlend()) original.call(scale);
+        else actinium$renderer.render(scale);
     }
 
-    /**
-     * @author Actinium contributors
-     * @reason Preserve the single-part transform while using the explicit-pose submission path.
-     */
-    @Overwrite
-    public void renderWithRotation(float scale) {
-        actinium$renderer.renderWithRotation(scale);
+    @WrapMethod(method = "renderWithRotation(F)V")
+    private void actinium$renderWithRotation(float scale, Operation<Void> original) {
+        if (ReplayCapture.exportingBlend()) original.call(scale);
+        else actinium$renderer.renderWithRotation(scale);
     }
 
     @Override
