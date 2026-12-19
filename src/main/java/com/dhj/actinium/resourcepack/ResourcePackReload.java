@@ -260,6 +260,7 @@ public final class ResourcePackReload {
 
         private synchronized void registerDomains(IResourcePack pack, Set<String> names) {
             if (index == null) domains.put(pack, Set.copyOf(names));
+            else index.markDomainsIncomplete(names);
         }
     }
 

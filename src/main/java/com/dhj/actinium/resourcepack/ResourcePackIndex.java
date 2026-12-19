@@ -1,5 +1,7 @@
 package com.dhj.actinium.resourcepack;
 
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.AbstractResourcePack;
 import net.minecraft.client.resources.FileResourcePack;
@@ -18,32 +20,42 @@ import java.io.FilterInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
 /** Enumerates resources without changing the resource manager's pack order or lookup policy. */
 public final class ResourcePackIndex {
     private static final Logger LOGGER = LogManager.getLogger("Actinium Resource Packs");
+    // A reopened pack owns a new ZIP directory even if the path, size and timestamp did not change.
+    private static final Map<ZipFile, PackFiles> ARCHIVES = Collections.synchronizedMap(new WeakHashMap<>());
 
     private final IResourceManager manager;
     private final List<IResourcePack> packs;
+    private final IntSet[] pngPaths;
+    private final IntSet externalPngs;
     private final Map<String, List<Integer>> packsByDomain = new HashMap<>();
     private final Set<String> probeDomains = new HashSet<>();
+    private final Set<String> incompleteDomains = ConcurrentHashMap.newKeySet();
     private final Map<ResourceLocation, Path> external;
     private final Map<ResourceLocation, Integer> discovered;
     private final Map<ResourceLocation, Integer> priorities = new ConcurrentHashMap<>();
@@ -69,9 +81,11 @@ public final class ResourcePackIndex {
                       Map<IResourcePack, Set<String>> registeredDomains) {
         this.manager = manager;
         this.packs = List.copyOf(packs);
+        this.pngPaths = new IntSet[packs.size()];
         var discovered = new HashMap<ResourceLocation, Integer>();
         var external = new HashMap<ResourceLocation, Path>();
         var paths = new HashSet<Path>();
+        var extraPacks = new IdentityHashMap<>(registeredDomains);
         for (int i = 0; i < packs.size(); i++) {
             IResourcePack source = packs.get(i);
             Set<String> registered = registeredDomains.get(source);
@@ -79,32 +93,39 @@ public final class ResourcePackIndex {
             for (String domain : domains) {
                 packsByDomain.computeIfAbsent(domain, key -> new ArrayList<>()).add(i);
             }
-            Class<?> type = source.getClass();
-            if (type != FolderResourcePack.class && type != FileResourcePack.class
-                    && type != FMLFolderResourcePack.class && type != FMLFileResourcePack.class) {
+            extraPacks.remove(source);
+            IResourcePack unwrapped = source instanceof LegacyV2Adapter adapter ? adapter.pack : source;
+            // Vanilla's adapter rewrites language paths only. Subclasses can change any lookup.
+            Class<?> type = source.getClass() == LegacyV2Adapter.class ? unwrapped.getClass() : source.getClass();
+            boolean standard = type == FolderResourcePack.class || type == FileResourcePack.class
+                    || type == FMLFolderResourcePack.class || type == FMLFileResourcePack.class;
+            if (!standard) {
                 probeDomains.addAll(domains);
             }
-            IResourcePack unwrapped = source instanceof LegacyV2Adapter adapter ? adapter.pack : source;
             if (!(unwrapped instanceof AbstractResourcePack filePack)) {
                 continue;
             }
-            int priority = i;
             var file = filePack.resourcePackFile;
             if (file == null) {
                 continue;
             }
             Path path = file.toPath().toAbsolutePath().normalize();
             paths.add(path);
-            scanPack(source, path).forEach(id -> {
-                if (domains.contains(id.getNamespace()) && source.resourceExists(id)) {
-                    discovered.put(id, priority);
+            var files = scanPack(filePack, path, standard);
+            pngPaths[i] = files.pngPaths;
+            for (var id : files.entries) {
+                if (domains.contains(id.getNamespace()) && (standard || source.resourceExists(id))) {
+                    discovered.put(id, i);
                 }
-            });
+            }
         }
+        extraPacks.values().forEach(this::markDomainsIncomplete);
+        var externalPngs = new IntOpenHashSet();
+        boolean complete = true;
         for (Path externalRoot : externalRoots) {
             Path path = externalRoot.toAbsolutePath().normalize();
             if (Files.isDirectory(path) && !paths.contains(path)) {
-                scanDirectory(path, (id, file) -> {
+                complete &= scanDirectory(path, null, externalPngs, (id, file) -> {
                     if (id.getPath().endsWith(".png.mcmeta") || id.getPath().startsWith("ctm_logic/")
                             || id.getPath().startsWith("models/") && id.getPath().endsWith(".json")
                             || id.getPath().equals("ctm.json") || id.getPath().equals("optifine/dynamic_lights.properties")
@@ -116,6 +137,7 @@ public final class ResourcePackIndex {
             }
         }
         this.discovered = discovered;
+        this.externalPngs = complete ? externalPngs : null;
         this.external = Map.copyOf(external);
     }
 
@@ -141,7 +163,8 @@ public final class ResourcePackIndex {
         }
         for (String domain : manager.getResourceDomains()) {
             var id = new ResourceLocation(domain, path);
-            if (!packsByDomain.containsKey(domain) || probeDomains.contains(domain) && exists(id)) {
+            if (!packsByDomain.containsKey(domain) || incompleteDomains.contains(domain)
+                    || probeDomains.contains(domain) && exists(id)) {
                 matches.add(id);
             }
         }
@@ -211,6 +234,22 @@ public final class ResourcePackIndex {
         return priority(id) >= 0 || external.containsKey(id);
     }
 
+    /** A hash match still needs a resource manager lookup to verify the full PNG path. */
+    public boolean mayHavePng(ResourceLocation id) {
+        if (id.getPath().contains("..") || incompleteDomains.contains(id.getNamespace())) return true;
+        var sources = packsByDomain.get(id.getNamespace());
+        if (sources == null) return true;
+        int hash = pngHash(id.getNamespace(), id.getPath());
+        if (externalPngs == null || externalPngs.contains(hash)) return true;
+        for (int priority : sources.reversed()) {
+            IntSet paths = pngPaths[priority];
+            if (paths == null ? packs.get(priority).resourceExists(id) : paths.contains(hash)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Identifies the pack that supplies this resource for diagnostics. */
     public String packName(ResourceLocation id) {
         int priority = priority(id);
@@ -233,6 +272,10 @@ public final class ResourcePackIndex {
         return priorities.computeIfAbsent(id, key -> resolveAbove(key, discovered.getOrDefault(key, -1)));
     }
 
+    void markDomainsIncomplete(Collection<String> domains) {
+        incompleteDomains.addAll(domains);
+    }
+
     private int resolveAbove(ResourceLocation id, int minimum) {
         for (int priority : packsByDomain.getOrDefault(id.getNamespace(), List.of()).reversed()) {
             if (priority <= minimum) break;
@@ -248,56 +291,104 @@ public final class ResourcePackIndex {
         return ResourcePackOptions.enabled(option);
     }
 
-    private static Set<ResourceLocation> scanPack(IResourcePack source, Path path) {
-        var ids = new HashSet<ResourceLocation>();
-        if (Files.isDirectory(path)) {
-            scanDirectory(path.resolve("assets"), (id, file) -> ids.add(id));
-        } else if (Files.isRegularFile(path)) {
-            try (var zip = new ZipFile(path.toFile())) {
-                zip.stream().filter(entry -> !entry.isDirectory()).forEach(entry -> {
-                    String name = entry.getName();
-                    if (name.startsWith("assets/")) {
-                        var id = location(name.substring("assets/".length()));
-                        if (id != null) {
-                            ids.add(id);
-                        }
-                    }
-                });
-            } catch (IOException ex) {
-                LOGGER.warn("Failed to enumerate resource pack {} ({})", source.getPackName(), path, ex);
+    private record PackFiles(List<ResourceLocation> entries, IntSet pngPaths) {}
+
+    private static PackFiles scanPack(AbstractResourcePack source, Path path, boolean standard) {
+        try {
+            if (standard && source instanceof FileResourcePack archive) {
+                return ARCHIVES.computeIfAbsent(archive.getResourcePackZipFile(), zip -> scanArchive(zip, true));
             }
-        }
-        return ids;
-    }
-
-    private static void scanDirectory(Path root, IndexedFileConsumer consumer) {
-        if (!Files.isDirectory(root)) {
-            return;
-        }
-        try (Stream<Path> files = Files.walk(root)) {
-            files.filter(Files::isRegularFile).forEach(file -> {
-                var id = location(root.relativize(file).toString().replace('\\', '/'));
-                if (id != null) {
-                    consumer.accept(id, file);
+            if (Files.isDirectory(path)) {
+                var ids = new ArrayList<ResourceLocation>();
+                IntSet pngPaths = standard ? new IntOpenHashSet() : null;
+                boolean complete = scanDirectory(path.resolve("assets"), source, pngPaths, (id, file) -> ids.add(id));
+                return new PackFiles(ids, complete ? pngPaths : null);
+            }
+            if (Files.isRegularFile(path)) {
+                try (var zip = new ZipFile(path.toFile())) {
+                    return scanArchive(zip, false);
                 }
-            });
-        } catch (IOException | UncheckedIOException ex) {
+            }
+        } catch (IOException ex) {
+            LOGGER.warn("Failed to enumerate resource pack {} ({})", source.getPackName(), path, ex);
+        }
+        return new PackFiles(List.of(), null);
+    }
+
+    private static PackFiles scanArchive(ZipFile zip, boolean standard) {
+        var ids = new ArrayList<ResourceLocation>();
+        IntSet pngPaths = standard ? new IntOpenHashSet() : null;
+        zip.stream().filter(entry -> !entry.isDirectory()).forEach(entry -> {
+            String name = entry.getName();
+            if (name.startsWith("assets/")) {
+                var id = location(name.substring("assets/".length()), standard, pngPaths);
+                if (id != null) ids.add(id);
+            }
+        });
+        return new PackFiles(ids, pngPaths);
+    }
+
+    private static boolean scanDirectory(Path root, IResourcePack pack, IntSet pngPaths, IndexedFileConsumer consumer) {
+        if (!Files.isDirectory(root)) {
+            return false;
+        }
+        boolean vanilla = pack != null && pack.getClass() == FolderResourcePack.class;
+        var visitor = new SimpleFileVisitor<Path>() {
+            boolean complete = true;
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (attributes.isRegularFile() || attributes.isSymbolicLink() && Files.isRegularFile(file)) {
+                    String path = root.relativize(file).toString().replace('\\', '/');
+                    var id = location(path, vanilla, pngPaths);
+                    if (id == null) return FileVisitResult.CONTINUE;
+                    boolean mixedCase = pack instanceof FMLFolderResourcePack
+                            && (!path.startsWith(id.getNamespace() + "/") || !path.endsWith(id.getPath()));
+                    if (pack != null && (attributes.isSymbolicLink() || mixedCase) && !pack.resourceExists(id)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    consumer.accept(id, file);
+                } else if (attributes.isSymbolicLink()) {
+                    // A directory link can hide PNGs from a walk that does not follow links.
+                    complete = false;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        };
+        try {
+            Files.walkFileTree(root, visitor);
+            return visitor.complete;
+        } catch (IOException ex) {
             LOGGER.warn("Failed to enumerate resource directory {}", root, ex);
+            return false;
         }
     }
 
-    private static ResourceLocation location(String path) {
+    private static int pngHash(String namespace, String path) {
+        return 31 * namespace.hashCode() + path.hashCode();
+    }
+
+    private static ResourceLocation location(String path, boolean exact, IntSet pngPaths) {
         int separator = path.indexOf('/');
         if (separator <= 0 || separator == path.length() - 1) {
             return null;
         }
         String file = path.substring(separator + 1);
+        if (pngPaths != null && file.regionMatches(true, file.length() - 4, ".png", 0, 4)) {
+            String namespace = path.substring(0, separator);
+            pngPaths.add(exact ? pngHash(namespace, file)
+                    : pngHash(namespace.toLowerCase(Locale.ROOT), file.toLowerCase(Locale.ROOT)));
+        }
         if (file.startsWith("optifine/") || file.startsWith("mcpatcher/") || file.startsWith("ctm_logic/")
                 || file.equals("ctm.json") || file.equals("color.properties") || file.endsWith(".png.mcmeta")
                 || file.startsWith("models/") && file.endsWith(".json")
                 || file.startsWith("dynamiclights/item/") && file.endsWith(".json")
                 || file.startsWith("textures/font/") && (file.endsWith(".png") || file.endsWith(".properties"))) {
-            return new ResourceLocation(path.substring(0, separator), file);
+            String namespace = path.substring(0, separator);
+            var id = new ResourceLocation(namespace, file);
+            // ResourceLocation folds case, but ZIP entry names and vanilla folder validation are case-sensitive.
+            if (exact && (!namespace.equals(id.getNamespace()) || !file.equals(id.getPath()))) return null;
+            return id;
         }
         return null;
     }
