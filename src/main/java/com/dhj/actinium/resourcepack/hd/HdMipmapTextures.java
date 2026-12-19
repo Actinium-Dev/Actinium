@@ -3,6 +3,7 @@ package com.dhj.actinium.resourcepack.hd;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureUtil;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
@@ -11,6 +12,11 @@ import java.nio.IntBuffer;
 
 /** Uploads complete mip chains and animation patches through the active render backend. */
 public final class HdMipmapTextures {
+    private static final int TILE_LEVELS = 9;
+    private static final int TILE_EDGE = 1 << TILE_LEVELS;
+    private static final int TILE_PIXELS = TILE_EDGE * TILE_EDGE;
+    private static final ThreadLocal<TilePixels> TILE_PIXELS_BY_THREAD = ThreadLocal.withInitial(TilePixels::new);
+
     private HdMipmapTextures() {}
 
     /** Uploads all levels and retains their CPU pixels only when animation rules target the image. */
@@ -18,11 +24,115 @@ public final class HdMipmapTextures {
                                             boolean animated) {
         int width = image.getWidth();
         int height = image.getHeight();
+        if (!animated && levels > 0 && (long) width * height > TILE_PIXELS) {
+            TextureUtil.allocateTextureImpl(id, levels, width, height);
+            uploadTiles(image, blur, clamp, levels);
+            return null;
+        }
         int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
         int[][] chain = generateMipmaps(pixels, width, levels);
         TextureUtil.allocateTextureImpl(id, levels, width, height);
         TextureUtil.uploadTextureMipmap(chain, width, height, 0, 0, blur, clamp);
         return animated ? new AnimatedImage(width, chain) : null;
+    }
+
+    private static void uploadTiles(BufferedImage image, boolean blur, boolean clamp, int levels) {
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
+            blur ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_LINEAR);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, blur ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+        int wrap = clamp ? GL11.GL_CLAMP : GL11.GL_REPEAT;
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, wrap);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, wrap);
+
+        boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
+        IntBuffer buffer = TILE_PIXELS_BY_THREAD.get().uploadBuffer;
+        forEachMipTile(image, levels, (level, x, y, width, height, pixels) -> {
+            int count = width * height;
+            buffer.clear();
+            if (anaglyph) {
+                for (int i = 0; i < count; i++) buffer.put(TextureUtil.anaglyphColor(pixels[i]));
+            } else {
+                buffer.put(pixels, 0, count);
+            }
+            buffer.flip();
+            uploadRegion(level, x, y, width, height, buffer);
+        });
+    }
+
+    static void forEachMipTile(BufferedImage image, int levels, MipTileUpload upload) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int tileLevels = Math.min(levels, TILE_LEVELS);
+        int coarseWidth = width >> TILE_LEVELS;
+        // Each tile contributes one texel before the next reduction can span multiple tiles.
+        int[] coarsePixels = levels > TILE_LEVELS ? new int[coarseWidth * (height >> TILE_LEVELS)] : null;
+        TilePixels tile = TILE_PIXELS_BY_THREAD.get();
+        int[] pixels = tile.argb;
+        int imageType = image.isAlphaPremultiplied() || !image.getColorModel().getColorSpace().isCS_sRGB()
+            ? BufferedImage.TYPE_CUSTOM : image.getType();
+        for (int y = 0; y < height; y += TILE_EDGE) {
+            int tileHeight = Math.min(TILE_EDGE, height - y);
+            for (int x = 0; x < width; x += TILE_EDGE) {
+                int tileWidth = Math.min(TILE_EDGE, width - x);
+                tile.read(image, imageType, x, y, tileWidth, tileHeight);
+                upload.accept(0, x, y, tileWidth, tileHeight, pixels);
+                // Row-major reduction writes over pixels only after they have been read.
+                for (int level = 1; level <= tileLevels; level++) {
+                    int mipWidth = tileWidth >> level;
+                    int mipHeight = tileHeight >> level;
+                    downsample(pixels, pixels, mipWidth, 0, 0, mipWidth, mipHeight);
+                    upload.accept(level, x >> level, y >> level, mipWidth, mipHeight, pixels);
+                }
+                if (coarsePixels != null) coarsePixels[(y >> TILE_LEVELS) * coarseWidth + (x >> TILE_LEVELS)] = pixels[0];
+            }
+        }
+        if (coarsePixels != null) {
+            for (int level = TILE_LEVELS + 1; level <= levels; level++) {
+                int mipWidth = width >> level;
+                int mipHeight = height >> level;
+                downsample(coarsePixels, coarsePixels, mipWidth, 0, 0, mipWidth, mipHeight);
+                upload.accept(level, 0, 0, mipWidth, mipHeight, coarsePixels);
+            }
+        }
+    }
+
+    /** Consumes a tightly packed tile before its pixels are reused for the next reduction. */
+    @FunctionalInterface
+    interface MipTileUpload {
+        /** Uploads the tile at its origin in the specified mip level. */
+        void accept(int level, int x, int y, int width, int height, int[] pixels);
+    }
+
+    private static final class TilePixels {
+        private final int[] argb = new int[TILE_PIXELS];
+        private final IntBuffer uploadBuffer = BufferUtils.createIntBuffer(TILE_PIXELS);
+        private byte[] components;
+
+        private void read(BufferedImage image, int type, int x, int y, int width, int height) {
+            int count = width * height;
+            switch (type) {
+                case BufferedImage.TYPE_INT_ARGB, BufferedImage.TYPE_INT_RGB -> {
+                    image.getRaster().getDataElements(x, y, width, height, argb);
+                    if (type == BufferedImage.TYPE_INT_RGB) {
+                        for (int i = 0; i < count; i++) argb[i] |= 0xff000000;
+                    }
+                }
+                case BufferedImage.TYPE_4BYTE_ABGR, BufferedImage.TYPE_3BYTE_BGR -> {
+                    if (components == null) components = new byte[4 * TILE_PIXELS];
+                    image.getRaster().getDataElements(x, y, width, height, components);
+                    // Raster returns RGB(A) in band order regardless of the underlying byte order.
+                    boolean hasAlpha = type == BufferedImage.TYPE_4BYTE_ABGR;
+                    for (int i = 0, offset = 0; i < count; i++) {
+                        int red = components[offset++] & 255;
+                        int green = components[offset++] & 255;
+                        int blue = components[offset++] & 255;
+                        int alpha = hasAlpha ? components[offset++] & 255 : 255;
+                        argb[i] = alpha << 24 | red << 16 | green << 8 | blue;
+                    }
+                }
+                default -> image.getRGB(x, y, width, height, argb, 0, width);
+            }
+        }
     }
 
     static int[][] generateMipmaps(int[] pixels, int width, int levels) {
