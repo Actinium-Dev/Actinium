@@ -144,6 +144,25 @@ class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void nativeGenerationCopiesTheWholeSceneDespiteScissor() {
+        try (NativeTarget main = new NativeTarget(OUTPUT); WorldFramebuffer frame = new WorldFramebuffer()) {
+            primeMain(main);
+            clearColor(BLUE);
+            frame.begin(main, OUTPUT);
+            paintWorld();
+            frame.present(gl -> {
+                GLSMRasterizer.enableScissorTest();
+                GLSMRasterizer.glScissor(0, 0, 1, 1);
+                frame.copyColor();
+            });
+            assertNativeOutput(main);
+            assertArrayEquals(RED, readColor(6, 4));
+            assertFalse(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
     void failedCallbackRestoresOriginalColorAndDepthBeforeRethrowing() {
         try (NativeTarget main = new NativeTarget(OUTPUT); WorldFramebuffer frame = new WorldFramebuffer()) {
             primeMain(main);

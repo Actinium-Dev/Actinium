@@ -24,6 +24,40 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PacerCoreTest {
 
     @Test
+    void intermediateSwapsShareTheRealFrameBudgetAndDoNotInflateCpuTime() {
+        PacerTestClock clock = new PacerTestClock();
+        PacerCore core = new PacerCore(clock.clock(), new PacerSleeper(clock.clock(), clock.parker(), false));
+        core.setFifo(false);
+        core.setCap(50);
+        LongList swaps = new LongArrayList();
+        for (int frame = 0; frame < 3; frame++) {
+            core.beginFrame(clock.now);
+            core.markFrameStart(clock.now);
+            clock.now += MS;
+            for (int i = 0; i < 3; i++) {
+                core.presentGenerated(i, 3, () -> swaps.add(clock.now));
+            }
+            swaps.add(core.beforePresent(clock.now, 0));
+        }
+        for (int i = 8; i < 12; i++) {
+            assertEquals(5 * MS, swaps.getLong(i) - swaps.getLong(i - 1), PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+        }
+        assertEquals(20 * MS, core.lastPresentIntervalNanos(), PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+        assertEquals(MS, core.highCpuNanos());
+    }
+
+    @Test
+    void uncappedGeneratedSwapsNeverWaitForAnEstimatedFrame() {
+        PacerTestClock clock = new PacerTestClock();
+        PacerCore core = new PacerCore(clock.clock(), new PacerSleeper(clock.clock(), clock.parker(), false));
+        core.setFifo(false);
+        core.beginFrame(0);
+        core.presentGenerated(0, 1, () -> clock.now += MS);
+        assertEquals(MS, clock.now);
+        assertEquals(0, clock.parks);
+    }
+
+    @Test
     void aStallIsWalkedOffAtOneEighthOfAPeriodPerFrameInsteadOfBunching() {
         final Rig rig = new Rig(P60, false, 60);
         final long cadence = 1_000_000_000L / 60;

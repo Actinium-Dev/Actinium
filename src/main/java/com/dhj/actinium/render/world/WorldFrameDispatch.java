@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.world;
 
+import com.dhj.actinium.api.render.interop.OpenGlFrame;
 import com.dhj.actinium.api.render.upscaling.CloseReason;
 import com.dhj.actinium.api.render.upscaling.FramePlan;
 import com.dhj.actinium.api.render.upscaling.HistoryResetReason;
@@ -10,6 +11,7 @@ import com.dhj.actinium.api.render.upscaling.UpscalingSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
 import com.dhj.actinium.api.render.world.FrameTiming;
 import com.dhj.actinium.api.render.world.RenderSize;
+import com.dhj.actinium.api.render.world.TemporalInputs;
 import com.dhj.actinium.api.render.world.WorldRenderContext;
 import com.dhj.actinium.api.render.world.WorldRenderFrame;
 import com.dhj.actinium.render.world.WorldRenderRegistrations.Selection;
@@ -26,13 +28,20 @@ import java.util.function.Supplier;
 final class WorldFrameDispatch {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/WorldRendering");
     private static final Set<RenderCapability> TEMPORAL_INPUTS = Set.of(RenderCapability.CAMERA_MATRICES,
-        RenderCapability.HAND_MATRICES, RenderCapability.PROJECTION_JITTER);
+        RenderCapability.HAND_MATRICES, RenderCapability.PROJECTION_JITTER, RenderCapability.MOTION_VECTORS);
 
-    private final WorldRenderRegistrations registrations;
+    private final WorldRenderRegistrations<WorldRenderProvider> registrations;
     private final Environment environment;
     private final Supplier<WorldFrameTargets> targetFactory;
     private final WorldFrameHistoryAccess history;
 
+    private final FrameGenerationDispatch generation;
+    private CameraMotionVectors vectors;
+    private FrameTiming timing;
+    private Set<HistoryResetReason> resets;
+    private boolean processing;
+    private boolean tracking;
+    private boolean bypassed;
     private Session active;
     private WorldFrameTargets targets;
     private boolean drawing;
@@ -41,8 +50,9 @@ final class WorldFrameDispatch {
     private long frameIndex;
     private boolean interrupted;
 
-    WorldFrameDispatch(WorldRenderRegistrations registrations, Environment environment,
-                       Supplier<WorldFrameTargets> targetFactory, WorldFrameHistoryAccess history) {
+    WorldFrameDispatch(WorldRenderRegistrations<WorldRenderProvider> registrations, Environment environment,
+                       Supplier<WorldFrameTargets> targetFactory, WorldFrameHistoryAccess history, FrameGenerationDispatch generation) {
+        this.generation = generation;
         this.registrations = registrations;
         this.environment = environment;
         this.targetFactory = targetFactory;
@@ -50,8 +60,9 @@ final class WorldFrameDispatch {
     }
 
     void begin(float partialTicks) {
-        Selection requested = registrations.selection();
-        if (requested.entry() == null && active == null) {
+        Selection<WorldRenderProvider> requested = registrations.selection();
+        boolean idle = requested.entry() == null && !generation.active();
+        if (idle && active == null) {
             return;
         }
 
@@ -64,18 +75,20 @@ final class WorldFrameDispatch {
                 return;
             }
         }
-        if (active != null && active.selection() != requested) {
+        if (active != null && (idle || active.selection() != requested)) {
             closeActive(requested.releaseReason(), context);
         }
-        if (requested.entry() == null) {
+        if (idle) {
             return;
         }
 
         String stage = "checking capabilities";
         try {
-            WorldRenderProvider provider = requested.entry().provider();
+            if (requested.entry() == null && active == null) {
+                active = new Session(requested, null, null, Set.of(), context);
+            }
             Set<RenderCapability> requirements = active == null
-                ? Set.copyOf(provider.requirements()) : active.requirements();
+                ? Set.copyOf(requested.entry().provider().requirements()) : active.requirements();
             String unsupported = environment.unsupported(requirements);
             if (unsupported != null) {
                 refuse(requested, CloseReason.UNSUPPORTED, unsupported, context);
@@ -94,22 +107,30 @@ final class WorldFrameDispatch {
             Framebuffer main = environment.nativeTarget();
             RenderSize output = new RenderSize(main.framebufferWidth, main.framebufferHeight);
             long start = System.nanoTime();
-            FrameTiming timing = new FrameTiming(frameIndex, frameIndex == 0 ? 0 : start - lastSuccessStart, partialTicks);
+            timing = new FrameTiming(frameIndex, frameIndex == 0 ? 0 : start - lastSuccessStart, partialTicks);
             stage = "planning the frame";
             WorldRenderContext frame = new WorldRenderContext(output, timing, taaOption != null);
-            FramePlan plan = Objects.requireNonNull(active.algorithm().plan(frame), "plan");
-            if (!plan.processing()) {
+            FramePlan plan = active.algorithm() == null ? FramePlan.bypass()
+                : Objects.requireNonNull(active.algorithm().plan(frame), "plan");
+            processing = plan.processing();
+            if (!processing && !generation.active()) {
                 skip();
                 return;
             }
 
-            RenderSize input = plan.input();
+            RenderSize input = processing ? plan.input() : output;
             if (!environment.supports(input)) {
                 throw new IllegalArgumentException("World size exceeds the OpenGL limits: " + input);
             }
-            if (active.temporal() != null) {
+            boolean needsHistory = active.temporal() != null || generation.active();
+            if (tracking && !needsHistory) {
+                history.reset();
+                releaseVectors();
+            }
+            tracking = needsHistory;
+            if (tracking) {
                 stage = "preparing temporal history";
-                prepareTemporal(active.temporal(), timing, input, output);
+                prepareTemporal(processing ? active.temporal() : null, timing, input, output);
             }
             stage = "starting the world framebuffer";
             if (targets == null) {
@@ -123,7 +144,7 @@ final class WorldFrameDispatch {
         }
     }
 
-    private boolean rejectTemporalAA(Selection requested, long context, String option) {
+    private boolean rejectTemporalAA(Selection<WorldRenderProvider> requested, long context, String option) {
         if (option == null || requested.entry().provider().toleratesShaderPackTemporalAA()) {
             return false;
         }
@@ -132,7 +153,7 @@ final class WorldFrameDispatch {
         return true;
     }
 
-    private boolean open(Selection requested, long context, Set<RenderCapability> requirements,
+    private boolean open(Selection<WorldRenderProvider> requested, long context, Set<RenderCapability> requirements,
                          boolean requiresTemporal, String taaOption) {
         UpscalingSession algorithm = Objects.requireNonNull(requested.entry().provider().open(), "session");
         TemporalSession temporal = algorithm instanceof TemporalSession session ? session : null;
@@ -157,37 +178,67 @@ final class WorldFrameDispatch {
         if (interrupted) {
             reasons.add(HistoryResetReason.INTERRUPTED);
         }
-        if (!reasons.isEmpty()) {
-            temporal.invalidateHistory(Set.copyOf(reasons));
+        resets = Set.copyOf(reasons);
+        if (temporal != null) {
+            if (bypassed) reasons.add(HistoryResetReason.INTERRUPTED);
+            if (!reasons.isEmpty()) temporal.invalidateHistory(Set.copyOf(reasons));
         }
-        history.begin(Objects.requireNonNull(temporal.jitter(timing, input), "jitter"), input);
+        history.begin(temporal == null ? ProjectionJitter.ZERO
+            : Objects.requireNonNull(temporal.jitter(timing, input), "jitter"), input);
     }
 
-    void finish() {
+    boolean finish() {
         if (!drawing) {
-            return;
+            return false;
         }
         drawing = false;
         Session session = active;
-        boolean temporal = session.temporal() != null;
         try {
             long context = environment.contextHandle();
             if (session.context() != context) {
                 refuse(session.selection(), CloseReason.DEVICE_LOST, "The OpenGL context changed before presentation", context);
-                return;
+                return false;
             }
-            targets.present(gl -> session.algorithm().upscale(new WorldRenderFrame(targets.source(), targets.output(), gl,
-                temporal ? history.camera() : null, temporal ? history.hands() : null,
-                temporal ? history.appliedJitter() : ProjectionJitter.ZERO)));
-            if (temporal) {
+            targets.present(this::present);
+            bypassed = !processing;
+            if (tracking) {
                 history.finishProjection();
                 history.commit();
             }
             frameIndex++;
             lastSuccessStart = candidateStart;
             interrupted = false;
+            return true;
         } catch (RuntimeException | Error failure) {
             fail(session.selection(), "presenting the world frame", failure);
+            return false;
+        }
+    }
+
+    private void present(OpenGlFrame gl) {
+        WorldRenderFrame frame = new WorldRenderFrame(targets.source(), targets.output(), gl,
+            tracking ? history.camera() : null, tracking ? history.hands() : null,
+            tracking ? history.appliedJitter() : ProjectionJitter.ZERO);
+        if (tracking) {
+            TemporalInputs inputs = TemporalInputSources.resolve(frame);
+            if (inputs.motionVectors() == null && (generation.active()
+                    || processing && active.requirements().contains(RenderCapability.MOTION_VECTORS))) {
+                if (vectors == null) vectors = new CameraMotionVectors();
+                inputs = inputs.withMotionVectors(vectors.render(frame.source().size(), gl.sourceDepthTexture(), frame.camera()));
+            }
+            frame = new WorldRenderFrame(frame.source(), frame.output(), gl, frame.camera(), frame.hands(),
+                frame.appliedJitter(), inputs);
+            if (generation.active()) generation.prepare(frame, timing, resets);
+        }
+        if (processing) active.algorithm().upscale(frame);
+        else targets.copyColor();
+    }
+
+    private void releaseVectors() {
+        if (vectors != null) {
+            CameraMotionVectors owned = vectors;
+            vectors = null;
+            owned.close();
         }
     }
 
@@ -205,7 +256,7 @@ final class WorldFrameDispatch {
                 return;
             }
             targets.abort();
-            if (session.temporal() != null) {
+            if (tracking) {
                 history.finishProjection();
             }
             interruptHistory();
@@ -218,7 +269,7 @@ final class WorldFrameDispatch {
         if (drawing || active == null) {
             return;
         }
-        Selection requested = registrations.selection();
+        Selection<WorldRenderProvider> requested = registrations.selection();
         if (active.selection() != requested) {
             closeActive(requested.releaseReason(), environment.contextHandle());
         } else if (!interrupted) {
@@ -227,7 +278,7 @@ final class WorldFrameDispatch {
     }
 
     private void interruptHistory() {
-        if (active != null && active.temporal() != null) {
+        if (active != null && (tracking || active.temporal() != null)) {
             history.reset();
             interrupted = true;
         }
@@ -255,14 +306,18 @@ final class WorldFrameDispatch {
         }
     }
 
-    private void refuse(Selection selection, CloseReason reason, String message, long context) {
-        LOGGER.warn("World rendering provider {}: {}", selection.entry().id(), message);
+    private static String name(Selection<WorldRenderProvider> selection) {
+        return selection.entry() == null ? "native frame generation" : selection.entry().id();
+    }
+
+    private void refuse(Selection<WorldRenderProvider> selection, CloseReason reason, String message, long context) {
+        LOGGER.warn("World rendering provider {}: {}", name(selection), message);
         registrations.reject(selection);
         closeActive(reason, context);
     }
 
-    private void fail(Selection selection, String stage, Throwable failure) {
-        LOGGER.error("World rendering provider {} failed while {}", selection.entry().id(), stage, failure);
+    private void fail(Selection<WorldRenderProvider> selection, String stage, Throwable failure) {
+        LOGGER.error("World rendering provider {} failed while {}", name(selection), stage, failure);
         registrations.reject(selection);
         closeActive(CloseReason.FAILED, environment.contextHandle());
         propagateFatal(failure);
@@ -281,8 +336,12 @@ final class WorldFrameDispatch {
         }
 
         boolean lostContext = session.context() != context;
-        String id = session.selection().entry().id();
-        if (session.temporal() != null) {
+        String id = name(session.selection());
+        if (!lostContext) cleanup(id, "releasing camera motion vectors", this::releaseVectors);
+        vectors = null;
+        bypassed = false;
+        if (tracking || session.temporal() != null) {
+            tracking = false;
             if (!lostContext) {
                 cleanup(id, "restoring the world projection", history::finishProjection);
             }
@@ -292,10 +351,12 @@ final class WorldFrameDispatch {
         if (ownedTargets != null && !lostContext) {
             cleanup(id, "releasing the world framebuffer", ownedTargets::close);
         }
-        cleanup(id, "closing the session", () -> session.algorithm().close(lostContext ? CloseReason.DEVICE_LOST : reason));
+        if (session.algorithm() != null) {
+            cleanup(id, "closing the session", () -> session.algorithm().close(lostContext ? CloseReason.DEVICE_LOST : reason));
+        }
     }
 
-    private static void cleanup(String id, String stage, Runnable action) {
+    static void cleanup(String id, String stage, Runnable action) {
         try {
             action.run();
         } catch (RuntimeException | Error failure) {
@@ -304,7 +365,7 @@ final class WorldFrameDispatch {
         }
     }
 
-    private static void propagateFatal(Throwable failure) {
+    static void propagateFatal(Throwable failure) {
         if (failure instanceof VirtualMachineError error) {
             throw error;
         }
@@ -331,7 +392,7 @@ final class WorldFrameDispatch {
         boolean supports(RenderSize size);
     }
 
-    private record Session(Selection selection, UpscalingSession algorithm, TemporalSession temporal,
+    private record Session(Selection<WorldRenderProvider> selection, UpscalingSession algorithm, TemporalSession temporal,
                            Set<RenderCapability> requirements, long context) {
     }
 }

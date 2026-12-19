@@ -59,7 +59,7 @@ final class WorldFramebufferAttachments implements AutoCloseable {
         return RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
     }
 
-    private static void defineTexture(int texture, RenderSize size, int internalFormat, int format, int type) {
+    static void defineTexture(int texture, RenderSize size, int internalFormat, int format, int type) {
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
         GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
@@ -69,11 +69,11 @@ final class WorldFramebufferAttachments implements AutoCloseable {
                 format, type, (ByteBuffer) null);
     }
 
-    private static void attach(int attachment, int texture) {
+    static void attach(int attachment, int texture) {
         GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, GL11.GL_TEXTURE_2D, texture, 0);
     }
 
-    private static void checkComplete() {
+    static void checkComplete() {
         int status = GLSMFramebuffer.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
         if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
             throw new IllegalStateException("Incomplete world rendering framebuffer: 0x" + Integer.toHexString(status));

@@ -163,6 +163,11 @@ public final class FramePacer {
         return core.lastPresentIntervalNanos();
     }
 
+    /** Swaps a generated image without polling events or advancing the real-frame clock. */
+    public static void swapGenerated(int index, int count) {
+        core.presentGenerated(index, count, GLStateManager::swapBuffers);
+    }
+
     /** Sleeps until the scheduled presentation time so the swap call itself does not carry the wait. */
     public static void beforePresent() {
         core.beforePresent(nanoTime(), GLSMFramebuffer.takeFirstClearBlockNanos());

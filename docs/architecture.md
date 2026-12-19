@@ -360,6 +360,29 @@ Addon 可在 `plan()` 中读取 `WorldRenderContext.shaderPackTemporalAADetected
 `WorldRenderFrame.appliedJitter()` 只记录 Actinium 应用的投影偏移，光影包在着色器中额外施加的偏移
 需要 addon 与光影包协调。
 
+### 运动矢量与帧生成
+
+时序超分通过 `RenderCapability.MOTION_VECTORS` 请求运动矢量，帧生成会自动请求。`WorldRenderFrame.temporalInputs()`
+提供运动矢量、颜色空间、曝光纹理、反应遮罩和透明遮罩。外部渲染器可以提供包含动态物体的运动矢量。
+缺少外部矢量时，Actinium 使用当前深度、相机矩阵和前后帧渲染原点差生成 `RG16F` 纹理。
+每个向量从当前帧指向前一帧，以输入像素为单位，向右和向上为正，排除 Actinium 的投影抖动。
+首帧和历史重置帧使用零向量。`Coverage.CAMERA` 只描述相机运动，实体、手部、粒子和光影顶点动画
+需要外部数据源提供独立运动。
+
+帧生成通过 `FrameGenerationApi.register(id, provider)` 和 `activate(id)` 单独选择。
+只启用帧生成或超分返回 `FramePlan.bypass()` 时，世界按原生尺寸绘制并直接复制颜色。
+启用空间超分时，帧生成使用零投影抖动。时序超分负责选择投影抖动。两种算法共享同一帧的相机和深度。
+
+1. `FrameGenerationSession.prepare()` 在超分前只读借用世界输入。需要跨回调使用的深度、运动矢量与遮罩
+   必须在回调内复制到 addon 自有资源。
+2. 原版后处理结束后，Actinium 保存无 HUD 画面。HUD 和 GUI 绘制结束后，`generate()`
+   收到这张快照和带界面的原生颜色。独立的透明 UI 纹理由 addon 显式提交。
+3. Addon 按显示顺序返回已合成 UI 的原生尺寸纹理。Actinium 逐张绘制到双缓冲窗口并交换缓冲区，
+   最后由 Minecraft 绘制真实帧并处理窗口事件。生成帧沿用真实帧的限帧周期，不推进世界历史和游戏逻辑。
+   关闭限帧时呈现间隔取决于 GPU 和驱动。首帧和历史中断后先积累真实帧，再恢复插帧。
+
+Actinium 负责桌面 OpenGL 图像和呈现时序。厂商 SDK 调用、跨 API 资源共享和同步由 addon 实现。
+
 ## 根项目包详解（`com.dhj.actinium`）
 
 ### 顶层与生命周期

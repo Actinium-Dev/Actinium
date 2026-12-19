@@ -48,11 +48,12 @@ final class WorldRenderFramesTest {
     private static final RenderSize INPUT = new RenderSize(960, 529);
     private static final RenderSize OUTPUT = new RenderSize(1920, 1057);
 
-    private final WorldRenderRegistrations registrations = new WorldRenderRegistrations();
+    private final WorldRenderRegistrations<WorldRenderProvider> registrations = new WorldRenderRegistrations<>();
     private final WorldFrameDispatch.Environment environment = stub(WorldFrameDispatch.Environment.class);
     private final WorldFrameTargets targets = stub(WorldFrameTargets.class);
     private final WorldFrameHistoryAccess history = stub(WorldFrameHistoryAccess.class);
-    private final WorldFrameDispatch dispatch = new WorldFrameDispatch(registrations, environment, () -> targets, history);
+    private final WorldFrameDispatch dispatch = new WorldFrameDispatch(registrations, environment, () -> targets, history,
+        new FrameGenerationDispatch(new WorldRenderRegistrations<>(), environment));
 
     WorldRenderFramesTest() {
         Framebuffer main = new Framebuffer(OUTPUT.width(), OUTPUT.height(), true) {
@@ -72,6 +73,23 @@ final class WorldRenderFramesTest {
             callback.accept(new OpenGlFrame(1, 2, 3, 4));
             return null;
         }).when(targets).present(any());
+    }
+
+    @Test
+    void finishReturnsFalseWhenNoWorldFrameWasStarted() {
+        assertFalse(dispatch.finish());
+    }
+
+    @Test
+    void finishReturnsTrueAfterPresentingAWorldFrame() {
+        UpscalingSession algorithm = registerSpatial("spatial");
+        registrations.activate("spatial");
+
+        dispatch.begin(0.5f);
+
+        assertTrue(dispatch.finish());
+        assertFalse(dispatch.finish());
+        verify(algorithm).upscale(any());
     }
 
     @Test
@@ -330,7 +348,7 @@ final class WorldRenderFramesTest {
         registrations.activate("temporal");
 
         dispatch.begin(0.5f);
-        dispatch.finish();
+        assertFalse(dispatch.finish());
         dispatch.end();
         dispatch.begin(0.5f);
         dispatch.shutdown();

@@ -205,6 +205,12 @@ public final class WorldFramebuffer implements WorldFrameTargets, AutoCloseable 
         }
     }
 
+    @Override
+    public void copyColor() {
+        if (!presenting) throw new IllegalStateException("Color copy requires an active presentation");
+        copyToMain(true, false);
+    }
+
     private void copyToMain(boolean copyColor, boolean copyDepth) {
         int state = GLSMAttribStack.getAttribDepth();
         GLSMAttribStack.pushState(GL11.GL_SCISSOR_BIT);

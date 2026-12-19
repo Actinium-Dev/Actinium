@@ -24,6 +24,9 @@ interface WorldFrameTargets {
     /** Provides the scene to the addon and restores native rendering state. */
     void present(Consumer<OpenGlFrame> callback);
 
+    /** Copies native-size scene color when only frame generation is active. */
+    void copyColor();
+
     /** Ends the frame without presenting it. */
     void abort();
 

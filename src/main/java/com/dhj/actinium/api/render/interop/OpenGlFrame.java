@@ -1,8 +1,8 @@
 package com.dhj.actinium.api.render.interop;
 
 /**
- * Borrowed OpenGL names valid during the upscale callback. The source textures are read-only.
- * The addon must finish writing the output color through either the texture or framebuffer before returning.
+ * Borrowed OpenGL names valid only in the current world callback. The source textures are read-only.
+ * Only the upscaler may write the output. It must complete the color texture or framebuffer before returning.
  * The addon owns its programs and intermediate resources. It must preserve the borrowed textures and framebuffer.
  * The source depth texture contains raw OpenGL window depth. A name of zero means no depth texture.
  * Change ordinary GL state such as framebuffer, viewport, program, texture and blend/depth state through

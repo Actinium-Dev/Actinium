@@ -8,6 +8,8 @@ public enum RenderCapability {
     DEPTH,
     /** Current and previous successful camera matrices, when available. */
     CAMERA_MATRICES,
+    /** Motion-vector texture supplied for temporal reconstruction. */
+    MOTION_VECTORS,
     /** First-person hand matrices when hands are drawn into the world target. */
     HAND_MATRICES,
     /** Control of the world projection offset through a temporal session. */

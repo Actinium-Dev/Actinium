@@ -78,6 +78,7 @@ public class MixinMinecraft {
 
     @Inject(method = "runGameLoop", at = @At("HEAD"))
     private void beginRenderFrame(CallbackInfo ci) {
+        WorldRenderFrames.beginDisplayFrame();
         GuiWorldFrames.beginDisplayFrame();
         TesrLightCache.beginFrame();
         if (!actinium$displayListsChecked) {
@@ -101,6 +102,12 @@ public class MixinMinecraft {
         target = "Lnet/minecraft/client/renderer/EntityRenderer;updateCameraAndRender(FJ)V"))
     private void actinium$identifyDisplayTarget(CallbackInfo ci) {
         GuiWorldFrames.setDisplayTarget(((Minecraft) (Object) this).getFramebuffer());
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/shader/Framebuffer;framebufferRender(II)V"))
+    private void actinium$presentGeneratedFrames(CallbackInfo ci) {
+        WorldRenderFrames.presentGenerated(((Minecraft) (Object) this).getFramebuffer());
     }
 
     @Inject(

@@ -49,6 +49,8 @@ final class PacerCore {
     private long pEffPrevNanos;
     private boolean havePEffPrev;
     private long frameStartNanos;
+    private int generatedFrames;
+    private long generatedWaitNanos;
     private long lastPresentCallNanos;
     private boolean havePresent;
     private long lastPresentIntervalNanos;
@@ -159,6 +161,9 @@ final class PacerCore {
         lastGpuWaitNanos = pendingGpuWaitNanos;
         pendingGpuWaitNanos = 0L;
 
+        final int expectedImages = generatedFrames + 1;
+        generatedFrames = 0;
+        generatedWaitNanos = 0;
         final long c = cadencePeriodNanos(capHz, refreshPeriodNanos, fifo);
         final boolean candidate = sample && vsyncOn && fifo && refreshPeriodNanos > 0L
             && sampleDuration > gateThresholdNanos(c);
@@ -209,7 +214,9 @@ final class PacerCore {
         frameProbing = probing;
         cpuHighNanos = Math.max(0L, Longs.max(cpuRing));
         marginNanos = clampMargin(MARGIN_BASE_NANOS + Longs.max(residualRing), c);
-        final long justInTime = targetNanos - cpuHighNanos - marginNanos;
+        // Leave room for intermediate swaps inside the real frame's existing budget.
+        final long firstImage = targetNanos - c + c / expectedImages;
+        final long justInTime = firstImage - cpuHighNanos - marginNanos;
         startDeadlineNanos = frameDriverPaced || frameAnchor ? now : justInTime;
 
         final long idleDeadline = frameDriverPaced || frameAnchor ? justInTime : startDeadlineNanos;
@@ -236,10 +243,21 @@ final class PacerCore {
         frameStartNanos = now;
     }
 
+    void presentGenerated(int index, int count, Runnable swap) {
+        long start = clock.getAsLong();
+        if (cadenceNanos > 0 && !frameDriverPaced && !frameProbing && !frameAnchor) {
+            long deadline = targetNanos - cadenceNanos + cadenceNanos * (index + 1L) / (count + 1L);
+            if (deadline > start) sleeper.sleepUntil(deadline, start);
+        }
+        swap.run();
+        generatedWaitNanos += clock.getAsLong() - start;
+        generatedFrames++;
+    }
+
     long beforePresent(long now, long firstClearBlockNanos) {
         final long c = cadenceNanos;
         if (c > 0L) {
-            final long cpu = now - frameStartNanos - firstClearBlockNanos;
+            final long cpu = now - frameStartNanos - firstClearBlockNanos - generatedWaitNanos;
             if (cpu <= c * STALL_MULTIPLE) {
                 cpuRing[cpuSlot] = Math.min(cpu, c);
                 cpuSlot = (cpuSlot + 1) % CPU_SLOTS;

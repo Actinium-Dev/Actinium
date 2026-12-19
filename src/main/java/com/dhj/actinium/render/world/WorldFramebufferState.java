@@ -11,7 +11,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
-/** Isolates GLSM-tracked draw state around the upscale callback. */
+/** Isolates GLSM-tracked draw state around renderer and addon draw calls. */
 final class WorldFramebufferState implements AutoCloseable {
     private final int attribDepth;
     private final int drawFramebuffer;

@@ -10,6 +10,7 @@ import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.dhj.actinium.render.world.WorldPass;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
@@ -243,6 +244,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     // Somnia rewrites the renderWorld call in updateCameraAndRender to SomniaUtil.renderWorld,
     // so anchor this stage to the first field write that follows the world render instead.
     private void actinium$checkAfterRenderWorld(float partialTicks, long nanoTime, CallbackInfo ci) {
+        WorldRenderFrames.captureHudless(this.mc.getFramebuffer());
         IrisGlDebug.markStage("entity-renderer:after-render-world");
     }
 
