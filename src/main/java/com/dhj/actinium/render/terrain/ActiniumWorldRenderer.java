@@ -12,6 +12,7 @@ import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.api.world.WorldDrawStage;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.LinkedRandomColumns;
@@ -80,9 +81,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/**
- * Provides an extension to vanilla's {@link net.minecraft.client.renderer.RenderGlobal}.
- */
 public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, VintageRenderSectionManager, BlockRenderLayer, TileEntity, ActiniumWorldRenderer.TileEntityRenderContext>
     implements WorldRendererCompat, BoxVisibility {
     private final TerrainViewChanges terrainViewChanges = new TerrainViewChanges();
@@ -201,9 +199,6 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         return VintageRenderSectionManager.create(chooseVertexType(), this.world, this.getEffectiveRenderDistance(), commandList, this.height);
     }
 
-    /**
-     * Performs a render pass for the given {@link BlockRenderLayer} and draws all visible chunks for it.
-     */
     public void drawChunkLayer(BlockRenderLayer renderLayer, double x, double y, double z) {
         if (!this.portalCamera) {
             x = Camera.INSTANCE.getPos().x;
@@ -342,9 +337,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         return getRenderSectionManager().getAsyncOcclusionMode() != AsyncOcclusionMode.NONE;
     }
 
-    /**
-     * Captures the iChun recursive terrain matrices while leaving ordinary and shadow rendering unchanged.
-     */
+    /** iChun portals supply separate terrain matrices for recursive views. */
     public void setPortalCamera(boolean portalCamera) {
         this.portalCamera = portalCamera;
         this.portalMatrices = portalCamera ? PortalChunkRenderMatrices.capture() : null;
@@ -367,9 +360,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
-        // The first main terrain draw prepares the compute culling ranges of these render lists. Doing it here would
-        // be discarded: the shadow pass draws between the setup and that draw, and its walk over the shadow render
-        // lists replaces everything prepared for the terrain lists.
+        // The shadow pass replaces compute culling ranges before the first main terrain draw.
         this.renderSectionManager.markTerrainPreparationPending();
     }
 
@@ -412,7 +403,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public void setupShadowTerrain(Viewport playerViewport, Viewport shadowViewport, CameraState cameraState, int frame, boolean spectator) {
         super.setupShadowTerrain(playerViewport, shadowViewport, cameraState, frame, spectator);
-        // Bypass this class's renderBlockEntities so collecting the lists does not touch the TESR GL guard or draw batch.
+        // Shadow collection needs the visible list without opening a TESR batch.
         super.renderBlockEntities(this.shadowCollectContext);
         RenderDebugHooksHolder.logShadowPassState(
             "collect-block-entities",
@@ -502,19 +493,39 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             return;
         }
 
-        this.renderBlockEntitiesInPhase(context, pass, "block-entities-main");
+        renderBlockEntitiesInPhase(pass, "block-entities-main", () -> this.renderBlockEntities(context));
         if (pass == 0 && view != 0) {
             this.blockEntityPassOrder.prepare(view);
         }
     }
 
-    public void renderBlockEntitiesBeforeTranslucent(Minecraft mc, TileEntityRenderContext context) {
-        boolean layered = TranslucencyLayers.INSTANCE.active();
-        if ((!layered && !ActiniumRuntime.options().performance.blockEntitiesBeforeTranslucentTerrain)
-                || !this.blockEntityPassOrder.claimEarlyDraw(RenderWorldRecursionGuard.outerPassId())) {
+    /** The caller runs after setTileEntities and MMCE and also covers vanilla TESR startup skips. */
+    public void drawAfterEntities(Minecraft mc, float partialTicks) {
+        long view = RenderWorldRecursionGuard.outerPassId();
+        int pass = MinecraftForgeClient.getRenderPass();
+        if (ShaderProviderHolder.isShadowPass() || !this.blockEntityPassOrder.claimWorldDraw(view, pass)) {
             return;
         }
-        if (layered && !this.hasPassOneBlockEntities()) {
+
+        mc.entityRenderer.enableLightmap();
+        try {
+            inBlockEntityPhase(() -> WorldDrawStage.run(partialTicks));
+        } finally {
+            mc.entityRenderer.disableLightmap();
+        }
+    }
+
+    public void renderBlockEntitiesBeforeTranslucent(Minecraft mc, TileEntityRenderContext context) {
+        boolean layered = TranslucencyLayers.INSTANCE.active();
+        long view = RenderWorldRecursionGuard.outerPassId();
+        if (!this.blockEntityPassOrder.shouldDrawEarly(view, layered,
+                ActiniumRuntime.options().performance.blockEntitiesBeforeTranslucentTerrain)) {
+            return;
+        }
+        boolean blockEntities = this.blockEntityPassOrder.claimEarlyDraw(view)
+                && (!layered || this.hasPassOneBlockEntities());
+        boolean drawers = this.blockEntityPassOrder.claimWorldDraw(view, 1);
+        if (!blockEntities && !drawers) {
             return;
         }
 
@@ -526,10 +537,14 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
                 TranslucencyLayers.INSTANCE.begin(TranslucentLayer.BLOCK_ENTITIES);
             }
             try {
+                Runnable draw = () -> {
+                    if (blockEntities) this.renderBlockEntities(context);
+                    if (drawers) WorldDrawStage.run(context.partialTicks());
+                };
                 if (layered) {
-                    TesrGlowReplay.renderLayer(() -> this.renderBlockEntitiesInPhase(context, 1, "block-entities-main-early"));
+                    TesrGlowReplay.renderLayer(() -> renderBlockEntitiesInPhase(1, "block-entities-main-early", draw));
                 } else {
-                    this.renderBlockEntitiesInPhase(context, 1, "block-entities-main-early");
+                    renderBlockEntitiesInPhase(1, "block-entities-main-early", draw);
                 }
             } finally {
                 if (layered) {
@@ -549,19 +564,26 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         return false;
     }
 
-    private void renderBlockEntitiesInPhase(TileEntityRenderContext context, int pass, String timingStage) {
+    private static void renderBlockEntitiesInPhase(int pass, String timingStage, Runnable draw) {
         long startNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
+        try {
+            inBlockEntityPhase(draw);
+        } finally {
+            RenderDebugHooksHolder.recordRenderGlobalStageTiming(timingStage, pass, startNanos);
+        }
+    }
+
+    private static void inBlockEntityPhase(Runnable draw) {
         boolean iris = Iris.enabled;
         if (iris) {
             GbufferPrograms.beginBlockEntities();
         }
         try {
-            this.renderBlockEntities(context);
+            draw.run();
         } finally {
             if (iris) {
                 GbufferPrograms.endBlockEntities();
             }
-            RenderDebugHooksHolder.recordRenderGlobalStageTiming(timingStage, pass, startNanos);
         }
     }
 
