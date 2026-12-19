@@ -330,6 +330,59 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配沿用原版文本处理。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
 
+### 世界渲染扩展
+
+Addon 通过 `WorldRenderingApi.register(id, provider)` 注册算法，通过 `activate(id)` 选择。Actinium
+在下一次外层世界帧检查 `WorldRenderProvider.requirements()`，再在渲染线程调用 `open()`。
+每帧由 `UpscalingSession.plan()` 选择 `FramePlan.process(input)` 或 `FramePlan.bypass()`。
+时序算法实现 `TemporalSession`，在历史失效通知后提供投影抖动，并在 `upscale()` 接收相机矩阵、
+已采集的手部矩阵和实际抖动。成功呈现后提交历史，跳帧或中断时清除历史。Addon 可用
+`deactivate()` 停用算法，或关闭 `Registration` 注销。会话关闭时释放 addon 自有资源。
+
+`EntityRendererIrisMixin` 在外层 `renderWorldPass` 的 pass 2 开始时调用 `WorldRenderFrames.begin()`。
+处理帧使用独立世界 framebuffer，Iris 通过 `WorldViewBridge` 取得当前目标。半透明与 Iris 最终
+合成完成后，`finish()` 在 Forge `RenderWorldLastEvent` 前调用 `upscale()`。Addon 在回调内借用
+只读场景颜色和原始窗口深度，写满原生尺寸的颜色目标。回调失败时 Actinium 放大源颜色，记录错误
+并关闭会话。呈现后将深度写回主 framebuffer，并恢复原生视口。外层 `finally` 调用 `end()`
+中止未呈现的帧，客户端退出时调用 `shutdown()`。
+
+扩展要求桌面 OpenGL 3.0 或更新版本及纹理化的原生颜色和深度附件，所声明的 compute 能力也必须
+可用。SDL GPU、OpenGL ES、立体色差视图和嵌套视图不执行放大回调。常规 GL 状态须经 GLSM 修改。
+Addon 必须在回调退出时恢复绕开 GLSM 或未受其跟踪的状态，包括 image 与 SSBO 绑定，并在返回前
+发出输出写入所需的内存屏障。
+
+Actinium 每帧检查光影包的 `TAA`、`TEMPORAL_AA` 和 `TEMPORAL_ANTIALIASING` 选项。检测到任一选项
+启用时，默认拒绝时序超分。允许两次时域滤波的 provider 可让 `toleratesShaderPackTemporalAA()`
+返回 `true`。空间超分始终可以与光影 TAA 共存。
+
+Addon 可在 `plan()` 中读取 `WorldRenderContext.shaderPackTemporalAADetected()`，再由时序算法
+通过 `jitter()` 选择投影偏移。检测结果为 `false` 时，光影包仍可能通过其他选项或着色器代码启用 TAA。
+`WorldRenderFrame.appliedJitter()` 只记录 Actinium 应用的投影偏移，光影包在着色器中额外施加的偏移
+需要 addon 与光影包协调。
+
+### 运动矢量与帧生成
+
+时序超分通过 `RenderCapability.MOTION_VECTORS` 请求运动矢量，帧生成会自动请求。`WorldRenderFrame.temporalInputs()`
+提供运动矢量、颜色空间、曝光纹理、反应遮罩和透明遮罩。外部渲染器可以提供包含动态物体的运动矢量。
+缺少外部矢量时，Actinium 使用当前深度、相机矩阵和前后帧渲染原点差生成 `RG16F` 纹理。
+每个向量从当前帧指向前一帧，以输入像素为单位，向右和向上为正，排除 Actinium 的投影抖动。
+首帧和历史重置帧使用零向量。`Coverage.CAMERA` 只描述相机运动，实体、手部、粒子和光影顶点动画
+需要外部数据源提供独立运动。
+
+帧生成通过 `FrameGenerationApi.register(id, provider)` 和 `activate(id)` 单独选择。
+只启用帧生成或超分返回 `FramePlan.bypass()` 时，世界按原生尺寸绘制并直接复制颜色。
+启用空间超分时，帧生成使用零投影抖动。时序超分负责选择投影抖动。两种算法共享同一帧的相机和深度。
+
+1. `FrameGenerationSession.prepare()` 在超分前只读借用世界输入。需要跨回调使用的深度、运动矢量与遮罩
+   必须在回调内复制到 addon 自有资源。
+2. 原版后处理结束后，Actinium 保存无 HUD 画面。HUD 和 GUI 绘制结束后，`generate()`
+   收到这张快照和带界面的原生颜色。独立的透明 UI 纹理由 addon 显式提交。
+3. Addon 按显示顺序返回已合成 UI 的原生尺寸纹理。Actinium 逐张绘制到双缓冲窗口并交换缓冲区，
+   最后由 Minecraft 绘制真实帧并处理窗口事件。生成帧沿用真实帧的限帧周期，不推进世界历史和游戏逻辑。
+   关闭限帧时呈现间隔取决于 GPU 和驱动。首帧和历史中断后先积累真实帧，再恢复插帧。
+
+Actinium 负责桌面 OpenGL 图像和呈现时序。厂商 SDK 调用、跨 API 资源共享和同步由 addon 实现。
+
 ## 根项目包详解（`com.dhj.actinium`）
 
 ### 顶层与生命周期

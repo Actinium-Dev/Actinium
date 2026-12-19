@@ -85,7 +85,7 @@ public class CenterDepthSampler {
         IrisGlDebug.check("center-depth:copy");
 
 		//Reset viewport
-        MinecraftFramebufferHelper.bindMainFramebuffer(true);
+        MinecraftFramebufferHelper.bindWorldFramebuffer(true);
         IrisGlDebug.check("center-depth:restore-main");
 	}
 
