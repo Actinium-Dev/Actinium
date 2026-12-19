@@ -88,12 +88,24 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     private boolean portalCamera;
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
+    private static int terrainReloadCount;
     private WorldHeight height;
     private final BlockPos.MutableBlockPos heightProbe = new BlockPos.MutableBlockPos();
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
     private final BlockEntityPassOrder blockEntityPassOrder = new BlockEntityPassOrder();
     private final EarlyBlockEntityRendering earlyBlockEntityRendering = new EarlyBlockEntityRendering();
+
+    /** External meshes share the lifetime of the installed terrain renderer. */
+    public static int getTerrainReloadCount() {
+        return terrainReloadCount;
+    }
+
+    @Override
+    protected void initRenderer(CommandList commandList) {
+        super.initRenderer(commandList);
+        terrainReloadCount++;
+    }
 
     @Override
     protected void unloadWorld() {

@@ -144,7 +144,24 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Inject(method = "addVertexData", at = @At("TAIL"))
     private void actinium$addVertexData(int[] vertexData, CallbackInfo ci) {
         if (this.actinium$activeQuadContext != null) {
-            this.actinium$quadContexts.add(this.actinium$snapshotQuadContext());
+            this.actinium$recordBulkQuads(vertexData.length / this.vertexFormat.getIntegerSize());
+        }
+    }
+
+    @Inject(method = "putBulkData", at = @At("TAIL"), remap = false)
+    private void actinium$putBulkData(ByteBuffer data, CallbackInfo ci) {
+        if (this.actinium$activeQuadContext != null) {
+            this.actinium$recordBulkQuads(data.limit() / this.vertexFormat.getSize());
+        }
+    }
+
+    @Unique
+    private void actinium$recordBulkQuads(int addedVertices) {
+        if (this.drawMode != GL11.GL_QUADS) return;
+        int previousQuads = (this.vertexCount - addedVertices) / 4;
+        VanillaQuadContext context = this.actinium$snapshotQuadContext();
+        for (int quad = previousQuads; quad < this.vertexCount / 4; quad++) {
+            this.actinium$quadContexts.add(context);
         }
     }
 
