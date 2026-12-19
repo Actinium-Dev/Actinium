@@ -3,6 +3,7 @@ package com.dhj.actinium.mixin.vintage.features.textures;
 import com.dhj.actinium.texture.PBRAnimationMarks;
 import com.dhj.actinium.texture.SpriteAnimationDryRun;
 import com.dhj.actinium.texture.SpriteExtension;
+import com.gtnewhorizons.angelica.api.terrain.TerrainRendering;
 import com.gtnewhorizons.angelica.mixins.interfaces.IPatchedTextureAtlasSprite;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -20,6 +21,7 @@ public abstract class MixinTextureAtlasSprite implements SpriteExtension, IPatch
     @Override
     public void celeritas$markActive() {
         this.celeritas$isActive = true;
+        TerrainRendering.recordSprite((TextureAtlasSprite) (Object) this);
     }
 
     @Override
@@ -34,7 +36,7 @@ public abstract class MixinTextureAtlasSprite implements SpriteExtension, IPatch
 
     @Override
     public void angelica$markNeedsAnimationUpdate() {
-        this.celeritas$isActive = true;
+        this.celeritas$markActive();
     }
 
     @Override
@@ -67,7 +69,7 @@ public abstract class MixinTextureAtlasSprite implements SpriteExtension, IPatch
 
     @ModifyReturnValue(method = { "getMinU", "getInterpolatedU" }, at = @At("RETURN"))
     private float markActiveWhenGettingCoords(float original) {
-        this.celeritas$isActive = true;
+        this.celeritas$markActive();
         return original;
     }
 }
