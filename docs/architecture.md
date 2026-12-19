@@ -604,7 +604,9 @@ Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局
 
 OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方式的可用容量均低于 32 MiB 时使用逐顶点属性，SDL GPU 始终使用逐顶点属性。内置地形还需开启紧凑顶点格式选项，Iris 根据光影包的属性需求选择布局。
 
-地形淡入时长由 `TerrainRenderPass` 提供。CPU 与 GPU 剔除共用 `DefaultChunkRenderer` 的区域绘制入口，传入各 section 首次建网时间及区域最近的加载时间。内置地形程序将时间转换为 0 到 1 的进度数组，着色器据此混合雾色与地形 RGB，保留 alpha。每个 program 独立记录当前 uniform 是否全为 1，连续绘制已完成淡入的区域时跳过数组上传。关闭雾效或淡入时，着色器省略该 uniform；Iris 自定义地形程序和 Better Glass 覆盖层继续沿用原有行为。
+地形淡入时长由 `TerrainRenderPass` 提供。CPU 与 GPU 剔除共用 `DefaultChunkRenderer` 的区域绘制入口，传入各 section 首次建网时间及区域最近的加载时间。内置地形程序将时间转换为 0 到 1 的进度，着色器据此混合雾色与地形 RGB，保留 alpha。每个 program 独立记录当前 uniform 是否全为 1，连续绘制已完成淡入的区域时跳过数组上传。关闭雾效或淡入时，着色器省略该 uniform。Iris 自定义地形程序和 Better Glass 覆盖层沿用各自的绘制逻辑。
+
+`celeritas_ChunkFade` 必须用 `glUniform4fv` 按区块段编号顺序上传，每个 `vec4` 保存同一列自下而上的四个进度值。禁止改用 `float[256]`，否则 `std140` 的数组对齐会使顶点 uniform 块超出 [SDL Vulkan 的绑定范围](compat/sdl-gpu.md#地形淡入)。
 
 ### GPU 地形剔除
 
