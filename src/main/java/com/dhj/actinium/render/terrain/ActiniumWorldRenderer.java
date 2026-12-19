@@ -52,6 +52,7 @@ import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.entity.Entity;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.tileentity.TileEntityMobSpawner;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraftforge.client.MinecraftForgeClient;
@@ -91,6 +92,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     private static int terrainReloadCount;
     private WorldHeight height;
     private final BlockPos.MutableBlockPos heightProbe = new BlockPos.MutableBlockPos();
+    private final SpawnerOcclusion spawnerOcclusion = new SpawnerOcclusion(pos ->
+            this.world.isBlockLoaded(pos) && this.world.getBlockState(pos).isOpaqueCube());
     private final TileEntityDepthOrder tileEntityDepthOrder = new TileEntityDepthOrder();
     private final ObjectArrayList<TileEntity> sortedTileEntities = new ObjectArrayList<>();
     private final BlockEntityPassOrder blockEntityPassOrder = new BlockEntityPassOrder();
@@ -474,6 +477,19 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         return new CameraState(x, y, z, pitch, yaw, fogDistance);
     }
 
+    private boolean isSpawnerHidden(TileEntity spawner) {
+        if (!ActiniumRuntime.options().performance.useEntityCulling || portalCamera
+                || RenderWorldRecursionGuard.isNested() || ShaderProviderHolder.isShadowPass()
+                || renderSectionManager.isInShadowPass() || DepthEcho.replaying()
+                || Minecraft.getMinecraft().player.isSpectator()) {
+            return false;
+        }
+        var camera = Camera.INSTANCE.getPos();
+        if (spawner.getDistanceSq(camera.x, camera.y, camera.z) >= spawner.getMaxRenderDistanceSquared()) {
+            return false;
+        }
+        return spawnerOcclusion.hidden(spawner.getPos(), camera.x, camera.y, camera.z);
+    }
 
     @Override
     protected void renderBlockEntityList(List<TileEntity> list, TileEntityRenderContext tileEntityRenderContext) {
@@ -485,6 +501,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         for (int i = 0; i < size; i++) {
             TileEntity tileEntity = array == null ? list.get(i) : (TileEntity) array[i];
             if(!tileEntity.shouldRenderInPass(pass))
+                continue;
+            if (tileEntity.getClass() == TileEntityMobSpawner.class && isSpawnerHidden(tileEntity))
                 continue;
 
             PendingTesrDraws.beforeTileEntity(tileEntity);
