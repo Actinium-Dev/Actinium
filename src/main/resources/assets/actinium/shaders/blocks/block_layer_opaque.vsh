@@ -37,7 +37,7 @@ uniform int u_FogShape;
 uniform vec3 u_RegionOffset;
 
 #ifndef CELERITAS_NO_LIGHTMAP
-uniform sampler2D u_LightTex; // The light map texture sampler
+uniform sampler2D u_LightTex;
 
 vec4 _sample_lightmap(sampler2D lightMap, ivec2 uv) {
     return texture(lightMap, clamp(uv / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
@@ -45,13 +45,13 @@ vec4 _sample_lightmap(sampler2D lightMap, ivec2 uv) {
 #endif
 
 #if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
-uniform float celeritas_ChunkFade[REGION_SIZE];
+// std140 gives scalar arrays a 16-byte stride. Four fades per slot keep the block within SDL Vulkan's 4 KiB range.
+uniform vec4 celeritas_ChunkFade[REGION_SIZE / 4];
 #endif
 
 void main() {
     _vert_init();
 
-    // Transform the chunk-local vertex position into world model space
     vec3 translation = u_RegionOffset + _get_draw_translation(_draw_id);
     vec3 position = _vert_position + translation;
 
@@ -62,10 +62,8 @@ void main() {
     v_FragDistance = getFragDistance(u_FogShape, position);
 #endif
 
-    // Transform the vertex position into model-view-projection space
     gl_Position = u_ProjectionMatrix * u_ModelViewMatrix * vec4(position, 1.0);
 
-    // Add the light color to the vertex color, and pass the texture coordinates to the fragment shader
 #ifdef USE_BILINEAR_CORRECTION
     v_RdhFactor = _vert_rdh_factor * 2.0;
 #endif
@@ -90,6 +88,6 @@ void main() {
 #endif
     v_MaterialUseMip = _material_use_mip(_material_params) ? 1.0 : 0.0;
 #if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
-    v_ChunkFade = celeritas_ChunkFade[_draw_id];
+    v_ChunkFade = celeritas_ChunkFade[_draw_id >> 2u][_draw_id & 3u];
 #endif
 }

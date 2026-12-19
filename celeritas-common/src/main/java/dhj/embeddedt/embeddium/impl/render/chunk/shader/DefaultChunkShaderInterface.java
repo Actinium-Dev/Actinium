@@ -1,8 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.shader;
 
+import com.mitchej123.lwjgl.MemoryStack;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloatArray;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat4v;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformInt;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
@@ -12,14 +13,14 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSamplin
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import org.joml.Matrix4fc;
-import com.mitchej123.lwjgl.MemoryStack;
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 import java.nio.FloatBuffer;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /**
  * A forward-rendering shader program for chunks.
@@ -30,13 +31,12 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformMatrix4f uniformModelViewMatrix;
     private final GlUniformMatrix4f uniformProjectionMatrix;
     private final GlUniformFloat3v uniformRegionOffset;
-    private final GlUniformFloatArray uniformChunkFade;
+    private final GlUniformFloat4v uniformChunkFade;
     private final long fadeDurationNanos;
     // Every fully faded region can reuse an all-ones uniform array in this program.
     private boolean uploadedFullyFaded;
     private final GlUniformInt uniformVertexData;
 
-    // The additional shader components used by this program in order to setup the appropriate GL state
     private final List<? extends ChunkShaderComponent> components;
 
     private GlPrimitiveType primitiveType;
@@ -45,7 +45,7 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         this.uniformModelViewMatrix = context.bindUniform("u_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = context.bindUniform("u_ProjectionMatrix", GlUniformMatrix4f::new);
         this.uniformRegionOffset = context.bindUniform("u_RegionOffset", GlUniformFloat3v::new);
-        this.uniformChunkFade = context.bindUniformIfPresent("celeritas_ChunkFade", GlUniformFloatArray::new);
+        this.uniformChunkFade = context.bindUniformIfPresent("celeritas_ChunkFade", GlUniformFloat4v::new);
         this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(options.pass().chunkFadeInDurationMs());
         this.uniformVertexData = options.pass().vertexFetchMode() == VertexFetchMode.PULLED
                 ? context.bindUniform(VertexFetchGenerator.VERTEX_DATA_SAMPLER, GlUniformInt::new) : null;
@@ -139,7 +139,7 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
                     LWJGL.memPutFloat(ptr + (long) i * Float.BYTES, progress);
                 }
             }
-            uniform.set(buf);
+            uniform.setArray(buf);
         }
         this.uploadedFullyFaded = fullyFaded;
     }

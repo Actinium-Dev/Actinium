@@ -15,7 +15,7 @@ import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniform;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformBlock;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloatArray;
+import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat4v;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
@@ -46,6 +46,7 @@ import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -74,8 +75,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
-    @Test
-    void fadesTerrainAndReusesCompletedRegionUniformsPerProgram() {
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, RenderRegion.REGION_SIZE - 1})
+    void fadesTerrainAndReusesCompletedRegionUniformsPerProgram(int section) {
         assumeTrue(VertexFetchMode.isPullingSupported());
         var device = RenderDevice.INSTANCE;
         device.makeActive();
@@ -100,7 +102,7 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
             try {
                 var material = new Material(pass, AlphaCutoffParameter.ZERO, false);
                 var data = BufferUtils.createByteBuffer(pass.bytesPerPrimitive());
-                type.createEncoder().writePrimitive(LWJGL.memAddress(data), material, quad(0xFFFFFFFF), 0);
+                type.createEncoder().writePrimitive(LWJGL.memAddress(data), material, quad(0xFFFFFFFF), section);
                 commands.uploadData((GlMutableBuffer) resources.getVertexBuffer(), data, GlBufferUsage.STATIC_DRAW);
                 GL30.glBindVertexArray(vao);
                 GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices);
@@ -128,18 +130,19 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                 shader.setupState(pass);
                 shader.setProjectionMatrix(new Matrix4f());
                 shader.setModelViewMatrix(new Matrix4f());
-                shader.setRegionOffset(0, 0, 0);
+                shader.setRegionOffset(-16 * LocalSectionIndex.unpackX(section), -16 * LocalSectionIndex.unpackY(section),
+                        -16 * LocalSectionIndex.unpackZ(section));
                 shader.setTextureSlot(ChunkShaderTextureSlot.BLOCK, 0);
 
                 long[] loadTimes = new long[RenderRegion.REGION_SIZE];
-                loadTimes[0] = loaded;
-                loadTimes[1] = loaded - duration;
+                loadTimes[section] = loaded;
+                loadTimes[LocalSectionIndex.incY(section)] = loaded - duration;
                 try (var binding = new TerrainVertexBufferBinding(pass.vertexFetchMode(), device, shader.getVertexDataTextureUnit())) {
                     binding.bind(resources);
                     shader.setSectionFadeProgress(loaded, loadTimes, loaded);
                     assertFadePixel(0, 255);
-                    assertEquals(1.0f, readFade(program, 1));
-                    assertEquals(1.0f, readFade(program, 2));
+                    assertEquals(1.0f, readFade(program, LocalSectionIndex.incY(section)));
+                    assertEquals(1.0f, readFade(program, LocalSectionIndex.decY(section)));
                     shader.setSectionFadeProgress(loaded + duration / 2, loadTimes, loaded);
                     assertFadePixel(128, 128);
                     shader.setSectionFadeProgress(loaded + duration, loadTimes, loaded);
@@ -147,9 +150,8 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                     shader.setSectionFadeProgress(loaded + 2 * duration, loadTimes, loaded);
                     assertEquals(3, uploads.get());
 
-                    // A newly loaded region replaces the completed values; a completed region must restore them.
                     long next = loaded + 3 * duration;
-                    loadTimes[0] = next;
+                    loadTimes[section] = next;
                     shader.setSectionFadeProgress(next, loadTimes, next);
                     assertFadePixel(0, 255);
                     shader.setSectionFadeProgress(next, new long[RenderRegion.REGION_SIZE], 0);
@@ -161,7 +163,7 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                 try {
                     second.bind();
                     second.getInterface().setSectionFadeProgress(loaded + 4 * duration, loadTimes, loaded + 3 * duration);
-                    assertEquals(1.0f, readFade(second, 0));
+                    assertEquals(1.0f, readFade(second, section));
                 } finally {
                     second.unbind();
                     second.delete();
@@ -231,8 +233,10 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static float readFade(GlProgram<?> program, int section) {
-        return GL20.glGetUniformf(program.handle(), GL20.glGetUniformLocation(program.handle(),
-                "celeritas_ChunkFade[" + section + "]"));
+        int location = GL20.glGetUniformLocation(program.handle(), "celeritas_ChunkFade[" + section / 4 + "]");
+        float[] fades = new float[4];
+        GL20.glGetUniformfv(program.handle(), location, fades);
+        return fades[section % 4];
     }
 
     private static void assertFadePixel(int red, int blue) {
@@ -254,13 +258,13 @@ class PulledTerrainGLTest extends GLStateManagerIntegrationFixture {
                 return delegate.bindUniformIfPresent(name, factory);
             }
             return delegate.bindUniformIfPresent(name, index -> {
-                if (!(factory.apply(index) instanceof GlUniformFloatArray)) {
-                    throw new AssertionError("Expected a float array uniform");
+                if (!(factory.apply(index) instanceof GlUniformFloat4v)) {
+                    throw new AssertionError("Expected a vec4 array uniform");
                 }
-                return (U) new GlUniformFloatArray(index) {
+                return (U) new GlUniformFloat4v(index) {
                     @Override
-                    public void set(FloatBuffer value) {
-                        super.set(value);
+                    public void setArray(FloatBuffer value) {
+                        super.setArray(value);
                         uploads.incrementAndGet();
                     }
                 };
