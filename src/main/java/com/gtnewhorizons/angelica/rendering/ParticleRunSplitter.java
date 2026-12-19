@@ -3,9 +3,13 @@ package com.gtnewhorizons.angelica.rendering;
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.particle.ParticleViewportCulling;
 import com.dhj.actinium.resourcepack.sky.FireworkDraw;
+import com.gtnewhorizons.angelica.api.particles.ParticleRendering;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.coderbot.iris.Iris;
@@ -20,22 +24,9 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.entity.Entity;
+import org.lwjgl.opengl.GL11;
 
-/**
- * Splits a particle run between {@code gbuffers_particles} and {@code gbuffers_particles_translucent}.
- *
- * <p>1.12.2 groups a run by layer and depth mask only, so one run can hold particles whose sprites
- * are opaque cutouts and particles whose sprites use partial alpha. The pipeline picks its
- * particle program from the declared translucency, which therefore has to change when the run does:
- * the current run is drawn, the declaration is updated, and a new run is opened for the remaining
- * particles. The instance layer and the deferred batch follow the same boundary, because both own
- * vertices the draw has to flush first.</p>
- *
- * <p>The split is only taken while a deferred pipeline owns the run; without one the declaration has
- * no consumer and the vanilla grouping stays untouched. It is independent of the batch: a run that
- * the batch declined, or one drawn with the batch switched off, still has to reach the translucent
- * particle program.</p>
- */
+/** Splits shared runs when a particle needs a different shader program or its own buffer. */
 public final class ParticleRunSplitter {
 
     private static boolean runTranslucent;
@@ -47,6 +38,45 @@ public final class ParticleRunSplitter {
     private static Particle independentDrawOwner;
 
     private ParticleRunSplitter() {}
+
+    /** Owns the shader phase even when a scale source or particle renderer throws. */
+    public static void renderPass(boolean lit, Runnable draw) {
+        final int token = ParticleRendering.beginParticleDraw();
+        try {
+            if (!lit) beginParticles();
+            try {
+                draw.run();
+                if (!lit) DeferredDrawBatcher.exitAndFlush();
+            } catch (RuntimeException | Error failure) {
+                try {
+                    if (!lit) {
+                        ParticleInstancer.discardLayer();
+                        DeferredDrawBatcher.discard();
+                    }
+                    discardBuffer(Tessellator.getInstance().getBuffer());
+                    if (!lit) {
+                        // Vanilla skips its depth, blend and alpha epilogue on a failed draw.
+                        GLSMDepthStencilAlpha.glDepthMask(true);
+                        GLSMBlend.disableBlend();
+                        GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.1F);
+                    }
+                } catch (RuntimeException | Error cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            } finally {
+                if (!lit) endParticles();
+            }
+        } finally {
+            ParticleRendering.endParticleDraw(token);
+        }
+    }
+
+    private static void discardBuffer(BufferBuilder buffer) {
+        if (buffer instanceof BufferBuilderExtension extension && extension.actinium$isDrawing()) {
+            extension.actinium$discard();
+        }
+    }
 
     /** Culls and submits a particle while preserving the owning run's draw boundary. */
     public static void renderParticle(Particle particle, Viewport viewport, BufferBuilder buffer, Entity entity,
@@ -77,13 +107,7 @@ public final class ParticleRunSplitter {
         }
     }
 
-    /**
-     * Opens the particle pass and declares it opaque.
-     *
-     * <p>The declaration outlives a single run and the pipeline reads it for other phases too, so it
-     * is scoped to the pass and restored by {@link #endParticles}; leaving it behind would make the
-     * entity pass after the particles select the opaque program.</p>
-     */
+    /** The declaration influences later entity draws and must be restored after the pass. */
     public static void beginParticles() {
         runTranslucent = false;
         previousDeclaration = GbufferPrograms.beginTranslucencyDeclaration(Boolean.FALSE);
@@ -91,8 +115,10 @@ public final class ParticleRunSplitter {
 
     public static void endParticles() {
         runOpen = false;
-        GbufferPrograms.endTranslucencyDeclaration(previousDeclaration);
+        runTranslucent = false;
+        final Boolean previous = previousDeclaration;
         previousDeclaration = null;
+        GbufferPrograms.endTranslucencyDeclaration(previous);
     }
 
     /** Starts a run that is not translucent, matching the pipeline's own default. */
@@ -133,9 +159,12 @@ public final class ParticleRunSplitter {
     public static void renderWithTranslucency(Particle particle, BufferBuilder buffer, Entity entity,
                                               float partialTicks, float rotationX, float rotationZ,
                                               float rotationYZ, float rotationXY, float rotationXZ) {
+        final float scale = ParticleRendering.renderScale(particle);
+        if (scale == 0) return;
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
         try {
-            particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+            particle.renderParticle(buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
+                rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
         } finally {
             GbufferPrograms.endTranslucencyDeclaration(previous);
         }
@@ -152,6 +181,8 @@ public final class ParticleRunSplitter {
     private static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
                                           float partialTicks, float rotationX, float rotationZ,
                                           float rotationYZ, float rotationXY, float rotationXZ, boolean fireworkBlend) {
+        final float scale = ParticleRendering.renderScale(particle);
+        if (scale == 0) return;
         final int mode = buffer.getDrawMode();
         final VertexFormat format = buffer.getVertexFormat();
         final boolean reopen = beforeNestedDraw();
@@ -161,13 +192,15 @@ public final class ParticleRunSplitter {
             final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
             try {
                 if (fireworkBlend) {
-                    FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                    FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX * scale,
+                        rotationZ * scale, rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
                 } else {
                     final int stateMask = particle instanceof IndependentParticleDraw independent
                         ? independent.actinium$independentDrawStateMask() : 0;
                     if (stateMask != 0) GLStateManager.pushState(stateMask);
                     try {
-                        particle.renderParticle(buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                        particle.renderParticle(buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
+                            rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
                     } finally {
                         if (stateMask != 0) GLStateManager.popState();
                     }
@@ -175,6 +208,9 @@ public final class ParticleRunSplitter {
             } finally {
                 GbufferPrograms.endTranslucencyDeclaration(previous);
             }
+        } catch (RuntimeException | Error failure) {
+            if (reopen) discardBuffer(buffer);
+            throw failure;
         } finally {
             independentDrawOwner = previousOwner;
             afterNestedDraw(reopen);
@@ -186,13 +222,7 @@ public final class ParticleRunSplitter {
         return independentDrawOwner != null && independentDrawOwner == particle;
     }
 
-    /**
-     * Ends the current run and starts a new one when the particle's translucency differs from the
-     * run's.
-     *
-     * @param particle particle about to be drawn
-     * @param run the buffer of the current run, restarted for the new run
-     */
+    /** Flushes both batches before switching between the opaque and translucent programs. */
     public static void splitIfNeeded(Particle particle, BufferBuilder run) {
         if (!deferredPipelineActive()) return;
 

@@ -2,6 +2,9 @@ package com.gtnewhorizons.angelica.rendering.particles;
 
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
+import com.gtnewhorizons.angelica.api.particles.ParticleRendering;
+import com.gtnewhorizons.angelica.api.particles.ParticleRendering.RenderScale;
+import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
@@ -9,16 +12,23 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ParticleInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ParticleQuadMesh;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.DrawCallObserver;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.rendering.ParticleItemPickupRenderer;
+import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import com.gtnewhorizons.angelica.rendering.tesr.InstanceRing;
 import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.layer.PassOverride;
+import net.coderbot.iris.pipeline.TesrInstancingPipeline;
+import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -36,6 +46,8 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
@@ -114,6 +126,170 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertTrue((flags & VertexFlags.TEXTURE_BIT) != 0, "the particle program samples the bound texture");
         assertTrue((flags & VertexFlags.COLOR_BIT) != 0, "the particle program takes its colour from the instance");
         assertTrue((flags & VertexFlags.BRIGHTNESS_BIT) != 0, "the particle program takes its lightmap from the instance");
+    }
+
+    @Test
+    void directAndCapturedInstancesMatchOrdinaryVerticesWithDifferentScalesInOneRun() {
+        final Particle direct = new Particle(null, 4, 5, 6) {
+            @Override
+            public int getBrightnessForRender(float partialTick) {
+                return LIGHT;
+            }
+        };
+        final Particle captured = new CaptureParticle();
+        final Particle[] particles = {direct, captured};
+        final int[] evaluations = {0};
+        final RenderScale scale = p -> {
+            evaluations[0]++;
+            return p == direct ? 2 : 0.5F;
+        };
+        final BufferBuilder ordinary = beginRun();
+        final BufferBuilder instanced = beginRun();
+        final long directBefore = ParticleInstancer.getDirect();
+        final long capturedBefore = ParticleInstancer.getCaptured();
+        ParticleRendering.addRenderScale(scale);
+        try {
+            for (Particle particle : particles) {
+                ParticleRunSplitter.renderParticle(particle, null, ordinary, null, 0.5F,
+                    ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+            }
+            ParticleInstancer.beginLayer();
+            try {
+                for (Particle particle : particles) {
+                    ParticleRunSplitter.renderParticle(particle, null, instanced, null, 0.5F,
+                        ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                }
+            } finally {
+                ParticleInstancer.endLayer();
+            }
+        } finally {
+            ParticleRendering.removeRenderScale(scale);
+        }
+
+        assertEquals(4, evaluations[0]);
+        assertEquals(directBefore + 1, ParticleInstancer.getDirect());
+        assertEquals(capturedBefore + 1, ParticleInstancer.getCaptured());
+        assertEquals(0, instanced.getVertexCount());
+        final ByteBuffer instances = readBackInstances(particles.length);
+        for (int i = 0; i < particles.length; i++) {
+            assertTrue(ParticleQuadDecoder.decode(ordinary.getByteBuffer(), i * ParticleQuadMesh.VERTEX_COUNT,
+                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, decoded));
+            final int offset = i * ParticleInstancedAttribs.STRIDE + ParticleInstancedAttribs.OFFSET_CENTER_HALF;
+            assertEquals(decoded.half, instances.getFloat(offset + 12), 1.0e-5F);
+            assertEquals(decoded.centerX, instances.getFloat(offset), 1.0e-5F);
+        }
+        assertEquals(HALF * 0.5F, decoded.half, 1.0e-5F);
+    }
+
+    @Test
+    void bindFailureRestoresTheOrdinaryPass() {
+        verifyFailedVariant(true);
+    }
+
+    @Test
+    void drawFailureRestoresTheOrdinaryPass() {
+        verifyFailedVariant(false);
+    }
+
+    private void verifyFailedVariant(boolean failOnBind) {
+        final IllegalStateException failure = new IllegalStateException(failOnBind ? "bind" : "draw");
+        final IllegalStateException cleanup = new IllegalStateException("rebind");
+        final var pipeline = new TesrInstancingPipeline() {
+            Instancing active = Instancing.NONE;
+
+            @Override
+            public void rebindCurrentPass() {
+                if (active == Instancing.NONE) return;
+                active = Instancing.NONE;
+                if (!failOnBind) throw cleanup;
+            }
+
+            @Override
+            public boolean hasInstancedVariant(Instancing kind) {
+                return kind == Instancing.PARTICLE;
+            }
+
+            @Override
+            public void bindInstancedVariant(Instancing kind) {
+                active = kind;
+                if (failOnBind) throw failure;
+            }
+        };
+        GLSMHooks.drawCallObserver = flags -> {
+            assertEquals(Instancing.PARTICLE, pipeline.active);
+            throw failure;
+        };
+        final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(Boolean.FALSE);
+        try {
+            final BufferBuilder run = beginRun();
+            ParticleInstancer.beginLayer(pipeline);
+            assertTrue(ParticleInstancer.renderParticle(new CaptureParticle(), run, null, 0.5F,
+                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY));
+            assertSame(failure, assertThrows(IllegalStateException.class, ParticleInstancer::endLayer));
+            assertEquals(Instancing.NONE, pipeline.active);
+            if (!failOnBind) assertArrayEquals(new Throwable[]{cleanup}, failure.getSuppressed());
+        } finally {
+            GbufferPrograms.endTranslucencyDeclaration(previous);
+        }
+    }
+
+    @Test
+    void failedScaleDiscardsTheActiveRunAndRestoresTheCaller() {
+        final IllegalArgumentException failure = new IllegalArgumentException("scale");
+        final Particle failing = new CaptureParticle();
+        final RenderScale broken = particle -> {
+            if (particle == failing) throw failure;
+            return 1;
+        };
+        final long drawsBefore = ParticleInstancer.getDraws();
+        final long capturedBefore = ParticleInstancer.getCaptured();
+        final PassOverride caller = PassOverride.of(null, Boolean.TRUE, WorldRenderingPhase.TERRAIN_SOLID);
+        caller.apply();
+        try {
+            final BufferBuilder run = beginRun();
+            ParticleRendering.addRenderScale(broken);
+            try {
+                assertSame(failure, assertThrows(IllegalArgumentException.class, () ->
+                    ParticleRunSplitter.renderPass(false, () -> {
+                        ParticleRunSplitter.beginRun();
+                        ParticleInstancer.beginLayer();
+                        DeferredDrawBatcher.enter();
+                        ParticleRunSplitter.renderParticle(new CaptureParticle(), null, run, null, 0.5F,
+                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                        ParticleRunSplitter.renderParticle(failing, null, run, null, 0.5F,
+                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                    })));
+            } finally {
+                ParticleRendering.removeRenderScale(broken);
+            }
+            assertEquals(capturedBefore + 1, ParticleInstancer.getCaptured());
+            ParticleInstancer.endLayer();
+            assertEquals(drawsBefore, ParticleInstancer.getDraws());
+            assertSame(caller, PassOverride.capture());
+            assertFalse(DeferredDrawBatcher.isActive());
+            assertFalse(ParticleRunSplitter.beforeNestedDraw());
+            assertFalse(ParticleInstancer.renderParticle(new CaptureParticle(), run, null, 0.5F,
+                ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY));
+        } finally {
+            caller.clear();
+        }
+    }
+
+    @Test
+    void failedPickupRestoresTheParticleProgram() {
+        final PassOverride particles = PassOverride.of(null, Boolean.FALSE, WorldRenderingPhase.PARTICLES);
+        particles.apply();
+        try {
+            final IllegalArgumentException failure = new IllegalArgumentException("pickup");
+            assertSame(failure, assertThrows(IllegalArgumentException.class, () ->
+                ParticleItemPickupRenderer.render(() -> {
+                    assertEquals(WorldRenderingPhase.ENTITIES, GbufferPrograms.getOverridePhase());
+                    throw failure;
+                }, true)));
+            assertSame(particles, PassOverride.capture());
+        } finally {
+            particles.clear();
+        }
     }
 
     @Test

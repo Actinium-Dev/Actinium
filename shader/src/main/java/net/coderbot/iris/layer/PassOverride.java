@@ -1,9 +1,9 @@
 package net.coderbot.iris.layer;
 
-import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
+import net.coderbot.iris.layer.GbufferPrograms.PhaseOperations;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 
 import java.util.Locale;
@@ -14,7 +14,6 @@ public final class PassOverride {
     public static final PassOverride NONE = new PassOverride(null, null, null);
 
     private static final ObjectArrayList<PassOverride> INTERNED = new ObjectArrayList<>();
-    private static final ByteArrayList translucencyStack = new ByteArrayList();
 
     private final SpecialCondition special;
     private final Boolean translucent;
@@ -47,16 +46,21 @@ public final class PassOverride {
         return of(GbufferPrograms.getSpecialCondition(), GbufferPrograms.getDeclaredTranslucency(), GbufferPrograms.getOverridePhase());
     }
 
+    /** On failure the enclosing pass is restored. Only a successful apply needs a matching clear. */
     public void apply() {
-        GbufferPrograms.setupSpecialRenderCondition(special);
-        translucencyStack.add(GbufferPrograms.beginTranslucencyDeclarationToken(translucent));
-        GbufferPrograms.pushOverridePhase(phase);
+        apply(GbufferPrograms.PHASE_OPERATIONS);
+    }
+
+    void apply(PhaseOperations operations) {
+        GbufferPrograms.applyPassOverride(operations, special, translucent, phase);
     }
 
     public void clear() {
-        GbufferPrograms.popOverridePhase();
-        GbufferPrograms.endTranslucencyDeclarationToken(translucencyStack.popByte());
-        GbufferPrograms.teardownSpecialRenderCondition();
+        clear(GbufferPrograms.PHASE_OPERATIONS);
+    }
+
+    void clear(PhaseOperations operations) {
+        GbufferPrograms.clearPassOverride(operations);
     }
 
     public boolean isEntityPhase() {

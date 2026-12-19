@@ -4,6 +4,7 @@ import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.mixinterface.features.iris.ParticleVertexRange;
 import com.dhj.actinium.render.VanillaBufferBuilderRenderer;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
+import com.gtnewhorizons.angelica.api.particles.ParticleRendering;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
@@ -139,24 +140,17 @@ public final class ParticleInstancer {
         LAYER_TARGET.save();
     }
 
-    /**
-     * Submits one particle, or leaves it to the caller.
-     *
-     * @param particle particle about to be drawn
-     * @param runBuffer the buffer the particle would write into
-     * @param entity camera entity supplied by the particle manager
-     * @param partialTicks interpolation factor of the current frame
-     * @param rotationX camera billboard rotation, first of the five values 1.12.2 passes
-     * @param rotationXZ camera billboard rotation
-     * @param rotationZ camera billboard rotation
-     * @param rotationYZ camera billboard rotation
-     * @param rotationXY camera billboard rotation
-     * @return whether this call owns the particle: {@code true} means the caller must not run
-     *         {@code renderParticle} itself, {@code false} means the particle was not touched
-     */
+    /** Returns false only when the caller should draw with the original arguments. */
     public static boolean renderParticle(Particle particle, BufferBuilder runBuffer, Entity entity, float partialTicks,
         float rotationX, float rotationXZ, float rotationZ, float rotationYZ, float rotationXY) {
-        if (!layerActive || ParticleDrawBoundary.isWatching()) return false;
+        final float scale = ParticleRendering.renderScale(particle);
+        if (scale == 0) return true;
+        if (!layerActive || ParticleDrawBoundary.isWatching()) {
+            if (scale == 1) return false;
+            particle.renderParticle(runBuffer, entity, partialTicks, rotationX * scale, rotationXZ * scale,
+                rotationZ * scale, rotationYZ * scale, rotationXY * scale);
+            return true;
+        }
 
         rotX = rotationX;
         rotXZ = rotationXZ;
@@ -170,6 +164,7 @@ public final class ParticleInstancer {
             SCRATCH.brightness = particle.getBrightnessForRender(partialTicks);
             if (!descriptor.describe(particle, partialTicks, SCRATCH, STATE)) return true;
 
+            SCRATCH.half *= scale;
             emit(groupFor(STATE, currentTranslucent()));
             direct++;
             return true;
@@ -181,7 +176,9 @@ public final class ParticleInstancer {
         boolean submitted;
         ParticleDrawBoundary.watch(runBuffer);
         try {
-            particle.renderParticle(runBuffer, entity, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY);
+            // Decode against the original camera axes so the instance keeps the scaled half extent.
+            particle.renderParticle(runBuffer, entity, partialTicks, rotationX * scale, rotationXZ * scale,
+                rotationZ * scale, rotationYZ * scale, rotationXY * scale);
         } finally {
             submitted = ParticleDrawBoundary.endWatch();
             if (submitted) {
@@ -298,12 +295,17 @@ public final class ParticleInstancer {
         RenderFailures.rethrowWrapped(failure);
     }
 
-    /** Drops every cached group and the quad mesh, on world unload or a shader pack change. */
-    public static void clear() {
+    /** Abandons an interrupted run without submitting its partial geometry. */
+    public static void discardLayer() {
         layerActive = false;
         deferred = null;
-        immediateReplay = null;
         groupCount = 0;
+    }
+
+    /** Drops every cached group and the quad mesh on world unload or a shader pack change. */
+    public static void clear() {
+        discardLayer();
+        immediateReplay = null;
         final var groupPoolSize = GROUP_POOL.size();
         final Object[] groupPoolArray = GROUP_POOL.elements();
         for (int i = 0; i < groupPoolSize; i++) {
@@ -379,9 +381,21 @@ public final class ParticleInstancer {
         list.clear();
 
         if (deferred != null) {
-            deferred.bindInstancedVariant(Instancing.PARTICLE);
-            issueDraw(base, count, false);
-            deferred.rebindCurrentPass();
+            final TesrInstancingPipeline pipeline = deferred;
+            Throwable failure = null;
+            try {
+                pipeline.bindInstancedVariant(Instancing.PARTICLE);
+                issueDraw(base, count, false);
+            } catch (Throwable drawFailure) {
+                failure = drawFailure;
+            } finally {
+                try {
+                    pipeline.rebindCurrentPass();
+                } catch (Throwable cleanup) {
+                    failure = RenderFailures.suppress(failure, cleanup);
+                }
+            }
+            RenderFailures.rethrowWrapped(failure);
         } else {
             issueDraw(base, count, true);
         }
