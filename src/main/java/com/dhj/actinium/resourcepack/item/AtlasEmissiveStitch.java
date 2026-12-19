@@ -15,21 +15,22 @@ import org.apache.logging.log4j.LogManager;
 /** Associates a suffix with a pending block-atlas stitch. */
 public final class AtlasEmissiveStitch {
     private static TextureMap pendingAtlas;
-    private static String pendingSuffix;
+    private static AtlasEmissiveModule.Prepared pending;
 
     private AtlasEmissiveStitch() {}
 
-    static void begin(TextureMap atlas, String suffix) {
+    static void begin(TextureMap atlas, AtlasEmissiveModule.Prepared prepared) {
         pendingAtlas = atlas;
-        pendingSuffix = suffix;
+        pending = prepared;
     }
 
     /** Registers companions of vanilla, CTM and CIT entries once all modules have registered sprites. */
     public static void register(TextureMap atlas, IResourceManager manager, Map<String, TextureAtlasSprite> entries) {
         if (pendingAtlas != atlas) return;
-        String suffix = pendingSuffix;
+        var index = pending.index();
+        String suffix = pending.suffix();
         pendingAtlas = null;
-        pendingSuffix = null;
+        pending = null;
         if (suffix.isEmpty()) return;
         for (String name : List.copyOf(entries.keySet())) {
             if (name.endsWith(suffix) || entries.containsKey(name + suffix)) continue;
@@ -39,6 +40,7 @@ public final class AtlasEmissiveStitch {
             if (file == null) {
                 file = ResourceRedirectHandler.redirect(new ResourceLocation(id.getNamespace(), atlas.getBasePath() + "/" + id.getPath() + ".png"));
             }
+            if (manager == index.manager() && !index.mayHavePng(file)) continue;
             try (IResource ignored = manager.getResource(file)) {
                 atlas.setTextureEntry(new CitAtlasSprite(id, file, atlas));
             } catch (FileNotFoundException ignored) {

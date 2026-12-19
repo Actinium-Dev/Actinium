@@ -81,10 +81,10 @@ class CitEmissiveReloadTest extends GLStateManagerIntegrationFixture {
                 var cit = new CitModule();
                 var emissive = new AtlasEmissiveModule();
                 var prepared = cit.prepare(index);
-                String suffix = emissive.prepare(index);
+                var emissiveRules = emissive.prepare(index);
                 atlas.loadSprites(manager, map -> {
                     cit.registerSprites(prepared, map);
-                    emissive.registerSprites(suffix, map);
+                    emissive.registerSprites(emissiveRules, map);
                     AtlasEmissiveStitch.register(map, manager, Map.of(blade, map.getTextureExtry(blade),
                             sword.toString(), map.registerSprite(sword)));
                 });
@@ -98,7 +98,7 @@ class CitEmissiveReloadTest extends GLStateManagerIntegrationFixture {
                 var model = new SimpleBakedModel(List.of(quad), Map.of(), false, false, original, null, ItemOverrideList.NONE);
                 var drawn = ItemPackRendering.drawModel(rule, model, snapshot.sprites()).getQuads(null, null, 0).getFirst();
                 assertSame(baseSprite, drawn.getSprite());
-                var pairs = emissive.finish(suffix, index, atlas);
+                var pairs = emissive.finish(emissiveRules, index, atlas);
                 if (packs.contains(upper)) {
                     assertNotNull(glow);
                     assertEquals(glowColor, glow.getFrameTextureData(0)[0][0]);
