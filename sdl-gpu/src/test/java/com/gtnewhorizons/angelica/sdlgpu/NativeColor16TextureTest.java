@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 @Tag("sdl-gpu-device")
@@ -89,6 +91,22 @@ class NativeColor16TextureTest {
         textures.clear();
         programs.forEach(backend::deleteProgram);
         programs.clear();
+    }
+
+    @Test
+    void externalLookupTracksAllocationAndDeletion() {
+        ResourceManager resources = backend.getResourceManager();
+        int texture = backend.createTextures(GL11.GL_TEXTURE_2D);
+        try {
+            backend.textureStorage2D(texture, 1, GL11.GL_RGBA8, 32, 16);
+            ResourceManager.TextureMeta meta = resources.getTextureMeta(texture);
+            assertEquals(32, meta.width());
+            assertEquals(16, meta.height());
+            assertEquals(GL11.GL_RGBA8, meta.glFormat());
+        } finally {
+            backend.deleteTextures(texture);
+        }
+        assertNull(resources.getTextureMeta(texture));
     }
 
     private int texture(int target) {

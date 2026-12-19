@@ -6168,6 +6168,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         return frameManager.getFrameNumber();
     }
 
+    /** Borrows the active resource manager on the render thread. The backend owns its lifetime. */
+    public ResourceManager getResourceManager() {
+        return resourceManager;
+    }
+
     private int voxLocRangeBase = -1;
     private int voxLocRangeCount = -1;
     private int voxLocVertexTotal = -1;
