@@ -35,8 +35,7 @@ public class ParticleManagerIrisMixin {
     )
     private void actinium$beginParticleRun(Entity entityIn, float partialTicks, CallbackInfo ci) {
         ParticleRunSplitter.beginRun();
-        ParticleInstancer.beginLayer();
-        DeferredDrawBatcher.enter();
+        ParticleRunSplitter.beginBatching(true);
     }
 
     @Inject(

@@ -102,6 +102,7 @@ class MixinLateTest {
                 "mixins.actinium.gibbed.json",
                 "mixins.actinium.ichunutil.json",
                 "mixins.actinium.lumenized.json",
+                "mixins.actinium.replaymod.json",
                 "mixins.actinium.revoui.json",
                 "mixins.actinium.betterfoliage.json",
                 "mixins.actinium.rlfoliage.json",
@@ -163,6 +164,18 @@ class MixinLateTest {
             Set.copyOf(MixinLate.configsFor("galacticraftcore"::equals, Set.of(lander, api)::contains)));
         assertEquals(Set.of(coreConfig, playerConfig),
             Set.copyOf(MixinLate.configsFor("galacticraftcore"::equals, Set.of(lander, player, api)::contains)));
+    }
+
+    @Test
+    void replayCaptureRequiresTheModAndBothRenderHooks() {
+        String blend = "com.replaymod.render.blend.BlendState";
+        String handler = "com.replaymod.render.hooks.EntityRendererHandler";
+        Set<String> hooks = Set.of(blend, handler);
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(id -> false, hooks::contains)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("replaymod"::equals, blend::equals)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("replaymod"::equals, handler::equals)));
+        assertEquals(Set.of("mixins.actinium.replaymod.json"),
+            Set.copyOf(MixinLate.configsFor("replaymod"::equals, hooks::contains)));
     }
 
     @Test

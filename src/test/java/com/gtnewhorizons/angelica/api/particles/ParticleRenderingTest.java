@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.api.particles;
 
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.api.particles.ParticleRendering.RenderScale;
@@ -99,11 +100,29 @@ class ParticleRenderingTest {
         final RenderScale scale = p -> 2;
         ParticleRendering.addRenderScale(scale);
         try {
-            ParticleRunSplitter.renderParticle(particle, null, buffer, null, 0.5F, 1, 2, 3, 4, 5);
-            ParticleRunSplitter.renderLitParticle(particle, null, buffer, null, 0.5F, 1, 2, 3, 4, 5);
-            ParticleRunSplitter.renderParticle(independent, null, buffer, null, 0.5F, 1, 2, 3, 4, 5);
+            ParticleRunSplitter.renderParticle(particle, null, buffer, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
+            ParticleRunSplitter.renderLitParticle(particle, null, buffer, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
+            ParticleRunSplitter.renderParticle(independent, null, buffer, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
             assertEquals(2, particle.calls);
             assertEquals(1, independent.calls);
+        } finally {
+            ParticleRendering.removeRenderScale(scale);
+        }
+    }
+
+    @Test
+    void captureForwardsScaledAxesOnceAndHonorsHiddenParticles() {
+        final RenderScale scale = p -> p == particle ? 2 : 0;
+        final Probe hidden = new Probe();
+        ParticleRendering.addRenderScale(scale);
+        try {
+            ReplayCapture.renderWorld(true, 0, 0.5F, 0, args -> {
+                ParticleRunSplitter.renderParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
+                ParticleRunSplitter.renderParticle(hidden, null, null, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
+                return null;
+            });
+            assertEquals(1, particle.calls);
+            assertEquals(0, hidden.calls);
         } finally {
             ParticleRendering.removeRenderScale(scale);
         }
@@ -117,12 +136,12 @@ class ParticleRenderingTest {
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(Boolean.TRUE);
         ParticleRendering.addRenderScale(zero);
         try {
-            ParticleRunSplitter.renderParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5);
-            ParticleRunSplitter.renderLitParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5);
+            ParticleRunSplitter.renderParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
+            ParticleRunSplitter.renderLitParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle);
             assertEquals(0, particle.calls);
             ParticleRendering.addRenderScale(broken);
             assertSame(failure, assertThrows(IllegalArgumentException.class, () ->
-                ParticleRunSplitter.renderLitParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5)));
+                ParticleRunSplitter.renderLitParticle(particle, null, null, null, 0.5F, 1, 2, 3, 4, 5, Particle::renderParticle)));
             assertEquals(Boolean.TRUE, GbufferPrograms.getDeclaredTranslucency());
         } finally {
             ParticleRendering.removeRenderScale(zero);

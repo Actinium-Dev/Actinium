@@ -176,7 +176,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         }
 
         if (updateChunksImmediately) {
-            this.renderSectionManager.uploadChunks();
+            this.renderSectionManager.finishImmediateUpdates(viewport, frame, spectator);
         }
 
         this.renderSectionManager.tickVisibleRenders();

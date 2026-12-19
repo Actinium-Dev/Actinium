@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.rendering;
 
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
+import com.dhj.actinium.render.particle.ParticleDraw;
 import com.dhj.actinium.render.particle.ParticleViewportCulling;
 import com.dhj.actinium.resourcepack.sky.FireworkDraw;
 import com.gtnewhorizons.angelica.api.particles.ParticleRendering;
@@ -81,18 +83,25 @@ public final class ParticleRunSplitter {
     /** Culls and submits a particle while preserving the owning run's draw boundary. */
     public static void renderParticle(Particle particle, Viewport viewport, BufferBuilder buffer, Entity entity,
                                       float partialTicks, float rotationX, float rotationZ,
-                                      float rotationYZ, float rotationXY, float rotationXZ) {
-        if (!ParticleViewportCulling.isVisible(particle, viewport)) return;
+                                      float rotationYZ, float rotationXY, float rotationXZ, ParticleDraw draw) {
+        final boolean capture = ReplayCapture.needsParticleCallbacks();
+        if (!capture && !ParticleViewportCulling.isVisible(particle, viewport)) return;
         final boolean fireworkBlend = FireworkDraw.applies(particle);
         if (particle instanceof IndependentParticleDraw || fireworkBlend) {
             renderIndependent(particle, buffer, entity, partialTicks,
-                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, fireworkBlend);
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, fireworkBlend, draw);
             return;
         }
         splitIfNeeded(particle, buffer);
-        if (!ParticleInstancer.renderParticle(particle, buffer, entity, partialTicks,
+        if (capture) {
+            // The instancer normally owns the scale lookup, including zero-scale suppression.
+            final float scale = ParticleRendering.renderScale(particle);
+            if (scale == 0) return;
+            draw.render(particle, buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
+                rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
+        } else if (!ParticleInstancer.renderParticle(particle, buffer, entity, partialTicks,
             rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ)) {
-            particle.renderParticle(buffer, entity, partialTicks,
+            draw.render(particle, buffer, entity, partialTicks,
                 rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
         }
     }
@@ -100,10 +109,10 @@ public final class ParticleRunSplitter {
     /** Culls a self-drawing lit particle without starting a shared buffer run. */
     public static void renderLitParticle(Particle particle, Viewport viewport, BufferBuilder buffer, Entity entity,
                                          float partialTicks, float rotationX, float rotationZ,
-                                         float rotationYZ, float rotationXY, float rotationXZ) {
-        if (ParticleViewportCulling.isVisible(particle, viewport)) {
+                                         float rotationYZ, float rotationXY, float rotationXZ, ParticleDraw draw) {
+        if (ReplayCapture.needsParticleCallbacks() || ParticleViewportCulling.isVisible(particle, viewport)) {
             renderWithTranslucency(particle, buffer, entity, partialTicks,
-                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+                rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, draw);
         }
     }
 
@@ -119,6 +128,13 @@ public final class ParticleRunSplitter {
         final Boolean previous = previousDeclaration;
         previousDeclaration = null;
         GbufferPrograms.endTranslucencyDeclaration(previous);
+    }
+
+    /** Keep self-drawing particles immediate when ReplayMod needs each draw in submission order. */
+    public static void beginBatching(boolean deferDraws) {
+        if (ReplayCapture.needsParticleCallbacks()) return;
+        ParticleInstancer.beginLayer();
+        if (deferDraws) DeferredDrawBatcher.enter();
     }
 
     /** Starts a run that is not translucent, matching the pipeline's own default. */
@@ -151,19 +167,18 @@ public final class ParticleRunSplitter {
         final BufferBuilder run = Tessellator.getInstance().getBuffer();
         run.begin(nestedDrawMode, nestedVertexFormat);
         runOpen = true;
-        if (nestedBatcherActive) DeferredDrawBatcher.enter();
-        ParticleInstancer.beginLayer();
+        beginBatching(nestedBatcherActive);
     }
 
     /** Selects the particle program without taking ownership of the renderer's buffer. */
     public static void renderWithTranslucency(Particle particle, BufferBuilder buffer, Entity entity,
                                               float partialTicks, float rotationX, float rotationZ,
-                                              float rotationYZ, float rotationXY, float rotationXZ) {
+                                              float rotationYZ, float rotationXY, float rotationXZ, ParticleDraw draw) {
         final float scale = ParticleRendering.renderScale(particle);
         if (scale == 0) return;
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
         try {
-            particle.renderParticle(buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
+            draw.render(particle, buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
                 rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
         } finally {
             GbufferPrograms.endTranslucencyDeclaration(previous);
@@ -173,14 +188,14 @@ public final class ParticleRunSplitter {
     /** Runs a particle that owns its draw, with its own translucency and the shared builder idle. */
     public static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
                                          float partialTicks, float rotationX, float rotationZ,
-                                         float rotationYZ, float rotationXY, float rotationXZ) {
+                                         float rotationYZ, float rotationXY, float rotationXZ, ParticleDraw draw) {
         renderIndependent(particle, buffer, entity, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ,
-            FireworkDraw.applies(particle));
+            FireworkDraw.applies(particle), draw);
     }
 
     private static void renderIndependent(Particle particle, BufferBuilder buffer, Entity entity,
                                           float partialTicks, float rotationX, float rotationZ,
-                                          float rotationYZ, float rotationXY, float rotationXZ, boolean fireworkBlend) {
+                                          float rotationYZ, float rotationXY, float rotationXZ, boolean fireworkBlend, ParticleDraw draw) {
         final float scale = ParticleRendering.renderScale(particle);
         if (scale == 0) return;
         final int mode = buffer.getDrawMode();
@@ -193,13 +208,13 @@ public final class ParticleRunSplitter {
             try {
                 if (fireworkBlend) {
                     FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX * scale,
-                        rotationZ * scale, rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
+                        rotationZ * scale, rotationYZ * scale, rotationXY * scale, rotationXZ * scale, draw);
                 } else {
                     final int stateMask = particle instanceof IndependentParticleDraw independent
                         ? independent.actinium$independentDrawStateMask() : 0;
                     if (stateMask != 0) GLStateManager.pushState(stateMask);
                     try {
-                        particle.renderParticle(buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
+                        draw.render(particle, buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
                             rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
                     } finally {
                         if (stateMask != 0) GLStateManager.popState();
@@ -238,8 +253,7 @@ public final class ParticleRunSplitter {
         GbufferPrograms.setTranslucencyDeclaration(translucent);
 
         run.begin(run.getDrawMode(), run.getVertexFormat());
-        if (batcherWasActive) DeferredDrawBatcher.enter();
-        ParticleInstancer.beginLayer();
+        beginBatching(batcherWasActive);
     }
 
     private static boolean deferredPipelineActive() {

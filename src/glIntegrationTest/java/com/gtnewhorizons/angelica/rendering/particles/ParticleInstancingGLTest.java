@@ -151,13 +151,13 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         try {
             for (Particle particle : particles) {
                 ParticleRunSplitter.renderParticle(particle, null, ordinary, null, 0.5F,
-                    ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                    ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, Particle::renderParticle);
             }
             ParticleInstancer.beginLayer();
             try {
                 for (Particle particle : particles) {
                     ParticleRunSplitter.renderParticle(particle, null, instanced, null, 0.5F,
-                        ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                        ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, Particle::renderParticle);
                 }
             } finally {
                 ParticleInstancer.endLayer();
@@ -255,9 +255,9 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
                         ParticleInstancer.beginLayer();
                         DeferredDrawBatcher.enter();
                         ParticleRunSplitter.renderParticle(new CaptureParticle(), null, run, null, 0.5F,
-                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, Particle::renderParticle);
                         ParticleRunSplitter.renderParticle(failing, null, run, null, 0.5F,
-                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
+                            ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, Particle::renderParticle);
                     })));
             } finally {
                 ParticleRendering.removeRenderScale(broken);

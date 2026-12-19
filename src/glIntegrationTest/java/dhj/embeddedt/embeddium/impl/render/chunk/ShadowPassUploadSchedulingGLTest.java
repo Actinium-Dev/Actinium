@@ -141,10 +141,43 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
         this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 1, false, true);
 
-        assertEquals(List.of("updateChunks", "upload", "updateForShadowPass", "updateChunks", "upload", "update", "upload"),
-                manager.events, "the terrain pass uploads the rebuild it waited on before it consumes the frame");
+        // The first update consumes the shadow search. The upload changed visibility, so the
+        // immediate view must publish a fresh search before capture, without ticking the budget twice.
+        assertEquals(List.of("updateChunks", "upload", "updateForShadowPass", "updateChunks", "upload", "update",
+                "upload", "update"), manager.events);
+        assertFalse(manager.terrainLists().isNeedsUpdate(), "capture must not leave the new visibility for the next view");
         assertTrue(manager.isSectionBuilt(0, 4, 0), "the rebuild the terrain pass waited on is applied");
         assertFalse(manager.hasBlockingResultsPending(), "the upload clears the pending blocking results");
+    }
+
+    @Test
+    void immediateTerrainBuildsSectionsDiscoveredByTheCurrentView() {
+        RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
+        manager.onSectionAdded(0, 4, 0);
+
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 1, false, true);
+
+        assertTrue(manager.isSectionBuilt(0, 4, 0), "the first captured view cannot borrow the next frame");
+        assertFalse(manager.hasBlockingResultsPending());
+    }
+
+    @Test
+    void immediateTerrainDrainsOverflowButNormalFramesCanDeferIt() {
+        RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) manager.onSectionAdded(x, 4, z);
+        }
+
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 1, false, false);
+        assertFalse(manager.isSectionBuilt(0, 4, 0));
+        assertTrue(manager.terrainLists().getRebuildLists().hasAdditionalUpdates());
+
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 2, false, true);
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) assertTrue(manager.isSectionBuilt(x, 4, z));
+        }
+        assertFalse(manager.terrainLists().getRebuildLists().hasAdditionalUpdates());
+        assertFalse(manager.hasBlockingResultsPending());
     }
 
     /**
