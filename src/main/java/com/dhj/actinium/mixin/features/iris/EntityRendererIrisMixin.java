@@ -243,6 +243,19 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
 
     @Inject(
         method = "renderWorldPass(IFJ)V",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/RenderGlobal;renderEntities(Lnet/minecraft/entity/Entity;Lnet/minecraft/client/renderer/culling/ICamera;F)V",
+            shift = At.Shift.AFTER
+        ),
+        require = 2
+    )
+    private void actinium$drawAfterEntities(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        ActiniumWorldRenderer.instance().drawAfterEntities(this.mc, partialTicks);
+    }
+
+    @Inject(
+        method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ActiveRenderInfo;updateRenderInfo(Lnet/minecraft/entity/Entity;Z)V", shift = At.Shift.AFTER)
     )
     private void actinium$captureCameraState(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
