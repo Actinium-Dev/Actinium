@@ -85,6 +85,7 @@ import java.util.function.Consumer;
  */
 public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, VintageRenderSectionManager, BlockRenderLayer, TileEntity, ActiniumWorldRenderer.TileEntityRenderContext>
     implements WorldRendererCompat, BoxVisibility {
+    private final TerrainViewChanges terrainViewChanges = new TerrainViewChanges();
     private boolean portalCamera;
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
@@ -97,6 +98,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     protected void unloadWorld() {
+        this.terrainViewChanges.reset();
         DynamicLights.unload(this.world);
         super.unloadWorld();
     }
@@ -355,7 +357,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             this.reload();
         }
         if (!this.portalCamera && !RenderWorldRecursionGuard.isNested()) {
-            DynamicLights.update(this.world, Minecraft.getMinecraft().player, viewport,
+            Minecraft client = Minecraft.getMinecraft();
+            if (this.terrainViewChanges.update(client.gameSettings.thirdPersonView,
+                    RenderingState.INSTANCE.getProjectionMatrix().m11(), Camera.INSTANCE.getOffset())) {
+                this.scheduleTerrainUpdate();
+            }
+            DynamicLights.update(this.world, client.player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
         }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
