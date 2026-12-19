@@ -46,6 +46,7 @@ class TesrMixinSignatureTest {
         "com/dhj/actinium/mixin/features/iris/RenderLivingBaseIrisMixin",
         "com/dhj/actinium/mixin/features/iris/RenderLivingBaseDeferredOverlayMixin",
         "com/dhj/actinium/mixin/features/iris/RenderManagerIrisMixin",
+        "com/dhj/actinium/mixin/features/iris/ModelRendererIrisMixin",
         "com/dhj/actinium/mixin/features/iris/ParticleManagerCullingMixin",
         "com/dhj/actinium/mixin/features/iris/TileEntityBeaconRendererIrisMixin",
         "com/dhj/actinium/mixin/features/tesr/MixinLayerArmorBaseGlint",

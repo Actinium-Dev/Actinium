@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.sky;
 
+import com.dhj.actinium.render.particle.ParticleDraw;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleFirework;
@@ -21,12 +22,12 @@ public final class FireworkDraw {
 
     /** Emits and flushes one particle under its pack's blend state. */
     public static void render(Particle particle, BufferBuilder buffer, int mode, VertexFormat format, Entity viewer, float tick,
-                              float x, float z, float yz, float xy, float xz) {
+                              float x, float z, float yz, float xy, float xz, ParticleDraw draw) {
         GLStateManager.pushState(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
         try {
             ResourcePackSky.applyFireworkBlend();
             buffer.begin(mode, format);
-            particle.renderParticle(buffer, viewer, tick, x, z, yz, xy, xz);
+            draw.render(particle, buffer, viewer, tick, x, z, yz, xy, xz);
             Tessellator.getInstance().draw();
         } finally {
             GLStateManager.popState();

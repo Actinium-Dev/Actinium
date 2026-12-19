@@ -1,11 +1,13 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderItem;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * Reads the enchantment glint animation from the frame clock instead of the wall clock.
@@ -21,11 +23,11 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(RenderItem.class)
 public abstract class MixinRenderItemInstanced {
 
-    @Redirect(
+    @WrapOperation(
         method = "renderEffect",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getSystemTime()J")
     )
-    private long actinium$frameGlintClock() {
-        return GlintClock.millis();
+    private long actinium$frameGlintClock(Operation<Long> original) {
+        return ReplayCapture.glintTime(Minecraft.getMinecraft().player, original);
     }
 }
