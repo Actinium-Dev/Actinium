@@ -19,7 +19,8 @@ class SdlGpuBootstrapTest {
             options -> options.glVersion = 45,
             options -> options.sdlGpuFramesInFlight = 1,
             options -> options.sdlGpuPresenterThread = false,
-            options -> options.sdlGpuInitializeFragmentOutputs = true
+            options -> options.sdlGpuInitializeFragmentOutputs = true,
+            options -> options.sdlGpuPrecisePosition = false
         );
 
         for (Consumer<AdvancedSettings> apply : changes) {

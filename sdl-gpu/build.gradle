@@ -32,6 +32,13 @@ dependencies {
     }
 }
 
+tasks.named('processTestResources') {
+    from(rootProject.file('src/main/resources/assets/actinium/shaders')) {
+        include 'cloud_faces.vert', 'cloud_faces.frag', 'include/cloud_fog.glsl'
+        into 'assets/actinium/shaders'
+    }
+}
+
 tasks.named('test', Test) {
     classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
     useJUnitPlatform {
