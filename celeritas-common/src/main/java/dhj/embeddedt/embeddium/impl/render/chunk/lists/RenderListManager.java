@@ -108,12 +108,17 @@ public class RenderListManager {
      * Start a terrain search after the shared window and its render regions have been prepared.
      */
     public void startGraphUpdate(Viewport viewport, int frame, int regionIdsLength, float searchDistance, boolean useOcclusionCulling, int targetQueueSize) {
+        this.startGraphUpdate(viewport, frame, regionIdsLength, searchDistance, useOcclusionCulling, true, targetQueueSize);
+    }
+
+    public void startGraphUpdate(Viewport viewport, int frame, int regionIdsLength, float searchDistance,
+                                 boolean useOcclusionCulling, boolean allowFrustumClamping, int targetQueueSize) {
         if (this.shadow) {
             throw new IllegalStateException("startGraphUpdate is for the terrain pass; use startShadowGraphUpdate");
         }
 
         this.submitSearch(frame, regionIdsLength, targetQueueSize, viewport, visitor ->
-                this.lattice.findVisible(visitor, viewport, searchDistance, regionIdsLength, useOcclusionCulling, true, frame));
+                this.lattice.findVisible(visitor, viewport, searchDistance, regionIdsLength, useOcclusionCulling, allowFrustumClamping, frame));
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain;
 
+import com.dhj.actinium.api.render.terrain.TerrainProjection;
 import com.dhj.actinium.world.WorldHeight;
 import com.dhj.actinium.compat.ichunutil.PortalChunkRenderMatrices;
 import com.dhj.actinium.render.ManagedCodeBoundary;
@@ -370,10 +371,25 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             DynamicLights.update(this.world, client.player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
         }
+        TerrainProjection projection = this.portalCamera || RenderWorldRecursionGuard.isNested()
+                ? null : TerrainProjection.current();
+        this.renderSectionManager.setTerrainProjection(projection);
+        // The entity angles can settle before the interpolated view, especially when switching rigs.
+        if (projection != null && orthographicViewChanged(this.getLastViewport(), viewport)) {
+            this.renderSectionManager.markGraphDirty();
+        }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
         // The shadow pass replaces compute culling ranges before the first main terrain draw.
         this.renderSectionManager.markTerrainPreparationPending();
+    }
+
+    static boolean orthographicViewChanged(Viewport previous, Viewport current) {
+        if (previous == null || current.getVpMatrix() == null
+                || !current.getVpMatrix().equals(previous.getVpMatrix())) return true;
+        CameraTransform before = previous.getTransform();
+        CameraTransform after = current.getTransform();
+        return before.x != after.x || before.y != after.y || before.z != after.z;
     }
 
     /**
