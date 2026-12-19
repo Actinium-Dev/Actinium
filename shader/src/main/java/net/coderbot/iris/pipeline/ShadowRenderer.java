@@ -1,5 +1,7 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.api.shadows.ShadowCasters;
+import com.gtnewhorizons.angelica.api.shadows.ShadowStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
@@ -10,6 +12,7 @@ import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
@@ -17,7 +20,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.shadow.InternalShadowRenderingState;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
@@ -35,6 +40,7 @@ import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.gl.MatrixStack;
+import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
@@ -60,7 +66,6 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.EntityRenderer;
-import net.minecraft.client.renderer.RenderGlobal;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -98,7 +103,8 @@ public class ShadowRenderer {
     public static final List<TileEntity> visibleTileEntities = new ObjectArrayList<>();
     public static final List<TileEntity> globalTileEntities = new ObjectArrayList<>();
 	public static boolean ACTIVE = false;
-	/** Shadow angle the current pass draws at; the shadow matrix uniforms have to match the lists it draws. */
+	private static ShadowRenderer activeRenderer;
+	/** Shadow uniforms must use the angle used to build the visible lists. */
 	private static float activeShadowAngle = Float.NaN;
 
 	public static Frustum FRUSTUM;
@@ -191,8 +197,7 @@ public class ShadowRenderer {
 		this.targets = shadowRenderTargets;
 
 		if (shadow != null) {
-			// Assume that the shader pack is doing voxelization if a geometry shader is detected.
-			// Also assume voxelization if image load / store is detected.
+			// Geometry shaders and image writes can voxelize terrain outside the visible frustum.
 			this.packHasVoxelization = shadow.getGeometrySource().isPresent();
 			this.packCullingState = shadowDirectives.getCullingState();
 		} else {
@@ -208,6 +213,16 @@ public class ShadowRenderer {
 
 	public void setUsesImages(boolean usesImages) {
 		this.packHasVoxelization = packHasVoxelization || usesImages;
+	}
+
+	/** Whether this shadow pass includes ordinary block entities. */
+	public static boolean shadowsBlockEntities() {
+		return activeRenderer != null && activeRenderer.shouldRenderBlockEntities;
+	}
+
+	/** Whether this shadow pass explicitly includes light-emitting block entities. */
+	public static boolean shadowsLightBlockEntities() {
+		return activeRenderer != null && activeRenderer.shouldRenderLightBlockEntities;
 	}
 
 	/** Voxelizing shadow passes need a fresh caster search even when the light is stationary. */
@@ -351,7 +366,7 @@ public class ShadowRenderer {
 
 			if (packCullingState == ShadowCullState.DISTANCE) {
 				reason = "(set by shader pack)";
-			} else /*if (packHasVoxelization)*/ {
+			} else {
 				reason = "(voxelization detected)";
 			}
 
@@ -376,8 +391,7 @@ public class ShadowRenderer {
 			String setter = "(set by shader pack)";
 
 			if (renderMultiplier < 0) {
-                // TODO: GUI
-				distance = IrisVideoSettings.shadowDistance * 16; // can be zero :(
+				distance = IrisVideoSettings.shadowDistance * 16;
 				setter = "(set by user)";
 			}
 
@@ -475,29 +489,66 @@ public class ShadowRenderer {
 		return cachedTileEntityCuller;
 	}
 
-	private void setupGlState(Matrix4f projMatrix) {
-		targets.getDepthSourceFb().bind();
-		GLSMRasterizer.glViewport(0, 0, resolution, resolution);
+	static final class ShadowGlState implements AutoCloseable {
+		private Runnable restoreTarget;
+		private int previousMode;
+		private int projectionDepth;
+		private boolean cullEnabled;
+		private boolean initialized;
 
-		RenderSystem.setupProjectionMatrix(projMatrix);
+		void setup(GlFramebuffer framebuffer, int resolution, Matrix4f projection, Runnable restoreTarget) {
+			previousMode = GLSMMatrices.getMatrixMode().getMode();
+			projectionDepth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getProjectionMatrix());
+			cullEnabled = GLSMRasterizer.getCullState().isEnabled();
+			this.restoreTarget = restoreTarget;
+			framebuffer.bind();
+			GLSMRasterizer.glViewport(0, 0, resolution, resolution);
+			RenderSystem.setupProjectionMatrix(projection);
+			// Back faces can cast shadows even when the light cannot see the front faces.
+			GLStateManager.disableCull();
+			initialized = true;
+		}
 
-		// This partially works around an issue where if the front face of a mountain isn't visible, it casts no
-		// shadow.
-		//
-		// However, it only partially resolves issues of light leaking into caves.
-		//
-		// TODO: Better way of preventing light from leaking into places where it shouldn't
-		GLStateManager.disableCull();
+		@Override
+		public void close() {
+			if (restoreTarget == null) return;
+			// A failed batch flush would run again on both the projection pop and the viewport change.
+			if (!initialized) BatchStateGuard.suspend();
+			try {
+				try {
+					if (initialized || cullEnabled) GLStateManager.enableCull();
+					else GLStateManager.disableCull();
+				} finally {
+					restoreProjection();
+				}
+			} finally {
+				try {
+					restoreTarget.run();
+				} finally {
+					if (!initialized) BatchStateGuard.resume();
+				}
+			}
+		}
+
+		private void restoreProjection() {
+			try {
+				// setupProjectionMatrix can fail between the push and the matrix load.
+				if (GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getProjectionMatrix()) > projectionDepth) {
+					RenderSystem.restoreProjectionMatrix();
+				}
+			} finally {
+				GLSMMatrices.glMatrixMode(previousMode);
+			}
+		}
 	}
 
-	private void restoreGlState() {
-        GLStateManager.enableCull();
-
-		RenderSystem.restoreProjectionMatrix();
-
-		Minecraft mc = Minecraft.getMinecraft();
-		MinecraftFramebufferHelper.restoreMainFramebuffer(false);
-		GLSMRasterizer.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+	private static void restoreMainTarget() {
+		try {
+			MinecraftFramebufferHelper.restoreMainFramebuffer(false);
+		} finally {
+			Minecraft mc = Minecraft.getMinecraft();
+			GLSMRasterizer.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+		}
 	}
 
 	private void copyPreTranslucentDepth() {
@@ -656,7 +707,7 @@ public class ShadowRenderer {
     }
 
     private void pushShadowRenderingState(MatrixStack modelView) {
-        savedMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
+        savedMatrixMode = GLSMMatrices.getMatrixMode().getMode();
         savedRenderingStateModelView.set(RenderingState.INSTANCE.getModelViewMatrix());
         savedRenderingStateProjection.set(RenderingState.INSTANCE.getProjectionMatrix());
         boolean pushed = false;
@@ -844,6 +895,50 @@ public class ShadowRenderer {
         renderedShadowTileEntities = shadowTileEntities;
 	}
 
+	private void renderShadowCasters(WorldRenderingPipeline pipeline, ShadowStage stage, MatrixStack modelView,
+									 double cameraX, double cameraY, double cameraZ, float partialTicks) {
+		if (!ShadowCasters.hasCasters() || FRUSTUM == CULL_EVERYTHING_FRUSTUM) return;
+
+		// getPhase() returns the override. Save the underlying phase before replacing it.
+		final WorldRenderingPhase previousOverride = GbufferPrograms.getOverridePhase();
+		try {
+			if (previousOverride != null) GbufferPrograms.setOverridePhase(null);
+			beginShadowPhase(modelView, GbufferPrograms::beginBlockEntities);
+			try {
+				drawCasterStage(pipeline, stage, cameraX, cameraY, cameraZ, partialTicks);
+			} finally {
+				endShadowPhase(GbufferPrograms::endBlockEntities);
+			}
+		} finally {
+			try {
+				if (previousOverride != null) GbufferPrograms.setOverridePhase(previousOverride);
+			} finally {
+				pipeline.restoreActivePass();
+			}
+		}
+	}
+
+	static void drawCasterStage(WorldRenderingPipeline pipeline, ShadowStage stage,
+								double cameraX, double cameraY, double cameraZ, float partialTicks) {
+		final WorldRenderingPhase previous = GbufferPrograms.getOverridePhase();
+		final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
+		try {
+			GLSMRasterizer.disableCull();
+			// Only the translucent terrain phase resolves shadow_water and its shadow fallback.
+			final WorldRenderingPhase override = stage == ShadowStage.TRANSLUCENT
+				? WorldRenderingPhase.TERRAIN_TRANSLUCENT : null;
+			if (override != previous) GbufferPrograms.setOverridePhase(override);
+			pipeline.rebindCurrentPass();
+			ShadowCasters.renderAll(stage, cameraX, cameraY, cameraZ, partialTicks);
+		} finally {
+			try {
+				if (GbufferPrograms.getOverridePhase() != previous) GbufferPrograms.setOverridePhase(previous);
+			} finally {
+				GLSMAttribStack.popStateTo(depth);
+			}
+		}
+	}
+
 	public void renderShadows(EntityRenderer levelRenderer, Camera playerCamera) {
 		long view = GpuTimings.beginView(RenderViewKind.SHADOW);
 		long gpuToken = GpuTimings.begin(GpuStage.SHADOW_RENDER);
@@ -870,15 +965,11 @@ public class ShadowRenderer {
 	}
 
 	private void renderShadowsInternal(EntityRenderer levelRenderer, Camera playerCamera, boolean perfDebugEnabled) {
-        final Minecraft mc = Minecraft.getMinecraft();
-        final RenderGlobal rg = mc.renderGlobal;
 		final WorldRenderingPipeline renderingPipeline = Objects.requireNonNull(
 			Iris.getPipelineManager().getPipelineNullable(),
 			"Cannot render shadows without an active world rendering pipeline"
 		);
 
-        // We have to re-query this each frame since this changes based on whether the profiler is active
-		// If the profiler is inactive, it will return InactiveProfiler.INSTANCE
 		this.profiler = Minecraft.getMinecraft().profiler;
 
 		profiler.endStartSection("shadows");
@@ -896,124 +987,165 @@ public class ShadowRenderer {
 			celeritasRenderer.finishAllGraphUpdates();
 		}
 
-		ACTIVE = true;
-		CURRENT_TARGETS = this.targets;
-
-		// NB: We store the previous player buffers in order to be able to allow mods rendering entities in the shadow pass (Flywheel) to use the shadow buffers instead.
-        // TODO: Render
-
-		visibleTileEntities.clear();
-		globalTileEntities.clear();
-
-		final float currentShadowAngle = getShadowAngle();
-		activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
-				celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
-		final MatrixStack modelView = getShadowModelView(activeShadowAngle);
-		MODELVIEW.set(modelView.peek().getModel());
-
-		final Matrix4f shadowProjection;
-		if (this.fov != null) {
-			// If FOV is not null, the pack wants a perspective based projection matrix. (This is to support legacy packs)
-			shadowProjection = ShadowMatrices.createPerspectiveMatrix(this.fov);
-		} else {
-			shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
-		}
-
-		PROJECTION.set(shadowProjection);
-		final boolean rendersBlockEntities = shouldRenderBlockEntities || shouldRenderLightBlockEntities;
-		InternalShadowRenderingState.begin(MODELVIEW, PROJECTION, shouldRenderEntities, shouldRenderPlayer, rendersBlockEntities);
-		IrisGlDebug.logShadowPassState(
-			"begin",
-			shouldRenderTerrain,
-			shouldRenderTranslucent,
-			shouldRenderEntities,
-			shouldRenderPlayer,
-			rendersBlockEntities,
-			0,
-			0,
-			0
-		);
-
-		try {
 		profiler.startSection("terrain_setup");
+		try {
+			ACTIVE = true;
+			activeRenderer = this;
+			CURRENT_TARGETS = this.targets;
 
-		if (levelRenderer instanceof CullingDataCache) {
-			((CullingDataCache) levelRenderer).saveState();
-		}
+			visibleTileEntities.clear();
+			globalTileEntities.clear();
 
-		profiler.startSection("initialize frustum");
+			final float currentShadowAngle = getShadowAngle();
+			activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
+					celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
+			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
+			MODELVIEW.set(modelView.peek().getModel());
 
-		terrainFrustumHolder = createShadowFrustum(renderDistanceMultiplier, terrainFrustumHolder);
-		FRUSTUM = terrainFrustumHolder.getFrustum();
-
-		// Match the world origin used by camera uniforms and main-view reconstruction.
-		final float tickDelta = CapturedRenderingState.INSTANCE.getTickDelta();
-		final Vector3d entityPos = playerCamera.getPos();
-		final double entityX = entityPos.x;
-		final double entityY = entityPos.y;
-		final double entityZ = entityPos.z;
-		final double terrainX = entityX;
-		final double terrainY = entityY;
-		final double terrainZ = entityZ;
-		final double renderOriginX = entityX;
-		final double renderOriginY = entityY;
-		final double renderOriginZ = entityZ;
-
-		terrainFrustumHolder.getFrustum().setPosition(entityX, entityY, entityZ);
-
-		profiler.endSection();
-
-		boolean celeritasManaged = false;
-		if (celeritasRenderer != null) {
-			RenderDevice.enterManagedCode();
-			celeritasManaged = true;
-			final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
-			if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
-					shadowLightVectorCache.y(), IrisVideoSettings.shadowGraphAngleMilliDegrees,
-					IrisVideoSettings.shadowGraphHorizonPercent)) {
-				celeritasRenderer.markShadowGraphDirty();
+			final Matrix4f shadowProjection;
+			if (this.fov != null) {
+				shadowProjection = ShadowMatrices.createPerspectiveMatrix(this.fov);
+			} else {
+				shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
 			}
-			final int shadowSearchesBefore = celeritasRenderer.getShadowSearchSubmissions();
-			final long setupTerrainStart = perfDebugEnabled
-				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN) : 0L;
-			try {
-				celeritasRenderer.setupShadowTerrain(
-					terrainViewport,
-					new SimpleWorldRenderer.CameraState(
-						entityX,
-						entityY,
-						entityZ,
-						playerCamera.getPitch(),
-						playerCamera.getYaw(),
-						halfPlaneLength
-					),
-					this.celeritasShadowFrame++,
-					false
-				);
+
+			PROJECTION.set(shadowProjection);
+			final boolean rendersBlockEntities = shouldRenderBlockEntities || shouldRenderLightBlockEntities;
+			InternalShadowRenderingState.begin(MODELVIEW, PROJECTION, shouldRenderEntities, shouldRenderPlayer, rendersBlockEntities);
+			IrisGlDebug.logShadowPassState(
+				"begin",
+				shouldRenderTerrain,
+				shouldRenderTranslucent,
+				shouldRenderEntities,
+				shouldRenderPlayer,
+				rendersBlockEntities,
+				0,
+				0,
+				0
+			);
+
+			if (levelRenderer instanceof CullingDataCache cache) cache.saveState();
+			try (ShadowGlState glState = new ShadowGlState()) {
+				profiler.startSection("initialize frustum");
+
+				terrainFrustumHolder = createShadowFrustum(renderDistanceMultiplier, terrainFrustumHolder);
+				FRUSTUM = terrainFrustumHolder.getFrustum();
+
+				// Match the world origin used by camera uniforms and main-view reconstruction.
+				final Vector3d entityPos = playerCamera.getPos();
+				final double entityX = entityPos.x;
+				final double entityY = entityPos.y;
+				final double entityZ = entityPos.z;
+
+				terrainFrustumHolder.getFrustum().setPosition(entityX, entityY, entityZ);
+
+				profiler.endSection();
+
+				if (celeritasRenderer != null) RenderDevice.enterManagedCode();
+				try {
+					if (celeritasRenderer != null) {
+						final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
+						if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
+								shadowLightVectorCache.y(), IrisVideoSettings.shadowGraphAngleMilliDegrees,
+								IrisVideoSettings.shadowGraphHorizonPercent)) {
+							celeritasRenderer.markShadowGraphDirty();
+						}
+						final int shadowSearchesBefore = celeritasRenderer.getShadowSearchSubmissions();
+						final long setupTerrainStart = perfDebugEnabled
+							? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN) : 0L;
+						try {
+							celeritasRenderer.setupShadowTerrain(
+								terrainViewport,
+								new SimpleWorldRenderer.CameraState(
+									entityX,
+									entityY,
+									entityZ,
+									playerCamera.getPitch(),
+									playerCamera.getYaw(),
+									halfPlaneLength
+								),
+								this.celeritasShadowFrame++,
+								false
+							);
+						} finally {
+							if (perfDebugEnabled) {
+								GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN, setupTerrainStart);
+							}
+						}
+						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
+						celeritasRenderer.setCurrentViewport(terrainViewport);
+					}
+
+					profiler.endStartSection("terrain");
+
+					glState.setup(targets.getDepthSourceFb(), resolution, PROJECTION, ShadowRenderer::restoreMainTarget);
+
+					drawShadowLayers(levelRenderer, renderingPipeline, celeritasRenderer, modelView,
+						entityX, entityY, entityZ, perfDebugEnabled);
+				} finally {
+					if (celeritasRenderer != null) RenderDevice.exitManagedCode();
+				}
+
+				profiler.endStartSection("generate mipmaps");
+
+				generateMipmaps();
+
+				profiler.endStartSection("restore gl state");
 			} finally {
-				if (perfDebugEnabled) {
-					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN, setupTerrainStart);
+				if (levelRenderer instanceof CullingDataCache cache) cache.restoreState();
+			}
+
+			IrisGlDebug.logShadowPassState(
+				"after-render",
+				shouldRenderTerrain,
+				shouldRenderTranslucent,
+				shouldRenderEntities,
+				shouldRenderPlayer,
+				shouldRenderBlockEntities || shouldRenderLightBlockEntities,
+				IrisDebugOptions.enableCeleritas() ? WorldRendererCompatBridge.instance().getVisibleChunkCount() : -1,
+				renderedShadowEntities,
+				renderedShadowTileEntities
+			);
+
+			profiler.endStartSection("shadowcomp");
+
+			if (compositeRenderer != null) {
+				final long compositeStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_COMPOSITE) : 0L;
+				try {
+					compositeRenderer.renderAll();
+				} finally {
+					if (perfDebugEnabled) {
+						GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_COMPOSITE, compositeStart);
+					}
 				}
 			}
-			shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
-			celeritasRenderer.setCurrentViewport(terrainViewport);
+		} finally {
+			activeRenderer = null;
+			ACTIVE = false;
+			CURRENT_TARGETS = null;
+			InternalShadowRenderingState.end();
+			if (savedTerrainViewport != null) celeritasRenderer.setCurrentViewport(savedTerrainViewport);
+			profiler.endSection();
+			profiler.endStartSection("updatechunks");
 		}
+	}
 
-		profiler.endStartSection("terrain");
-
-		setupGlState(PROJECTION);
-
+	private void drawShadowLayers(EntityRenderer levelRenderer, WorldRenderingPipeline renderingPipeline,
+								  WorldRendererCompat celeritasRenderer, MatrixStack modelView,
+								  double entityX, double entityY, double entityZ, boolean perfDebugEnabled) {
+		final Minecraft mc = Minecraft.getMinecraft();
+		final float tickDelta = CapturedRenderingState.INSTANCE.getTickDelta();
 		if (shouldRenderDH) {
 			DHCompat.renderShadow(false);
 		}
 
 		if (shouldRenderTerrain) {
-            mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+			mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
 			final long opaqueTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN) : 0L;
 			try {
 				TerrainPhaseScope.runOpaque(renderingPipeline, WorldRendererCompatBridge.instance(),
-					terrainX, terrainY, terrainZ);
+					entityX, entityY, entityZ);
 			} finally {
 				if (perfDebugEnabled) {
 					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN, opaqueTerrainStart);
@@ -1021,15 +1153,10 @@ public class ShadowRenderer {
 			}
 		}
 
-		// Reset viewport in case terrain rendering changed it
 		GLSMRasterizer.glViewport(0, 0, resolution, resolution);
 
 		profiler.endStartSection("entities");
 
-		// Get the current tick delta. Normally this is the same as client.getTickDelta(), but when the game is paused,
-		// it is set to a fixed value.
-		// Create a constrained shadow frustum for entities to avoid rendering faraway entities in the shadow pass,
-		// if the shader pack has requested it. Otherwise, use the same frustum as for terrain.
 		boolean hasEntityFrustum = false;
 
 		if (entityShadowDistanceMultiplier == 1.0F || entityShadowDistanceMultiplier < 0.0F) {
@@ -1042,7 +1169,6 @@ public class ShadowRenderer {
 		Frustum entityShadowFrustum = entityFrustumHolder.getFrustum();
 		entityShadowFrustum.setPosition(entityX, entityY, entityZ);
 
-		// Set viewport for entity visibility checks during shadow pass (matches modern Celeritas)
 		if (celeritasRenderer != null) {
 			celeritasRenderer.setCurrentViewport(((ViewportProvider) entityShadowFrustum).sodium$createViewport());
 		}
@@ -1052,13 +1178,13 @@ public class ShadowRenderer {
 		final long entitiesStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_ENTITIES) : 0L;
 		try {
 			if (shouldRenderEntities) {
-				renderEntities(levelRenderer, entityShadowFrustum, null, modelView, renderOriginX, renderOriginY, renderOriginZ, tickDelta);
+				renderEntities(levelRenderer, entityShadowFrustum, null, modelView, entityX, entityY, entityZ, tickDelta);
 			} else if (shouldRenderPlayer) {
-				renderPlayerEntity(levelRenderer, entityShadowFrustum, null, modelView, renderOriginX, renderOriginY, renderOriginZ, tickDelta);
+				renderPlayerEntity(levelRenderer, entityShadowFrustum, null, modelView, entityX, entityY, entityZ, tickDelta);
 			}
 
 			if (shouldRenderBlockEntities || shouldRenderLightBlockEntities) {
-				renderBlockEntityShadows(modelView, renderOriginX, renderOriginY, renderOriginZ, tickDelta, hasEntityFrustum,
+				renderBlockEntityShadows(modelView, entityX, entityY, entityZ, tickDelta, hasEntityFrustum,
 					!shouldRenderBlockEntities);
 			}
 		} finally {
@@ -1069,10 +1195,8 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("draw entities");
 
-		// NB: Don't try to draw the translucent parts of entities afterwards. It'll cause problems since some
-		// shader packs assume that everything drawn afterwards is actually translucent and should cast a colored
-		// shadow...
-
+		renderShadowCasters(renderingPipeline, ShadowStage.SOLID, modelView,
+			entityX, entityY, entityZ, tickDelta);
 		copyPreTranslucentDepth();
 
 		profiler.endStartSection("translucent terrain");
@@ -1086,72 +1210,14 @@ public class ShadowRenderer {
 			try {
 				TerrainPhaseScope.runTranslucent(renderingPipeline,
 					() -> WorldRendererCompatBridge.instance().drawChunkLayer(
-						BlockRenderLayer.TRANSLUCENT, terrainX, terrainY, terrainZ));
+						BlockRenderLayer.TRANSLUCENT, entityX, entityY, entityZ));
 			} finally {
 				if (perfDebugEnabled) {
 					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_TRANSLUCENT_TERRAIN, translucentTerrainStart);
 				}
 			}
-		}
-
-		if (celeritasManaged) {
-			RenderDevice.exitManagedCode();
-			celeritasManaged = false;
-		}
-
-		// Note: Apparently tripwire isn't rendered in the shadow pass.
-
-		profiler.endStartSection("generate mipmaps");
-
-		generateMipmaps();
-
-		profiler.endStartSection("restore gl state");
-
-		restoreGlState();
-
-		if (levelRenderer instanceof CullingDataCache) {
-			((CullingDataCache) levelRenderer).restoreState();
-		}
-
-		IrisGlDebug.logShadowPassState(
-			"after-render",
-			shouldRenderTerrain,
-			shouldRenderTranslucent,
-			shouldRenderEntities,
-			shouldRenderPlayer,
-			shouldRenderBlockEntities || shouldRenderLightBlockEntities,
-			IrisDebugOptions.enableCeleritas() ? WorldRendererCompatBridge.instance().getVisibleChunkCount() : -1,
-			renderedShadowEntities,
-			renderedShadowTileEntities
-		);
-
-		profiler.endStartSection("shadowcomp");
-
-		if (compositeRenderer != null) {
-			final long compositeStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_COMPOSITE) : 0L;
-			try {
-				compositeRenderer.renderAll();
-			} finally {
-				if (perfDebugEnabled) {
-					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_COMPOSITE, compositeStart);
-				}
-			}
-		}
-
-		if (celeritasManaged) {
-			RenderDevice.exitManagedCode();
-		}
-		ACTIVE = false;
-		CURRENT_TARGETS = null;
-		profiler.endSection();
-		profiler.endStartSection("updatechunks");
-		} finally {
-			InternalShadowRenderingState.end();
-			ACTIVE = false;
-			CURRENT_TARGETS = null;
-			if (savedTerrainViewport != null) {
-				celeritasRenderer.setCurrentViewport(savedTerrainViewport);
-			}
+			renderShadowCasters(renderingPipeline, ShadowStage.TRANSLUCENT, modelView,
+				entityX, entityY, entityZ, tickDelta);
 		}
 	}
 
