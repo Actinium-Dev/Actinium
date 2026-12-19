@@ -2,25 +2,25 @@ package com.gtnewhorizons.angelica.glsm.backend;
 
 import com.gtnewhorizons.angelica.config.SystemProperties;
 
-/**
- * Holds the render backend choice read from the game configuration, so code that runs before or
- * outside the configuration system can still ask what the player selected. The SDL GPU backend
- * reads these once it is wired up; with only the LWJGL backend present every accessor reports the
- * default.
- */
+/** Backend settings captured before window creation and shader prewarming. */
 public final class BackendOptions {
 
     private static boolean configSdlGpu;
     private static String configDriver = "";
     private static int configGlVersion;
+    private static boolean configPrecisePosition = true;
 
     private BackendOptions() {}
 
-    /** Records the configuration values. Called once while the game configuration loads. */
     public static void latch(boolean sdlGpu, String driver, int glVersion) {
+        latch(sdlGpu, driver, glVersion, true);
+    }
+
+    public static void latch(boolean sdlGpu, String driver, int glVersion, boolean precisePosition) {
         configSdlGpu = sdlGpu;
         configDriver = driver;
         configGlVersion = glVersion;
+        configPrecisePosition = precisePosition;
     }
 
     public static boolean sdlGpuRequested() {
@@ -45,5 +45,9 @@ public final class BackendOptions {
 
     public static int configGlVersion() {
         return configGlVersion;
+    }
+
+    public static boolean precisePosition() {
+        return configPrecisePosition;
     }
 }

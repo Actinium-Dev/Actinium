@@ -206,6 +206,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean sdlGpuPresenterThread = true;
         /** Writes zero to shader pack fragment color outputs before running the original shader. */
         public boolean sdlGpuInitializeFragmentOutputs = false;
+        /** Keeps coplanar overlays aligned across SDL GPU vertex shaders. */
+        public boolean sdlGpuPrecisePosition = true;
         public boolean enableMemoryTracing = false;
         public boolean useAdvancedStagingBuffers = true;
         public boolean disableIncompatibleModWarnings = false;
