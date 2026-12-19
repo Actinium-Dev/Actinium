@@ -1,6 +1,6 @@
 # Angelica 同步计划（第四批，至 `cb306d15`）
 
-2026-12-19 以 Actinium `main` 的 `111f317c4` 为基线。Angelica 自上次盘点以来新增 4 个提交。本批安排两项渲染修复、上次遗漏的 SDL GPU 资源访问接口，以及结构渲染涉及的四组 API。共 7 个独立 PR。[上游增量](https://github.com/GTNewHorizons/Angelica/compare/a4f01495...cb306d15) · [前三批计划](sync-angelica-a4f01495.md)
+2026-12-19 以 Actinium `main` 的 `e888d0e59` 为最终开发基线。Angelica 自上次盘点以来新增 4 个提交。本批安排两项渲染修复、上次遗漏的 SDL GPU 资源访问接口，以及结构渲染涉及的四组 API。共 7 个独立 PR。[上游增量](https://github.com/GTNewHorizons/Angelica/compare/a4f01495...cb306d15) · [前三批计划](sync-angelica-a4f01495.md)
 
 前三批仅剩自由相机进入不透明方块时的遮挡裁剪修复待合并，构建已通过。该修复控制从实心方块内开始的区段遮挡搜索，与本批的第三人称视野刷新相互独立。[Actinium #455](https://github.com/Actinium-Dev/Actinium/pull/455)
 
@@ -10,13 +10,17 @@
 
 | 顺序 | 工作项 | 上游依据 | 进度 |
 | --- | --- | --- | --- |
-| 1 | 第三人称镜头距离及视场角变化时刷新可见区段 | [#2421](https://github.com/GTNewHorizons/Angelica/pull/2421) | 待开发 |
-| 2 | 修复 Apple M1 上 SDL GPU 云层和地形拉伸 | [`ac4ecf85`](https://github.com/GTNewHorizons/Angelica/commit/ac4ecf85) | 待开发 |
-| 3 | 公开 SDL GPU 后端的资源管理器 | [#2410](https://github.com/GTNewHorizons/Angelica/pull/2410) | 待开发 |
-| 4 | 在世界绘制阶段调用第三方渲染器 | [#2377 · WorldDrawStage](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/world/WorldDrawStage.java) | 待开发 |
-| 5 | 允许第三方几何体参与阴影绘制 | [#2377 · ShadowCasters](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/shadows/ShadowCasters.java) | 待开发 |
-| 6 | 统一粒子缩放并开放光影包粒子程序 | [#2377 · ParticleRendering](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/particles/ParticleRendering.java) | 待开发 |
-| 7 | 为区块外的结构提供地形材质、烘焙与光照接口 | [#2377 · TerrainRendering 与 TerrainLighter](https://github.com/GTNewHorizons/Angelica/tree/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/terrain) | 待开发 |
+| 1 | 第三人称镜头距离及视场角变化时刷新可见区段 | [#2421](https://github.com/GTNewHorizons/Angelica/pull/2421) | [Actinium #489](https://github.com/Actinium-Dev/Actinium/pull/489)，CI 通过，待实机验证 |
+| 2 | 修复 Apple M1 上 SDL GPU 云层和地形拉伸 | [`ac4ecf85`](https://github.com/GTNewHorizons/Angelica/commit/ac4ecf85) | [Actinium #490](https://github.com/Actinium-Dev/Actinium/pull/490)，CI 通过，待实机验证 |
+| 3 | 公开 SDL GPU 后端的资源管理器 | [#2410](https://github.com/GTNewHorizons/Angelica/pull/2410) | [Actinium #491](https://github.com/Actinium-Dev/Actinium/pull/491)，CI 通过，待实机验证 |
+| 4 | 在世界绘制阶段调用第三方渲染器 | [#2377 · WorldDrawStage](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/world/WorldDrawStage.java) | [Actinium #492](https://github.com/Actinium-Dev/Actinium/pull/492)，CI 通过，待实机验证 |
+| 5 | 允许第三方几何体参与阴影绘制 | [#2377 · ShadowCasters](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/shadows/ShadowCasters.java) | [Actinium #493](https://github.com/Actinium-Dev/Actinium/pull/493)，CI 通过，待实机验证 |
+| 6 | 统一粒子缩放并开放光影包粒子程序 | [#2377 · ParticleRendering](https://github.com/GTNewHorizons/Angelica/blob/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/particles/ParticleRendering.java) | [Actinium #494](https://github.com/Actinium-Dev/Actinium/pull/494)，CI 通过，待实机验证 |
+| 7 | 为区块外的结构提供地形材质、烘焙与光照接口 | [#2377 · TerrainRendering 与 TerrainLighter](https://github.com/GTNewHorizons/Angelica/tree/b94baa23/src/main/java/com/gtnewhorizons/angelica/api/terrain) | [Actinium #495](https://github.com/Actinium-Dev/Actinium/pull/495)，CI 通过，待实机验证 |
+
+## 当前批次状态
+
+七项功能均已从最新 `main` 独立开发、构建、推送并创建 PR。自动化构建与专项测试已通过，实机测试包位于 `D:/Downloads/Actinium-4-tests`，各项结果仍等待用户逐项确认。
 
 ## 渲染修复与 SDL GPU
 
