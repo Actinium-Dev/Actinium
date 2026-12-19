@@ -1,17 +1,11 @@
 package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
-import com.gtnewhorizons.angelica.rendering.RenderingState;
-import net.coderbot.iris.Iris;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
-
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.lang.reflect.InvocationTargetException;
 
 public class DHCompat {
     private static boolean dhPresent;
@@ -20,27 +14,15 @@ public class DHCompat {
     private final static Matrix4f tempProj = new Matrix4f();
 
     public DHCompat(DeferredWorldRenderingPipeline pipeline, boolean renderDHShadow) {
-        if (pipeline == null) {
-            return;
-        }
-        try {
-            if (dhPresent) {
-                compatInternalInstance = new DHCompatInternal(pipeline, renderDHShadow);
-                lastIncompatible = compatInternalInstance.incompatiblePack();
-            }
-        } catch (Throwable e) {
+        if (pipeline != null && dhPresent) {
             lastIncompatible = false;
-            if (e instanceof InvocationTargetException ite) {
-                throw new RuntimeException("Unknown error loading Distant Horizons compatibility.", ite.getCause());
-            } else {
-                throw new RuntimeException("Unknown error loading Distant Horizons compatibility.", e);
-            }
+            compatInternalInstance = new DHCompatInternal(pipeline, renderDHShadow);
+            lastIncompatible = compatInternalInstance.incompatiblePack();
         }
-
     }
 
     public static Matrix4fc getProjection() {
-        Matrix4f projection = RenderingState.INSTANCE.getProjectionMatrix();
+        Matrix4fc projection = CapturedRenderingState.INSTANCE.getGbufferProjection();
         if (!dhPresent) {
             return projection;
         }
@@ -59,7 +41,7 @@ public class DHCompat {
             if (e instanceof ExceptionInInitializerError eiie) {
                 throw new RuntimeException("Failure loading DH compat.", eiie.getCause());
             } else {
-                throw new RuntimeException("DH found, but one or more API methods are missing. Iris requires DH [2.0.4] or DH API version [1.1.0] or newer. Please make sure you are on the latest version of DH and Iris.", e);
+                throw new RuntimeException("Failed to register Distant Horizons render events.", e);
             }
         }
     }
@@ -97,11 +79,19 @@ public class DHCompat {
     }
 
     public static boolean hasRenderingEnabled() {
-        if (!dhPresent) {
-            return false;
-        }
+        return dhPresent && DHCompatInternal.hasRenderingEnabled();
+    }
 
-        return checkFrame();
+    public static boolean supportsTextures() {
+        return dhPresent && DhRenderer.HAS_RENDER_DEFINITIONS;
+    }
+
+    public static void updateRenderer() {
+        if (dhPresent) LodRendererEvents.updateRenderer();
+    }
+
+    public static void renderShadow(boolean translucent) {
+        if (dhPresent && DhRenderer.HAS_RENDER_DEFINITIONS) LodRendererEvents.renderShadow(translucent);
     }
 
     public void clearPipeline() {

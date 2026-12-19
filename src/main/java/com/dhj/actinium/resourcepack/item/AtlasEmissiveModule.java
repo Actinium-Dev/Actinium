@@ -11,8 +11,10 @@ import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 
-final class AtlasEmissiveModule implements ResourcePackReload.Module<String, AtlasEmissive> {
+final class AtlasEmissiveModule implements ResourcePackReload.Module<AtlasEmissiveModule.Prepared, AtlasEmissive> {
     private static final Pattern SUFFIX = Pattern.compile("[a-z0-9_.-]*");
+
+    record Prepared(String suffix, ResourcePackIndex index) {}
 
     @Override public boolean requiresAtlas() { return true; }
 
@@ -22,7 +24,7 @@ final class AtlasEmissiveModule implements ResourcePackReload.Module<String, Atl
     }
 
     @Override
-    public String prepare(ResourcePackIndex index) {
+    public Prepared prepare(ResourcePackIndex index) {
         ResourceLocation modern = new ResourceLocation("optifine/emissive.properties");
         ResourceLocation legacy = new ResourceLocation("mcpatcher/emissive.properties");
         ResourceLocation[] configs = index.priority(legacy) > index.priority(modern)
@@ -32,21 +34,22 @@ final class AtlasEmissiveModule implements ResourcePackReload.Module<String, Atl
             try {
                 String suffix = index.readProperties(config).getProperty("suffix.emissive", "").trim();
                 if (!SUFFIX.matcher(suffix).matches()) throw new IllegalArgumentException("Invalid suffix.emissive: " + suffix);
-                return suffix;
+                return new Prepared(suffix, index);
             } catch (IOException | IllegalArgumentException e) {
                 LogManager.getLogger("Actinium/Emissive").warn("Invalid {} in {}", config, index.packName(config), e);
             }
         }
-        return "";
+        return new Prepared("", index);
     }
 
     @Override
-    public void registerSprites(String suffix, TextureMap atlas) {
-        AtlasEmissiveStitch.begin(atlas, suffix);
+    public void registerSprites(Prepared prepared, TextureMap atlas) {
+        AtlasEmissiveStitch.begin(atlas, prepared);
     }
 
     @Override
-    public AtlasEmissive finish(String suffix, ResourcePackIndex index, TextureMap atlas) {
+    public AtlasEmissive finish(Prepared prepared, ResourcePackIndex index, TextureMap atlas) {
+        String suffix = prepared.suffix();
         Map<TextureAtlasSprite, TextureAtlasSprite> pairs = new HashMap<>();
         if (!suffix.isEmpty()) {
             atlas.mapUploadedSprites.forEach((name, sprite) -> {

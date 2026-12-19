@@ -29,6 +29,7 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HdAnimationGLTest extends GLStateManagerIntegrationFixture {
     private static final ResourceLocation RULE = new ResourceLocation("optifine/anim/test.properties");
@@ -48,6 +49,44 @@ class HdAnimationGLTest extends GLStateManagerIntegrationFixture {
                 new GameConfiguration.ServerInformation(null, 0)));
         client.gameSettings = new GameSettings();
         TextureUtil.MISSING_TEXTURE.getGlTextureId();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,true,false", "true,false,true"})
+    void uploadsPartialTilesAtEachMipLevel(boolean anaglyph, boolean blur, boolean clamp) {
+        var image = new BufferedImage(520, 520, BufferedImage.TYPE_4BYTE_ABGR) {
+            @Override
+            public int[] getRGB(int x, int y, int w, int h, int[] pixels, int offset, int stride) {
+                assertTrue(w < getWidth() || h < getHeight(), "Static mipmaps must avoid full-image reads");
+                return super.getRGB(x, y, w, h, pixels, offset, stride);
+            }
+        };
+        int color = 0xff3284df;
+        image.setRGB(512, 512, color);
+        int texture = GLSMTextures.glGenTextures();
+        Minecraft.getMinecraft().gameSettings.anaglyph = anaglyph;
+        try {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            // The test JVM runs vanilla TextureUtil without the game's GL redirects.
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            HdMipmapTextures.uploadImage(texture, image, blur, clamp, 3, false);
+            assertEquals(blur ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_LINEAR,
+                    GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+            assertEquals(clamp ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT,
+                    GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S));
+            for (int level = 0; level <= 3; level++) {
+                int size = image.getWidth() >> level;
+                var pixels = BufferUtils.createIntBuffer(size * size);
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, level, GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+                int offset = (512 >> level) * (size + 1);
+                assertEquals(anaglyph ? TextureUtil.anaglyphColor(color) : color, pixels.get(offset));
+                assertEquals(0, pixels.get(offset - 1));
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMTextures.glDeleteTextures(texture);
+            Minecraft.getMinecraft().gameSettings.anaglyph = false;
+        }
     }
 
     @ParameterizedTest

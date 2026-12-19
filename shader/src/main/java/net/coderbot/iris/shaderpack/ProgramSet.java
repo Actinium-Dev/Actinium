@@ -18,6 +18,8 @@ public class ProgramSet {
 
 	private final ProgramSource shadow;
 	private final ProgramSource shadowWater;
+	private final ProgramSource shadowEntities;
+	private final ProgramSource shadowBlock;
 	private final ComputeSource[] shadowCompute;
 
 	private final ProgramSource[] shadowcomp;
@@ -85,6 +87,10 @@ public class ProgramSet {
 		this.shadow = readProgramSource(directory, sourceProvider, "shadow", this, shaderProperties,
 				BlendModeOverride.OFF);
 		this.shadowWater = readProgramSource(directory, sourceProvider, "shadow_water", this, shaderProperties,
+				BlendModeOverride.OFF);
+		this.shadowEntities = readProgramSource(directory, sourceProvider, "shadow_entities", this, shaderProperties,
+				BlendModeOverride.OFF);
+		this.shadowBlock = readProgramSource(directory, sourceProvider, "shadow_block", this, shaderProperties,
 				BlendModeOverride.OFF);
 		this.shadowCompute = readComputeArray(directory, sourceProvider, "shadow");
 
@@ -227,6 +233,8 @@ public class ProgramSet {
 
 		programs.add(shadow);
 		programs.add(shadowWater);
+		programs.add(shadowEntities);
+		programs.add(shadowBlock);
 		programs.addAll(Arrays.asList(shadowcomp));
 		programs.addAll(Arrays.asList(begin));
 		programs.addAll(Arrays.asList(prepare));
@@ -441,6 +449,8 @@ public class ProgramSet {
 		return switch (programId) {
 			case Shadow -> getShadow();
 			case ShadowWater -> first(getShadowWater(), getShadow());
+			case ShadowEntities -> shadowEntities.requireValid();
+			case ShadowBlock -> shadowBlock.requireValid();
 			case Basic -> getGbuffersBasic();
 			case Line -> gbuffersLine.requireValid();
 			case Textured -> getGbuffersTextured();

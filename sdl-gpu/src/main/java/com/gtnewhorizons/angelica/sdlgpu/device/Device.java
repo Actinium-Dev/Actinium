@@ -382,6 +382,7 @@ public final class Device {
 
         probeFences(ver);
         readMetalLanguageVersion();
+        LOG.info("Precise vertex positions: {}", BackendOptions.precisePosition() ? "on" : "off");
 
         return true;
     }

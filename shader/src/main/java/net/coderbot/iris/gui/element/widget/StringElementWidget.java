@@ -26,11 +26,7 @@ public class StringElementWidget extends BaseOptionElementWidget<OptionMenuStrin
 	public void init(ShaderPackScreen screen, NavigationController navigation) {
 		super.init(screen, navigation);
 
-		// The yet-to-be-applied value that has been queued (if that is the case)
-		// Might be equal to the applied value
 		final String actualPendingValue = this.element.getPendingOptionValues().getStringValueOrDefault(this.option.getName());
-
-		// The value currently in use by the shader pack
 		this.appliedValue = this.element.getAppliedOptionValues().getStringValueOrDefault(this.option.getName());
 
 		this.setLabel(GuiUtil.translateOrDefault(this.option.getName(), "option." + this.option.getName()));
@@ -72,8 +68,17 @@ public class StringElementWidget extends BaseOptionElementWidget<OptionMenuStrin
 		return this.option.getAllowedValues().get(this.valueIndex);
 	}
 
+	ShaderOptionEdit beginEdit() {
+		return new ShaderOptionEdit(Iris.getRealtimeSettings(), option.getName(), appliedValue);
+	}
+
+	void commit(ShaderOptionEdit edit, boolean closing) {
+		edit.commit(getValue(), Iris.getShaderPackOptionQueue(), Iris::saveShaderPackConfig,
+			closing || Iris.shouldResetShaderPackOptionsOnNextReload() ? null : screen::applyChanges);
+	}
+
 	protected void queue() {
-		Iris.getShaderPackOptionQueue().put(this.option.getName(), this.getValue());
+		commit(beginEdit(), false);
 	}
 
 	@Override

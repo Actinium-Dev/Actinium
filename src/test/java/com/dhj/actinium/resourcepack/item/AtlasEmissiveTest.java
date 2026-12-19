@@ -1,19 +1,63 @@
 package com.dhj.actinium.resourcepack.item;
 
+import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.SimpleReloadableResourceManager;
+import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class AtlasEmissiveTest {
+    @Test
+    void skipsMissingCompanionsBeforeOpeningResources(@TempDir Path root) throws IOException {
+        var assets = Files.createDirectories(root.resolve("assets/minecraft/optifine/ctm"));
+        Files.writeString(assets.resolveSibling("emissive.properties"), "suffix.emissive=_glow");
+        Files.createFile(assets.resolve("stone_glow.png"));
+        Files.createFile(Files.createDirectories(root.resolve("assets/minecraft/textures/blocks")).resolve("dirt_glow.png"));
+        Files.createFile(Files.createDirectories(root.resolve("assets/test/textures/blocks")).resolve("lamp_glow.png"));
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer()) {
+            int misses;
+
+            @Override
+            public IResource getResource(ResourceLocation id) throws IOException {
+                if (id.getPath().endsWith("dirt_glow.png")) misses++;
+                return super.getResource(id);
+            }
+        };
+        var pack = new FolderResourcePack(root.toFile());
+        manager.reloadResourcePack(pack);
+        var module = new AtlasEmissiveModule();
+        var atlas = new TextureMap("textures");
+        module.registerSprites(module.prepare(ResourcePackTestSupport.index(manager, List.of(pack))), atlas);
+        AtlasEmissiveStitch.register(atlas, manager, Map.of(
+                "test:blocks/lamp", sprite("lamp", 0),
+                "test:blocks/dirt", sprite("dirt", 0),
+                "minecraft:actinium_ctm/ctm/stone", sprite("stone", 0)));
+        assertNotNull(atlas.getTextureExtry("test:blocks/lamp_glow"));
+        assertNotNull(atlas.getTextureExtry("minecraft:actinium_ctm/ctm/stone_glow"));
+        assertNull(atlas.getTextureExtry("test:blocks/dirt_glow"));
+        assertEquals(0, manager.misses);
+    }
+
     @Test
     void remapsUvsAndAddsFullLightWithoutChangingSourceQuad() {
         TextureAtlasSprite base = sprite("base", 0);

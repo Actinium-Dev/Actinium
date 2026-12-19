@@ -1,8 +1,11 @@
 package net.coderbot.iris.gl.sampler;
 
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.TextureType;
+import org.lwjgl.opengl.GL13;
 
 import java.util.function.IntSupplier;
 
@@ -12,6 +15,7 @@ public class SamplerBinding {
 	private final IntSupplier texture;
 	private final int sampler;
 	private final ValueUpdateNotifier notifier;
+	private final Runnable updateListener;
 
 	public SamplerBinding(TextureType type, int textureUnit, IntSupplier texture, GlSampler sampler, ValueUpdateNotifier notifier) {
 		this.textureType = type;
@@ -19,18 +23,35 @@ public class SamplerBinding {
 		this.texture = texture;
 		this.sampler = sampler == null ? 0 : sampler.getId();
 		this.notifier = notifier;
+		this.updateListener = notifier == null ? null : this::onTextureChanged;
 	}
 
 	public void update() {
 		updateSampler();
 
 		if (notifier != null) {
-			notifier.setListener(this::updateSampler);
+			notifier.setListener(updateListener);
+		}
+	}
+
+	public void removeListener() {
+		if (notifier != null) {
+			notifier.removeListener(updateListener);
 		}
 	}
 
 	private void updateSampler() {
 		RenderSystem.bindSamplerToUnit(textureUnit, sampler);
 		RenderSystem.bindTextureToUnit(textureType.getGlType(), textureUnit, texture.getAsInt());
+	}
+
+	private void onTextureChanged() {
+		// Notifications also run during texture uploads, outside the program's sampler batch.
+		int activeTexture = GLStateManager.getActiveTextureUnitForServerState();
+		try {
+			updateSampler();
+		} finally {
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
+		}
 	}
 }

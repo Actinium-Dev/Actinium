@@ -24,6 +24,148 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CompatShaderTransformerTest {
 
     @Test
+    void legacyNormalScaleDoesNotRequireANormalAttributeOrReuseOldGlsl(@TempDir Path dir) {
+        final String source = """
+            #version 120
+            varying float scale;
+            void main() {
+                scale = gl_NormalScale;
+                gl_Position = ftransform();
+            }
+            """;
+        try {
+            ShaderDiskCache.configure(dir, "normal-scale");
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.putString(ShaderDiskCache.key("compat2").str(source).b(false).i(330), source);
+            final String transformed = CompatShaderTransformer.transform(source, false);
+            assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+            assertFalse(hasIdentifier(transformed, "gl_NormalScale"), transformed);
+            assertFalse(hasIdentifier(transformed, "actinium_Normal"), transformed);
+            assertOrdered(transformed, "uniform float actinium_NormalScale", "void main", "actinium_NormalScale");
+            CompatShaderTransformer.clearCache();
+            assertEquals(transformed, ShaderDiskCache.getString(CompatShaderTransformer.diskKey(source, false)));
+        } finally {
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
+    void continuedMacroReplacesOnlyTheBuiltinAndRefreshesOldDiskEntries(@TempDir Path dir) {
+        final String source = """
+            #version 120
+            #define SCALE(value) \\
+                ((value) * gl_NormalScale /* gl_NormalScale */) // gl_NormalScale
+            void main() { gl_Position = vec4(SCALE(1.0)); }
+            """;
+        try {
+            ShaderDiskCache.configure(dir, "normal-scale-macro");
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.putString(ShaderDiskCache.key("compat3").str(source).b(false).i(330), source);
+            final String transformed = CompatShaderTransformer.transform(source, false);
+            assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+            assertEquals(1, countTokens(transformed, GLSLLexer.MACRO_ESC_NEWLINE), transformed);
+            assertOrdered(transformed, "#define SCALE(value)", "((value) * actinium_NormalScale /* gl_NormalScale */) // gl_NormalScale",
+                "uniform float actinium_NormalScale", "void main");
+            assertFalse(hasIdentifier(transformed, "actinium_Normal"), transformed);
+            CompatShaderTransformer.clearCache();
+            assertEquals(transformed, ShaderDiskCache.getString(CompatShaderTransformer.diskKey(source, false)));
+            assertEquals(transformed, CompatShaderTransformer.transform(source, false));
+        } finally {
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
+    void conditionalMacroUsesTheDefinedBranchAndIgnoresOldBranchSelection(@TempDir Path dir) {
+        final String source = """
+            #version 120
+            #define USE_SCALE (1)
+            #define SCALE(x) \\
+                ((x) * \\
+                 gl_NormalScale)
+            #ifdef USE_SCALE
+            #if defined(SCALE) && USE_SCALE
+            void main() { gl_Position = vec4(SCALE(1.0)); }
+            #else
+            void main() { gl_Position = vec4(0.0); }
+            #endif
+            #else
+            void main() { gl_Position = vec4(-1.0); }
+            #endif
+            """;
+        try {
+            ShaderDiskCache.configure(dir, "normal-scale-conditional");
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.putString(ShaderDiskCache.key("compat4").str(source).b(false).i(330),
+                "#version 330 core\nvoid main() { gl_Position = vec4(-1.0); }");
+            final String transformed = CompatShaderTransformer.transform(source, false);
+            assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+            assertTrue(hasIdentifier(transformed, "SCALE"), transformed);
+            assertTrue(hasIdentifier(transformed, "actinium_NormalScale"), transformed);
+            assertEquals(0, countTokens(transformed, GLSLLexer.ELSE_DIRECTIVE), transformed);
+            CompatShaderTransformer.clearCache();
+            assertEquals(transformed, ShaderDiskCache.getString(CompatShaderTransformer.diskKey(source, false)));
+        } finally {
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
+    void definedFunctionMacroSkipsTheContinuedFallback() {
+        final String transformed = CompatShaderTransformer.transform("""
+            #version 120
+            #define SCALE(x) ((x) * gl_NormalScale)
+            # ifndef SCALE
+            #define FALLBACK \\
+                vec4(0.0)
+            void main() { gl_Position = FALLBACK; }
+            #else
+            void main() { gl_Position = vec4(SCALE(2.0)); }
+            #endif
+            """, false);
+        assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+        assertTrue(hasIdentifier(transformed, "SCALE"), transformed);
+        assertFalse(hasIdentifier(transformed, "FALLBACK"), transformed);
+        assertTrue(hasIdentifier(transformed, "actinium_NormalScale"), transformed);
+    }
+
+    @Test
+    void commentsMacroParametersAndLongerNamesDoNotRequireScale() {
+        final String transformed = CompatShaderTransformer.transform("""
+            #version 120
+            #ifdef gl_NormalScale
+            #define UNUSED gl_NormalScaleSuffix
+            #endif
+            #define ID(gl_NormalScale) (gl_NormalScale)
+            #define WHITE 1.0 /* gl_NormalScale */ // comment / gl_NormalScale
+            #define OTHER my_gl_NormalScale
+            void main() { gl_Position = gl_Vertex * ID(WHITE); }
+            """, false);
+        assertTrue(hasIdentifier(transformed, "actinium_Vertex"), transformed);
+        assertFalse(hasIdentifier(transformed, "actinium_NormalScale"), transformed);
+        assertOrdered(transformed, "#ifdef gl_NormalScale", "#define UNUSED gl_NormalScaleSuffix",
+            "#define ID(gl_NormalScale) (gl_NormalScale)", "#define WHITE 1.0 /* gl_NormalScale */ // comment / gl_NormalScale",
+            "#define OTHER my_gl_NormalScale");
+    }
+
+    @Test
+    void normalMatrixAttributeAndScaleCanBeReadTogether() {
+        final String transformed = CompatShaderTransformer.transform("""
+            #version 120
+            void main() {
+                gl_Position = vec4(gl_NormalMatrix * gl_Normal * gl_NormalScale, 1.0);
+            }
+            """, false);
+        assertEquals(new ShaderInspection(0, 0), inspectShader(transformed), transformed);
+        assertOrdered(transformed, "void main", "actinium_NormalMatrix", "actinium_Normal", "actinium_NormalScale");
+        assertTrue(hasIdentifier(transformed, "actinium_Normal"), transformed);
+        assertFalse(hasIdentifier(transformed, "gl_NormalScale"), transformed);
+    }
+
+    @Test
     void portalGunStyleFragmentDropsGlesPrecisionGuardForDesktopCore() {
         String source = """
             #ifdef GL_ES

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package com.dhj.actinium.resourcepack.ctm.client.properties;
 
+import com.dhj.actinium.render.terrain.InvalidFluidRenderState;
+
 import java.util.Locale;
 import java.util.List;
 import java.util.Properties;
@@ -100,6 +102,9 @@ public class BasicConnectingCtmProperties extends BaseCtmProperties {
 
 		private static boolean stateUsesSprite(IBlockAccess level, BlockPos pos, IBlockState state, EnumFacing face, TextureAtlasSprite sprite) {
 			state = state.getActualState(level, pos);
+			if (InvalidFluidRenderState.shouldSkip(state, level, pos)) {
+				return false;
+			}
 			IBakedModel model = Minecraft.getMinecraft().getBlockRendererDispatcher().getBlockModelShapes().getModelForState(state);
 			if (model == null || MissingModelCompat.isMissingModel(model)) {
 				return false;

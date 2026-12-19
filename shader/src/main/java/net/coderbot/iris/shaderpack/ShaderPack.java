@@ -27,12 +27,14 @@ import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.include.IncludeProcessor;
 import net.coderbot.iris.shaderpack.include.ShaderPackSourceNames;
 import net.coderbot.iris.shaderpack.option.ProfileSet;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.option.menu.OptionMenuContainer;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.parsing.BooleanParser;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
+import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
@@ -110,8 +112,7 @@ public class ShaderPack {
 	private final ProfileSet profiles;
 	private OptionMenuContainer menuContainer;
 
-	private final ProfileSet.ProfileResult profile;
-	private final String profileInfo;
+	private String profileInfo;
 
 	public ShaderPack(Path root, Iterable<StringPair> environmentDefines) throws IOException, IllegalStateException {
 		this(root, Collections.emptyMap(), environmentDefines);
@@ -134,7 +135,6 @@ public class ShaderPack {
 
 		ShaderPackSourceNames.findPresentSources(starts, root, AbsolutePackPath.fromAbsolutePath("/"), potentialFileNames);
 
-		// Parse dimension.properties to get dimension name -> folder mappings
         this.dimensionMap = new Object2ObjectOpenHashMap<>();
         this.foldersWithShaderFiles = new ObjectOpenHashSet<>();
 
@@ -152,7 +152,6 @@ public class ShaderPack {
 		String legacyDefault = null;
 
 		if (hasDimensionProperties) {
-			// Extract folder names from dimension.properties (e.g., "world0", "world-1", "custom_dim")
             dimensionFolders.addAll(parseDimensionMap(dimensionProperties, "dimension."));
 		}
 
@@ -171,12 +170,10 @@ public class ShaderPack {
 				}
 			}
 
-			// Warn if dimension.properties has no wildcard and no explicit Overworld/Nether/End mappings
 			if (!dimensionMap.containsKey("*") && PINNED_DIMENSIONS.stream().noneMatch(dimensionMap::containsKey)) {
 				Iris.logger.warn("dimension.properties exists but doesn't define mappings for vanilla dimensions (Overworld/Nether/End) or a wildcard (*)");
 			}
 		} else {
-            // No dimension.properties or it has no valid dimension mappings
 			if (hasDimensionProperties) {
 				Iris.logger.warn("dimension.properties exists but has no valid dimension mappings, falling back to legacy folder detection");
 			}
@@ -225,7 +222,6 @@ public class ShaderPack {
 			}
 		});
 
-		// Read all files and included files recursively
 		this.sourceFiles = starts.build();
 		IncludeGraph graph = new IncludeGraph(root, sourceFiles);
 		if (!graph.getFailures().isEmpty()) {
@@ -236,7 +232,21 @@ public class ShaderPack {
 			throw new IOException("Failed to resolve some #include directives, see previous messages for details");
 		}
 
-		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs);
+		final String shaderPropertiesSource = readProperties(root, "shaders.properties");
+		final Properties realtimeProperties = loadPreprocessedPropertiesFile(root, RealtimeSettings.FILE_NAME, environmentDefines);
+		final Map<String, String> propertiesSources = new Object2ObjectLinkedOpenHashMap<>();
+		if (shaderPropertiesSource != null) {
+			propertiesSources.put("shaders.properties", shaderPropertiesSource);
+		}
+		if (!realtimeProperties.isEmpty()) {
+			for (String name : List.of("block.properties", "item.properties", "entity.properties")) {
+				final String source = readProperties(root, name);
+				if (source != null) {
+					propertiesSources.put(name, source);
+				}
+			}
+		}
+		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs, realtimeProperties, propertiesSources);
 		graph = this.shaderPackOptions.getIncludes();
 
         ObjectArrayList<StringPair> finalEnvironmentDefines = new ObjectArrayList<>();
@@ -260,7 +270,6 @@ public class ShaderPack {
         }
         Iris.logger.info("Environment defines: {}", environmentDescription);
 
-        @Nullable String shaderPropertiesSource = readProperties(root, "shaders.properties");
         this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
             : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
 
@@ -280,35 +289,24 @@ public class ShaderPack {
 		}
 
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());
-		this.profile = profiles.scan(this.shaderPackOptions.getOptionSet(), this.shaderPackOptions.getOptionValues());
+		final RealtimeSettings realtimeSettings = shaderPackOptions.getRealtimeSettings();
+		realtimeSettings.trackProgramProfiles(profiles);
+		final ProfileSet.ProfileResult profile = refreshProfileInfo();
 
         List<String> disabledPrograms = new ObjectArrayList<>();
-		this.profile.current.ifPresent(profile -> disabledPrograms.addAll(profile.disabledPrograms));
+		profile.current.ifPresent(active -> disabledPrograms.addAll(active.disabledPrograms));
 		shaderProperties.getConditionallyEnabledPrograms().forEach((program, shaderOption) -> {
 			if (!BooleanParser.parse(shaderOption, this.shaderPackOptions.getOptionValues())) {
 				disabledPrograms.add(program);
 			}
 		});
 
-		{
-			String profileName = getCurrentProfileName();
-			OptionValues profileOptions = new MutableOptionValues(
-                this.shaderPackOptions.getOptionSet(), this.profile.current.map(p -> p.optionValues).orElse(new Object2ObjectOpenHashMap<>()));
-
-			int userOptionsChanged = this.shaderPackOptions.getOptionValues().getOptionsChanged() - profileOptions.getOptionsChanged();
-
-			this.profileInfo = "Profile: " + profileName + " (+" + userOptionsChanged + " option" + (userOptionsChanged == 1 ? "" : "s") + " changed by user)";
-		}
-
 		Iris.logger.info(this.profileInfo);
 
 		IncludeProcessor includeProcessor = new IncludeProcessor(graph);
 
-		Iterable<StringPair> finalEnvironmentDefines1 = finalEnvironmentDefines;
 		this.sourceProvider = (path) -> {
 			String pathString = path.getPathString();
-			// Removes the first "/" in the path if present, and the file
-			// extension in order to represent the path as its program name
 			String programString = pathString.substring(pathString.indexOf("/") == 0 ? 1 : 0, pathString.lastIndexOf("."));
 
 			if (disabledPrograms.contains(programString)) {
@@ -321,15 +319,6 @@ public class ShaderPack {
 				return null;
 			}
 
-			// Apply GLSL preprocessor to source, while making environment defines available.
-			//
-			// This uses similar techniques to the *.properties preprocessor to avoid actually putting
-			// #define statements in the actual source - instead, we tell the preprocessor about them
-			// directly. This removes one obstacle to accurate reporting of line numbers for errors,
-			// though there exist many more (such as relocating all #extension directives and similar things)
-			//
-			// The hash covers the file and every include it pulls in, so the include expansion and the
-			// workarounds only run when the preprocessed source is not already on disk.
 			return JcppProcessor.glslPreprocessSource(contentHash, () -> {
 				final ImmutableList<String> lines = includeProcessor.getIncludedFile(path);
 
@@ -345,9 +334,8 @@ public class ShaderPack {
 					builder.append('\n');
 				}
 
-				// Apply shader pack workarounds for version compatibility (before preprocessing)
 				return ShaderPackWorkarounds.apply(builder.toString());
-			}, finalEnvironmentDefines1);
+			}, finalEnvironmentDefines, realtimeSettings);
 		};
 
 		this.base = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), preprocessInParallel(AbsolutePackPath.fromAbsolutePath("/")), shaderProperties, this);
@@ -381,7 +369,6 @@ public class ShaderPack {
 			customTextureDataMap.put(textureStage, innerCustomTextureDataMap);
 		});
 
-		// Process irisCustomTextures (direct custom textures via customTexture.<name>=<path>)
 		shaderProperties.getIrisCustomTextures().forEach((samplerName, definition) -> {
 			try {
 				irisCustomTextureDataMap.put(samplerName, readTexture(root, definition));
@@ -420,8 +407,15 @@ public class ShaderPack {
 		}
 	}
 
-	private String getCurrentProfileName() {
-		return profile.current.map(p -> p.name).orElse("Custom");
+	/** Keep the F3 profile and override count in sync after an edit that skips pack loading. */
+	public ProfileSet.ProfileResult refreshProfileInfo() {
+		OptionValues values = shaderPackOptions.getOptionValues();
+		ProfileSet.ProfileResult profile = profiles.scan(values.getOptionSet(), values);
+		String name = profile.current.map(p -> p.name).orElse("Custom");
+		int profileChanges = profile.current.map(p -> new MutableOptionValues(values.getOptionSet(), p.optionValues).getOptionsChanged()).orElse(0);
+		int changed = values.getOptionsChanged() - profileChanges;
+		profileInfo = "Profile: " + name + " (+" + changed + " option" + (changed == 1 ? "" : "s") + " changed by user)";
+		return profile;
 	}
 
 	public String getProfileInfo() {
@@ -430,16 +424,28 @@ public class ShaderPack {
 
     @Nullable
     private static Properties loadPropertiesFile(Path shaderPath, String name) {
-		String fileContents = readProperties(shaderPath, name);
+		return parseProperties(shaderPath, name, readProperties(shaderPath, name));
+	}
+
+	private static Properties loadPreprocessedPropertiesFile(Path shaderPath, String name, Iterable<StringPair> environmentDefines) {
+		final String source = readProperties(shaderPath, name);
+		if (source == null) {
+			return new Properties();
+		}
+
+		final String processed = PropertiesPreprocessor.preprocessSource(source, environmentDefines);
+		return Objects.requireNonNullElseGet(parseProperties(shaderPath, name, processed), Properties::new);
+	}
+
+	@Nullable
+	private static Properties parseProperties(Path shaderPath, String name, @Nullable String fileContents) {
 		if (fileContents == null) {
             return null;
 		}
 
-		StringReader propertiesReader = new StringReader(fileContents);
-
 		Properties properties = new OrderBackedProperties();
 		try {
-			properties.load(propertiesReader);
+			properties.load(new StringReader(fileContents));
 		} catch (IOException e) {
 			Iris.logger.error("Error loading " + name + " at " + shaderPath, e);
             return null;
@@ -603,6 +609,7 @@ public class ShaderPack {
 		}
 	}
 
+	@Nullable
 	private static String readProperties(Path shaderPath, String name) {
 		try {
 			// Property files should be encoded in ISO_8859_1.

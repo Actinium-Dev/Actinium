@@ -1,8 +1,16 @@
 package net.coderbot.iris.shaderpack.include;
 
 import com.google.common.collect.ImmutableList;
+import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.MockMakers;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,10 +19,53 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class ShaderPackSourceNamesTest {
     @TempDir
     Path packRoot;
+
+    @ParameterizedTest(name = "entities={0}, block={1}, water={2}")
+    @CsvSource({
+        "true,  true,  true",
+        "true,  false, true",
+        "false, true,  true",
+        "false, false, true",
+        "true,  true,  false"
+    })
+    void discoversAndResolvesShadowProgramsIndependently(boolean entities, boolean block, boolean water) throws IOException {
+        writeProgram("shadow");
+        if (entities) writeProgram("shadow_entities");
+        if (block) writeProgram("shadow_block");
+        if (water) writeProgram("shadow_water");
+
+        AbsolutePackPath root = AbsolutePackPath.fromAbsolutePath("/");
+        ImmutableList.Builder<AbsolutePackPath> starts = ImmutableList.builder();
+        assertTrue(ShaderPackSourceNames.findPresentSources(starts, packRoot, root, ShaderPackSourceNames.POTENTIAL_STARTS));
+        IncludeProcessor sources = new IncludeProcessor(new IncludeGraph(packRoot, starts.build()));
+        // ShaderPack probes OpenGL capabilities during construction.
+        ShaderPack pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        ProgramSet programs = new ProgramSet(root, path -> {
+            List<String> lines = sources.getIncludedFile(path);
+            return lines == null ? null : String.join("\n", lines);
+        }, ShaderProperties.empty(), pack);
+
+        assertEquals(entities, programs.get(ProgramId.ShadowEntities).isPresent());
+        assertEquals(block, programs.get(ProgramId.ShadowBlock).isPresent());
+        assertEquals(water, programs.getShadowWater().isPresent());
+
+        ProgramFallbackResolver resolver = new ProgramFallbackResolver(programs);
+        assertEquals("shadow", resolver.resolve(ProgramId.Shadow).orElseThrow().getName());
+        assertEquals(entities ? "shadow_entities" : "shadow", resolver.resolve(ProgramId.ShadowEntities).orElseThrow().getName());
+        assertEquals(block ? "shadow_block" : "shadow", resolver.resolve(ProgramId.ShadowBlock).orElseThrow().getName());
+        assertEquals(water ? "shadow_water" : "shadow", resolver.resolve(ProgramId.ShadowWater).orElseThrow().getName());
+    }
+
+    private void writeProgram(String name) throws IOException {
+        Files.writeString(packRoot.resolve(name + ".vsh"), "#version 120\nvoid main() { gl_Position = ftransform(); }\n");
+        Files.writeString(packRoot.resolve(name + ".fsh"), "#version 120\nvoid main() { gl_FragColor = vec4(1.0); }\n");
+    }
 
     @Test
     void includesComputeOnlySetupAndBeginProgramArrays() {

@@ -7,8 +7,10 @@ import net.coderbot.iris.gui.option.IrisVideoSettings;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Optional;
 import java.util.Properties;
 
@@ -47,6 +49,7 @@ public class IrisConfig {
 	 * Whether compiled programs are kept on disk so a later launch can skip the compile.
 	 */
 	private boolean saveCompiledShaders;
+	private boolean shaderSettingsInScreenshots;
 
 	private final Path propertiesPath;
 
@@ -56,6 +59,7 @@ public class IrisConfig {
 		disableUpdateMessage = false;
 		enableDebugOptions = false;
 		saveCompiledShaders = false;
+		shaderSettingsInScreenshots = true;
 		this.propertiesPath = propertiesPath;
 	}
 
@@ -126,32 +130,42 @@ public class IrisConfig {
 		return enableDebugOptions;
 	}
 
+	public void setDebugOptionsEnabled(boolean enabled) throws IOException {
+		save(enabled, saveCompiledShaders, shaderSettingsInScreenshots);
+		this.enableDebugOptions = enabled;
+	}
+
+	public boolean shouldEmbedShaderSettingsInScreenshots() {
+		return shaderSettingsInScreenshots;
+	}
+
+	public void setShaderSettingsInScreenshots(boolean embed) throws IOException {
+		save(enableDebugOptions, saveCompiledShaders, embed);
+		this.shaderSettingsInScreenshots = embed;
+	}
+
 	public boolean shouldSaveCompiledShaders() {
 		return saveCompiledShaders;
 	}
 
 	public void setSaveCompiledShaders(boolean save) throws IOException {
+		save(enableDebugOptions, save, shaderSettingsInScreenshots);
 		this.saveCompiledShaders = save;
 		ProgramBinaryCache.setEnabled(save);
 		if (!save) {
 			ProgramBinaryCache.deleteAll();
 		}
-		save();
 	}
 
 	/**
-	 * loads the config file and then populates the string, int, and boolean entries with the parsed entries
-	 *
 	 * @throws IOException if the file cannot be loaded
 	 */
-
 	public void load() throws IOException {
 		if (!Files.exists(propertiesPath)) {
 			return;
 		}
 
 		Properties properties = new Properties();
-		// NB: This uses ISO-8859-1 with unicode escapes as the encoding
 		try (InputStream is = Files.newInputStream(propertiesPath)) {
 			properties.load(is);
 		}
@@ -164,6 +178,7 @@ public class IrisConfig {
 		enableDebugOptions = "true".equals(properties.getProperty("enableDebugOptions"));
 		disableUpdateMessage = "true".equals(properties.getProperty("disableUpdateMessage"));
 		saveCompiledShaders = "true".equals(properties.getProperty("saveCompiledShaders"));
+		shaderSettingsInScreenshots = !"false".equals(properties.getProperty("shaderSettingsInScreenshots"));
 		ProgramBinaryCache.setEnabled(saveCompiledShaders);
 		IrisVideoSettings.shadowGraphAngleMilliDegrees = readShadowGraphSetting(properties,
 				"shadowGraphAngleMilliDegrees", IrisVideoSettings.DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES);
@@ -203,18 +218,37 @@ public class IrisConfig {
 	}
 
 	public void save() throws IOException {
+		save(enableDebugOptions, saveCompiledShaders, shaderSettingsInScreenshots);
+	}
+
+	private void save(boolean enableDebugOptions, boolean saveCompiledShaders, boolean shaderSettingsInScreenshots) throws IOException {
 		final Properties properties = new Properties();
 		properties.setProperty("shaderPack", getShaderPackName().orElse(""));
 		properties.setProperty("enableShaders", enableShaders ? "true" : "false");
 		properties.setProperty("enableDebugOptions", enableDebugOptions ? "true" : "false");
 		properties.setProperty("disableUpdateMessage", disableUpdateMessage ? "true" : "false");
 		properties.setProperty("saveCompiledShaders", saveCompiledShaders ? "true" : "false");
+		properties.setProperty("shaderSettingsInScreenshots", Boolean.toString(shaderSettingsInScreenshots));
 		properties.setProperty("maxShadowRenderDistance", String.valueOf(IrisVideoSettings.shadowDistance));
 		properties.setProperty("shadowGraphAngleMilliDegrees", String.valueOf(IrisVideoSettings.shadowGraphAngleMilliDegrees));
 		properties.setProperty("shadowGraphHorizonPercent", String.valueOf(IrisVideoSettings.shadowGraphHorizonPercent));
-		// NB: This uses ISO-8859-1 with unicode escapes as the encoding
-		try (OutputStream os = Files.newOutputStream(propertiesPath)) {
-			properties.store(os, COMMENT);
+		storeProperties(propertiesPath, properties, COMMENT);
+	}
+
+	public static void storeProperties(Path path, Properties properties, String comment) throws IOException {
+		Path target = path.toAbsolutePath();
+		Path temporary = Files.createTempFile(target.getParent(), "iris-config-", ".tmp");
+		try {
+			try (OutputStream os = Files.newOutputStream(temporary)) {
+				properties.store(os, comment);
+			}
+			try {
+				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException exception) {
+				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(temporary);
 		}
 	}
 }

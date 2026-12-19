@@ -70,7 +70,8 @@ public final class SdlGpuBootstrap {
                 LOGGER.error("Could not save the OpenGL backend selection after repeated SDL startup failures", failure);
             }
         }
-        BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.glVersion);
+        BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.glVersion,
+            advanced.sdlGpuPrecisePosition);
         GLSMConfig.sdlGpuDebug = options.debug.enableLwjglDebug();
         GLSMConfig.sdlGpuFramesInFlight = advanced.sdlGpuFramesInFlight;
         GLSMConfig.sdlGpuPresenterThread = advanced.sdlGpuPresenterThread;
@@ -121,10 +122,11 @@ public final class SdlGpuBootstrap {
     }
 
     record StartupSettings(boolean sdlGpu, String driver, int glVersion, int framesInFlight, boolean presenterThread,
-                           boolean initializeFragmentOutputs) {
+                           boolean initializeFragmentOutputs, boolean precisePosition) {
         static StartupSettings capture(SodiumGameOptions.AdvancedSettings options) {
             return new StartupSettings(options.renderBackendSdlGpu, options.renderBackendDriver, options.glVersion,
-                options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs);
+                options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
+                options.sdlGpuPrecisePosition);
         }
 
         boolean differsFrom(SodiumGameOptions.AdvancedSettings current) {

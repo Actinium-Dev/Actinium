@@ -3,19 +3,26 @@ package com.dhj.actinium.resourcepack;
 import net.minecraft.client.resources.AbstractResourcePack;
 import net.minecraft.client.resources.FileResourcePack;
 import net.minecraft.client.resources.FolderResourcePack;
+import net.minecraft.client.resources.LegacyV2Adapter;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fml.client.FMLFileResourcePack;
+import net.minecraftforge.fml.common.DummyModContainer;
+import net.minecraftforge.fml.common.ModMetadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
@@ -23,6 +30,7 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResourcePackIndexTest {
     @TempDir Path directory;
@@ -63,6 +71,77 @@ class ResourcePackIndexTest {
     }
 
     @Test
+    void refreshesReplacedArchivesAndIgnoresInaccessibleMixedCaseEntries() throws Exception {
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        Path archive = directory.resolve("models.zip");
+        for (String name : List.of("one", "two")) {
+            try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+                entry(zip, "assets/test/models/" + name + ".json", "{}");
+                entry(zip, "assets/test/models/Mixed.json", "{}");
+                entry(zip, "assets/test/textures/" + name + "_glow.png", "texture");
+            }
+            try (var pack = new FileResourcePack(archive.toFile())) {
+                var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+                assertEquals(List.of(new ResourceLocation("test:models/" + name + ".json")), index.find(id -> true));
+                assertTrue(index.mayHavePng(new ResourceLocation("test:textures/" + name + "_glow.png")));
+                assertFalse(index.mayHavePng(new ResourceLocation("test:textures/missing_glow.png")));
+            }
+        }
+    }
+
+    @Test
+    void refreshesReopenedFmlArchivesWhenSizeAndTimestampAreUnchanged() throws Exception {
+        Path archive = directory.resolve("mod.jar");
+        writeArchive(archive, "one");
+        long size = Files.size(archive);
+        FileTime modified = Files.getLastModifiedTime(archive);
+        var metadata = new ModMetadata();
+        metadata.modId = "test";
+        metadata.name = "test";
+        metadata.version = "1";
+        var container = new DummyModContainer(metadata) {
+            @Override
+            public File getResource() {
+                return archive.toFile();
+            }
+        };
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        try (var pack = new FMLFileResourcePack(container)) {
+            var legacy = new LegacyV2Adapter(pack);
+            var first = new ResourcePackIndex(manager, List.of(legacy), List.of());
+            assertEquals(List.of(new ResourceLocation("test:models/one.json")), first.find(id -> true));
+
+            pack.close();
+            writeArchive(archive, "two");
+            Files.setLastModifiedTime(archive, modified);
+            assertEquals(size, Files.size(archive));
+            var updated = new ResourceLocation("test:models/two.json");
+            assertTrue(pack.resourceExists(updated));
+            var second = new ResourcePackIndex(manager, List.of(legacy), List.of());
+            assertEquals(List.of(updated), second.find(id -> true));
+        }
+    }
+
+    @Test
+    void respectsCustomPackVisibilityOnEveryReload() throws Exception {
+        Path models = Files.createDirectories(directory.resolve("assets/test/models"));
+        Files.createFile(models.resolve("hidden.json"));
+        var pack = new FolderResourcePack(directory.toFile()) {
+            boolean visible;
+
+            @Override
+            public boolean resourceExists(ResourceLocation id) {
+                return visible && super.resourceExists(id);
+            }
+        };
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        assertEquals(List.of(), new ResourcePackIndex(manager, List.of(pack), List.of()).find(id -> true));
+        pack.visible = true;
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+        assertEquals(List.of(new ResourceLocation("test:models/hidden.json")), index.find(id -> true));
+    }
+
+    @Test
     void resolvesEachIndexedPriorityOncePerReload() throws Exception {
         Path models = Files.createDirectories(directory.resolve("base/assets/minecraft/models"));
         for (int i = 0; i < 32; i++) {
@@ -99,6 +178,51 @@ class ResourcePackIndexTest {
         var reloaded = new ResourcePackIndex(manager, List.of(base, overrides), List.of());
         assertEquals(new ResourceLocation("models/0.json"), reloaded.find(id -> true).getFirst());
         assertEquals(1, reloaded.priority(new ResourceLocation("models/0.json")));
+    }
+
+    @Test
+    void findsGeneratedCompanionsAlongsideIndexedFiles() {
+        var glow = new ResourceLocation("textures/blocks/lamp_e.png");
+        var pack = new GeneratedPack("assets/minecraft/" + glow.getPath());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+        assertTrue(index.mayHavePng(glow));
+        assertFalse(index.mayHavePng(new ResourceLocation("textures/blocks/dirt_e.png")));
+    }
+
+    @Test
+    void considersExternalPngFilesWhenThePackAlsoHasAssets() throws Exception {
+        Files.createDirectories(directory.resolve("pack/assets/test"));
+        var textures = Files.createDirectories(directory.resolve("resources/test/textures"));
+        Files.createFile(textures.resolve("glow_e.png"));
+        var pack = new FolderResourcePack(directory.resolve("pack").toFile());
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of(directory.resolve("resources")));
+        assertTrue(index.mayHavePng(new ResourceLocation("test:textures/glow_e.png")));
+        assertFalse(index.mayHavePng(new ResourceLocation("test:textures/missing_e.png")));
+    }
+
+    @Test
+    void preservesCompanionsInExtraPacksRegisteredBeforeIndexing() {
+        var base = new GeneratedPack("assets/minecraft/textures/blocks/dirt.png");
+        var extra = new GeneratedPack("assets/minecraft/textures/blocks/dirt_e.png");
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        manager.reloadResourcePack(base);
+        manager.reloadResourcePack(extra);
+        var index = new ResourcePackIndex(manager, List.of(base), List.of(),
+                Map.of(base, base.getResourceDomains(), extra, extra.getResourceDomains()));
+        assertTrue(index.mayHavePng(new ResourceLocation("textures/blocks/dirt_e.png")));
+    }
+
+    @Test
+    void disablesPngFilteringForLateRegisteredDomains() {
+        var pack = new GeneratedPack("assets/minecraft/textures/blocks/lamp_e.png");
+        var manager = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var index = new ResourcePackIndex(manager, List.of(pack), List.of());
+        var missing = new ResourceLocation("minecraft:textures/blocks/dirt_e.png");
+        assertFalse(index.mayHavePng(missing));
+        index.markDomainsIncomplete(Set.of("minecraft"));
+        assertTrue(index.mayHavePng(missing));
     }
 
     @Test
@@ -166,6 +290,12 @@ class ResourcePackIndexTest {
         zip.putNextEntry(new ZipEntry(path));
         zip.write(content.getBytes(StandardCharsets.US_ASCII));
         zip.closeEntry();
+    }
+
+    private static void writeArchive(Path archive, String name) throws Exception {
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            entry(zip, "assets/test/models/" + name + ".json", "{}");
+        }
     }
 
     private static final class GeneratedPack extends AbstractResourcePack {

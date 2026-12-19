@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.MainThreadPump;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
+import com.gtnewhorizons.angelica.glsm.backend.SdlFileDropWatcher;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -548,9 +549,30 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
+    public boolean supportsFileDrop() {
+        return true;
+    }
+
+    @Override
+    public void startFileDrop() {
+        SdlFileDropWatcher.start(device.getClaimedWindow());
+    }
+
+    @Override
+    public void stopFileDrop() {
+        SdlFileDropWatcher.stop();
+    }
+
+    @Override
+    public List<String> pollDroppedFiles() {
+        return SdlFileDropWatcher.pollDroppedFiles();
+    }
+
+    @Override
     public void shutdown() {
         if (shutdown) return;
         shutdown = true;
+        stopFileDrop();
         if (presenter != null) presenter.drain();
         frameManager.destroyFinalTarget();
         if (splashTarget != null) {
@@ -5162,10 +5184,14 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MINOR_VERSION -> 6;
             case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
             case GL42.GL_MAX_IMAGE_UNITS -> 8;
-            case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 8;
+            case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 13;
+            case GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS ->
+                ContextState.MAX_STORAGE_BUFFERS_PER_STAGE;
             case GL43.GL_MAX_DEBUG_GROUP_STACK_DEPTH -> 64;
             case GL43.GL_MAX_LABEL_LENGTH -> 256;
             case GL43.GL_MAX_DEBUG_MESSAGE_LENGTH -> 1024;
+            case GL30.GL_DRAW_FRAMEBUFFER_BINDING -> cs.boundFboId == cs.defaultFboId ? 0 : cs.boundFboId;
+            case GL30.GL_READ_FRAMEBUFFER_BINDING -> cs.boundReadFboId == cs.defaultFboId ? 0 : cs.boundReadFboId;
             case GL11.GL_DRAW_BUFFER -> drawBufferEnum(cs.boundFboId, cs.defaultFboId);
             case GL11.GL_READ_BUFFER -> readBufferEnum(cs.boundReadFboId, cs.defaultFboId);
             case GL11.GL_TEXTURE_BINDING_2D, GL11.GL_TEXTURE_BINDING_1D, GL12.GL_TEXTURE_BINDING_3D,

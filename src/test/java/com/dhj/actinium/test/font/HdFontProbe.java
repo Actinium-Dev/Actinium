@@ -32,6 +32,7 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -101,6 +102,7 @@ public final class HdFontProbe {
         var splash = new SplashProbeFont(client);
         assertEquals(3.5F, unicodeProvider(splash).getXAdvance('Ж'));
         resources.reloadResources(packs);
+        verifyPlaceholderGlyphStream(client);
         var font = new ProbeFont(client);
         reload(packs, font);
         if (Boolean.getBoolean("fontTest.emojicord")) {
@@ -207,6 +209,29 @@ public final class HdFontProbe {
 
     private static FontProvider unicodeProvider(FontRenderer font) {
         return FontStrategist.getFontProvider(((FontRendererAccessor) font).angelica$getBatcher(), 'Ж', false, true);
+    }
+
+    /** Xaero's waypoint editor supplies a font resource whose bulk reads always return zero. */
+    private static void verifyPlaceholderGlyphStream(Minecraft client) {
+        var glyphs = new InputStream() {
+            boolean requested;
+
+            @Override public int read() {
+                throw new AssertionError("Unexpected single-byte read of placeholder glyphs");
+            }
+
+            @Override public int read(byte[] bytes, int offset, int length) {
+                if (requested) throw new AssertionError("Retried a zero-byte glyph read");
+                requested = true;
+                return 0;
+            }
+        };
+        new FontRenderer(client.gameSettings, FONT, client.renderEngine, false) {
+            @Override protected IResource getResource(ResourceLocation location) {
+                return new SimpleResource("placeholder", location, glyphs, null, new MetadataSerializer());
+            }
+        };
+        assertTrue(glyphs.requested);
     }
 
     private static void verifySgaProviderSelection(FontRenderer font, TextureManager textures) {

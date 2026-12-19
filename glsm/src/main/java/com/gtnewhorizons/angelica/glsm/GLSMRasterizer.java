@@ -174,12 +174,16 @@ public final class GLSMRasterizer {
             final int packed = hints.getValue() & ~(3 << shift) | code << shift;
             if (packed != hints.getValue()) mod(hints).setValue(packed);
         }
-        // The removed targets (perspective correction, point smooth, fog, generate mipmap) would raise
-        // GL_INVALID_ENUM on the core profile; a value the driver rejects is still forwarded so it reports
-        // the error instead of the call being dropped.
-        if (!isDriverHint(target) || !isHintMode(hint)) {
+        if (forwardHint(target, hint, RenderSystem.isCoreProfile())) {
             RENDER_BACKEND.hint(target, hint);
         }
+    }
+
+    static boolean forwardHint(int target, int hint, boolean coreProfile) {
+        // Keep the existing compatibility and ES dispatch. On core only the removed hints are emulated.
+        // Invalid modes must still reach the driver, even when their target is emulated.
+        if (!isHintMode(hint)) return true;
+        return coreProfile ? isDriverHint(target) : !isDriverHint(target);
     }
 
     public static void glLineStipple(int factor, short pattern) {

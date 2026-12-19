@@ -175,8 +175,7 @@ public final class VAOManager {
     private int clientArraysVBO;
     private int clientArraysVBOCapacity;
     private int clientArraysVBOWriteOffset;
-    private final int[] clientArraysVBOOffsets = new int[MAX_ATTRIBS];
-    private final int[] clientArraysVBOUploadLengths = new int[MAX_ATTRIBS];
+    private final ClientArrayUpload clientUpload = new ClientArrayUpload();
 
     public VAOManager() {
         this(DELETED_NAME_PRUNE_THRESHOLD);
@@ -890,20 +889,9 @@ public final class VAOManager {
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.GL_CLIENT_ARRAY_UPLOAD) : 0L;
         try {
-            final boolean fullUpload = FULL_CLIENT_ARRAY_UPLOAD || count < 0;
-            int totalBytes = 0;
-            int requiredBytes = 0;
-            for (int i = 0; i < MAX_ATTRIBS; i++) {
-                clientArraysVBOOffsets[i] = -1;
-                final Attrib a = currentAttribs[i];
-                if (a == null || !a.enabled || a.clientPointer == null) continue;
-                final int uploadLength = fullUpload ? a.clientPointer.remaining() : computeUploadLength(a, first, count);
-                clientArraysVBOUploadLengths[i] = uploadLength;
-                clientArraysVBOOffsets[i] = requiredBytes;
-                // The next attribute or draw may start with a double.
-                requiredBytes = Math.toIntExact((requiredBytes + (long) uploadLength + 7) & -8L);
-                totalBytes += uploadLength;
-            }
+            clientUpload.plan(currentAttribs, first, count, FULL_CLIENT_ARRAY_UPLOAD);
+            final int totalBytes = clientUpload.totalBytes;
+            final int requiredBytes = clientUpload.requiredBytes;
             if (totalBytes == 0) {
                 return;
             }
@@ -923,13 +911,15 @@ public final class VAOManager {
                 }
 
                 for (int i = 0; i < MAX_ATTRIBS; i++) {
-                    if (clientArraysVBOOffsets[i] < 0) continue;
-                    final int offset = clientArraysVBOWriteOffset + clientArraysVBOOffsets[i];
-                    clientArraysVBOOffsets[i] = offset;
+                    if (clientUpload.offsets[i] < 0) continue;
+                    final int offset = clientArraysVBOWriteOffset + clientUpload.offsets[i];
+                    clientUpload.offsets[i] = offset;
                     final Attrib a = currentAttribs[i];
-                    final ByteBuffer slice = a.clientPointer.duplicate();
-                    slice.limit(slice.position() + clientArraysVBOUploadLengths[i]);
-                    RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, offset, slice);
+                    if (clientUpload.lengths[i] > 0) {
+                        final ByteBuffer slice = a.clientPointer.duplicate();
+                        slice.limit(slice.position() + clientUpload.lengths[i]);
+                        RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, offset, slice);
+                    }
                     if (a.integer) {
                         RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, offset);
                     } else {
@@ -938,7 +928,7 @@ public final class VAOManager {
                 }
                 clientArraysVBOWriteOffset += requiredBytes;
                 if (GLSMDebug.isEnabled()) {
-                    GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientArraysVBOOffsets);
+                    GLSMDebug.logClientArrayUpload(totalBytes, clientArraysVBOCapacity, clientArraysVBO, savedVBO, clientUpload.offsets);
                 }
             } finally {
                 GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
@@ -956,7 +946,7 @@ public final class VAOManager {
         if (count <= 0) return 0;
         if (a.stride < 0) return remaining;
         final int stride = a.stride > 0 ? a.stride : a.size * a.typeSizeBytes();
-        final long lastByteExclusive = (long) (first + count - 1) * stride + (long) a.size * a.typeSizeBytes();
+        final long lastByteExclusive = ((long) first + count - 1) * stride + (long) a.size * a.typeSizeBytes();
         return (int) Math.min(remaining, lastByteExclusive);
     }
 

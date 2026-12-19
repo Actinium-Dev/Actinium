@@ -13,14 +13,16 @@ public class DHGenericTransformer {
         transformer.rename("gl_ProjectionMatrix", "iris_ProjectionMatrix");
 
         if (parameters.type == ShaderType.VERTEX) {
-            // Alias of gl_MultiTexCoord1 on 1.15+ for OptiFine
-            // See https://github.com/IrisShaders/Iris/issues/1149
             transformer.rename("gl_MultiTexCoord2", "gl_MultiTexCoord1");
 
             transformer.replaceExpression("gl_MultiTexCoord0", "vec4(0.0, 0.0, 0.0, 1.0)");
             transformer.replaceExpression("gl_MultiTexCoord1", "vec4(_vert_tex_light_coord, 0.0, 1.0)");
 
             replaceGlMultiTexCoordBounded(transformer, 4, 7);
+        } else if (parameters.type == ShaderType.FRAGMENT) {
+            // Generic objects may share a terrain fragment shader but have no block texture.
+            transformer.injectFunction("bool dh_hasTexture() { return false; }");
+            transformer.injectFunction("vec4 dh_sampleTexture() { return vec4(1.0); }");
         }
 
         transformer.rename("gl_Color", "_vert_color");

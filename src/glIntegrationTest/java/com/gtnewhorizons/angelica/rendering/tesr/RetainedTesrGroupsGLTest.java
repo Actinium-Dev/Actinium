@@ -4,6 +4,7 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -11,6 +12,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
@@ -30,6 +32,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
@@ -37,6 +40,7 @@ import java.nio.ByteBuffer;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.COLOR_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.POSITION_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.VERTEX_SIZE;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,6 +136,42 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         assertPixel(CENTER, CENTER, 0, 0, 255, "opaque material color");
         assertPixel(1, 1, 0, 0, 0, "outside the quad coverage");
+    }
+
+    @Test
+    void flushingQueuedTesrsPreservesVertexBindingsForThePendingIndexedDraw() {
+        queue(quadTemplate(0.75f), OPAQUE_BLUE, 0, 0);
+        final Runnable previousFlush = BatchStateGuard.drawFlush;
+        final int vao = GLSMVertexInput.glGenVertexArrays();
+        final int vbo = GLSMBuffers.glGenBuffers();
+        final int ebo = GLSMBuffers.glGenBuffers();
+        try {
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ebo);
+            assertTrue(batcher.hasQueuedGeometry());
+            BatchStateGuard.drawFlush = batcher::flushAndContinue;
+
+            // Check the bindings before an index offset of zero could be read as a null pointer.
+            BatchStateGuard.beforePhysicalDraw();
+
+            assertPixel(CENTER, CENTER, 0, 0, 255, "queued TESR submitted before the indexed draw");
+            assertAll(
+                () -> assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING), "driver VAO"),
+                () -> assertEquals(ebo, GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING), "driver EBO"),
+                () -> assertEquals(vbo, GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING), "driver VBO"),
+                () -> assertEquals(vao, GLSMVertexInput.getBoundVAO(), "GLSM VAO"),
+                () -> assertEquals(ebo, GLSMVertexInput.getBoundEBO(), "GLSM EBO"),
+                () -> assertEquals(vbo, GLSMBuffers.getBoundVBO(), "GLSM VBO"));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            BatchStateGuard.drawFlush = previousFlush;
+            GLSMVertexInput.glBindVertexArray(0);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            GLSMVertexInput.glDeleteVertexArrays(vao);
+            GLSMBuffers.glDeleteBuffers(ebo);
+            GLSMBuffers.glDeleteBuffers(vbo);
+        }
     }
 
     @Test

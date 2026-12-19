@@ -24,6 +24,7 @@ import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.parsing.IrisFunctions;
 import net.coderbot.iris.parsing.IrisOptions;
 import net.coderbot.iris.parsing.VectorType;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
 
 import java.util.Map;
@@ -235,72 +236,51 @@ public class CustomUniforms implements FunctionContext {
 		}
 	}
 
-	/**
-	 * This function will do the following:
-	 * <ul>
-	 *     <li>
-	 *         Remove unused uniforms
-	 *     </li>
-	 *     <li>
-	 *         TODO: Create separate push lists for each renderpass
-	 *     </li>
-	 *     <li>
-	 *         TODO: Sort the others in the correct execution line <p/>
-	 *               note: that if a `EVERY_FRAME` depends on a `EVERY_TICK`, it has to correctly now that it's
-	 *               dependency hasn't updated <br/>
-	 *                  suggestion: set a boolean in the `EVERY_TICK` execution line saying this is a tick
-	 *                  and have it set to false in the `EVERY_FRAME`. Depending on the value, `frameDependencies` or
-	 *                  `allDependencies` lists are used
-	 *     </li>
-	 * </ul>
-	 */
-	public void optimise() {
+    // Inputs precede their consumers, so a reverse pass reaches all indirect dependencies.
+    private void includeDependencies(Set<CachedUniform> used) {
+        for (int i = uniformOrder.size() - 1; i >= 0; i--) {
+            CachedUniform uniform = uniformOrder.get(i);
+            if (used.contains(uniform)) {
+                var dependencies = dependsOn.get(uniform);
+                if (dependencies != null) used.addAll(dependencies);
+            }
+        }
+    }
 
-		Object2IntMap<CachedUniform> dependedByCount = new Object2IntOpenHashMap<>();
+    /** Setup runs before the first frame and its output persists until the pipeline is rebuilt. */
+    public void initializeSetupInputs(Object pass, RealtimeSettings settings) {
+        Set<CachedUniform> used = new ObjectOpenHashSet<>(locationMap.get(pass).keySet());
+        includeDependencies(used);
+        for (CachedUniform uniform : uniformOrder) {
+            if (used.contains(uniform)) {
+                settings.requireReloadForUniform(uniform.getName());
+                uniform.update();
+            }
+        }
+    }
 
-		// Count the times a uniform is depended on
-        for (ObjectArrayList<CachedUniform> dependencies : this.dependsOn.values()) {
-            final var dependenciesSize = dependencies.size();
-            final Object[] dependenciesArray = dependencies.elements();
-            for (int dependencyIndex = 0; dependencyIndex < dependenciesSize; dependencyIndex++) {
-                CachedUniform dependency = (CachedUniform) dependenciesArray[dependencyIndex];
-				dependedByCount.put(dependency, dependedByCount.getInt(dependency) + 1);
-			}
-		}
+    public void optimise() {
+        optimise(RealtimeSettings.NONE);
+    }
 
-		// Count the times a pass depends on a uniform
-		// ensures they wont ever be removed
-		for (Object2IntMap<CachedUniform> map : this.locationMap.values()) {
-			for (CachedUniform cachedUniform : map.keySet()) {
-				dependedByCount.put(cachedUniform, dependedByCount.getInt(cachedUniform) + 1);
-			}
-		}
-
-
-		Set<CachedUniform> unused = new ObjectOpenHashSet<>();
-        final var uniformOrderSize = this.uniformOrder.size();
-        final Object[] uniformOrderArray = this.uniformOrder.elements();
-        for (int i = uniformOrderSize - 1; i >= 0; i--) {
-            CachedUniform uniform = (CachedUniform) uniformOrderArray[i];
-			if (!dependedByCount.containsKey(uniform)) {
-				// not used
-				unused.add(uniform);
-				// remove dependencies
-                ObjectArrayList<CachedUniform> dependencies = this.dependsOn.get(uniform);
-				if (dependencies != null) {
-                    final var dependenciesSize = dependencies.size();
-                    final Object[] dependenciesArray = dependencies.elements();
-                    for (int dependencyIndex = 0; dependencyIndex < dependenciesSize; dependencyIndex++) {
-                        CachedUniform dependency = (CachedUniform) dependenciesArray[dependencyIndex];
-						// reduce count by 1
-						dependedByCount.put(dependency, dependedByCount.getInt(dependency) - 1);
-					}
-				}
-			}
-		}
-
-		this.uniformOrder.removeAll(unused);
-	}
+    public void optimise(RealtimeSettings settings) {
+        Set<CachedUniform> used = new ObjectOpenHashSet<>();
+        if (!settings.isEmpty()) {
+            // Terrain programs can bind settings and derived expressions after pipeline creation.
+            for (CachedUniform uniform : uniformOrder) {
+                var dependencies = dependsOn.get(uniform);
+                if (uniform.getName().startsWith(RealtimeSettings.UNIFORM_PREFIX)
+                        || (dependencies != null && dependencies.stream().anyMatch(used::contains))) {
+                    used.add(uniform);
+                }
+            }
+        }
+        for (var locations : locationMap.values()) {
+            used.addAll(locations.keySet());
+        }
+        includeDependencies(used);
+        uniformOrder.retainAll(used);
+    }
 
 	@Override
 	public boolean hasVariable(String name) {

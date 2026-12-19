@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,8 @@ import org.lwjgl.opengl.GL30;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class VertexArrayBindingGLTest extends GLStateManagerIntegrationFixture {
     @BeforeAll
@@ -52,6 +55,32 @@ class VertexArrayBindingGLTest extends GLStateManagerIntegrationFixture {
             GLSMVertexInput.glDeleteVertexArrays(second);
             GLSMBuffers.glDeleteBuffers(firstElement);
             GLSMBuffers.glDeleteBuffers(secondElement);
+        }
+    }
+
+    @Test
+    void failedStateFlushRestoresTheElementBufferOnTheSameArray() {
+        final Runnable previousFlush = BatchStateGuard.flush;
+        final int array = GLSMVertexInput.glGenVertexArrays();
+        final int indices = GLSMBuffers.glGenBuffers();
+        final IllegalStateException failure = new IllegalStateException("Batch upload failed");
+        try {
+            GLSMVertexInput.glBindVertexArray(array);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices);
+            BatchStateGuard.flush = () -> {
+                GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
+                throw failure;
+            };
+
+            assertSame(failure, assertThrows(IllegalStateException.class, BatchStateGuard::beforeChange));
+            assertFalse(BatchStateGuard.isSuspended());
+            assertNativeBindings(array, indices);
+            assertEquals(indices, GLSMVertexInput.getBoundEBO());
+        } finally {
+            BatchStateGuard.flush = previousFlush;
+            GLSMVertexInput.glBindVertexArray(0);
+            GLSMVertexInput.glDeleteVertexArrays(array);
+            GLSMBuffers.glDeleteBuffers(indices);
         }
     }
 

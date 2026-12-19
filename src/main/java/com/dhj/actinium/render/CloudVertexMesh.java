@@ -825,7 +825,25 @@ final class CloudVertexMesh {
         return indices;
     }
 
-    void deleteEbo() {
+    void delete() {
+        // pendingUpload aliases one of the two buffers owned by this mesh.
+        discardPendingUpload();
+        discardPendingReorder();
+        MemoryUtilities.memFree(emitBuffer);
+        emitBuffer = null;
+        emitBufferAddr = 0;
+        emitBufferCapacity = 0;
+        writeAddr = writeEnd = 0;
+        MemoryUtilities.memFree(sortedBuffer);
+        sortedBuffer = null;
+        sortedBufferAddr = 0;
+        sortedBufferCapacity = 0;
+
+        deleteVao();
+        deleteEbo();
+    }
+
+    private void deleteEbo() {
         if (eboId != -1) {
             GLSMBuffers.glDeleteBuffers(eboId);
             eboId = -1;
@@ -833,7 +851,7 @@ final class CloudVertexMesh {
         }
     }
 
-    void deleteVao() {
+    private void deleteVao() {
         if (vao != null) {
             vao.delete();
             vao = null;

@@ -245,10 +245,10 @@ public class Uniforms {
     }
 
     /**
-     * Reciprocal length of the modelview bottom row, which is the scale GL applies to normals for
+     * Reciprocal length of the inverse modelview's third row, which is the scale GL applies to normals for
      * GL_RESCALE_NORMAL. A degenerate matrix keeps the factor at 1 instead of dividing by zero.
      */
-    static float rescaleFactor(Matrix3f normalMatrix, Vector3f scratch) {
+    public static float rescaleFactor(Matrix3f normalMatrix, Vector3f scratch) {
         final float f = normalMatrix.getColumn(2, scratch).lengthSquared();
         return f > 1.0e-12f ? 1.0f / (float) Math.sqrt(f) : 1.0f;
     }

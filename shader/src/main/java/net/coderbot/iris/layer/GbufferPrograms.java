@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.state.MultiListenerNotifier;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
@@ -23,7 +24,7 @@ public class GbufferPrograms {
 	private static boolean entityLoop;
 	private static boolean blockEntities;
 	private static boolean outline;
-	private static Runnable phaseChangeListener;
+	private static final MultiListenerNotifier phaseChangeListener = new MultiListenerNotifier();
 	private static WorldRenderingPhase overridePhase;
 	private static Boolean declaredTranslucent;
 	private static SpecialCondition currentSpecial;
@@ -86,7 +87,7 @@ public class GbufferPrograms {
 	};
 	
 	static {
-		StateUpdateNotifiers.phaseChangeNotifier = listener -> phaseChangeListener = listener;
+		StateUpdateNotifiers.phaseChangeNotifier = phaseChangeListener;
 	}
 	
 	private static void checkReentrancy() {
@@ -131,8 +132,11 @@ public class GbufferPrograms {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call endEntities when entities = false");
 		}
 
-		setPhase(WorldRenderingPhase.NONE);
-		entities = false;
+		try {
+			setPhase(WorldRenderingPhase.NONE);
+		} finally {
+			entities = false;
+		}
 	}
 
 	public static void beginOutline() {
@@ -162,8 +166,11 @@ public class GbufferPrograms {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call endBlockEntities when blockEntities = false");
 		}
 
-		setPhase(WorldRenderingPhase.NONE);
-		blockEntities = false;
+		try {
+			setPhase(WorldRenderingPhase.NONE);
+		} finally {
+			blockEntities = false;
+		}
 	}
 
 	/**
@@ -499,9 +506,7 @@ public class GbufferPrograms {
 	}
 
 	public static void runPhaseChangeNotifier() {
-		if (phaseChangeListener != null) {
-			phaseChangeListener.run();
-		}
+		phaseChangeListener.run();
 	}
 	
 	public static void init() {

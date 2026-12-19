@@ -9,15 +9,6 @@ import net.minecraft.client.resources.I18n;
 import net.minecraft.util.ResourceLocation;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 
-/**
- * Class serving as abstraction and
- * centralization for common GUI
- * rendering/other code calls.
- *
- * Helps allow for easier portability
- * to Minecraft 1.17 by abstracting
- * some code that will be changed.
- */
 public final class GuiUtil {
 	public static final ResourceLocation IRIS_WIDGETS_TEX = new ResourceLocation("iris", "textures/gui/widgets.png");
 	private static final String ELLIPSIS = "...";
@@ -28,10 +19,20 @@ public final class GuiUtil {
 		return Minecraft.getMinecraft();
 	}
 
-	/**
-	 * Binds Iris's widgets texture to be
-	 * used for succeeding draw calls.
-	 */
+	public static int scrollingTextX(int center, int left, int right, int textWidth, long elapsedMillis) {
+		int overflow = textWidth - (right - left);
+		if (overflow <= 0) {
+			return Math.clamp(center - textWidth / 2, left, right - textWidth);
+		}
+
+		// Pause at both ends so version suffixes remain readable.
+		long travel = overflow * 30L;
+		long halfCycle = travel + 1000L;
+		long phase = elapsedMillis % (2 * halfCycle);
+		long offset = Math.clamp(halfCycle - Math.abs(phase - halfCycle) - 500L, 0L, travel);
+		return left - (int) (offset / 30L);
+	}
+
 	public static void bindIrisWidgetsTexture() {
 		client().getTextureManager().bindTexture(IRIS_WIDGETS_TEX);
 	}
@@ -48,11 +49,10 @@ public final class GuiUtil {
 	 * @param disabled Whether the button should use the "disabled" texture
 	 */
 	public static void drawButton(int x, int y, int width, int height, boolean hovered, boolean disabled) {
-		// Half sizes are not exact when width or height is odd, but that case is handled within the draw calls.
+
 		final int halfWidth = width / 2;
         final int halfHeight = height / 2;
 
-		// V offset for which button texture to use
         final int vOffset = disabled ? 46 : hovered ? 86 : 66;
 
 		GLSMBlend.glBlendColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -60,13 +60,12 @@ public final class GuiUtil {
 
         GLStateManager.enableTexture();
 
-		// Top left section
 		Gui.drawModalRectWithCustomSizedTexture(x, y, 0, vOffset, halfWidth, halfHeight, 256, 256);
-		// Top right section
+
 		Gui.drawModalRectWithCustomSizedTexture(x + halfWidth, y, 200 - (width - halfWidth), vOffset, width - halfWidth, halfHeight, 256, 256);
-		// Bottom left section
+
 		Gui.drawModalRectWithCustomSizedTexture(x, y + halfHeight, 0, vOffset + (20 - (height - halfHeight)), halfWidth, height - halfHeight, 256, 256);
-		// Bottom right section
+
 		Gui.drawModalRectWithCustomSizedTexture(x + halfWidth, y + halfHeight, 200 - (width - halfWidth), vOffset + (20 - (height - halfHeight)), width - halfWidth, height - halfHeight, 256, 256);
 	}
 
@@ -78,15 +77,14 @@ public final class GuiUtil {
 		final int borderColor = 0xDEDEDEDE;
 		final int innerColor = 0xDE000000;
 
-		// Top border section
         Gui.drawRect(x, y, x + width, y + 1, borderColor);
-		// Bottom border section
+
 		Gui.drawRect(x, (y + height) - 1, x + width, y + height, borderColor);
-		// Left border section
+
 		Gui.drawRect(x, y + 1, x + 1, (y + height) - 1, borderColor);
-		// Right border section
+
 		Gui.drawRect((x + width) - 1, y + 1, x + width, (y + height) - 1, borderColor);
-		// Inner section
+
 		Gui.drawRect(x + 1, y + 1, (x + width) - 1, (y + height) - 1, innerColor);
 	}
 

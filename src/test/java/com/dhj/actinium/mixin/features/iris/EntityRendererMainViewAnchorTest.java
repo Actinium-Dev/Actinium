@@ -13,18 +13,10 @@ import java.io.InputStream;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Locks where the main-view frustum reaches the shadow replay.
- *
- * <p>{@code renderEntities} runs from {@code renderWorldPass}, not from {@code renderWorld}: an
- * injection anchored on the call inside {@code renderWorld} never applies, and the mixin would fail
- * the whole class when the configuration asks for it. The handler also has to take the pass method's
- * parameters before the callback, otherwise Mixin refuses the signature.</p>
- */
+/** The main view publishes its frustum before each entity pass and draws mod geometry on return. */
 class EntityRendererMainViewAnchorTest {
 
     private static final String RENDER_GLOBAL = "net/minecraft/client/renderer/RenderGlobal";
@@ -40,10 +32,11 @@ class EntityRendererMainViewAnchorTest {
         final ClassNode entityRenderer = readClass(EntityRenderer.class);
         final MethodNode world = findMethod(entityRenderer, "renderWorld", "(FJ)V");
         assertNotNull(world, "renderWorld must still exist");
-        assertFalse(containsRenderEntities(world),
+        assertEquals(0, countRenderEntities(world),
             "renderWorld does not render entities; anchoring there makes the injection unapplicable");
 
-        final AnnotationNode inject = findInjectAnnotation(readClass(EntityRendererIrisMixin.class));
+        final MethodNode handler = findMethod(readClass(EntityRendererIrisMixin.class), HANDLER, HANDLER_DESC);
+        final AnnotationNode inject = findInjectAnnotation(handler);
         assertNotNull(inject, "the handler must carry the injection that publishes the frustum");
         final String target = (String) annotationValue(inject, "method");
         assertNotNull(target);
@@ -53,7 +46,7 @@ class EntityRendererMainViewAnchorTest {
         final int paren = target.indexOf('(');
         final MethodNode anchored = findMethod(entityRenderer, target.substring(0, paren), target.substring(paren));
         assertNotNull(anchored, "the anchored method must exist on the target class");
-        assertTrue(containsRenderEntities(anchored), "the anchored method has to contain the entity call site");
+        assertTrue(countRenderEntities(anchored) > 0, "the anchored method has to contain the entity call site");
     }
 
     @Test
@@ -64,22 +57,39 @@ class EntityRendererMainViewAnchorTest {
         assertEquals(Opcodes.ACC_PRIVATE, handler.access & Opcodes.ACC_PRIVATE);
     }
 
-    private static boolean containsRenderEntities(MethodNode method) {
+    @Test
+    void worldDrawStageRunsOnReturnFromBothForgePassesIncludingSkippedTesrs() throws Exception {
+        MethodNode handler = findMethod(readClass(EntityRendererIrisMixin.class), "actinium$drawAfterEntities",
+            "(IFJLorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V");
+        AnnotationNode inject = findInjectAnnotation(handler);
+        assertNotNull(inject);
+        assertEquals("renderWorldPass(IFJ)V", annotationValue(inject, "method"));
+        AnnotationNode at = (AnnotationNode) annotationValue(inject, "at");
+        assertEquals("INVOKE", annotationValue(at, "value"));
+        assertEquals("L" + RENDER_GLOBAL + ";" + RENDER_ENTITIES + RENDER_ENTITIES_DESC, annotationValue(at, "target"));
+        assertEquals("AFTER", ((String[]) annotationValue(at, "shift"))[1]);
+        MethodNode worldPass = findMethod(readClass(EntityRenderer.class), "renderWorldPass", "(IFJ)V");
+        int callSites = countRenderEntities(worldPass);
+        assertEquals(2, callSites, "Both Forge passes must reach the world draw stage");
+        assertEquals(callSites, annotationValue(inject, "require"));
+    }
+
+    private static int countRenderEntities(MethodNode method) {
+        int count = 0;
         for (var instruction : method.instructions) {
             if (instruction instanceof MethodInsnNode call
                 && call.getOpcode() == Opcodes.INVOKEVIRTUAL
                 && call.owner.equals(RENDER_GLOBAL)
                 && call.name.equals(RENDER_ENTITIES)
                 && call.desc.equals(RENDER_ENTITIES_DESC)) {
-                return true;
+                count++;
             }
         }
-        return false;
+        return count;
     }
 
-    private static AnnotationNode findInjectAnnotation(ClassNode mixin) {
-        final MethodNode handler = findMethod(mixin, HANDLER, HANDLER_DESC);
-        assertNotNull(handler, "the handler has to take (int, float, long, CallbackInfo, ICamera)");
+    private static AnnotationNode findInjectAnnotation(MethodNode handler) {
+        assertNotNull(handler);
         final List<AnnotationNode> annotations = handler.visibleAnnotations != null
             ? handler.visibleAnnotations : handler.invisibleAnnotations;
         if (annotations == null) {

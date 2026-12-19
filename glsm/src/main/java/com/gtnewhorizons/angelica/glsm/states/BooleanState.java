@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm.states;
 
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
 import com.gtnewhorizons.angelica.glsm.hardware.HardwareQuirk;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
@@ -36,11 +37,11 @@ public class BooleanState implements ISettableState<BooleanState> {
     }
 
     protected boolean tracksStateWhenCacheBypassed() {
-        return false;
+        return RenderSystem.isRasterCapabilityEmulated(glCap);
     }
 
     protected boolean forwardsToBackend() {
-        return !ffpStateOnly;
+        return !ffpStateOnly && !RenderSystem.isRasterCapabilityEmulated(glCap);
     }
 
     /** Re-applies the cached enable state to the backend; used when replaying state onto a fresh GL context. */
@@ -79,14 +80,15 @@ public class BooleanState implements ISettableState<BooleanState> {
                 this.enabled = enabled;
                 onEnabledChanged();
             }
-            if (forwardsToBackend()) {
+            final boolean forwarded = forwardsToBackend();
+            if (forwarded) {
                 if (enabled) {
                     RENDER_BACKEND.enable(this.glCap);
                 } else {
                     RENDER_BACKEND.disable(this.glCap);
                 }
             }
-            CaptureChanges.capability(glCap, previous, enabled, forwardsToBackend());
+            CaptureChanges.capability(glCap, previous, enabled, forwarded);
         }
     }
 

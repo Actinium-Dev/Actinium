@@ -23,9 +23,15 @@ import static org.lwjgl.sdl.SDLInit.SDL_Init;
 import static org.lwjgl.sdl.SDLInit.SDL_Quit;
 import static org.lwjgl.sdl.SDLVideo.SDL_CreateWindow;
 import static org.lwjgl.sdl.SDLVideo.SDL_DestroyWindow;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_CONTEXT_PROFILE_CORE;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_CONTEXT_PROFILE_MASK;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_ResetAttributes;
+import static org.lwjgl.sdl.SDLVideo.SDL_GL_SetAttribute;
 import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_HIDDEN;
 import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_OPENGL;
 
@@ -75,6 +81,10 @@ public abstract class GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void createGlContext() {
+        createGlContext(false);
+    }
+
+    static void createGlContext(boolean coreProfile) {
         ClientRenderThread.bind(Thread.currentThread());
         if (Launch.blackboard == null) Launch.blackboard = new Object2ObjectOpenHashMap<>();
         Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
@@ -82,6 +92,20 @@ public abstract class GLStateManagerIntegrationFixture {
         if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         WindowBackends.useSdl();
         assertTrue(SDL_Init(SDL_INIT_VIDEO), () -> sdlError("SDL_Init"));
+        try {
+            if (coreProfile) {
+                assertTrue(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3), () -> sdlError("GL major version"));
+                assertTrue(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3), () -> sdlError("GL minor version"));
+                assertTrue(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE),
+                    () -> sdlError("GL core profile"));
+            }
+            createWindowAndContext();
+        } finally {
+            if (coreProfile) SDL_GL_ResetAttributes();
+        }
+    }
+
+    private static void createWindowAndContext() {
         window = SDL_CreateWindow(
             "Actinium GLSM integration", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         assertNotEquals(MemoryUtil.NULL, window, () -> sdlError("SDL_CreateWindow"));

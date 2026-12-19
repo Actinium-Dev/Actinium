@@ -122,11 +122,16 @@ public class StandardMacros {
 		define(standardDefines, "IS_ACTINIUM");
 		if (IrisDebugOptions.defineIsIris()) {
 			define(standardDefines, "IS_IRIS");
+			// Iris 1.10.4 introduced the player and vehicle inputs for water simulation.
+			define(standardDefines, "IRIS_VERSION", "11004");
 		}
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");
+			if (DHCompat.supportsTextures()) {
+				define(standardDefines, "DISTANT_HORIZONS_TEXTURES");
+			}
 		}
 
 		define(standardDefines, "DH_BLOCK_UNKNOWN", String.valueOf(0));

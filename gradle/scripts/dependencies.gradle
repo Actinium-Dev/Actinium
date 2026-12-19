@@ -109,8 +109,7 @@ dependencies {
     glIntegrationTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
 //    modRuntimeOnly 'curse.maven:catalogue-vintage-1465746:7872634'
-//    compileOnly 'maven.modrinth:DistantHorizonsApi:5.1.0'
-    modImplementation "curse.maven:distant-horizons-508933:10154136"  // Distant Horizons 3.3.3-1.12.2 (first release with b15b57cf/ae21a1a0: DH binds IIrisAccessor itself and drives its own LOD passes)
+    modImplementation "curse.maven:distant-horizons-508933:10154136"  // Distant Horizons 3.4.1-1.12.2 (API 7.3)
     // XaeroLib and both maps are needed together to reproduce #175.
     modCompileOnly 'curse.maven:xaerolib-1417462:8849823'
     modCompileOnly 'curse.maven:xaeros-minimap-263420:8863814'

@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import org.junit.jupiter.api.AfterEach;
@@ -311,6 +312,54 @@ class ClientArrayStateIntegrationTest extends GLStateManagerIntegrationFixture {
 
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError(), "arrays without an attribute location must not reach the driver");
         drainDriverErrors();
+    }
+
+    @Test
+    void interleavedPointersShareTheUploadedRangeAcrossDraws() {
+        final int vao = GLSMVertexInput.glGenVertexArrays();
+        final int stride = 28;
+        final ByteBuffer data = BufferUtils.createByteBuffer(5 * stride);
+        final ByteBuffer uploaded = BufferUtils.createByteBuffer(data.capacity() - 1);
+        ShaderManager.getInstance().enable();
+        GLSMVertexInput.glBindVertexArray(vao);
+        try {
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            GLSMVertexInput.glVertexPointer(3, GL11.GL_FLOAT, stride, data);
+            GLSMVertexInput.glTexCoordPointer(2, GL11.GL_FLOAT, stride, data.position(12));
+            GLSMVertexInput.glColorPointer(4, GL11.GL_UNSIGNED_BYTE, stride, data.position(20));
+            GLSMVertexInput.glNormalPointer(GL11.GL_BYTE, stride, data.position(24));
+            GLSMVertexInput.glEnableClientState(GL11.GL_VERTEX_ARRAY);
+            GLSMVertexInput.glEnableClientState(GL11.GL_TEXTURE_COORD_ARRAY);
+            GLSMVertexInput.glEnableClientState(GL11.GL_COLOR_ARRAY);
+            GLSMVertexInput.glEnableClientState(GL11.GL_NORMAL_ARRAY);
+
+            for (int draw = 0; draw < 3; draw++) {
+                data.clear();
+                for (int v = 0; v < 5; v++) {
+                    data.putFloat(v).putFloat(draw).putFloat(0).putFloat(0).putFloat(1);
+                    data.putInt(0xff00ffff).put((byte) draw).put((byte) v).put((byte) 127).put((byte) 0);
+                }
+                data.flip();
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 1, 4);
+
+                assertEquals(0, GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING));
+                final long base = GL20.glGetVertexAttribPointer(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER);
+                final int stream = GL20.glGetVertexAttribi(POSITION, GL20.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+                assertEquals(base + 12, GL20.glGetVertexAttribPointer(Usage.PRIMARY_UV.getAttributeLocation(), GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
+                assertEquals(base + 20, GL20.glGetVertexAttribPointer(Usage.COLOR.getAttributeLocation(), GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
+                assertEquals(base + 24, GL20.glGetVertexAttribPointer(Usage.NORMAL.getAttributeLocation(), GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER));
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, stream);
+                GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, base, uploaded);
+                assertEquals(data.slice(0, uploaded.capacity()), uploaded);
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        } finally {
+            ShaderManager.getInstance().disable();
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            GLSMVertexInput.glBindVertexArray(0);
+            GLSMVertexInput.glDeleteVertexArrays(vao);
+        }
     }
 
     @Test

@@ -335,10 +335,14 @@ public class ShaderTransformer {
 
             final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
-            types.put(type, transformer);
+            // Reindex the pruned tree before DH injects helpers. The cached insertion point may have been removed.
+            types.put(type, patchType == Patch.DH_TERRAIN ? new Transformer(parsedShader.full()) : transformer);
             prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
         }
         CompatibilityTransformer.transformGrouped(types, parameters);
+        if (patchType == Patch.DH_TERRAIN) {
+            DHTerrainTransformer.connectTextureInputs(types);
+        }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             SamplerAliasDeduplicator.transformGrouped(types, parameters);
         }

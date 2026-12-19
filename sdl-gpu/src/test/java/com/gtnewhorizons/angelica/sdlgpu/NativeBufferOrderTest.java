@@ -696,6 +696,65 @@ class NativeBufferOrderTest {
     }
 
     @Test
+    void computeWritesShaderPackBuffersAlongsideVoxelizationInputs() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                layout(std430, binding = 0) writeonly buffer First { uint first; };
+                layout(std430, binding = 8) writeonly buffer Middle { uint middle; };
+                layout(std430, binding = 12) writeonly buffer Last { uint last; };
+                layout(std430, binding = 16) readonly buffer Vertices { uint vertex; };
+                layout(std430, binding = 17) readonly buffer Ranges { uint rangeStart; };
+                void main() {
+                    first = vertex;
+                    middle = rangeStart;
+                    last = vertex + rangeStart;
+                }
+                """);
+            link(program);
+            backend.useProgram(program);
+            int first = ssbo(0, 0);
+            int middle = ssbo(8, 0);
+            int last = ssbo(backend.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) - 1, 0);
+            ssbo(16, 23);
+            ssbo(17, 41);
+            backend.dispatchCompute(1, 1, 1);
+            assertAll(
+                () -> assertEquals(23, readWord(first)),
+                () -> assertEquals(41, readWord(middle)),
+                () -> assertEquals(64, readWord(last)));
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
+    void fragmentStorageOverflowFailsAtLink() {
+        int limit = backend.getInteger(GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS);
+        StringBuilder source = new StringBuilder("#version 430 core\n");
+        StringBuilder sum = new StringBuilder("0.0");
+        for (int i = 0; i <= limit; i++) {
+            source.append("layout(std430, binding = %d) readonly buffer B%d { float v%d; };\n".formatted(i, i, i));
+            sum.append(" + v").append(i);
+        }
+        source.append("out vec4 pixel;\nvoid main() { pixel = vec4(").append(sum).append("); }\n");
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL20.GL_FRAGMENT_SHADER, source.toString());
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_FALSE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+            String log = backend.getProgramInfoLog(program, 4096);
+            assertTrue(log.contains("fragment shader reads " + (limit + 1) + " storage buffers"), log);
+        } finally {
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
     void dispatchReadsEarlierInputAndCompletesBeforeOutputRewrite() {
         backend.useProgram(compute);
         int sum = ssbo(2, 1);

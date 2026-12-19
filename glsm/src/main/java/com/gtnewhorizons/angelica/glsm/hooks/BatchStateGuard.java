@@ -2,8 +2,12 @@ package com.gtnewhorizons.angelica.glsm.hooks;
 
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
+import org.lwjgl.opengl.GL15;
 
 import java.util.function.BooleanSupplier;
 
@@ -12,7 +16,7 @@ public final class BatchStateGuard {
     public static Runnable flush;
     /** Drains deferred geometry before the host submits a blended immediate draw. */
     public static Runnable drawFlush;
-    /** Host predicate: whether the current draw may be batched, so a program change has to wait. */
+    /** A program change must wait while the host can batch the current draw. */
     public static volatile BooleanSupplier batchingAllowed = () -> false;
     private static int suspended;
 
@@ -35,9 +39,7 @@ public final class BatchStateGuard {
         DeferredTextureBinding.consume();
     }
 
-    /**
-     * Orders deferred geometry before vertex-input preparation; FFP consumes the texture binding.
-     */
+    /** Orders deferred geometry without consuming the texture binding needed by FFP. */
     public static void beforePhysicalDraw() {
         run(drawFlush);
     }
@@ -48,10 +50,25 @@ public final class BatchStateGuard {
         final CommandRecorder recorder = DisplayListManager.isRecording() ? DisplayListManager.pauseRecording() : null;
         suspend();
         try {
-            action.run();
+            flushPreservingVertexBindings(action);
         } finally {
             resume();
             if (recorder != null) DisplayListManager.resumeRecording(recorder);
+        }
+    }
+
+    private static void flushPreservingVertexBindings(Runnable action) {
+        final GLContextState context = GLStateManager.ctx();
+        final int vao = context.boundVAO;
+        final int ebo = context.vaos.boundEBO;
+        final int vbo = context.boundVBO;
+        try {
+            action.run();
+        } finally {
+            // An indexed draw may already hold a byte offset into the caller's VAO-specific element buffer.
+            if (context.boundVAO != vao) GLSMVertexInput.glBindVertexArray(vao);
+            if (context.vaos.boundEBO != ebo) GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ebo);
+            if (context.boundVBO != vbo) GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
         }
     }
 }

@@ -12,8 +12,11 @@ import com.gtnewhorizons.angelica.rendering.tesr.ShadowReceiver;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
 import com.gtnewhorizons.angelica.rendering.tesr.VanillaEntityEffects;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.PipelineManager;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.entity.RenderManager;
@@ -28,6 +31,7 @@ import org.lwjgl.opengl.GL11;
 
 /** Reuses block positions and emits one instance per vanilla shadow receiver. */
 public final class EntityShadowRendererImpl implements EntityShadowRenderer {
+    private static final NamespacedId ENTITY_SHADOW = new NamespacedId("minecraft", "entity_shadow");
     private final MutableBlockPos receiver = new MutableBlockPos();
 
     @Override
@@ -37,6 +41,28 @@ public final class EntityShadowRendererImpl implements EntityShadowRenderer {
         final WorldRenderingPipeline pipeline = pipelines == null ? null : pipelines.getPipelineNullable();
         if (pipeline != null && pipeline.shouldDisableVanillaEntityShadows()) return;
 
+        if (pipeline instanceof DeferredWorldRenderingPipeline) {
+            drawTagged(manager, shadowSize, entity, x, y, z, shadowAlpha, partialTicks);
+        } else {
+            draw(manager, shadowSize, entity, x, y, z, shadowAlpha, partialTicks);
+        }
+    }
+
+    void drawTagged(RenderManager manager, float shadowSize, Entity entity, double x, double y, double z,
+                    float shadowAlpha, float partialTicks) {
+        // Both instances and streamed vertices capture the ID before their batch is flushed.
+        CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+        state.pushCurrentEntityAndItem();
+        try {
+            state.setCurrentNamedEntity(ENTITY_SHADOW);
+            draw(manager, shadowSize, entity, x, y, z, shadowAlpha, partialTicks);
+        } finally {
+            state.popCurrentEntityAndItem();
+        }
+    }
+
+    private void draw(RenderManager manager, float shadowSize, Entity entity, double x, double y, double z,
+                      float shadowAlpha, float partialTicks) {
         GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         final ShadowInstanceWriter writer = ModelPartBatcher.INSTANCE.beginEntityShadow(manager.renderEngine);
         if (writer == null) {

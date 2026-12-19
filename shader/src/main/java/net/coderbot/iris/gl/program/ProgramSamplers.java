@@ -28,12 +28,10 @@ import java.util.function.IntSupplier;
 public class ProgramSamplers {
 	private static ProgramSamplers active;
 	private final ImmutableList<SamplerBinding> samplerBindings;
-	private final ImmutableList<ValueUpdateNotifier> notifiersToReset;
     private ObjectArrayList<GlUniform1iCall> initializer;
 
-    private ProgramSamplers(ImmutableList<SamplerBinding> samplerBindings, ImmutableList<ValueUpdateNotifier> notifiersToReset, ObjectArrayList<GlUniform1iCall> initializer) {
+    private ProgramSamplers(ImmutableList<SamplerBinding> samplerBindings, ObjectArrayList<GlUniform1iCall> initializer) {
 		this.samplerBindings = samplerBindings;
-		this.notifiersToReset = notifiersToReset;
 		this.initializer = initializer;
 	}
 
@@ -71,15 +69,18 @@ public class ProgramSamplers {
     }
 
     public void removeListeners() {
+        if (active != this) {
+            return;
+        }
         active = null;
 
-        for (ValueUpdateNotifier notifier : notifiersToReset) {
-            notifier.setListener(null);
+        for (SamplerBinding samplerBinding : samplerBindings) {
+            samplerBinding.removeListener();
         }
     }
 
 	public void update() {
-		if (active != null) {
+		if (active != null && active != this) {
 			active.removeListeners();
 		}
 
@@ -96,22 +97,20 @@ public class ProgramSamplers {
 			initializer = null;
 		}
 
-		// We need to keep the active texture intact, since if we mess it up
-		// in the middle of RenderType setup, bad things will happen.
-		int activeTexture = GLStateManager.getActiveTextureUnit();
-
-		for (SamplerBinding samplerBinding : samplerBindings) {
-			samplerBinding.update();
+		int activeTexture = GLStateManager.getActiveTextureUnitForServerState();
+		try {
+			for (SamplerBinding samplerBinding : samplerBindings) {
+				samplerBinding.update();
+			}
+		} finally {
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
 		}
-
-		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
 	}
 
 	public static final class Builder implements SamplerHolder {
 		private final int program;
         private final IntSet reservedTextureUnits;
 		private final ImmutableList.Builder<SamplerBinding> samplers;
-		private final ImmutableList.Builder<ValueUpdateNotifier> notifiersToReset;
         private final ObjectArrayList<GlUniform1iCall> calls;
 		private int remainingUnits;
 		private int nextUnit;
@@ -120,7 +119,6 @@ public class ProgramSamplers {
 			this.program = program;
             this.reservedTextureUnits = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(reservedTextureUnits));
 			this.samplers = ImmutableList.builder();
-			this.notifiersToReset = ImmutableList.builder();
             this.calls = new ObjectArrayList<>();
 
 			int maxTextureUnits = SamplerLimits.get().getMaxTextureUnits();
@@ -153,7 +151,6 @@ public class ProgramSamplers {
 				int location = RenderSystem.getUniformLocation(program, name);
 
 				if (location == -1) {
-					// There's no active sampler with this particular name in the program.
 					continue;
 				}
 
@@ -174,10 +171,6 @@ public class ProgramSamplers {
 				throw new IllegalStateException("Texture unit 0 is already used.");
 			}
 
-			if (notifier != null) {
-				notifiersToReset.add(notifier);
-			}
-
 			return addDynamicSampler(type, texture, sampler, true, notifier, names);
 		}
 
@@ -188,7 +181,6 @@ public class ProgramSamplers {
 
 		@Override
 		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			notifiersToReset.add(notifier);
 			return addDynamicSampler(type, texture, sampler, false, notifier, names);
 		}
 
@@ -197,11 +189,9 @@ public class ProgramSamplers {
 				int location = RenderSystem.getUniformLocation(program, name);
 
 				if (location == -1) {
-					// There's no active sampler with this particular name in the program.
 					continue;
 				}
 
-				// Make sure that we aren't out of texture units.
 				if (remainingUnits <= 0) {
 					throw new IllegalStateException("No more available texture units while activating sampler " + name);
 				}
@@ -229,7 +219,7 @@ public class ProgramSamplers {
 		}
 
 		public ProgramSamplers build() {
-			return new ProgramSamplers(samplers.build(), notifiersToReset.build(), calls);
+			return new ProgramSamplers(samplers.build(), calls);
 		}
 	}
 

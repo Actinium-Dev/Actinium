@@ -176,8 +176,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void finish() {GL11C.glFinish();}
 
     private static boolean capAllowed(int cap) {
-        if (!RenderSystem.isGLES()) return true;
-        return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        if (RenderSystem.isGLES()) return GLESCaps.isCapAllowed(cap, true, RenderSystem.hasClipCullDistance());
+        return !RenderSystem.isRasterCapabilityEmulated(cap);
     }
 
     @Override
@@ -1780,6 +1780,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void getCompressedTextureImage(int texture, int level, ByteBuffer pixels) {
         GL45C.glGetCompressedTextureImage(texture, level, pixels);
+    }
+
+    @Override
+    public long availableVideoMemoryBytes() {
+        return availableVideoMemoryBytes(caps != null && caps.GL_ATI_meminfo, caps != null && caps.GL_NVX_gpu_memory_info);
     }
 
     @Override

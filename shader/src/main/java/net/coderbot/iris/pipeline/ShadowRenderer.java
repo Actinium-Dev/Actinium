@@ -398,7 +398,8 @@ public class ShadowRenderer {
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
 
-			Matrix4fc projView = ((shouldRenderDH && DHCompat.hasRenderingEnabled()) ? DHCompat.getProjection() : RenderingState.INSTANCE.getProjectionMatrix());
+			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled()
+				? DHCompat.getProjection() : CapturedRenderingState.INSTANCE.getGbufferProjection();
 
 			if (hasSafeZone) {
 				BoxCuller distanceCuller = new BoxCuller(halfPlaneLength * renderMultiplier);
@@ -539,8 +540,8 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("build geometry");
 
-		setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
 		try {
+			setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
             final var renderedEntitiesListSize = renderedEntitiesList.size();
             final Object[] renderedEntitiesListArray = renderedEntitiesList.elements();
             for (int entityIndex = 0; entityIndex < renderedEntitiesListSize; entityIndex++) {
@@ -548,7 +549,8 @@ public class ShadowRenderer {
 				renderManager.renderEntityStatic(entity, tickDelta, false);
 			}
 		} finally {
-			teardownEntityShadowState();
+			// The batch hook can fail after setup has entered the entity phase.
+			if (entityShadowPhaseActive) teardownEntityShadowState();
 		}
 
 		renderedShadowEntities = renderedEntitiesList.size();
@@ -560,6 +562,8 @@ public class ShadowRenderer {
     private double savedRenderPosX, savedRenderPosY, savedRenderPosZ;
     private double savedViewerPosX, savedViewerPosY, savedViewerPosZ;
     private boolean savedRenderShadow;
+    private boolean entityShadowPhaseActive;
+    private WorldRenderingPhase savedShadowPhase;
     private int savedMatrixMode;
     private final Matrix4f savedRenderingStateModelView = new Matrix4f();
     private final Matrix4f savedRenderingStateProjection = new Matrix4f();
@@ -574,68 +578,119 @@ public class ShadowRenderer {
         savedViewerPosZ = renderManager.viewerPosZ;
         savedRenderShadow = renderManager.isRenderShadow();
 
-        renderManager.setRenderPosition(cameraX, cameraY, cameraZ);
-        renderManager.viewerPosX = cameraX;
-        renderManager.viewerPosY = cameraY;
-        renderManager.viewerPosZ = cameraZ;
-        renderManager.setRenderShadow(false);
+        try {
+            renderManager.setRenderPosition(cameraX, cameraY, cameraZ);
+            renderManager.viewerPosX = cameraX;
+            renderManager.viewerPosY = cameraY;
+            renderManager.viewerPosZ = cameraZ;
+            renderManager.setRenderShadow(false);
 
-        IrisGlDebug.logShadowEntityState(
-            "setup",
-            cameraX,
-            cameraY,
-            cameraZ,
-            renderManager.renderPosX,
-            renderManager.renderPosY,
-            renderManager.renderPosZ,
-            renderManager.viewerPosX,
-            renderManager.viewerPosY,
-            renderManager.viewerPosZ,
-            renderedEntitiesList.size()
-        );
+            IrisGlDebug.logShadowEntityState(
+                "setup", cameraX, cameraY, cameraZ,
+                renderManager.renderPosX, renderManager.renderPosY, renderManager.renderPosZ,
+                renderManager.viewerPosX, renderManager.viewerPosY, renderManager.viewerPosZ,
+                renderedEntitiesList.size()
+            );
 
-        GLSMEnable.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
-        GLSMRasterizer.glPolygonOffset(1.0f, 1.0f);
-
-        savedMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glPushMatrix();
-        MODELVIEW_BUFFER.clear().rewind();
-        modelView.peek().getModel().get(MODELVIEW_BUFFER);
-        GLSMMatrices.glLoadMatrix(MODELVIEW_BUFFER);
-        pushShadowRenderingState(modelView);
+            GLSMEnable.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+            GLSMRasterizer.glPolygonOffset(1.0f, 1.0f);
+            beginShadowPhase(modelView, GbufferPrograms::beginEntities);
+            entityShadowPhaseActive = true;
+        } finally {
+            if (!entityShadowPhaseActive) restoreEntityShadowState();
+        }
     }
 
     private void teardownEntityShadowState() {
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glPopMatrix();
-        GLSMMatrices.glMatrixMode(savedMatrixMode);
-        popShadowRenderingState();
+        entityShadowPhaseActive = false;
+        try {
+            endShadowPhase(GbufferPrograms::endEntities);
+        } finally {
+            restoreEntityShadowState();
+        }
+    }
 
-        GLSMEnable.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
-        GLSMRasterizer.glPolygonOffset(0.0f, 0.0f);
+    private void restoreEntityShadowState() {
+        try {
+            GLSMEnable.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+            GLSMRasterizer.glPolygonOffset(0.0f, 0.0f);
+        } finally {
+            RenderManager renderManager = Minecraft.getMinecraft().getRenderManager();
+            renderManager.setRenderPosition(savedRenderPosX, savedRenderPosY, savedRenderPosZ);
+            renderManager.viewerPosX = savedViewerPosX;
+            renderManager.viewerPosY = savedViewerPosY;
+            renderManager.viewerPosZ = savedViewerPosZ;
+            renderManager.setRenderShadow(savedRenderShadow);
+        }
+    }
 
-        RenderManager renderManager = Minecraft.getMinecraft().getRenderManager();
-        renderManager.setRenderPosition(savedRenderPosX, savedRenderPosY, savedRenderPosZ);
-        renderManager.viewerPosX = savedViewerPosX;
-        renderManager.viewerPosY = savedViewerPosY;
-        renderManager.viewerPosZ = savedViewerPosZ;
-        renderManager.setRenderShadow(savedRenderShadow);
+    private void beginShadowPhase(MatrixStack modelView, Runnable beginPhase) {
+        savedShadowPhase = GbufferPrograms.getCurrentPhase();
+        pushShadowRenderingState(modelView);
+        try {
+            beginPhase.run();
+        } catch (RuntimeException | Error failure) {
+            // GbufferPrograms sets the pipeline phase before it takes ownership.
+            restoreShadowPhase();
+            throw failure;
+        }
+    }
+
+    private void endShadowPhase(Runnable endPhase) {
+        try {
+            endPhase.run();
+        } finally {
+            restoreShadowPhase();
+        }
+    }
+
+    private void restoreShadowPhase() {
+        try {
+            final WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+            if (pipeline != null && pipeline.getPhase() != savedShadowPhase) {
+                pipeline.setPhase(savedShadowPhase);
+            }
+        } finally {
+            popShadowRenderingState();
+        }
     }
 
     private void pushShadowRenderingState(MatrixStack modelView) {
+        savedMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
         savedRenderingStateModelView.set(RenderingState.INSTANCE.getModelViewMatrix());
         savedRenderingStateProjection.set(RenderingState.INSTANCE.getProjectionMatrix());
-        RenderingState.INSTANCE.setModelViewMatrix(modelView.peek().getModel());
-        RenderingState.INSTANCE.setProjectionMatrix(PROJECTION);
-        ProgramUniforms.refreshActiveUniforms();
-        CompatUniformManager.refreshCurrentProgramMatrices();
+        boolean pushed = false;
+        try {
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPushMatrix();
+            pushed = true;
+            MODELVIEW_BUFFER.clear().rewind();
+            modelView.peek().getModel().get(MODELVIEW_BUFFER);
+            GLSMMatrices.glLoadMatrix(MODELVIEW_BUFFER);
+            RenderingState.INSTANCE.setModelViewMatrix(modelView.peek().getModel());
+            RenderingState.INSTANCE.setProjectionMatrix(PROJECTION);
+            ProgramUniforms.refreshActiveUniforms();
+            CompatUniformManager.refreshCurrentProgramMatrices();
+        } catch (RuntimeException | Error failure) {
+            if (pushed) popShadowRenderingState();
+            else GLSMMatrices.glMatrixMode(savedMatrixMode);
+            throw failure;
+        }
     }
 
     private void popShadowRenderingState() {
-        RenderingState.INSTANCE.setModelViewMatrix(savedRenderingStateModelView);
-        RenderingState.INSTANCE.setProjectionMatrix(savedRenderingStateProjection);
-        CompatUniformManager.refreshCurrentProgramMatrices();
+        try {
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPopMatrix();
+        } finally {
+            try {
+                GLSMMatrices.glMatrixMode(savedMatrixMode);
+            } finally {
+                RenderingState.INSTANCE.setModelViewMatrix(savedRenderingStateModelView);
+                RenderingState.INSTANCE.setProjectionMatrix(savedRenderingStateProjection);
+                CompatUniformManager.refreshCurrentProgramMatrices();
+            }
+        }
     }
 
 	private void renderPlayerEntity(EntityRenderer levelRenderer, Frustum frustum, Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float tickDelta) {
@@ -742,9 +797,23 @@ public class ShadowRenderer {
         return true;
     }
 
-	private void renderTileEntities(Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float partialTicks, boolean hasEntityFrustum, boolean lightsOnly) {
-		profiler.startSection("build blockentities");
+    private void renderBlockEntityShadows(MatrixStack modelView, double cameraX, double cameraY, double cameraZ,
+                                          float partialTicks, boolean hasEntityFrustum, boolean lightsOnly) {
+        profiler.startSection("build blockentities");
+        try {
+            beginShadowPhase(modelView, GbufferPrograms::beginBlockEntities);
+            try {
+                // The renderTileEntities wrapper flushes both batches before returning.
+                renderTileEntities(null, modelView, cameraX, cameraY, cameraZ, partialTicks, hasEntityFrustum, lightsOnly);
+            } finally {
+                endShadowPhase(GbufferPrograms::endBlockEntities);
+            }
+        } finally {
+            profiler.endSection();
+        }
+    }
 
+	private void renderTileEntities(Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float partialTicks, boolean hasEntityFrustum, boolean lightsOnly) {
 		int shadowTileEntities = 0;
 		BoxCuller culler = null;
 		if (hasEntityFrustum) {
@@ -753,50 +822,26 @@ public class ShadowRenderer {
 			culler.setPosition(cameraX, cameraY, cameraZ);
 		}
 
-        int previousMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glPushMatrix();
-        MODELVIEW_BUFFER.clear().rewind();
-        modelView.peek().getModel().get(MODELVIEW_BUFFER);
-        GLSMMatrices.glLoadMatrix(MODELVIEW_BUFFER);
-        pushShadowRenderingState(modelView);
-
-        boolean beganBlockEntities = false;
-        try {
-            GbufferPrograms.beginBlockEntities();
-            beganBlockEntities = true;
-            GbufferPrograms.setBlockEntityDefaults();
-            final var visibleTileEntitiesSize = visibleTileEntities.size();
-            final Object[] visibleTileEntitiesArray = ((ObjectArrayList<TileEntity>) visibleTileEntities).elements();
-            for (int tileEntityIndex = 0; tileEntityIndex < visibleTileEntitiesSize; tileEntityIndex++) {
-                TileEntity tileEntity = (TileEntity) visibleTileEntitiesArray[tileEntityIndex];
-                if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
-                    continue;
-                }
-                if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
+        final var visibleTileEntitiesSize = visibleTileEntities.size();
+        final Object[] visibleTileEntitiesArray = ((ObjectArrayList<TileEntity>) visibleTileEntities).elements();
+        for (int tileEntityIndex = 0; tileEntityIndex < visibleTileEntitiesSize; tileEntityIndex++) {
+            TileEntity tileEntity = (TileEntity) visibleTileEntitiesArray[tileEntityIndex];
+            if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
+                continue;
             }
-            final var globalTileEntitiesSize = globalTileEntities.size();
-            final Object[] globalTileEntitiesArray = ((ObjectArrayList<TileEntity>) globalTileEntities).elements();
-            for (int tileEntityIndex = 0; tileEntityIndex < globalTileEntitiesSize; tileEntityIndex++) {
-                TileEntity tileEntity = (TileEntity) globalTileEntitiesArray[tileEntityIndex];
-                if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
-                    continue;
-                }
-                if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
+            if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
+        }
+        final var globalTileEntitiesSize = globalTileEntities.size();
+        final Object[] globalTileEntitiesArray = ((ObjectArrayList<TileEntity>) globalTileEntities).elements();
+        for (int tileEntityIndex = 0; tileEntityIndex < globalTileEntitiesSize; tileEntityIndex++) {
+            TileEntity tileEntity = (TileEntity) globalTileEntitiesArray[tileEntityIndex];
+            if (!isShadowTileEntityVisible(tileEntity, hasEntityFrustum, culler, lightsOnly)) {
+                continue;
             }
-
-            renderedShadowTileEntities = shadowTileEntities;
-        } finally {
-            if (beganBlockEntities) {
-                GbufferPrograms.endBlockEntities();
-            }
-            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-            GLSMMatrices.glPopMatrix();
-            GLSMMatrices.glMatrixMode(previousMatrixMode);
-            popShadowRenderingState();
+            if (renderTileEntity(tileEntity, cameraX, cameraY, cameraZ, partialTicks)) shadowTileEntities++;
         }
 
-		profiler.endSection();
+        renderedShadowTileEntities = shadowTileEntities;
 	}
 
 	public void renderShadows(EntityRenderer levelRenderer, Camera playerCamera) {
@@ -958,6 +1003,10 @@ public class ShadowRenderer {
 
 		setupGlState(PROJECTION);
 
+		if (shouldRenderDH) {
+			DHCompat.renderShadow(false);
+		}
+
 		if (shouldRenderTerrain) {
             mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
 			final long opaqueTerrainStart = perfDebugEnabled
@@ -1009,7 +1058,7 @@ public class ShadowRenderer {
 			}
 
 			if (shouldRenderBlockEntities || shouldRenderLightBlockEntities) {
-				renderTileEntities(null, modelView, renderOriginX, renderOriginY, renderOriginZ, tickDelta, hasEntityFrustum,
+				renderBlockEntityShadows(modelView, renderOriginX, renderOriginY, renderOriginZ, tickDelta, hasEntityFrustum,
 					!shouldRenderBlockEntities);
 			}
 		} finally {
@@ -1028,10 +1077,10 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("translucent terrain");
 
-		// TODO (Iris): Prevent these calls from scheduling translucent sorting...
-		// It doesn't matter a ton, since this just means that they won't be sorted in the getNormal rendering pass.
-		// Just something to watch out for, however...
 		if (shouldRenderTranslucent) {
+			if (shouldRenderDH) {
+				DHCompat.renderShadow(true);
+			}
 			final long translucentTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_TRANSLUCENT_TERRAIN) : 0L;
 			try {

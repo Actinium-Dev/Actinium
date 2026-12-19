@@ -169,9 +169,11 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         DHCompat.checkFrame();
         Iris.tryLoadShaderpackWhenPossible();
         if (!IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
+            DHCompat.updateRenderer();
             return;
         }
 
+        CapturedRenderingState.INSTANCE.setGbufferProjection(RenderingState.INSTANCE.getProjectionMatrix());
         CapturedRenderingState.INSTANCE.setTickDelta(partialTicks);
         SystemTimeUniforms.COUNTER.beginFrame();
         SystemTimeUniforms.TIMER.beginFrame(System.nanoTime());
@@ -179,6 +181,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         Program.unbind();
 
         WorldRenderingPipeline pipeline = Iris.getPipelineManager().preparePipeline(Iris.getCurrentDimensionName());
+        DHCompat.updateRenderer();
         BlockRenderingSettings.INSTANCE.reloadRendererIfRequired();
         GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         pipeline.beginLevelRendering();
@@ -236,6 +239,19 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         if (AngelicaConfig.entityShadowReplayEnabled()) {
             EntityShadowReplay.setMainView(camera);
         }
+    }
+
+    @Inject(
+        method = "renderWorldPass(IFJ)V",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/RenderGlobal;renderEntities(Lnet/minecraft/entity/Entity;Lnet/minecraft/client/renderer/culling/ICamera;F)V",
+            shift = At.Shift.AFTER
+        ),
+        require = 2
+    )
+    private void actinium$drawAfterEntities(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        ActiniumWorldRenderer.instance().drawAfterEntities(this.mc, partialTicks);
     }
 
     @Inject(

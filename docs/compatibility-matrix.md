@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-16。
+最后更新：2026-12-18。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -357,6 +357,11 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
 ## 光影包
 
+解压后的光影包必须在根目录直接包含 `shaders/`。原先列表递归查找子目录，会列出加载器无法打开的
+`Pack/Wrapper/shaders/`。现在选择列表、拖放导入和预编译列表都按加载路径检查目录，ZIP 仍支持嵌套目录。
+2026-12-16，在 Windows、Java 25、Actinium `2a12ce2cf` 加本次修改的环境中，临时目录和 ZIP 测试覆盖了
+直属目录、嵌套目录、同名普通文件、光影包存放目录和嵌套 ZIP。游戏内导入待验证。
+
 | 光影包                                | 版本            | 状态   | 已验证范围                                                          | 已知缺口      | Actinium 基线 |
 |------------------------------------|---------------|------|----------------------------------------------------------------|-----------|-------------|
 | MakeUp Ultra Fast                  | 9.1f          | 已验证  | 世界加载、维度切换、地形、实体、方块实体、水、天空、天气、阴影、手部、GUI、重载、Distant Horizons LOD | -         | `f261611`   |
@@ -369,6 +374,52 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Solas Shader                      | V3.7b         | 部分    | Immersive Engineering 0.12-98 Garden Cloche（泥土 + 种子）玻璃半透明，issue #197，用户确认（2026-09-30） | 其他渲染路径未验证 | `fix/ie-cloche-transparency` (`c318ed54` 基线) |
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
+
+### 光影包 SSBO 清零
+
+光影包首次分配 SSBO 或在窗口缩放后重建相对尺寸的 SSBO 时，
+`ShaderStorageBuffer.allocate()` 使用 `GL_BYTE` 向 `GL_R8` 写入零值。在 NVIDIA 621.47 上，
+驱动转换后每个字节读回 `0x01`。改用与目标格式匹配的 `GL_UNSIGNED_BYTE` 后，每个字节均为零。
+
+2026-12-17，Windows、Java 25、RTX 5070 Laptop、OpenGL 4.6，基于 `d3aedbce1` 加本次修复。
+`ShaderStorageBufferGLTest` 在修复前读回 `0x01010101`，修复后通过。使用 `465-Relative-SSBO.zip`
+在 5 个分辨率下逐字节核对固定和相对尺寸的缓冲区，结果均为零。用户已在游戏内确认修复。
+
+### 开启光影后实体纹理错乱
+
+Windows 上的 Intel 显卡使用非 DSA 绑定路径。实体底图首次上传时，PBR 采样器回调会切换活动纹理单元，后续分配存储和上传像素可能写入高光贴图。关闭光影后，游戏仍会复用已加载的底图。修复后，回调会恢复原纹理单元，管线在底图恢复后刷新所有关联的动态 uniform。
+
+每次 PBR 加载独立收集法线和高光贴图。同一纹理 ID 递归加载时临时使用默认贴图。全量销毁渲染管线时先清空缓存，再释放附属纹理和图集动画引用。
+
+2026-12-15，OpenGL 集成测试通过，已读回并核对底图和高光贴图的像素。Intel Arc A310 上使用 Complementary Reimagined 和 CHUN 启动游戏、观察原版生物并切换光影的场景待实测。
+
+### 光影包设置导航
+
+切回光影包列表时，界面原先会丢失子菜单位置，按 Esc 也会跳过应用设置和返回父界面的逻辑。
+现在同一个光影包保留子菜单位置，切换光影包时清除导航记录。Esc 优先关闭搜索，在设置页逐级返回，
+在列表页执行与完成按钮相同的操作。选项说明按客户端刻计时，显示延迟不再随帧率变化。
+
+2026-12-16，Windows、Java 25、Actinium `2a12ce2cf` 加本次修改。模拟界面测试复现了原先的导航记录丢失，
+修复后通过了菜单切换、Esc 返回、换包和悬停计时检查。游戏内交互待验证。
+
+### 光影参数实时调整
+
+光影包可以在 `shaders/realtime.properties` 中用 `GAIN=float`、`MODE=int` 或 `TINT=bool` 声明带候选值列表的 `#define` 选项。
+Actinium 将这些参数作为 uniform 传给着色器和自定义表达式。进入世界后拖动滑块可预览画面，松开后保存，拖动中按 Esc 撤销本次预览。
+
+整数选项改变 `#if` 或 `#elif` 的比较结果、预设切换改变程序启用状态，或参数参与首次 `setup` 计算时，提交修改会重载光影。
+渲染属性和 ID 映射直接引用的参数、`const` 选项及不支持的预处理表达式沿用普通选项的应用流程。
+
+2026-12-17，Windows、Java 25。OpenGL 集成测试在同一程序上读回三种类型的修改值，验证了延迟绑定、自定义表达式、首次计算的输入和配置保存。游戏内拖动与 SDL GPU 画面待实测。
+
+### 光影设置命令与截图恢复
+
+`/actinium shaders set` 与设置界面共用实时修改和重载逻辑。F2 截图只记录已生效的非默认选项。
+导入时先恢复当前包的默认值，再应用文件中与当前包匹配的选项，因此截图中省略的选项也能恢复到截图时的默认值。
+
+2026-12-18，基于 `7294439d1` 加本次改动，在 Windows 10、Java 25.0.3、OpenGL 4.6、RTX 5070 Laptop GPU 上实测
+`Actinium-Realtime-Test.zip`（SHA-256 前缀 `677fc6094c02`）。`GAIN=1.5` 实时生效，按 F2 截图后将 `MODE` 改为 `0` 触发重载。
+通过 `/actinium shaders import` 导入原图后，`MODE` 恢复默认值，`GAIN` 保留为 `1.5`。
 
 ### 阴影地形可见列表重建
 
@@ -411,6 +462,16 @@ MakeUp Ultra Fast 9.4c 的雨雪与体积云都写入 `colortex1`。Minecraft 1.
 
 2026 年 11 月 25 日，Forge 1.12.2 实例在 SDL GPU（Vulkan）下完成 `BSL_v10.1p1.zip` 的主世界加载，日志未出现顶点属性槽位耗尽或着色器链接失败。此前实例化输入 `iris_InstEntity` 和 `iris_CubeTangent` 缺少显式绑定，SDL 会尝试为它们另行分配槽位。现于链接前将它们分别绑定到 `mc_Entity` 和 `at_tangent` 使用的位置，程序二进制缓存键也记录同一组绑定。
 
+### 附魔光效强度
+
+光影包将附魔颜色乘以 `glintAlpha` 时，缺少该 uniform 的赋值会使光效消失。Minecraft 1.12.2 使用固定强度，
+现在每个着色器程序首次更新时上传 `1.0`。
+
+2026-12-16，在 Windows、Java 25、OpenGL 环境中使用临时 GLSL 330 片元着色器验证。
+Actinium `2a12ce2cf` 更新 uniform 后读回 `0.0`。修复后分别链接两个程序，两次更新后均读回 `1.0`。
+用户在 Actinium `babd6c78d` 的主世界中完成了 `00_BSL_GlintTest` 测试。该测试包基于 BSL 10.1.8，
+在最终合成时用 `glintAlpha` 在纯红色和场景原色之间插值。
+
 ### 天空前的染色玻璃
 
 Derivative Main d24.4.14 和 Revelation dev 在合成时用 `depthtex0` 判断像素是否属于天空。
@@ -435,7 +496,9 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | 组件               | 状态   | 接入方式                               | 备注               |
 |------------------|------|------------------------------------|------------------|
 | Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | `0.6.13-alpha` 搭配 Actinium Debugger 和 ModularUI `3.3.0` 时，ModernConfig 的默认目录解析会在反混淆注册前加载 Forge `Loader`，造成 `MissingModsException.createGui()` 的 `VerifyError`。启动配置现从 `Launch.minecraftHome` 定位实例目录。分发包探针确认异常类可通过校验，并能从指定实例读取 JSON5；完整客户端回归待确认。 |
+| 交错客户端顶点数组 | 已验证（OpenGL） | GLSM 流式 VBO | MMCE 2.3.3 的位置、UV、颜色与法线指向同一份顶点数据。逐属性上传会重复复制，现对步长、范围和对齐兼容的视图共享一次上传。关闭光影，同屏 24 台机器的 6 次绘制保持 392,544 个顶点，非空上传从 24 次降至 6 次。BSL 10.0 重载后模型继续提交。 |
 | Modular Machinery CE | 已验证（基因构造器） | 条件 Mixin（成型模型批次与透明组状态） | GreedyCraft2-T 使用 MMCE 2.3.2、GeckoLib 3.0.31 与 Complementary Shaders v4.7.2，实机确认机器本体和玻璃罩恢复显示。见 [兼容说明](compat/modular-machinery-ce.md) |
+| Modular Machinery CE 光影发光部件 | 已验证（天气发电机） | 条件 Mixin（主画面发光几何与阴影阶段入队） | MMCE 2.3.3、Lumenized 1.0.3 与 BSL v10.0 下，工作中的晶体和线圈随主批次绘制，阴影阶段不再重复入队。见 [兼容说明](compat/modular-machinery-ce.md) |
 | Forge SplashProgress | 已验证（dev 与整合包启动） | GLSM 串行化 reset / VAO bind；字体 provider 按实例隔离，启动字体保留原始纹理和字宽 | issue #216 的 VAO 状态崩溃由 `7a5b9361` 修复；2026-12-02 修复 Cleanroom 0.6.13-alpha 下启动字体纹理对象不匹配引发的 `IllegalArgumentException`，用户确认元素之诗整合包正常启动且兼容龙核，详见 [兼容说明](compat/forge-splash-progress.md) |
 | Immersive Engineering | 部分（Solas V3.7b 场景已验证） | 无 Mixin（Iris `BlockTrans` 默认 blend 状态修正） | 0.12-98：Garden Cloche 玻璃不透明（issue #197）已由用户在 Solas V3.7b 下确认修复；ITT 3.2 与 Photon v1.3b 因各自 1.12.2 shader fallback 仍呈现泛白/发黑，详见 [docs/compat/immersiveengineering.md](compat/immersiveengineering.md) |
 | AE2 Unofficial Extended Life | 已验证 | 无 Mixin（`CUTOUT` 材质改为非 mipped + 地形着色器消费 `useMip` 位） | 0.56.6（CurseForge 570458:5411078，issue #191）：已供电 ME 控制器的彩色光效随距离变淡/消失已修复并经用户实机确认（`Render Pass 合并` 开/关、mipmap 等级 0 与 4 均通过），详见 [docs/compat/ae2.md](compat/ae2.md) |
@@ -447,6 +510,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | GLSM             | 内嵌   | Gradle 子项目、service provider        | 管理 GL 状态和固定管线兼容  |
 | GTNHLib          | 内嵌   | Gradle 子项目、bridge API              | 提供底层渲染与内存工具      |
 | Distant Horizons | 部分   | DH 公开 API + Iris LOD override programs（不注入 DH）   | 版本变化敏感，必须按指定版本验证；`IIrisAccessor` 注册与延迟透明 LOD 开关均由 DH 持有（上游 `b15b57cf` 起），搭配更早版本的 DH 会缺失光影 LOD 集成；3.3.0-1.12.2 实机回归通过（2026-09-18，见 [docs/compat/dh.md](compat/dh.md)） |
+| Lumenized 深度附件 | 已验证（1.0.3） | 创建和调整泛光帧缓冲时复用主深度纹理 | 主深度附件换成纹理后，原 renderbuffer 编号可能已失效。现在通过 `hookDepthTexture` 挂接当前纹理，有效 renderbuffer 仍走原路径。实测主帧缓冲和泛光帧缓冲均完整，深度和模板附件指向同一纹理。GTCEu 分支待实测。 |
 | Lumenized        | 已验证（启动） | 条件 Mixin（bloom 兼容层，类探测门控 `class:gregtech.client.utils.BloomEffectUtil`） | 1.0.3：bloom 兼容层使其泛光真实生效（depth 共享 + FBO 清理 + composite 深度测试 + GL 状态守护，取代已移除的 bloomStyle=0 safe mode）；第一人称手部/所持物品全黑已由 `BloomStateGuard` 修复并实机确认（真因为 Unreal 管线对 2..4 号纹理单元的 TEXTURE_2D 使能泄漏，守护覆盖全部纹理单元）；空 ticket 组跳过后处理优化（`MixinBloomEmptyGroupPostProcess`，同配置同类探测门控）已加入，自动化测试覆盖、实机画面对比待验证，详见 [docs/compat/lumenized.md](compat/lumenized.md) |
 | StellarCore      | 已验证  | 无（不再需要配置规避） | HUD 缓存相关 GUI/HUD 症状实为 Draconic Evolution 引起（2026-08-12 实测归因修正）；DE 兼容桥修复后 HUD 正常，`HudCaching`/`HUDFramebuffer` 可恢复开启，详见 [docs/compat/stellarcore.md](compat/stellarcore.md) |
 | Draconic Evolution | 已验证 | 条件 Mixin（CCL GlStateTracker 兼容桥） | DE 2.3.28.354 在场时云异常/草方块侧面偏绿/主菜单消失；根因为 DE 每帧 HUD 经 CCL GlStateTracker 基于冻结的原版 GlStateManager 字段重置 GL 状态，已由 `mixins.actinium.ccl.json` 兼容桥修复（dev 回归通过，生产整合包全量回归待做），详见 [docs/compat/draconic-evolution.md](compat/draconic-evolution.md) |
@@ -476,17 +540,23 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | GregTech CEu | 部分 | 注入容差（translucent 层 debug 标记放宽为 `require=0`）+ bloom 兼容层（与 Lumenized 共用 `mixins.actinium.lumenized.json`，类探测门控） | 2.8.10-beta（557242:5519022）：共存启动 `EntityRenderer` invalid classes 崩溃已修复并实机确认——`GregTechTransformer` 用 ASM 把 `renderWorldPass` 第 4 处 `renderBlockLayer`（TRANSLUCENT）替换为 `BloomEffectUtil.renderBloomBlockLayer`，ordinal=3 注入 0 命中触发 require 校验失败；bloom 兼容层对 GTCEu 生效（同包同名 bloom 类，`renderBloomInternal` 拆分结构已适配），泛光下第一人称手部/所持物品全黑已由 `BloomStateGuard` 修复并实机确认（真因为 Unreal 管线对 2..4 号纹理单元的 TEXTURE_2D 使能泄漏，守护覆盖全部纹理单元）；空 ticket 组跳过后处理优化（`MixinBloomEmptyGroupPostProcess`，同配置同类探测门控，pass 注入按 `renderBloomInternal` 拆分结构容错）已加入，自动化测试覆盖、实机画面对比待验证，详见 [docs/compat/lumenized.md](compat/lumenized.md)；其对 RenderChunk/RegionRenderCacheBuilder 等的其余 ASM 改写未审计 |
 | Obscure Tooltips | 已验证 | 条件 Mixin（`mixins.actinium.obscuretooltips.json`：tooltip 盔甲预览的实体渲染包裹进 GUI entity surface，Iris 盔甲 item ID/glint 钩子在该 surface 内跳过） | 3.10.2（CurseForge 715660:8522661）：tooltip 内渲染盔甲架实体时 Iris 盔甲钩子把世界渲染 GBuffer/item ID 状态带进 GUI pass，可产生全屏黑罩（PR #142）；修复仅在该 surface 激活期间跳过盔甲钩子，世界盔甲渲染不变；dev 实机回归通过（光影下悬停盔甲 tooltip 无黑罩，世界盔甲渲染正常） |
 | CensoredASM / Chibi（LoliASM） | 已验证（dev） | 无侵入（提供 `org.taumc.celeritas.core.CeleritasLoadingPlugin` 探测标记类，触发 LoliASM 自带的 Celeritas 让位路径） | 5.33（CurseForge 460609:8225778，issue #159）：共存启动崩溃已修复——其 on-demand animated textures 与 Actinium 在 `TextureMap.updateAnimations` / `BufferBuilder.tex` 上双重 overwrite，`squashBakedQuads` 亦与 `MixinBakedQuad` 的 `@Shadow` 字段冲突；LoliASM 本就会在探测到 Celeritas 系时关闭两者，Actinium 移除 Celeritas 桥后该探测失效。dev 实机验证：LoliASM 两条让位日志出现、无 Mixin 失败、进世界正常；生产整合包回归待用户确认，详见 [docs/compat/censoredasm.md](compat/censoredasm.md) |
+| WhimCraft | 已验证（手持绘制分派） | 条件 Mixin 与手持实例化 | 0.1.7 将 `IItemDrawable` 从 `common.api` 移至 `api`。两条路径都需识别。直接调用原版方法会绕过 WhimCraft 的重定向，现用 `@WrapOperation` 保留原调用链，仅在实例化成功入队时跳过原调用。自动化测试覆盖两种接口、普通物品入队和失败时只绘制一次。开发客户端手持物品与展示框手测通过。 |
 | NeverEnoughAnimation | 已验证 | 顶点 alpha 覆写扩展点（`ItemVertexAlphaOverrides`：外部缩放激活时，快速物品路径跳过 raw append 与 display list 缓存，改走 `renderQuads`） | 1.0.7（CurseForge 1062347:7289408，issue #145）：GUI 开/关淡入的顶点 alpha 被 display list 缓存烘焙成永久透明（raw append 分支则整条丢弃该缩放），导致箱子／背包 GUI 物品不可见；dev 实机回归通过（物品随 GUI 淡入并最终完全可见，背包与世界物品无回归）。附带归因记录：NEA 的 dev-only `drawScreenDebug` 会在 `BackgroundDrawnEvent` 留下标准物品光照，使 `GuiChest` 面板变暗，属上游调试代码缺陷，详见 [docs/compat/neverenoughanimation.md](compat/neverenoughanimation.md) |
 | Xaero's Minimap / World Map / XaeroLib | 部分 | 无 Mixin（glsm UV 属性槽映射、字体 alpha test 状态及 PBO 偏移回读修复） | 26.5.1 / 1.46.0 / 1.7.3（issue #175）：两张地图地形的 64×64 纯色方块与世界地图图标按钮白底已修复并实机确认。26.6.0 / 1.47.0 / 1.7.3（issue #237，无光影）：世界地图缩小到 0.5x 附近后原生崩溃已修复并由用户实机确认；分支纹理回读使用 PBO 偏移 `0L`，`glGetTexImage(long)` 原先错误解绑 pack PBO，使偏移变成空 CPU 指针，现保留调用者绑定；客户端内存重载行为不变。其余已知缺口及验证记录见 [docs/compat/xaero.md](compat/xaero.md) |
 | Component Model Hider | 代码支持（实机待验） | 兼容门控（`compat/componentmodelhider`：网格构建期置位模组的 `isBuildingChunk`，隐藏位置跳过模型渲染，快速路径自行补上"邻格隐藏则仍绘制该面"规则） | 1.0（CurseForge 940949:4885858，modid `component_model_hider`）：其隐藏机制挂在 `RenderChunk.rebuildChunk` 上，Actinium 的 mesher 从不走该路径，导致 `isBuildingChunk` 永不置位、隐藏方块照旧渲染且仍剔除邻面；详见 [docs/compat/component-model-hider.md](compat/component-model-hider.md) |
 | LagGoggles（TickCentral） | 部分 | 无侵入（实体上下文 hook 的锚点由 `renderEntity` 内调用点改为方法入口，`@WrapMethod`） | 5.9（CurseForge 283525）+ TickCentral 3.2（issue #166）：共存启动必崩——`com.github.terminatornl.laggoggles.tickcentral.RenderManagerTransformer` 把 `RenderManager.renderEntity` 方法体搬进 `laggoggles_trueRender`、原方法只剩转发桩，Actinium 原有 `@Redirect` 在方法内找不到 `Render.doRender` 调用点，`require = 1` 失败使 `RenderManager` 类变换整体失败（下游 ContentTweaker `NoClassDefFoundError`）；修复后入口方法在两种布局下都命中，`RenderManagerIrisAnchorTest` 复刻该搬迁变换锁定锚点（含变异校验），`./gradlew check` 通过，**实机验证待用户确认**，详见 [docs/compat/laggoggles.md](compat/laggoggles.md) |
 | DragonCore 字体、GUI 预览与盔甲光效 | 已验证（整合包兼容） | `Mods.DRAGONCORE` 门控；保留原生文本解析和度量，条件 Mixin 按原绘制顺序批处理字形并标记 GUI 实体预览；世界盔甲光效注入用 `@WrapOperation` 与龙核 `@Redirect` 共存 | 源码核对版本 `1.12.2-2.6.2.8`；原生文本识别覆盖龙核渲染器及其子类，几何批处理绑定 `bt`、`gw`、`io`，实体预览绑定 `xn`。2026-12-02 用户确认字体与 GUI 预览兼容龙核；2026-12-03 修复 `MixinLayerArmorBaseGlint` 原生 `@Redirect` 与龙核 `MixinLayerArmorBase` 的注入冲突（`RenderSkeleton$1` 加载失败），用户确认整合包正常启动且盔甲光效正常，详见 [兼容说明](compat/dragoncore.md) |
 | Mobends / DragonCore | 已验证 | 无侵入（glsm 纹理绑定回调 + 根项目回写 vanilla `GlStateManager.TEXTURES[].textureName` 镜像） | 1.0 / 2.0.1（元素之诗整合包，无光影）：所有玩家皮肤纯白已修复——Mobends `ModelPart` 皮肤覆盖层反射读 vanilla 纹理镜像做恢复绑定，而 GLSMRedirector 使 vanilla `bindTexture` 方法体从不执行、镜像恒 0，恢复时 `bindTexture(0)` 解绑 unit0 导致后续 display list 回放无纹理；修复在每次 GL_TEXTURE_2D 绑定后（含缓存命中）同步镜像，详见 [docs/compat/mobends.md](compat/mobends.md) |
+| The Twilight Forest | 已验证（旧着色器链接） | GLSL 兼容变换与法线缩放 uniform | 3.11.1021 使用核心上下文已移除的 `gl_NormalScale`。分离预处理指令后，仅在宏中出现的引用会漏过语法树变换。现同时处理正文和宏替换体中的完整标识符，按需声明 uniform 并更新磁盘缓存键。真实驱动已编译、链接仅用宏引用的程序并读回缩放值，旧缓存回归和开发客户端萤火虫手测通过。 |
 | GalaxySpace（AsmodeusCore 天空） | 已验证 | 无（glsm 核心颜色语义修复，非模组接入） | `dev_1.12.2` 分支 + AsmodeusCore 1.0.4（issue #164）：夜晚 Overworld 自定义 skybox 发白、银河贴图呈灰块已修复——`SkyProviderBase#render` 以 `glColor3f(skyColor - playerY/400)` 画天球，夜晚为负值，GLSM `changeColor` 未按 GL 规范钳到 [0,1]，FFP `sanitizeUniformColor` 把负色误判为 dirty sentinel 洗成白色；修复为入口 `Color4.clamp01`，`./gradlew check` 通过，用户实机确认夜晚天空恢复正常、白天与 JourneyMap 网格/GUI 字体颜色无回归，详见 [docs/compat/galaxyspace.md](compat/galaxyspace.md) |
 | Goslingcord（Emojicord fork） | 已验证 | 无侵入（检测到 `emojicord` 时字体批处理器整体让位，`Mods.EMOJICORD` 门控） | 2.1.1（CurseForge 1207865:7269343，issue #204）：emoji 选择面板文字全部乱码已修复——Goslingcord 用 ASM 把 emoji 替换织入 vanilla `FontRenderer` 本体的 `renderStringAtPos`/`renderChar`/`getCharWidth`（`\u0000` 占位符 + 每字符绑定 emoji 纹理），而 `MixinFontRenderer` 在 `drawString`/`renderString` HEAD 改走 `BatchingFontRenderer` 绕过这些方法，占位符被当普通字符从字体图集随机取格；渲染器类名不变故无法按类名让位，改为按模组存在性整体让位（同 NeoFontRender）；实机确认面板/聊天 emoji 与文字正常，开/关光影无回归，详见 [docs/compat/goslingcord.md](compat/goslingcord.md) |
 | FindMe | 已验证 | 无侵入（延迟粒子批处理捕获并回放深度测试开关，刷新后恢复入口状态） | 1.1.0-8 + HEI 4.35.0（issue #202）：无光影时箱子定位粒子几乎不可见的问题已修复；原因为 FindMe 临时关闭深度测试的绘制被延迟到其重新开启深度测试后执行，而批处理遗漏了该状态。用户实机验证通过，详见 [docs/compat/findme.md](compat/findme.md) |
 | Farmers-Future-Delight | 已验证 | 兼容门控（`compat/farmersfuturedelight`：mesher 补含水方块的 translucent 层，含水渲染按水身份与 fluid 材质写出） | 含水方块的水面在光影下按承载方块材质渲染（没有波浪/反射/折射，包侧水下雾与水体合成不生效）：模组的水面 quads 只在 TRANSLUCENT 层输出，而它让原版方块进入该层、让水面带上水的 `mc_Entity` 各靠一处 OptiFine 侧 ASM，Actinium 的区块管线都不经过；识别依据为 `waterlogged` 属性、`Material.WATER` 与水面模型类名，不引用模组类。1.5.1 已由用户实机确认（Actinium `ef89ffd9`、Complementary Unbound r5.9.3 与 MakeUp-UltraFast 9.4c，2026-11-05）；stored-fluid 路径与非水流体见 [docs/compat/farmersfuturedelight.md](compat/farmersfuturedelight.md) |
 | Journey Into The Light | 已验证 | 无模组注入（延迟管线未启用 `gbuffers_entities_translucent` 且未开启 `separateEntityDraws` 时，将主视图 Forge pass 1 实体前置到 `deferred` 之前绘制） | 1.0.5：Boss 战利品水晶 `EntityBossCrystal` 仅在 Forge pass 1 绘制，Photon v1.2a 默认关闭 `USE_SEPARATE_ENTITY_DRAWS` 并禁用 `gbuffers_entities_translucent`，实体回退至写 G-Buffer 的 `gbuffers_entities` 导致 pass 1 绘制晚于 `deferred` 阶段而不显示；2026-12-06 用户在 Photon v1.2a 与 ComplementaryUnbound r5.10 下实机确认修复通过，详见 [docs/compat/journey-into-the-light.md](compat/journey-into-the-light.md) |
+
+## OpenGL 厂商字符串识别
+
+`Vendor` 先检查 AMD。按子串查找 `ati` 会误中 `Corporation` 和 `Imagination`，使部分 NVIDIA 和 Intel 驱动走错厂商分支。现在只对 ATI 别名要求完整单词，仍识别 `ATI Technologies Inc.`。11 个单元用例通过，另在菜单、重载和进世界时复核了 7 个字符串。实机显卡为 NVIDIA，其他厂商仅验证字符串分类。
 
 ## Windows Intel OpenGL 低帧
 
@@ -500,6 +570,11 @@ GLSM 在选择 DSA 实现前读取 `GL_VENDOR`，对 Windows Intel 桌面 OpenGL
 ## 第三人称相机与阴影
 
 2026-11-26，修复相机眼高重复计算、主视图世界坐标重建参考点不一致，以及 viewport 和阴影视锥裁剪的重复平移。自动化数值与可见性回归覆盖第一人称、第三人称和不同相机朝向。游戏画面与性能尚未实测，验证场景见[第三人称阴影说明](compat/third-person-shadows.md)。
+
+## 桌面 OpenGL 核心上下文的旧光栅状态
+
+桌面核心上下文已移除点平滑、线点画、多边形点画和索引逻辑操作。把这些开关发给驱动会产生 `GL_INVALID_ENUM`，绕过缓存时直接查询驱动又会丢失模拟值。GLSM 在两种缓存设置下都记录并查询这四个开关和已移除的提示。原生状态和非法提示模式仍交给驱动。OpenGL 3.3 Core 回归覆盖启用、禁用、查询、属性栈恢复和错误报告，开发客户端手测通过。兼容上下文和 GLES 未做实机回归。
+
 ## Outlands 首次创建 OpenGL 上下文
 
 Outlands 在 `Display.create()` 返回前调用 `ContextGL.makeCurrent()`。此时 GLSM 正在为
@@ -525,6 +600,10 @@ Actinium 在原有尺寸检查结束后比较 `Display` 与客户端的宽高。
 启动的 Outlands `2026.11.21` 加载 `alpha-0.0.14-faa233d50-window-resize`，两者使用
 OpenGL 后端。事件回放覆盖连续两轮消息处理、仅像素尺寸变化、全屏切换、零尺寸及重复检查。
 完整构建和 Forge 分发包加载检查通过。
+
+## 单缓冲上下文的默认帧缓冲恢复
+
+单缓冲绘制面没有 `GL_BACK`。若其他模组在初始化前已绑定非零帧缓冲，直接查询还可能将颜色附件误记为默认缓冲，恢复时触发 `GL_INVALID_OPERATION`。GLSM 从后端分别读取绘制和读取绑定，临时绑定帧缓冲 0 采样，然后分别恢复原绑定并同步缓存。真实 GL 测试覆盖两端均为默认、仅预绑读取端和两端绑定不同帧缓冲，核对了驱动与缓存状态。开发客户端光影开关与重载手测通过。
 
 ## 验证记录模板
 
