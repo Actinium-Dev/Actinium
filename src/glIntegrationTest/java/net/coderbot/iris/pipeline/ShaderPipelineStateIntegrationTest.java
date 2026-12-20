@@ -44,6 +44,39 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
     }
 
     @Test
+    void repeatedFrameFailuresUnwindOnlyModelViewsOwnedByThatFrame() {
+        int mode = GLSMMatrices.getMatrixMode().getMode();
+        int projectionDepth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getProjectionMatrix());
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMMatrices.glPushMatrix();
+        try {
+            GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(1, 2, 3));
+            int enclosingDepth = WorldRenderRecovery.modelViewDepth();
+            for (int i = 0; i < 6; i++) {
+                var error = new IllegalStateException("world frame " + i);
+                GLSMMatrices.glPushMatrix();
+                GLSMMatrices.glLoadIdentity();
+                if (i % 2 == 0) GLSMMatrices.glPushMatrix();
+                GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+                WorldRenderRecovery.restoreFrameModelView(enclosingDepth, error);
+                // A failure before the vanilla push must leave the enclosing scope alone.
+                WorldRenderRecovery.restoreFrameModelView(enclosingDepth, error);
+                assertEquals(0, error.getSuppressed().length);
+                assertFalse(BatchStateGuard.isSuspended());
+                assertEquals(GL11.GL_PROJECTION, GLSMMatrices.getMatrixMode().getMode());
+                assertEquals(projectionDepth, GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getProjectionMatrix()));
+                assertEquals(enclosingDepth, WorldRenderRecovery.modelViewDepth());
+                assertEquals(new Matrix4f().translation(1, 2, 3), new Matrix4f(GLSMMatrices.getModelViewMatrix()));
+                GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            }
+        } finally {
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPopMatrix();
+            GLSMMatrices.glMatrixMode(mode);
+        }
+    }
+
+    @Test
     void failedProjectionFlushDoesNotRunAgainDuringQuadCleanup() {
         FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE;
         Runnable previous = BatchStateGuard.flush;

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.iris;
 
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
@@ -28,6 +29,30 @@ public final class WorldRenderRecovery {
             } catch (Throwable cleanup) {
                 RenderFailures.suppress(failure, cleanup);
             }
+        } finally {
+            BatchStateGuard.resume();
+        }
+    }
+
+    public static int modelViewDepth() {
+        return GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix());
+    }
+
+    /** Vanilla pushes before updateCameraAndRender and skips its pop if the frame throws. */
+    public static void restoreFrameModelView(int entryDepth, Throwable failure) {
+        BatchStateGuard.suspend();
+        try {
+            int extra = modelViewDepth() - entryDepth;
+            if (extra <= 0) return;
+            int mode = GLSMMatrices.getMatrixMode().getMode();
+            try {
+                GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+                for (int i = 0; i < extra; i++) GLSMMatrices.glPopMatrix();
+            } finally {
+                GLSMMatrices.glMatrixMode(mode);
+            }
+        } catch (Throwable cleanup) {
+            RenderFailures.suppress(failure, cleanup);
         } finally {
             BatchStateGuard.resume();
         }
