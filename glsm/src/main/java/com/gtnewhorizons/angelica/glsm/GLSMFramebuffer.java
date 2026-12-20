@@ -138,6 +138,10 @@ public final class GLSMFramebuffer {
 
     public static void glBindFramebuffer(int target, int framebuffer) {
         rejectExitCapture();
+        int capture = ctx().coverageFramebuffer;
+        boolean changesCoverage = capture != 0 && (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_DRAW_FRAMEBUFFER)
+            && (ctx().drawFramebuffer == capture) != (framebuffer == capture);
+        if (changesCoverage) beforeUncapturedStateChange();
         int previousDraw = ctx().drawFramebuffer;
         int previousRead = ctx().readFramebuffer;
         if (target == GL30.GL_FRAMEBUFFER) {
@@ -159,6 +163,7 @@ public final class GLSMFramebuffer {
         }
         recordGpuCommand(GpuCommandType.FRAMEBUFFER_BIND, target, framebuffer);
         RENDER_BACKEND.bindFramebuffer(target, framebuffer);
+        if (changesCoverage) GLSMBlend.reissueCoverageState();
         if (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_DRAW_FRAMEBUFFER)
             CaptureChanges.integer("framebuffer_draw", previousDraw, framebuffer);
         if (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_READ_FRAMEBUFFER)
@@ -167,6 +172,7 @@ public final class GLSMFramebuffer {
 
     public static void glDeleteFramebuffers(int framebuffer) {
         rejectExitCapture();
+        if (framebuffer != 0 && ctx().coverageFramebuffer == framebuffer) GLSMBlend.setCoverageFramebuffer(0);
         if (ctx().drawFramebuffer == framebuffer) {
             ctx().invalidateModelDrawInputs();
             ctx().drawFramebuffer = 0;
