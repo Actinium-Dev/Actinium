@@ -47,8 +47,8 @@ public class ProgramUniforms {
 	}
 
 	private void updateStage(ImmutableList<Uniform> uniforms) {
-		for (Uniform uniform : uniforms) {
-			uniform.update();
+		for (int i = 0; i < uniforms.size(); i++) {
+			uniforms.get(i).update();
 		}
 	}
 
@@ -100,8 +100,8 @@ public class ProgramUniforms {
 		}
 		active = null;
 
-		for (Uniform uniform : dynamic) {
-			uniform.removeListener();
+		for (int i = 0; i < dynamic.size(); i++) {
+			dynamic.get(i).removeListener();
 		}
 	}
 
