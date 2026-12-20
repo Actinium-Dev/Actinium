@@ -3,6 +3,7 @@ package net.coderbot.iris.gl.shader;
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.Tags;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
@@ -40,7 +41,6 @@ public class StandardMacros {
         "GROVE", "SNOWY_SLOPES", "FROZEN_PEAKS", "JAGGED_PEAKS", "STONY_PEAKS", "WARM_OCEAN",
         "LUKEWARM_OCEAN", "DEEP_LUKEWARM_OCEAN", "COLD_OCEAN", "DEEP_COLD_OCEAN", "DEEP_FROZEN_OCEAN",
         "DRIPSTONE_CAVES", "DEEP_DARK");
-	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
 
 	private static void define(List<StringPair> defines, String key) {
 		defines.add(new StringPair(key, ""));
@@ -211,52 +211,8 @@ public class StandardMacros {
 		return major + minor + bugfix;
 	}
 
-	/**
-	 * Returns the current GL Version using regex
-	 *
-	 * @return current gl version stripped of semantic versioning
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L701-L703">Optifine Doc for GL Version</a>
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L705-L707">Optifine Doc for GLSL Version</a>
-	 */
 	public static String getGlVersion(int name) {
-		final String info = GLSMQueries.glGetString(name);
-
-		Matcher matcher = SEMVER_PATTERN.matcher(Objects.requireNonNull(info));
-
-		if (!matcher.matches()) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		String major = group(matcher, "major");
-		String minor = group(matcher, "minor");
-		String bugfix = group(matcher, "bugfix");
-
-		if (bugfix == null) {
-			// if bugfix is not there, it is 0
-			bugfix = "0";
-		}
-
-		if (major == null || minor == null) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		return major + minor + bugfix;
-	}
-
-	/**
-	 * Expanded version of {@link Matcher#group(String)} that does not throw an exception.
-	 * If the argument is incorrect (normally resulting in an exception), it returns null
-	 *
-	 * @param matcher matcher to check the group by
-	 * @param name    name of the group
-	 * @return the section of the matcher that is a group, or null, if that matcher does not contain said group
-	 */
-	public static String group(Matcher matcher, String name) {
-		try {
-			return matcher.group(name);
-		} catch (IllegalArgumentException | IllegalStateException exception) {
-			return null;
-		}
+		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
 	}
 
 	/**

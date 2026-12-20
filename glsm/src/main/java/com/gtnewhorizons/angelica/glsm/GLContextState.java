@@ -38,6 +38,7 @@ import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.ImageUnitArray;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import com.gtnewhorizons.angelica.glsm.states.TextureUnitArray;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingVaos;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -170,6 +171,7 @@ public class GLContextState {
     public int clientActiveTextureUnit;
     public final IntegerStateStack shadeModelState = member(new IntegerStateStack(GL11.GL_SMOOTH, StackIdAllocator.nextId()));
     public final TextureUnitArray textures = new TextureUnitArray();
+    public ProxyTexture proxyTexture;
     public final ImageUnitArray imageUnits = new ImageUnitArray();
     /** Highest image unit bound since the last reset, so cleanup loops stop early. */
     public int maxBoundImageUnit = 0;

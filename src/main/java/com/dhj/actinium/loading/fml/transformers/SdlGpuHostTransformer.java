@@ -4,7 +4,6 @@ import com.dhj.actinium.startup.SdlGpuBootstrap;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
@@ -135,12 +134,7 @@ public final class SdlGpuHostTransformer implements ExplicitClassTransformer {
         JumpInsnNode guard = (JumpInsnNode) route.get(1);
         int returnOpcode = returnOpcode(method.desc);
         if (returnOpcode == Opcodes.RETURN) {
-            AbstractInsnNode terminalReturn = method.instructions.getLast();
-            while (terminalReturn != null && terminalReturn.getOpcode() != Opcodes.RETURN) terminalReturn = terminalReturn.getPrevious();
-            if (terminalReturn == null) throw new IllegalStateException("Outlands method has no return: " + method.name);
-            LabelNode exit = new LabelNode();
-            method.instructions.insertBefore(terminalReturn, exit);
-            route.add(new JumpInsnNode(Opcodes.GOTO, exit));
+            LwjglContextLifecycleTransformer.jumpToVoidReturn(route, method);
         } else {
             route.add(new InsnNode(returnOpcode));
         }

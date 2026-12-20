@@ -52,6 +52,7 @@ public class TransformPatcher {
         final Parameters parameters;
         final boolean emulatedClipDistance = RenderSystem.isClipDistanceEmulated();
         final boolean sdlGpu = BackendManager.RENDER_BACKEND.isSDLGPU();
+        final boolean gles = RenderSystem.isGLES();
         final Set<SamplerToStorageImageRewriter.Candidate> imageSamplers = SamplerToStorageImageRewriter.activeCandidates();
         final Map<String, ImageInformation> customImages = RwImageStoreExtractor.activeCustomImages();
         final String imageAtomics = RwImageStoreExtractor.atomicCustomImagesKey();
@@ -105,6 +106,7 @@ public class TransformPatcher {
             result = prime * result + adaptiveShadowBoundsBinding;
             result = prime * result + Boolean.hashCode(emulatedClipDistance);
             result = prime * result + Boolean.hashCode(sdlGpu);
+            result = prime * result + Boolean.hashCode(gles);
             result = prime * result + imageSamplers.hashCode();
             result = prime * result + customImages.hashCode();
             result = prime * result + imageAtomics.hashCode();
@@ -127,6 +129,7 @@ public class TransformPatcher {
                 && adaptiveShadowBoundsBinding == other.adaptiveShadowBoundsBinding
                 && emulatedClipDistance == other.emulatedClipDistance
                 && sdlGpu == other.sdlGpu
+                && gles == other.gles
                 && imageSamplers.equals(other.imageSamplers)
                 && customImages.equals(other.customImages)
                 && imageAtomics.equals(other.imageAtomics);
@@ -306,7 +309,7 @@ public class TransformPatcher {
     public static String patchCompute(String name, String compute, TextureStage stage,
                                       Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                       RenderTargets renderTargets) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (!BackendManager.RENDER_BACKEND.isSDLGPU() && !RenderSystem.isGLES()) {
             return patchCompute(name, compute, stage, textureMap);
         }
 

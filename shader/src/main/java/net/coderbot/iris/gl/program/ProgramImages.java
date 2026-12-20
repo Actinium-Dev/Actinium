@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageBinding;
@@ -73,7 +74,9 @@ public class ProgramImages {
 				return;
 			}
 
-			if (nextImageUnit >= maxImageUnits) {
+			// ESSL image units are fixed at link time. glUniform1i rejects image uniforms.
+			int unit = RenderSystem.isGLES() ? GLStateManager.glGetUniformi(program, location) : nextImageUnit;
+			if (unit >= maxImageUnits) {
 				if (maxImageUnits == 0) {
 					throw new IllegalStateException("Image units are not supported on this platform, but a shader" +
 							" program attempted to reference " + name + ".");
@@ -84,14 +87,13 @@ public class ProgramImages {
 			}
 
 			if (internalFormat == InternalTextureFormat.RGBA) {
-				// Internal detail of Optifine: Set RGBA8 if RGBA is selected, as RGBA is not valid for images.
 				internalFormat = InternalTextureFormat.RGBA8;
 			}
 
-			images.add(new ImageBinding(nextImageUnit, internalFormat.getGlFormat(), textureID));
-			calls.add(new GlUniform1iCall(location, nextImageUnit));
-
-			nextImageUnit += 1;
+			images.add(new ImageBinding(unit, internalFormat.getGlFormat(), textureID));
+			if (!RenderSystem.isGLES()) {
+				calls.add(new GlUniform1iCall(location, nextImageUnit++));
+			}
 		}
 
 		public ProgramImages build() {

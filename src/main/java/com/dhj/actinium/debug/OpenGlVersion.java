@@ -5,7 +5,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Parses and compares the desktop OpenGL version reported by {@code GL_VERSION}.
+ * Parses and compares desktop OpenGL and OpenGL ES versions reported by {@code GL_VERSION}.
  */
 public record OpenGlVersion(int major, int minor) {
     private static final Pattern VERSION_PATTERN = Pattern.compile(
@@ -35,6 +35,14 @@ public record OpenGlVersion(int major, int minor) {
             Integer.parseInt(matcher.group("major")),
             Integer.parseInt(matcher.group("minor"))
         );
+    }
+
+    public static OpenGlVersion parseEs(String versionString) {
+        final String prefix = "OpenGL ES ";
+        if (versionString == null || !versionString.startsWith(prefix)) {
+            throw new IllegalArgumentException("Expected an OpenGL ES context, driver returned: " + versionString);
+        }
+        return parse(versionString.substring(prefix.length()));
     }
 
     public boolean isAtLeast(int requiredMajor, int requiredMinor) {

@@ -2,12 +2,9 @@ package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import org.antlr.v4.runtime.ParserRuleContext;
-import org.antlr.v4.runtime.tree.ParseTree;
-import org.antlr.v4.runtime.tree.ParseTreeWalker;
-import org.antlr.v4.runtime.tree.TerminalNode;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -22,384 +19,193 @@ import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
 import org.taumc.glsl.grammar.GLSLParser;
-import org.taumc.glsl.grammar.GLSLParserBaseListener;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
-import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.startIdx;
-import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.stopIdx;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.memFree;
 
-/** GLSL 330 core -> SPIR-V -> GLSL ES 320 via shaderc + SPIRV-Cross */
+/** Translates desktop GLSL to ESSL 3.20 after all desktop compatibility passes have run. */
 public final class SpirvShaderTranslator {
-
     private static final Logger LOGGER = LogManager.getLogger("SpirvShaderTranslator");
-
+    private static final Pattern ES_VERSION = Pattern.compile(
+        "(?:\\s++|//[^\\r\\n]*+|/\\*(?s:.*?)\\*/)*+#\\h*version\\h+(?:100\\b|\\d+\\h+es\\b)");
+    private static final int CACHE_MAX = 32;
+    private static final Object2ObjectLinkedOpenHashMap<CacheKey, String> CACHE = new Object2ObjectLinkedOpenHashMap<>();
     private static final int SPV_DECORATION_LOCATION = 30;
     private static final int SPV_DECORATION_BINDING = 33;
+    private static final int[] RESOURCE_TYPES = {
+        Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT,
+        Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT,
+        Spvc.SPVC_RESOURCE_TYPE_GL_PLAIN_UNIFORM,
+        Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
+        Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE,
+        Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER,
+        Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER
+    };
+
+    private record CacheKey(String source, int shaderType) {}
 
     private SpirvShaderTranslator() {}
+
+    public static boolean isGlslEs(String source) {
+        return ES_VERSION.matcher(source).lookingAt();
+    }
+
+    /** A failed translation must stop the upload before the ES driver sees desktop GLSL. */
+    public static String toGLES(String source, int glShaderType, String debugName) {
+        final String clean = source.indexOf('\0') < 0 ? source : source.replace("\0", "");
+        if (isGlslEs(clean)) return clean;
+        final CacheKey key = new CacheKey(clean, glShaderType);
+        synchronized (CACHE) {
+            final String cached = CACHE.getAndMoveToFirst(key);
+            if (cached != null) return cached;
+        }
+        final String translated = glslToGlslEs(clean, glShaderType, debugName);
+        if (translated == null) {
+            throw new IllegalStateException("ESSL translation failed for " + debugName + " (stage 0x" + Integer.toHexString(glShaderType) + ")");
+        }
+        ShaderCacheIO.lruPut(CACHE, key, translated, CACHE_MAX);
+        return translated;
+    }
 
     public static @Nullable String glslToGlslEs(String source, int glShaderType, String debugName) {
         final int shaderKind = shaderKindForGlType(glShaderType);
         if (shaderKind < 0) {
-            LOGGER.warn("Unknown GL shader type 0x{} for '{}' - skipping SPIR-V translation", Integer.toHexString(glShaderType), debugName);
+            LOGGER.error("Unknown GL shader type 0x{} for '{}'", Integer.toHexString(glShaderType), debugName);
             return null;
         }
 
-        final GlslVulkanPreprocess.Result pre = GlslVulkanPreprocess.run(source, glShaderType, debugName, false);
-        if (pre == null) return null;
-
-        final SpirvCompiler.Result cr = SpirvCompiler.compile(pre.rewrittenSource(), shaderKind, debugName, SpirvCompiler.Options.vulkanRelaxed());
-        if (cr.spirv() == null) {
-            final String firstErr = cr.error() == null ? "(no error)" : cr.error().split("\\R", 2)[0];
-            LOGGER.error("shaderc failed for '{}' (kind=0x{}): {} (dumped to {})",
-                    debugName, Integer.toHexString(shaderKind), firstErr, cr.dumpPath() == null ? "<dump failed>" : cr.dumpPath());
-            return null;
-        }
+        final SpirvCompiler.Options options = SpirvCompiler.Options.openGL();
         try {
-            final String emitted = emitGlslEs(cr.spirv(), debugName, glShaderType, pre.explicitVsInputs());
-            if (emitted == null) return null;
-            return postProcessEsOutput(emitted, pre.boolUniforms());
-        } finally {
-            memFree(cr.spirv());
-        }
-    }
-
-    private static @Nullable String postProcessEsOutput(String glslEs, Set<String> boolUniformNames) {
-        final GLSLParser.Translation_unitContext root;
-        try {
-            root = GlslTransformUtils.parseFullQuiet(glslEs);
-        } catch (Exception e) {
-            LOGGER.error("Failed to parse spvc ES output for post-processing: {}", e.getMessage());
+            final Layout layout = new Layout();
+            final String prepared = layout.prepare(source, shaderKind, debugName, options);
+            final SpirvCompiler.Result compiled = SpirvCompiler.compile(prepared, shaderKind, debugName, options);
+            if (compiled.spirv() == null) {
+                LOGGER.error("shaderc failed for '{}' (stage 0x{}, dump {}): {}", debugName,
+                    Integer.toHexString(glShaderType), compiled.dumpPath(), compiled.error());
+                return null;
+            }
+            try {
+                return emitGlslEs(compiled.spirv(), glShaderType, layout);
+            } finally {
+                memFree(compiled.spirv());
+            }
+        } catch (RuntimeException failure) {
+            LOGGER.error("Failed to translate '{}' (stage 0x{}) to ESSL", debugName, Integer.toHexString(glShaderType), failure);
             return null;
         }
-
-        final DefaultBlockInfo block = findDefaultBlock(root);
-        final ObjectArrayList<Edit> edits = new ObjectArrayList<>();
-
-        if (block != null) {
-            edits.add(new Edit(startIdx(block.structExternalDecl), stopIdx(block.structExternalDecl), buildLooseUniforms(block.members, boolUniformNames)));
-            edits.add(new Edit(startIdx(block.uniformExternalDecl), stopIdx(block.uniformExternalDecl), ""));
-        }
-
-        final UseSiteRewriter rewriter = new UseSiteRewriter(block, boolUniformNames, edits);
-        ParseTreeWalker.DEFAULT.walk(rewriter, root);
-
-        return GlslVulkanPreprocess.applyEdits(glslEs, edits);
     }
 
-    private static String buildLooseUniforms(ObjectArrayList<MemberInfo> members, Set<String> boolNames) {
-        final StringBuilder sb = new StringBuilder();
-        final var members1Size = members.size();
-        final Object[] members1Array = members.elements();
-        for (int mIndex = 0; mIndex < members1Size; mIndex++) {
-            MemberInfo m = (MemberInfo) members1Array[mIndex];
-            if (boolNames.contains(m.name)) {
-                sb.append("uniform bool ").append(m.name).append(";\n");
-            } else {
-                sb.append("uniform ").append(m.typePrefix).append(' ').append(m.name).append(";\n");
+    /** shaderc assigns locations and bindings per stage. Only source declarations can fix them at link time. */
+    private static final class Layout {
+        private final Set<String> locations = new ObjectOpenHashSet<>();
+        private final Set<String> bindings = new ObjectOpenHashSet<>();
+
+        String prepare(String source, int kind, String name, SpirvCompiler.Options options) {
+            // Expand macros before inspecting qualifiers so inactive branches cannot pin a resource.
+            if (source.indexOf('#', source.indexOf('#') + 1) >= 0) {
+                source = SpirvCompiler.preprocess(source, kind, name, options);
+                if (source == null) throw new IllegalArgumentException("shaderc preprocessing failed for " + name);
             }
-        }
-        if (!sb.isEmpty() && sb.charAt(sb.length() - 1) == '\n') sb.deleteCharAt(sb.length() - 1);
-        return sb.toString();
-    }
-
-    private record MemberInfo(String typePrefix, String name) {
-    }
-
-    private record DefaultBlockInfo(ParserRuleContext structExternalDecl, ParserRuleContext uniformExternalDecl,
-                                    String blockVarName, ObjectArrayList<MemberInfo> members) {
-    }
-
-    private static @Nullable DefaultBlockInfo findDefaultBlock(GLSLParser.Translation_unitContext root) {
-        final DefaultBlockFinder finder = new DefaultBlockFinder();
-        ParseTreeWalker.DEFAULT.walk(finder, root);
-        if (finder.structExternalDecl == null || finder.uniformExternalDecl == null) return null;
-        return new DefaultBlockInfo(finder.structExternalDecl, finder.uniformExternalDecl, finder.blockVarName, finder.members);
-    }
-
-    private static final class DefaultBlockFinder extends GLSLParserBaseListener {
-        String structName;
-        ParserRuleContext structExternalDecl;
-        ParserRuleContext uniformExternalDecl;
-        String blockVarName;
-        final ObjectArrayList<MemberInfo> members = new ObjectArrayList<>();
-
-        @Override
-        public void enterStruct_specifier(GLSLParser.Struct_specifierContext ctx) {
-            if (structExternalDecl != null) return;
-            final TerminalNode id = ctx.IDENTIFIER();
-            if (id == null) return;
-            final String idText = id.getText();
-            if (!idText.startsWith("_RESERVED_IDENTIFIER_FIXUP_") || !idText.endsWith("DefaultUniformBlock")) return;
-
-            structName = idText;
-            structExternalDecl = findExternalDeclaration(ctx);
-
-            for (GLSLParser.Struct_declarationContext sd : ctx.struct_declaration_list().struct_declaration()) {
-                final StringBuilder typePrefix = new StringBuilder();
-                if (sd.type_qualifier() != null) typePrefix.append(textWithSpaces(sd.type_qualifier())).append(' ');
-                typePrefix.append(textWithSpaces(sd.type_specifier()));
-
-                for (GLSLParser.Struct_declaratorContext decl : sd.struct_declarator_list().struct_declarator()) {
-                    final String arraySuffix = decl.array_specifier() == null ? "" : decl.array_specifier().getText();
-                    members.add(new MemberInfo(typePrefix + arraySuffix, decl.IDENTIFIER().getText()));
+            final List<Edit> edits = new ObjectArrayList<>();
+            for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
+                final var declaration = external.declaration();
+                if (declaration == null) continue;
+                if (declaration.LEFT_BRACE() != null) {
+                    collect(declaration.type_qualifier(), declaration.IDENTIFIER(0).getText());
+                    continue;
+                }
+                final var list = declaration.init_declarator_list();
+                if (list == null) continue;
+                final var qualifier = list.single_declaration().fully_specified_type().type_qualifier();
+                if (qualifier == null) continue;
+                final boolean uniform = ShaderIndex.hasStorageQualifier(qualifier, "uniform");
+                for (var variable : ShaderIndex.declarators(list)) {
+                    collect(qualifier, variable.IDENTIFIER().getText());
+                    if (uniform && variable.initializer() != null) {
+                        edits.add(new Edit(variable.EQUAL().getSymbol().getStartIndex(), GlslVulkanPreprocess.stopIdx(variable.initializer()), ""));
+                    }
                 }
             }
+            return GlslVulkanPreprocess.applyEdits(source, edits);
         }
 
-        @Override
-        public void enterInit_declarator_list(GLSLParser.Init_declarator_listContext ctx) {
-            if (structName == null || uniformExternalDecl != null) return;
-            final GLSLParser.Single_declarationContext single = ctx.single_declaration();
-            if (single == null || single.typeless_declaration() == null) return;
-            final GLSLParser.Fully_specified_typeContext fst = single.fully_specified_type();
-            if (fst == null || !ShaderIndex.hasStorageQualifier(fst.type_qualifier(), "uniform")) return;
-
-            if (fst.type_specifier() == null || fst.type_specifier().type_specifier_nonarray() == null) return;
-            final GLSLParser.Type_specifier_nonarrayContext ts = fst.type_specifier().type_specifier_nonarray();
-            if (ts.type_name() == null) return;
-            if (!structName.equals(ts.type_name().getText())) return;
-
-            blockVarName = single.typeless_declaration().IDENTIFIER().getText();
-            uniformExternalDecl = findExternalDeclaration(ctx);
-        }
-
-        private static String textWithSpaces(ParseTree tree) {
-            final StringBuilder sb = new StringBuilder();
-            appendTextWithSpaces(tree, sb);
-            return sb.toString().trim();
-        }
-
-        private static void appendTextWithSpaces(ParseTree tree, StringBuilder sb) {
-            if (tree instanceof TerminalNode) {
-                if (!sb.isEmpty() && sb.charAt(sb.length() - 1) != ' ') sb.append(' ');
-                sb.append(tree.getText());
-                return;
-            }
-            for (int i = 0; i < tree.getChildCount(); i++) {
-                appendTextWithSpaces(tree.getChild(i), sb);
-            }
-        }
-    }
-
-    private static ParserRuleContext findExternalDeclaration(ParserRuleContext ctx) {
-        ParseTree cur = ctx;
-        while (cur != null && !(cur instanceof GLSLParser.External_declarationContext)) {
-            cur = cur.getParent();
-        }
-        return (ParserRuleContext) cur;
-    }
-
-    private static final class UseSiteRewriter extends GLSLParserBaseListener {
-        private final @Nullable DefaultBlockInfo block;
-        private final Set<String> boolNames;
-        private final ObjectArrayList<Edit> edits;
-        private final Set<String> memberNames;
-
-        UseSiteRewriter(@Nullable DefaultBlockInfo block, Set<String> boolNames, ObjectArrayList<Edit> edits) {
-            this.block = block;
-            this.boolNames = boolNames;
-            this.edits = edits;
-            this.memberNames = new ObjectOpenHashSet<>();
-            if (block != null) {
-                final var blockmembers1Size = block.members.size();
-                final Object[] blockmembers1Array = block.members.elements();
-                for (int mIndex = 0; mIndex < blockmembers1Size; mIndex++) {
-                    MemberInfo m = (MemberInfo) blockmembers1Array[mIndex];
-                    memberNames.add(m.name);
-                }
-            }
-        }
-
-        @Override
-        public void enterBinary_expression(GLSLParser.Binary_expressionContext ctx) {
-            if (ctx.getChildCount() != 3) return;
-            final ParseTree opNode = ctx.getChild(1);
-            if (!(opNode instanceof TerminalNode op)) return;
-            final String opText = op.getText();
-            final boolean isNe = "!=".equals(opText);
-            final boolean isEq = "==".equals(opText);
-            if (!isNe && !isEq) return;
-
-            final ParseTree rhs = ctx.getChild(2);
-            if (!"0u".equals(rhs.getText())) return;
-
-            final ParseTree lhs = ctx.getChild(0);
-            final String nameIfBool = resolveBoolOperand(lhs);
-            if (nameIfBool == null) return;
-
-            final String replacement = isNe ? nameIfBool : "!" + nameIfBool;
-            edits.add(new Edit(startIdx(ctx), stopIdx(ctx), replacement));
-        }
-
-        @Override
-        public void enterPostfix_expression(GLSLParser.Postfix_expressionContext ctx) {
-            if (ctx.type_specifier() != null && ctx.LEFT_PAREN() != null
-                    && "bool".equals(ctx.type_specifier().getText())
-                    && ctx.function_call_parameters() != null
-                    && ctx.function_call_parameters().assignment_expression() != null
-                    && ctx.function_call_parameters().assignment_expression().size() == 1) {
-                final String nameIfBool = resolveBoolOperand(ctx.function_call_parameters().assignment_expression(0));
-                if (nameIfBool != null) {
-                    edits.add(new Edit(startIdx(ctx), stopIdx(ctx), nameIfBool));
-                    return;
-                }
-            }
-
-            if (block != null && ctx.getChildCount() == 3 && ctx.DOT() != null && ctx.field_selection() != null) {
-                final ParseTree inner = ctx.getChild(0);
-                if (inner.getText().equals(block.blockVarName)) {
-                    final String member = ctx.field_selection().getText();
-                    if (memberNames.contains(member) && !coveredByAncestorBoolCompare(ctx)) {
-                        edits.add(new Edit(startIdx(ctx), stopIdx(ctx), member));
+        private void collect(GLSLParser.Type_qualifierContext qualifier, String name) {
+            for (var part : qualifier.single_type_qualifier()) {
+                final var layout = part.layout_qualifier();
+                if (layout == null) continue;
+                for (var id : layout.layout_qualifier_id_list().layout_qualifier_id()) {
+                    if (id.IDENTIFIER() == null) continue;
+                    switch (id.IDENTIFIER().getText()) {
+                        case "location" -> locations.add(name);
+                        case "binding" -> bindings.add(name);
                     }
                 }
             }
         }
-
-        private @Nullable String resolveBoolOperand(ParseTree operand) {
-            final String text = operand.getText();
-            if (boolNames.contains(text)) return text;
-            if (block != null && text.startsWith(block.blockVarName + ".")) {
-                final String member = text.substring(block.blockVarName.length() + 1);
-                if (boolNames.contains(member) && memberNames.contains(member)) return member;
-            }
-            return null;
-        }
-
-        private boolean coveredByAncestorBoolCompare(GLSLParser.Postfix_expressionContext ctx) {
-            final int start = startIdx(ctx), stop = stopIdx(ctx);
-            final var edits1Size = edits.size();
-            final Object[] edits1Array = edits.elements();
-            for (int eIndex = 0; eIndex < edits1Size; eIndex++) {
-                Edit e = (Edit) edits1Array[eIndex];
-                if (e.startIdx() <= start && stop <= e.stopIdx() && e.stopIdx() > stop) return true;
-            }
-            return false;
-        }
     }
 
-    private static @Nullable String emitGlslEs(ByteBuffer spirv, String debugName, int glShaderType, Set<String> explicitVsInputs) {
+    private static String emitGlslEs(ByteBuffer spirv, int glShaderType, Layout layout) {
         try (MemoryStack stack = stackPush()) {
-            final PointerBuffer pContext = stack.pointers(0);
-            if (Spvc.spvc_context_create(pContext) != Spvc.SPVC_SUCCESS) {
-                LOGGER.error("spvc_context_create failed for '{}'", debugName);
-                return null;
+            final PointerBuffer handle = stack.mallocPointer(1);
+            if (Spvc.spvc_context_create(handle) != Spvc.SPVC_SUCCESS) {
+                throw new IllegalStateException("Could not create a SPIRV-Cross context");
             }
-            final long ctx = pContext.get(0);
+            final long ctx = handle.get(0);
             try {
-                final IntBuffer spirvWords = spirv.asIntBuffer();
-                final PointerBuffer pIr = stack.pointers(0);
-                if (Spvc.spvc_context_parse_spirv(ctx, spirvWords, spirvWords.remaining(), pIr) != Spvc.SPVC_SUCCESS) {
-                    LOGGER.error("spvc_context_parse_spirv failed for '{}': {}", debugName, lastSpvcError(ctx));
-                    return null;
-                }
-                final PointerBuffer pCompiler = stack.pointers(0);
-                if (Spvc.spvc_context_create_compiler(ctx, Spvc.SPVC_BACKEND_GLSL, pIr.get(0), Spvc.SPVC_CAPTURE_MODE_TAKE_OWNERSHIP, pCompiler) != Spvc.SPVC_SUCCESS) {
-                    LOGGER.error("spvc_context_create_compiler(GLSL) failed for '{}': {}", debugName, lastSpvcError(ctx));
-                    return null;
-                }
-                final long compiler = pCompiler.get(0);
-
-                final PointerBuffer pOptions = stack.pointers(0);
-                if (Spvc.spvc_compiler_create_compiler_options(compiler, pOptions) != Spvc.SPVC_SUCCESS) {
-                    LOGGER.error("spvc_compiler_create_compiler_options failed for '{}': {}", debugName, lastSpvcError(ctx));
-                    return null;
-                }
-                final long options = pOptions.get(0);
-                Spvc.spvc_compiler_options_set_uint(options, Spvc.SPVC_COMPILER_OPTION_GLSL_VERSION, 320);
-                Spvc.spvc_compiler_options_set_bool(options, Spvc.SPVC_COMPILER_OPTION_GLSL_ES, true);
-                Spvc.spvc_compiler_options_set_bool(options, Spvc.SPVC_COMPILER_OPTION_GLSL_EMIT_UNIFORM_BUFFER_AS_PLAIN_UNIFORMS, true);
-                if (Spvc.spvc_compiler_install_compiler_options(compiler, options) != Spvc.SPVC_SUCCESS) {
-                    LOGGER.error("spvc_compiler_install_compiler_options failed for '{}': {}", debugName, lastSpvcError(ctx));
-                    return null;
-                }
-
-                applyResourceDecorationFixups(ctx, compiler, glShaderType, explicitVsInputs, debugName);
-
-                final PointerBuffer pSource = stack.pointers(0);
-                if (Spvc.spvc_compiler_compile(compiler, pSource) != Spvc.SPVC_SUCCESS) {
-                    LOGGER.error("spvc_compiler_compile failed for '{}': {}", debugName, lastSpvcError(ctx));
-                    return null;
-                }
-                final long sourcePtr = pSource.get(0);
-                if (sourcePtr == 0L) {
-                    LOGGER.error("spvc_compiler_compile returned NULL source for '{}'", debugName);
-                    return null;
-                }
-
-                return MemoryUtil.memUTF8(sourcePtr);
+                final IntBuffer words = spirv.asIntBuffer();
+                check(ctx, Spvc.spvc_context_parse_spirv(ctx, words, words.remaining(), handle));
+                check(ctx, Spvc.spvc_context_create_compiler(ctx, Spvc.SPVC_BACKEND_GLSL,
+                    handle.get(0), Spvc.SPVC_CAPTURE_MODE_TAKE_OWNERSHIP, handle));
+                final long compiler = handle.get(0);
+                check(ctx, Spvc.spvc_compiler_create_compiler_options(compiler, handle));
+                final long options = handle.get(0);
+                check(ctx, Spvc.spvc_compiler_options_set_uint(options, Spvc.SPVC_COMPILER_OPTION_GLSL_VERSION, 320));
+                check(ctx, Spvc.spvc_compiler_options_set_bool(options, Spvc.SPVC_COMPILER_OPTION_GLSL_ES, true));
+                check(ctx, Spvc.spvc_compiler_options_set_bool(options, Spvc.SPVC_COMPILER_OPTION_GLSL_ES_DEFAULT_FLOAT_PRECISION_HIGHP, true));
+                check(ctx, Spvc.spvc_compiler_install_compiler_options(compiler, options));
+                restoreLayout(ctx, compiler, glShaderType, layout, stack);
+                check(ctx, Spvc.spvc_compiler_compile(compiler, handle));
+                return MemoryUtil.memUTF8(handle.get(0));
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }
         }
     }
 
-    private static void applyResourceDecorationFixups(long ctx, long compiler, int glShaderType, Set<String> explicitVsInputs, String debugName) {
-        if (glShaderType == GL20.GL_VERTEX_SHADER) {
-            unsetDecorationForResourceType(ctx, compiler, Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT, SPV_DECORATION_LOCATION, null, debugName);
-            unsetDecorationForResourceType(ctx, compiler, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, SPV_DECORATION_LOCATION, explicitVsInputs, debugName);
-        } else if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
-            unsetDecorationForResourceType(ctx, compiler, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, SPV_DECORATION_LOCATION, null, debugName);
-        } else if (glShaderType == GL32.GL_GEOMETRY_SHADER || glShaderType == GL40.GL_TESS_CONTROL_SHADER || glShaderType == GL40.GL_TESS_EVALUATION_SHADER) {
-            unsetDecorationForResourceType(ctx, compiler, Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT, SPV_DECORATION_LOCATION, null, debugName);
-            unsetDecorationForResourceType(ctx, compiler, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, SPV_DECORATION_LOCATION, null, debugName);
-        }
-
-        if (glShaderType != GL43.GL_COMPUTE_SHADER) {
-            for (int resourceType : BINDING_STRIP_RESOURCE_TYPES) {
-                unsetDecorationForResourceType(ctx, compiler, resourceType, SPV_DECORATION_BINDING, null, debugName);
-            }
-        }
-    }
-
-    private static final int[] BINDING_STRIP_RESOURCE_TYPES = {
-            Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER,
-            Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
-            Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE,
-            Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS,
-            Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE,
-    };
-
-    private static void unsetDecorationForResourceType(long ctx, long compiler, int resourceType, int decoration, Set<String> preserve, String debugName) {
-        try (MemoryStack stack = stackPush()) {
-            final PointerBuffer pResources = stack.pointers(0);
-            if (Spvc.spvc_compiler_create_shader_resources(compiler, pResources) != Spvc.SPVC_SUCCESS) {
-                LOGGER.warn("spvc_compiler_create_shader_resources failed for '{}': {}", debugName, lastSpvcError(ctx));
-                return;
-            }
-            final long resources = pResources.get(0);
-
-            final PointerBuffer pList = stack.pointers(0);
-            final PointerBuffer pCount = stack.pointers(0);
-            if (Spvc.spvc_resources_get_resource_list_for_type(resources, resourceType, pList, pCount) != Spvc.SPVC_SUCCESS) {
-                LOGGER.warn("spvc_resources_get_resource_list_for_type failed for '{}': {}", debugName, lastSpvcError(ctx));
-                return;
-            }
-            final long listAddr = pList.get(0);
-            final long count = pCount.get(0);
-            if (listAddr == 0L || count <= 0L) return;
-
-            final SpvcReflectedResource.Buffer list = SpvcReflectedResource.create(listAddr, (int) count);
-            for (int i = 0; i < list.remaining(); i++) {
-                final SpvcReflectedResource res = list.get(i);
-                if (preserve != null) {
-                    final String name = res.nameString();
-                    if (name != null && preserve.contains(name)) continue;
+    private static void restoreLayout(long ctx, long compiler, int stage, Layout layout, MemoryStack stack) {
+        final PointerBuffer resources = stack.mallocPointer(1);
+        final PointerBuffer list = stack.mallocPointer(1);
+        final PointerBuffer count = stack.mallocPointer(1);
+        check(ctx, Spvc.spvc_compiler_create_shader_resources(compiler, resources));
+        for (int type : RESOURCE_TYPES) {
+            // ES requires explicit output locations when a fragment shader writes multiple targets.
+            if (type == Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT && stage == GL20.GL_FRAGMENT_SHADER) continue;
+            check(ctx, Spvc.spvc_resources_get_resource_list_for_type(resources.get(0), type, list, count));
+            if (count.get(0) == 0) continue;
+            final var entries = SpvcReflectedResource.create(list.get(0), (int) count.get(0));
+            for (int i = 0; i < entries.remaining(); i++) {
+                final var resource = entries.get(i);
+                final String name = resource.nameString();
+                if (!layout.locations.contains(name)) {
+                    Spvc.spvc_compiler_unset_decoration(compiler, resource.id(), SPV_DECORATION_LOCATION);
                 }
-                Spvc.spvc_compiler_unset_decoration(compiler, res.id(), decoration);
+                if (!layout.bindings.contains(name)) {
+                    Spvc.spvc_compiler_unset_decoration(compiler, resource.id(), SPV_DECORATION_BINDING);
+                }
             }
         }
     }
 
-    private static String lastSpvcError(long ctx) {
-        final String msg = Spvc.spvc_context_get_last_error_string(ctx);
-        return msg == null || msg.isEmpty() ? "(no error message)" : msg;
+    private static void check(long ctx, int result) {
+        if (result != Spvc.SPVC_SUCCESS) {
+            throw new IllegalStateException("SPIRV-Cross error " + result + ": " + Spvc.spvc_context_get_last_error_string(ctx));
+        }
     }
 
     private static int shaderKindForGlType(int glShaderType) {

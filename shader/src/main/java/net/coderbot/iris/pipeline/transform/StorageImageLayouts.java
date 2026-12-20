@@ -1,23 +1,79 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-final class SdlComputeImageFormats {
-    private SdlComputeImageFormats() {}
+final class StorageImageLayouts {
+    private StorageImageLayouts() {}
 
-    static void transform(Transformer transformer, Map<String, InternalTextureFormat> formats) {
-        if (formats.isEmpty()) return;
+    // ES fixes image units at link time. Reserve explicit bindings from every stage first.
+    static void bindImages(Iterable<Transformer> stages) {
+        Map<String, Integer> bindings = new HashMap<>();
+        for (Transformer stage : stages) {
+            stage.mutateTree(tree -> {
+                for (var external : tree.external_declaration()) {
+                    if (external.declaration() == null) continue;
+                    var list = external.declaration().init_declarator_list();
+                    if (!isImage(list)) continue;
+                    var binding = explicitBinding(list.single_declaration().fully_specified_type());
+                    for (var variable : ShaderIndex.declarators(list)) {
+                        bindings.putIfAbsent(variable.IDENTIFIER().getText(), binding);
+                    }
+                }
+            });
+        }
+        if (bindings.isEmpty()) return;
 
+        var used = new IntOpenHashSet();
+        for (Integer unit : bindings.values()) {
+            if (unit != null) used.add(unit);
+        }
+        int nextUnit = 0;
+        for (var entry : bindings.entrySet()) {
+            if (entry.getValue() != null) continue;
+            while (used.contains(nextUnit)) nextUnit++;
+            entry.setValue(nextUnit++);
+        }
+        for (Transformer stage : stages) transform(stage, Map.of(), bindings);
+    }
+
+    private static boolean isImage(GLSLParser.Init_declarator_listContext list) {
+        if (list == null || list.single_declaration().typeless_declaration() == null) return false;
+        var type = list.single_declaration().fully_specified_type();
+        return ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")
+            && RwImageStoreExtractor.isImageToken(type.type_specifier().getStart().getType());
+    }
+
+    private static Integer explicitBinding(GLSLParser.Fully_specified_typeContext type) {
+        for (var qualifier : type.type_qualifier().single_type_qualifier()) {
+            var layout = qualifier.layout_qualifier();
+            if (layout == null) continue;
+            for (var id : layout.layout_qualifier_id_list().layout_qualifier_id()) {
+                if (id.IDENTIFIER() != null && id.IDENTIFIER().getText().equals("binding")) {
+                    return Integer.decode(id.constant_expression().getText().replaceFirst("[uU]$", ""));
+                }
+            }
+        }
+        return null;
+    }
+
+    static void addFormats(Transformer transformer, Map<String, InternalTextureFormat> formats) {
+        if (!formats.isEmpty()) transform(transformer, formats, Map.of());
+    }
+
+    private static void transform(Transformer transformer, Map<String, InternalTextureFormat> formats,
+                                  Map<String, Integer> bindings) {
         transformer.mutateTree(tree -> {
             if (tree.children == null) return;
             final var declarations = tree.children.listIterator();
@@ -26,21 +82,19 @@ final class SdlComputeImageFormats {
                 if (!(child instanceof GLSLParser.External_declarationContext external) || external.declaration() == null) continue;
 
                 final var list = external.declaration().init_declarator_list();
-                if (list == null || list.single_declaration().typeless_declaration() == null) continue;
-                final var single = list.single_declaration();
-                final var type = single.fully_specified_type();
-                if (!isUnformattedImageUniform(type)) continue;
+                if (!isImage(list)) continue;
+                final var type = list.single_declaration().fully_specified_type();
+                if (bindings.isEmpty() ? !isUnformattedImageUniform(type) : explicitBinding(type) != null) continue;
 
-                final List<GLSLParser.Typeless_declarationContext> declarators = new ArrayList<>();
-                declarators.add(single.typeless_declaration());
-                declarators.addAll(list.typeless_declaration());
+                final var declarators = ShaderIndex.declarators(list);
                 final String imageType = type.type_specifier().getText();
                 final List<String> layouts = declarators.stream()
-                    .map(declarator -> layoutFor(declarator, imageType, formats))
+                    .map(declarator -> bindings.isEmpty() ? layoutFor(declarator, imageType, formats)
+                        : "layout(binding = " + bindings.get(declarator.IDENTIFIER().getText()) + ") ")
                     .toList();
                 if (layouts.stream().allMatch(String::isEmpty)) continue;
 
-                // Split declarations so each image can use the format of its own render target.
+                // A single declaration may contain images with different formats or units.
                 final String prefix = GlslTransformUtils.getFormattedShader(type, "").trim();
                 declarations.remove();
                 for (int i = 0; i < declarators.size(); i++) {
@@ -57,12 +111,7 @@ final class SdlComputeImageFormats {
     private static boolean isUnformattedImageUniform(GLSLParser.Fully_specified_typeContext type) {
         final String imageType = type.type_specifier().getText();
         if (!imageType.equals("image2D") && !imageType.equals("iimage2D") && !imageType.equals("uimage2D")) return false;
-        if (type.type_qualifier() == null) return false;
-
-        boolean uniform = false;
         for (var qualifier : type.type_qualifier().single_type_qualifier()) {
-            final var storage = qualifier.storage_qualifier();
-            if (storage != null && storage.UNIFORM() != null) uniform = true;
             final var layout = qualifier.layout_qualifier();
             if (layout == null) continue;
             for (var id : layout.layout_qualifier_id_list().layout_qualifier_id()) {
@@ -72,7 +121,7 @@ final class SdlComputeImageFormats {
                 }
             }
         }
-        return uniform;
+        return true;
     }
 
     private static String layoutFor(GLSLParser.Typeless_declarationContext declarator, String imageType,

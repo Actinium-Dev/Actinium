@@ -44,6 +44,11 @@ public final class SpirvCompiler {
 
     public record Options(int targetEnv, int envVersion, boolean vulkanRulesRelaxed, boolean autoBindUniforms, boolean autoMapLocations, boolean autoCombinedImageSampler, int forcedVersion, int forcedProfile) {
 
+        /** OpenGL SPIR-V preserves loose uniforms, boolean arrays and native vertex/instance IDs. */
+        static Options openGL() {
+            return new Options(Shaderc.shaderc_target_env_opengl, Shaderc.shaderc_env_version_opengl_4_5, false, true, true, false, 0, 0);
+        }
+
         public static Options vulkanRelaxed() {
             return new Options(Shaderc.shaderc_target_env_vulkan, Shaderc.shaderc_env_version_vulkan_1_0, true, true, true, true, 0, 0);
         }

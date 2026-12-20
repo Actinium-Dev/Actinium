@@ -56,17 +56,13 @@ public class ShadowRenderTargets {
 
         this.ownedFramebuffers = new ObjectArrayList<>();
 
-		// Populate hardware/linear filtering settings from depth sampling settings
 		for (int i = 0; i < shadowDirectives.getDepthSamplingSettings().size(); i++) {
 			this.hardwareFiltered[i] = shadowDirectives.getDepthSamplingSettings().get(i).getHardwareFiltering();
 			this.linearFiltered[i] = !shadowDirectives.getDepthSamplingSettings().get(i).getNearest();
 		}
 
-		// NB: Make sure all buffers are cleared so that they don't contain undefined
-		// data. Otherwise very weird things can happen.
 		fullClearRequired = true;
 
-		// Create target 0 eagerly - it's needed for framebuffer creation and almost always used
 		createIfEmpty(0);
 
 		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
@@ -83,11 +79,13 @@ public class ShadowRenderTargets {
 		}
 
 		PackShadowDirectives.SamplingSettings settings = shadowDirectives.getColorSamplingSettings().get(index);
+		InternalTextureFormat format = settings.getFormat();
+		if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
 		targets[index] = RenderTarget.builder()
 			.setDimensions(resolution, resolution)
-			.setInternalFormat(settings.getFormat())
-			.setPixelFormat(settings.getFormat().getPixelFormat()).build();
-		formats[index] = settings.getFormat();
+			.setInternalFormat(format)
+			.setPixelFormat(format.getPixelFormat()).build();
+		formats[index] = format;
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);

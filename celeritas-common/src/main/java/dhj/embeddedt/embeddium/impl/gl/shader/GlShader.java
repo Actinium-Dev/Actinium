@@ -20,25 +20,21 @@ public class GlShader extends GlObject {
     public GlShader(ShaderType type, String name, String src) {
         this.name = name;
 
-        int handle = LWJGL.glCreateShader(type.id);
-        LWJGL.glShaderSourceSafe(handle, src);
-        LWJGL.glCompileShader(handle);
-
-        String log = LWJGL.glGetShaderInfoLog(handle, 4096);
-
-        if (!log.isEmpty()) {
-            LOGGER.warn("Shader compilation log for " + this.name + ": " + log);
+        final int handle = LWJGL.glCreateShader(type.id);
+        try {
+            LWJGL.glShaderSourceSafe(handle, src);
+            LWJGL.glCompileShader(handle);
+            final String log = LWJGL.glGetShaderInfoLog(handle, 4096);
+            if (!log.isEmpty()) LOGGER.warn("Shader compilation log for {}: {}", name, log);
+            if (LWJGL.glGetShaderi(handle, GL20.GL_COMPILE_STATUS) != GL20.GL_TRUE) {
+                throw new IllegalStateException("Shader compilation failed for " + name + ": " + log);
+            }
+            GLDebug.nameObject(GL43.GL_SHADER, handle, name);
+            this.setHandle(handle);
+        } catch (RuntimeException | Error failure) {
+            LWJGL.glDeleteShader(handle);
+            throw failure;
         }
-
-        int result = LWJGL.glGetShaderi(handle, GL20.GL_COMPILE_STATUS);
-
-        if (result != GL20.GL_TRUE) {
-            throw new RuntimeException("Shader compilation failed, see log for details");
-        }
-
-        this.setHandle(handle);
-
-        GLDebug.nameObject(GL43.GL_SHADER, handle, name);
     }
 
     public String getName() {

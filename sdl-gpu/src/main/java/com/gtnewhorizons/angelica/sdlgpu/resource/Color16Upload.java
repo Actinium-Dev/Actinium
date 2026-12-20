@@ -119,8 +119,8 @@ final class Color16Upload {
                     case 4 -> src.getInt(pixel);
                     default -> throw new IllegalArgumentException("Invalid color upload type 0x" + Integer.toHexString(type));
                 };
-                final int mask = (1 << PixelPack.packedBits(type, index)) - 1;
-                yield ((word >>> PixelPack.packedShift(type, index)) & mask) / (double) mask;
+                final int mask = (1 << GLTypes.packedBits(type, index)) - 1;
+                yield ((word >>> GLTypes.packedShift(type, index)) & mask) / (double) mask;
             }
         };
         return (short) (half ? PixelPack.floatToHalf((float) value) : Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0));

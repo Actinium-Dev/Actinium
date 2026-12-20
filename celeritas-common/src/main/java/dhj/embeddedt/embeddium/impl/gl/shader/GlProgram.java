@@ -85,29 +85,20 @@ public class GlProgram<T> extends GlObject implements ShaderBindingContext {
             return this;
         }
 
-        /**
-         * Links the attached shaders to this program and returns a user-defined container which wraps the shader
-         * program. This container can, for example, provide methods for updating the specific uniforms of that shader
-         * set.
-         */
         public <U> GlProgram<U> link(Function<ShaderBindingContext, U> factory) {
-            LWJGL.glLinkProgram(this.program);
-
-            String log = LWJGL.glGetProgramInfoLog(this.program, 4096);
-
-            if (!log.isEmpty()) {
-                LOGGER.warn("Program link log for " + this.name + ": " + log);
+            try {
+                LWJGL.glLinkProgram(this.program);
+                final String log = LWJGL.glGetProgramInfoLog(this.program, 4096);
+                if (!log.isEmpty()) LOGGER.warn("Program link log for {}: {}", name, log);
+                if (LWJGL.glGetProgrami(this.program, GL20.GL_LINK_STATUS) != GL20.GL_TRUE) {
+                    throw new IllegalStateException("Shader program linking failed for " + name + ": " + log);
+                }
+                GLDebug.nameObject(GL43.GL_PROGRAM, this.program, this.name);
+                return new GlProgram<>(this.program, factory);
+            } catch (RuntimeException | Error failure) {
+                LWJGL.glDeleteProgram(this.program);
+                throw failure;
             }
-
-            int result = LWJGL.glGetProgrami(this.program, GL20.GL_LINK_STATUS);
-
-            if (result != GL20.GL_TRUE) {
-                throw new RuntimeException("Shader program linking failed, see log for details");
-            }
-
-            GLDebug.nameObject(GL43.GL_PROGRAM, this.program, this.name);
-
-            return new GlProgram<>(this.program, factory);
         }
 
         public Builder bindAttribute(String name, int index) {

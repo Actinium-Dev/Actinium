@@ -3,20 +3,19 @@ package net.coderbot.iris.rendertarget;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.*;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import lombok.Getter;
+import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import org.joml.Vector2i;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
 public class RenderTarget {
 	@Getter
@@ -29,8 +28,8 @@ public class RenderTarget {
     private int height;
 
 	private boolean isValid;
-	private final int mainTexture;
-	private final int altTexture;
+	private int mainTexture;
+	private int altTexture;
 
 	private static final ByteBuffer NULL_BUFFER = null;
 
@@ -41,28 +40,38 @@ public class RenderTarget {
 		this.format = builder.format;
 		this.type = builder.type;
 
-		this.width = builder.width;
-		this.height = builder.height;
+		createTextures(builder.width, builder.height);
+	}
 
-        try (MemoryStack stack = stackPush()) {
-            IntBuffer textures = stack.mallocInt(2);
-            GLSMTextures.glGenTextures(textures);
-
-            this.mainTexture = textures.get(0);
-            this.altTexture = textures.get(1);
-        }
-
-		boolean isPixelFormatInteger = builder.internalFormat.getPixelFormat().isInteger();
-		setupTexture(mainTexture, builder.width, builder.height, !isPixelFormatInteger);
-		setupTexture(altTexture, builder.width, builder.height, !isPixelFormatInteger);
-
-		// Clean up after ourselves
-		// This is strictly defensive to ensure that other buggy code doesn't tamper with our textures
-		GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+	private void createTextures(int width, int height) {
+		try (MemoryStack stack = stackPush()) {
+			IntBuffer textures = stack.mallocInt(2);
+			GLSMTextures.glGenTextures(textures);
+			boolean allowsLinear = !internalFormat.getPixelFormat().isInteger();
+			try {
+				setupTexture(textures.get(0), width, height, allowsLinear);
+				setupTexture(textures.get(1), width, height, allowsLinear);
+			} catch (RuntimeException | Error failure) {
+				GLSMTextures.glDeleteTextures(textures);
+				throw failure;
+			} finally {
+				GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+			}
+			this.mainTexture = textures.get(0);
+			this.altTexture = textures.get(1);
+			this.width = width;
+			this.height = height;
+		}
 	}
 
 	private void setupTexture(int texture, int width, int height, boolean allowsLinear) {
-		resizeTexture(texture, width, height);
+		if (RenderSystem.isGLES()) {
+			// A pack may use either side as a storage image and generate mipmaps after a flip.
+			int levels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
+			RenderSystem.textureStorage2D(texture, GL11.GL_TEXTURE_2D, levels, internalFormat.getGlFormat(), width, height);
+		} else {
+			resizeTexture(texture, width, height);
+		}
 
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, allowsLinear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, allowsLinear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
@@ -74,20 +83,27 @@ public class RenderTarget {
 		RenderSystem.texImage2D(texture, GL11.GL_TEXTURE_2D, 0, internalFormat.getGlFormat(), width, height, 0, format.getGlFormat(), type.getGlFormat(), NULL_BUFFER);
 	}
 
-	void resize(Vector2i textureScaleOverride) {
-		this.resize(textureScaleOverride.x, textureScaleOverride.y);
-	}
-
-	// Package private, call CompositeRenderTargets#resizeIfNeeded instead.
-	void resize(int width, int height) {
+	void resize(Vector2i dimensions, Iterable<GlFramebuffer> framebuffers) {
 		requireValid();
-
-		this.width = width;
-		this.height = height;
-
-		resizeTexture(mainTexture, width, height);
-
-		resizeTexture(altTexture, width, height);
+		int width = dimensions.x;
+		int height = dimensions.y;
+		if (this.width == width && this.height == height) return;
+		if (RenderSystem.isGLES()) {
+			int previousMain = mainTexture;
+			int previousAlt = altTexture;
+			createTextures(width, height);
+			for (GlFramebuffer framebuffer : framebuffers) {
+				framebuffer.replaceColorAttachment(previousMain, mainTexture);
+				framebuffer.replaceColorAttachment(previousAlt, altTexture);
+			}
+			GLSMTextures.glDeleteTextures(previousMain);
+			GLSMTextures.glDeleteTextures(previousAlt);
+		} else {
+			resizeTexture(mainTexture, width, height);
+			resizeTexture(altTexture, width, height);
+			this.width = width;
+			this.height = height;
+		}
 	}
 
     public int getMainTexture() {
@@ -102,13 +118,11 @@ public class RenderTarget {
 		return altTexture;
 	}
 
-    private final IntBuffer deleteBuffer = BufferUtils.createIntBuffer(2);
-    public void destroy() {
+	public void destroy() {
 		requireValid();
 		isValid = false;
-        deleteBuffer.put(0, mainTexture);
-        deleteBuffer.put(1, altTexture);
-        GLSMTextures.glDeleteTextures(deleteBuffer);
+		GLSMTextures.glDeleteTextures(mainTexture);
+		GLSMTextures.glDeleteTextures(altTexture);
 	}
 
 	private void requireValid() {
@@ -128,9 +142,7 @@ public class RenderTarget {
 		private PixelFormat format = PixelFormat.RGBA;
 		private PixelType type = PixelType.UNSIGNED_BYTE;
 
-		private Builder() {
-			// No-op
-		}
+		private Builder() {}
 
 		public Builder setInternalFormat(InternalTextureFormat format) {
 			this.internalFormat = format;

@@ -45,7 +45,7 @@ public class ShaderTransformer {
     private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
 
     static boolean canEmitImageOps() {
-        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxGlslVersion() >= 420;
+        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxShaderSourceVersion() >= 420;
     }
 
     static void clearSessionState() {
@@ -63,11 +63,11 @@ public class ShaderTransformer {
         new VersionRequirement("imageLoad", 420, RenderSystem::supportsImageLoadStore),
         new VersionRequirement("imageStore", 420, RenderSystem::supportsImageLoadStore),
 
-        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
+        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
     };
 
 
@@ -93,7 +93,7 @@ public class ShaderTransformer {
     }
 
     static NegotiationResult negotiateVersion(int effectiveVersion, PatchShaderType stage) {
-        final int maxGlsl = RenderSystem.getMaxGlslVersion();
+        final int maxGlsl = RenderSystem.getMaxShaderSourceVersion();
 
         if (effectiveVersion <= maxGlsl) {
             return NegotiationResult.noop(effectiveVersion, effectiveVersion >= 150 ? "core" : "");
@@ -235,8 +235,9 @@ public class ShaderTransformer {
             SamplerToStorageImageRewriter.transformGrouped(computeTypes, parameters);
         }
         if (parameters instanceof ComputeParameters computeParameters) {
-            SdlComputeImageFormats.transform(transformer, computeParameters.getColorImageFormats());
+            StorageImageLayouts.addFormats(transformer, computeParameters.getColorImageFormats());
         }
+        if (RenderSystem.isGLES()) StorageImageLayouts.bindImages(computeTypes.values());
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);
         }
@@ -349,6 +350,7 @@ public class ShaderTransformer {
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
         }
+        if (RenderSystem.isGLES()) StorageImageLayouts.bindImages(types.values());
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(types);
         }

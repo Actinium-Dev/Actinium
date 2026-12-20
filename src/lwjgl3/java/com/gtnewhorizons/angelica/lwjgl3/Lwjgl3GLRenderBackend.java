@@ -1,16 +1,19 @@
 package com.gtnewhorizons.angelica.lwjgl3;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-
 import com.gtnewhorizons.angelica.glsm.GLESCaps;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import com.gtnewhorizons.angelica.glsm.shader.SpirvShaderTranslator;
 import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
+import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
 import org.lwjgl.opengl.EXTDirectStateAccess;
@@ -20,6 +23,7 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
@@ -36,8 +40,10 @@ import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.GLDebugMessageCallback;
+import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.system.Pointer;
 
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
@@ -86,6 +92,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
         return GL30C.glIsEnabledi(cap, index);
     }
     private GLCapabilities caps;
+    private GlesFunctions gles;
     private GLDebugMessageCallback debugCallback;
     private GLDebugMessageCallback appDebugCallback;
     private boolean debugOutputActive;
@@ -94,6 +101,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void init() {
         caps = GL.getCapabilities();
+        gles = RenderSystem.isGLES() ? new GlesFunctions() : null;
         gpuCubeSupportKnown = false;
         // The Windows AMD driver truncates the source string LWJGL passes as a CharSequence;
         // handing it a null-terminated byte buffer through the raw entry point avoids that.
@@ -111,6 +119,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void shutdown() {
         stopFileDrop();
+        gles = null;
     }
 
     @Override
@@ -151,9 +160,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public boolean hasContext() {
         try {
-            GL.getCapabilities();
-            return true;
-        } catch (IllegalStateException e) {
+            if (GL.getCapabilities() == null) {
+                return false;
+            }
+            return WindowBackends.get().currentContextHandle() != 0L;
+        } catch (IllegalStateException | UnsatisfiedLinkError e) {
             return false;
         }
     }
@@ -206,7 +217,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void blendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
-        GL40C.glBlendFuncSeparatei(buf, srcRGB, dstRGB, srcAlpha, dstAlpha);
+        if (gles != null) JNI.callV(buf, srcRGB, dstRGB, srcAlpha, dstAlpha, gles.blendFuncSeparatei);
+        else GL40C.glBlendFuncSeparatei(buf, srcRGB, dstRGB, srcAlpha, dstAlpha);
     }
 
     @Override
@@ -261,7 +273,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void polygonMode(int face, int mode) {
-        GL11C.glPolygonMode(face, mode);
+        if (gles == null) GL11C.glPolygonMode(face, mode);
     }
 
     @Override
@@ -321,7 +333,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void depthRange(double nearVal, double farVal) {
-        GL11C.glDepthRange(nearVal, farVal);
+        if (gles != null) JNI.callV((float) nearVal, (float) farVal, gles.depthRangef);
+        else GL11C.glDepthRange(nearVal, farVal);
     }
 
     @Override
@@ -336,7 +349,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void clearDepth(double depth) {
-        GL11C.glClearDepth(depth);
+        if (gles != null) JNI.callV((float) depth, gles.clearDepthf);
+        else GL11C.glClearDepth(depth);
     }
 
     @Override
@@ -356,17 +370,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void pointSize(float size) {
-        GL11C.glPointSize(size);
+        if (gles == null) GL11C.glPointSize(size);
     }
 
     @Override
     public void logicOp(int opcode) {
-        GL11C.glLogicOp(opcode);
+        if (gles == null) GL11C.glLogicOp(opcode);
     }
 
     @Override
     public void hint(int target, int mode) {
-        GL11C.glHint(target, mode);
+        if (gles == null || target == GL20C.GL_FRAGMENT_SHADER_DERIVATIVE_HINT || target == GL14.GL_GENERATE_MIPMAP_HINT) {
+            GL11C.glHint(target, mode);
+        }
     }
 
     @Override
@@ -406,7 +422,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public boolean supportsInstancedDrawing() {
-        return GL.getCapabilities().OpenGL33;
+        return gles != null || GL.getCapabilities().OpenGL33;
     }
 
     @Override
@@ -416,17 +432,35 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void provokingVertex(int provokeMode) {
-        GL32C.glProvokingVertex(provokeMode);
+        if (gles == null) GL32C.glProvokingVertex(provokeMode);
     }
 
     @Override
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
-        submitOpenGLDraw(() -> IndirectMultidraw.draw(mode, type, indirect, drawcount, stride));
+        if (gles == null || IndirectMultidraw.supported()) {
+            submitOpenGLDraw(() -> IndirectMultidraw.draw(mode, type, indirect, drawcount, stride));
+            return;
+        }
+        int step = stride == 0 ? 5 * Integer.BYTES : stride;
+        submitOpenGLDraw(() -> {
+            for (int i = 0; i < drawcount; i++) {
+                JNI.callPV(mode, type, indirect + (long) i * step, gles.drawElementsIndirect);
+            }
+        });
     }
 
     @Override
     public void multiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
-        submitOpenGLDraw(() -> GL43C.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+        if (gles == null) {
+            submitOpenGLDraw(() -> GL43C.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride));
+            return;
+        }
+        int step = stride == 0 ? 4 * Integer.BYTES : stride;
+        submitOpenGLDraw(() -> {
+            for (int i = 0; i < drawcount; i++) {
+                JNI.callPV(mode, indirect + (long) i * step, gles.drawArraysIndirect);
+            }
+        });
     }
 
     @Override
@@ -441,47 +475,72 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void multiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
-        submitOpenGLDraw(() -> GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex));
+        if (gles == null) {
+            submitOpenGLDraw(() -> GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex));
+            return;
+        }
+        submitOpenGLDraw(() -> {
+            for (int i = 0; i < drawcount; i++) {
+                long offset = (long) i * Integer.BYTES;
+                int count = MemoryUtil.memGetInt(pCount + offset);
+                if (count == 0) continue;
+                long indices = MemoryUtil.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE);
+                GL32C.glDrawElementsBaseVertex(mode, count, type, indices, MemoryUtil.memGetInt(pBaseVertex + offset));
+            }
+        });
     }
 
     @Override
     public void multiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
-        submitOpenGLDraw(() -> GL14C.glMultiDrawArrays(mode, firsts, counts));
+        if (gles == null) {
+            submitOpenGLDraw(() -> GL14C.glMultiDrawArrays(mode, firsts, counts));
+            return;
+        }
+        if (counts.remaining() < firsts.remaining()) throw new IllegalArgumentException("Missing draw counts");
+        submitOpenGLDraw(() -> {
+            for (int i = 0; i < firsts.remaining(); i++) {
+                GL11C.glDrawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i));
+            }
+        });
     }
 
     @Override
     public void multiDrawArrays(int mode, int[] firsts, int[] counts) {
-        submitOpenGLDraw(() -> GL14C.glMultiDrawArrays(mode, firsts, counts));
+        if (gles != null) multiDrawArrays(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts));
+        else submitOpenGLDraw(() -> GL14C.glMultiDrawArrays(mode, firsts, counts));
     }
 
     @Override
     public void primitiveRestartIndex(int index) {
-        GL31C.glPrimitiveRestartIndex(index);
+        if (gles == null) GL31C.glPrimitiveRestartIndex(index);
     }
 
     @Override
     public void pointParameterf(int pname, float param) {
-        GL14C.glPointParameterf(pname, param);
+        if (gles == null) GL14C.glPointParameterf(pname, param);
     }
 
     @Override
     public void pointParameteri(int pname, int param) {
-        GL14C.glPointParameteri(pname, param);
+        if (gles == null) GL14C.glPointParameteri(pname, param);
     }
 
     @Override
     public void drawBuffer(int mode) {
-        GL11C.glDrawBuffer(mode);
+        if (gles != null) GL20C.glDrawBuffers(mode);
+        else GL11C.glDrawBuffer(mode);
     }
 
     @Override
     public void dispatchCompute(int numGroupsX, int numGroupsY, int numGroupsZ) {
-        GL43C.glDispatchCompute(numGroupsX, numGroupsY, numGroupsZ);
+        if (gles != null) JNI.callV(numGroupsX, numGroupsY, numGroupsZ, gles.dispatchCompute);
+        else GL43C.glDispatchCompute(numGroupsX, numGroupsY, numGroupsZ);
     }
 
     @Override
     public void dispatchComputeIndirect(long offset) {
-        GL43C.glDispatchComputeIndirect(offset);
+        if (gles != null) JNI.callPV(offset, gles.dispatchComputeIndirect);
+        else GL43C.glDispatchComputeIndirect(offset);
     }
 
     @Override
@@ -499,9 +558,29 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
         GL11C.glDeleteTextures(texture);
     }
 
+    private static ProxyTexture proxyTexture() {
+        GLContextState context = GLStateManager.ctx();
+        if (context.proxyTexture == null) {
+            context.proxyTexture = new ProxyTexture(GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE),
+                GL11C.glGetInteger(GL12C.GL_MAX_3D_TEXTURE_SIZE), GL11C.glGetInteger(GL13C.GL_MAX_CUBE_MAP_TEXTURE_SIZE),
+                GL11C.glGetInteger(GL30C.GL_MAX_ARRAY_TEXTURE_LAYERS));
+        }
+        return context.proxyTexture;
+    }
+
+    private boolean recordProxy(int target, int level, int internalFormat, int width, int height, int depth) {
+        if (gles == null || !TextureInfoCache.isProxyTarget(target)) return false;
+        proxyTexture().record(target, level, internalFormat, width, height, depth, true);
+        return true;
+    }
+
+    private int textureTarget(int target) {
+        return gles == null ? target : GlesPixelTransfer.textureTarget(target);
+    }
+
     @Override
     public void bindTexture(int target, int texture) {
-        GL11C.glBindTexture(target, texture);
+        GL11C.glBindTexture(textureTarget(target), texture);
     }
 
     @Override
@@ -511,37 +590,49 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
-        GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        else GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
     }
 
     @Override
     public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, DoubleBuffer pixels) {
-        GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        else GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
     }
 
     @Override
     public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, FloatBuffer pixels) {
-        GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        else GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
     }
 
     @Override
     public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, IntBuffer pixels) {
-        GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
+        else GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
     }
 
     @Override
     public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixelBufferOffset) {
-        GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixelBufferOffset);
+        if (recordProxy(target, level, internalFormat, width, height, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(target, level, internalFormat, width, height, border, format, type, pixelBufferOffset);
+        else GL11C.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixelBufferOffset);
     }
 
     @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
-        GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        else GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
     }
 
     @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
-        GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        else GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
     }
 
     @Override
@@ -551,38 +642,48 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, ByteBuffer pixels) {
-        GL11C.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, 1, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(GL11C.GL_TEXTURE_2D, level, internalFormat, width, 1, border, format, type, pixels);
+        else GL11C.glTexImage1D(target, level, internalFormat, width, border, format, type, pixels);
     }
 
     @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
-        GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, depth)) return;
+        if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
     }
 
     @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, IntBuffer pixels) {
-        GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        if (recordProxy(target, level, internalFormat, width, height, depth)) return;
+        if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+        else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
     }
 
     @Override
     public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type, ByteBuffer pixels) {
-        GL11C.glTexSubImage1D(target, level, xoffset, width, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.texSubImage2D(GL11C.GL_TEXTURE_2D, level, xoffset, 0, width, 1, format, type, pixels);
+        else GL11C.glTexSubImage1D(target, level, xoffset, width, format, type, pixels);
     }
 
     @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pboOffset) {
-        GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
+        if (gles != null) GlesPixelTransfer.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
+        else GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
     }
 
     @Override
     public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type,
             ByteBuffer pixels) {
-        GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+        else GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
     }
 
     @Override
     public void copyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) {
-        GL11C.glCopyTexImage1D(target, level, internalFormat, x, y, width, border);
+        if (gles != null) GL11C.glCopyTexImage2D(GL11C.GL_TEXTURE_2D, level, internalFormat, x, y, width, 1, border);
+        else GL11C.glCopyTexImage1D(target, level, internalFormat, x, y, width, border);
     }
 
     @Override
@@ -592,7 +693,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void copyTexSubImage1D(int target, int level, int xoffset, int x, int y, int width) {
-        GL11C.glCopyTexSubImage1D(target, level, xoffset, x, y, width);
+        if (gles != null) GL11C.glCopyTexSubImage2D(GL11C.GL_TEXTURE_2D, level, xoffset, 0, x, y, width, 1);
+        else GL11C.glCopyTexSubImage1D(target, level, xoffset, x, y, width);
     }
 
     @Override
@@ -602,52 +704,79 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texParameteri(int target, int pname, int param) {
-        GL11C.glTexParameteri(target, pname, param);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return;
+        GL11C.glTexParameteri(textureTarget(target), pname, param);
     }
 
     @Override
     public void texParameterf(int target, int pname, float param) {
-        GL11C.glTexParameterf(target, pname, param);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return;
+        GL11C.glTexParameterf(textureTarget(target), pname, param);
     }
 
     @Override
     public void texParameteriv(int target, int pname, IntBuffer params) {
-        GL11C.glTexParameteriv(target, pname, params);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return;
+        if (gles != null && pname == GL33C.GL_TEXTURE_SWIZZLE_RGBA) {
+            for (int i = 0; i < 4; i++) {
+                texParameteri(target, GL33C.GL_TEXTURE_SWIZZLE_R + i, params.get(params.position() + i));
+            }
+            return;
+        }
+        GL11C.glTexParameteriv(textureTarget(target), pname, params);
     }
 
     @Override
     public void texParameterfv(int target, int pname, FloatBuffer params) {
-        GL11C.glTexParameterfv(target, pname, params);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return;
+        if (gles != null && pname == GL33C.GL_TEXTURE_SWIZZLE_RGBA) {
+            for (int i = 0; i < 4; i++) {
+                texParameterf(target, GL33C.GL_TEXTURE_SWIZZLE_R + i, params.get(params.position() + i));
+            }
+            return;
+        }
+        GL11C.glTexParameterfv(textureTarget(target), pname, params);
     }
 
     @Override
     public int getTexParameteri(int target, int pname) {
-        return GL11C.glGetTexParameteri(target, pname);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return 0;
+        return GL11C.glGetTexParameteri(textureTarget(target), pname);
     }
 
     @Override
     public float getTexParameterf(int target, int pname) {
-        return GL11C.glGetTexParameterf(target, pname);
+        if (gles != null && pname == GL14.GL_TEXTURE_LOD_BIAS) return 0;
+        return GL11C.glGetTexParameterf(textureTarget(target), pname);
     }
 
     @Override
     public int getTexLevelParameteri(int target, int level, int pname) {
-        return GL11C.glGetTexLevelParameteri(target, level, pname);
+        if (gles != null && TextureInfoCache.isProxyTarget(target)) {
+            return proxyTexture().levelParameter(target, level, pname);
+        }
+        return GL11C.glGetTexLevelParameteri(textureTarget(target), level, pname);
     }
 
     @Override
     public void generateMipmap(int target) {
-        GL30C.glGenerateMipmap(target);
+        GL30C.glGenerateMipmap(textureTarget(target));
     }
 
     @Override
     public void pixelStorei(int pname, int param) {
+        if (gles != null && switch (pname) {
+            case GL11C.GL_PACK_SWAP_BYTES, GL11C.GL_PACK_LSB_FIRST, GL11C.GL_UNPACK_SWAP_BYTES,
+                 GL11C.GL_UNPACK_LSB_FIRST, GL12C.GL_PACK_IMAGE_HEIGHT, GL12C.GL_PACK_SKIP_IMAGES -> true;
+            default -> false;
+        }) return;
         GL11C.glPixelStorei(pname, param);
     }
 
     @Override
     public void pixelStoref(int pname, float param) {
-        GL11C.glPixelStoref(pname, param);
+        if (gles != null) pixelStorei(pname, Math.round(param));
+        else GL11C.glPixelStoref(pname, param);
     }
 
     @Override
@@ -657,27 +786,41 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public int genSamplers() {
-        return GL33C.glGenSamplers();
+        if (gles == null) return GL33C.glGenSamplers();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer sampler = stack.mallocInt(1);
+            JNI.callPV(1, MemoryUtil.memAddress(sampler), gles.genSamplers);
+            return sampler.get(0);
+        }
     }
 
     @Override
     public void deleteSamplers(int sampler) {
-        GL33C.glDeleteSamplers(sampler);
+        if (gles == null) {
+            GL33C.glDeleteSamplers(sampler);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            JNI.callPV(1, MemoryUtil.memAddress(stack.ints(sampler)), gles.deleteSamplers);
+        }
     }
 
     @Override
     public void bindSampler(int unit, int sampler) {
-        GL33C.glBindSampler(unit, sampler);
+        if (gles != null) JNI.callV(unit, sampler, gles.bindSampler);
+        else GL33C.glBindSampler(unit, sampler);
     }
 
     @Override
     public void samplerParameteri(int sampler, int pname, int param) {
-        GL33C.glSamplerParameteri(sampler, pname, param);
+        if (gles != null) JNI.callV(sampler, pname, param, gles.samplerParameteri);
+        else GL33C.glSamplerParameteri(sampler, pname, param);
     }
 
     @Override
     public void samplerParameterf(int sampler, int pname, float param) {
-        GL33C.glSamplerParameterf(sampler, pname, param);
+        if (gles != null) JNI.callV(sampler, pname, param, gles.samplerParameterf);
+        else GL33C.glSamplerParameterf(sampler, pname, param);
     }
 
     @Override
@@ -702,12 +845,14 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void framebufferTexture1D(int target, int attachment, int textarget, int texture, int level) {
-        GL30C.glFramebufferTexture1D(target, attachment, textarget, texture, level);
+        if (gles != null) GL30C.glFramebufferTexture2D(target, attachment, GL11C.GL_TEXTURE_2D, texture, level);
+        else GL30C.glFramebufferTexture1D(target, attachment, textarget, texture, level);
     }
 
     @Override
     public void framebufferTexture3D(int target, int attachment, int textarget, int texture, int level, int zoffset) {
-        GL30C.glFramebufferTexture3D(target, attachment, textarget, texture, level, zoffset);
+        if (gles != null) GL30C.glFramebufferTextureLayer(target, attachment, texture, level, zoffset);
+        else GL30C.glFramebufferTexture3D(target, attachment, textarget, texture, level, zoffset);
     }
 
     @Override
@@ -782,37 +927,44 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void readPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
-        GL11C.glReadPixels(x, y, width, height, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.readPixels(x, y, width, height, format, type, pixels);
+        else GL11C.glReadPixels(x, y, width, height, format, type, pixels);
     }
 
     @Override
     public void readPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) {
-        GL11C.glReadPixels(x, y, width, height, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.readPixels(x, y, width, height, format, type, pixels);
+        else GL11C.glReadPixels(x, y, width, height, format, type, pixels);
     }
 
     @Override
     public void readPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) {
-        GL11C.glReadPixels(x, y, width, height, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.readPixels(x, y, width, height, format, type, pixels);
+        else GL11C.glReadPixels(x, y, width, height, format, type, pixels);
     }
 
     @Override
     public void readPixels(int x, int y, int width, int height, int format, int type, long pixelBufferOffset) {
-        GL11C.glReadPixels(x, y, width, height, format, type, pixelBufferOffset);
+        if (gles != null) GlesPixelTransfer.readPixels(x, y, width, height, format, type, pixelBufferOffset);
+        else GL11C.glReadPixels(x, y, width, height, format, type, pixelBufferOffset);
     }
 
     @Override
     public void getTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
-        GL11C.glGetTexImage(target, level, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.getTexImage(target, level, format, type, pixels);
+        else GL11C.glGetTexImage(target, level, format, type, pixels);
     }
 
     @Override
     public void getTexImage(int target, int level, int format, int type, IntBuffer pixels) {
-        GL11C.glGetTexImage(target, level, format, type, pixels);
+        if (gles != null) GlesPixelTransfer.getTexImage(target, level, format, type, pixels);
+        else GL11C.glGetTexImage(target, level, format, type, pixels);
     }
 
     @Override
     public void getTexImage(int target, int level, int format, int type, long pixelBufferOffset) {
-        GL11C.glGetTexImage(target, level, format, type, pixelBufferOffset);
+        if (gles != null) GlesPixelTransfer.getTexImage(target, level, format, type, pixelBufferOffset);
+        else GL11C.glGetTexImage(target, level, format, type, pixelBufferOffset);
     }
 
     @Override
@@ -832,6 +984,10 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void shaderSource(int shader, CharSequence source) {
+        if (gles != null) {
+            int stage = GL20C.glGetShaderi(shader, GL20C.GL_SHADER_TYPE);
+            source = SpirvShaderTranslator.toGLES(source.toString(), stage, "shader_" + shader);
+        }
         if (!amdShaderSourceWorkaround) {
             GL20C.glShaderSource(shader, source);
             return;
@@ -982,7 +1138,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void bindFragDataLocation(int program, int colorNumber, CharSequence name) {
-        GL30C.glBindFragDataLocation(program, colorNumber, name);
+        if (gles == null) GL30C.glBindFragDataLocation(program, colorNumber, name);
     }
 
     @Override
@@ -1098,7 +1254,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void uniform1d(int location, double v0) {
-        GL40C.glUniform1d(location, v0);
+        if (gles != null) GL20C.glUniform1f(location, (float) v0);
+        else GL40C.glUniform1d(location, v0);
     }
 
     @Override
@@ -1359,11 +1516,13 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public ByteBuffer mapBuffer(int target, int access) {
+        if (gles != null) return GlesBuffers.map(target, access, GlesBuffers.size(target), null);
         return GL15C.glMapBuffer(target, access);
     }
 
     @Override
     public ByteBuffer mapBuffer(int target, int access, long length, ByteBuffer old_buffer) {
+        if (gles != null) return GlesBuffers.map(target, access, length, old_buffer);
         return GL15C.glMapBuffer(target, access, length, old_buffer);
     }
 
@@ -1374,37 +1533,44 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void bufferStorage(int target, ByteBuffer data, int flags) {
-        GL44C.glBufferStorage(target, data, flags);
+        if (gles != null) GL15C.glBufferData(target, data, GlesBuffers.usage(flags));
+        else GL44C.glBufferStorage(target, data, flags);
     }
 
     @Override
     public void bufferStorage(int target, long size, int flags) {
-        GL44C.glBufferStorage(target, size, flags);
+        if (gles != null) GL15C.glBufferData(target, size, GlesBuffers.usage(flags));
+        else GL44C.glBufferStorage(target, size, flags);
     }
 
     @Override
     public void getBufferSubData(int target, long offset, ByteBuffer data) {
-        GL15C.glGetBufferSubData(target, offset, data);
+        if (gles != null) GlesBuffers.read(target, offset, data, Byte.BYTES);
+        else GL15C.glGetBufferSubData(target, offset, data);
     }
 
     @Override
     public void getBufferSubData(int target, long offset, ShortBuffer data) {
-        GL15C.glGetBufferSubData(target, offset, data);
+        if (gles != null) GlesBuffers.read(target, offset, data, Short.BYTES);
+        else GL15C.glGetBufferSubData(target, offset, data);
     }
 
     @Override
     public void getBufferSubData(int target, long offset, IntBuffer data) {
-        GL15C.glGetBufferSubData(target, offset, data);
+        if (gles != null) GlesBuffers.read(target, offset, data, Integer.BYTES);
+        else GL15C.glGetBufferSubData(target, offset, data);
     }
 
     @Override
     public void getBufferSubData(int target, long offset, FloatBuffer data) {
-        GL15C.glGetBufferSubData(target, offset, data);
+        if (gles != null) GlesBuffers.read(target, offset, data, Float.BYTES);
+        else GL15C.glGetBufferSubData(target, offset, data);
     }
 
     @Override
     public void getBufferSubData(int target, long offset, DoubleBuffer data) {
-        GL15C.glGetBufferSubData(target, offset, data);
+        if (gles != null) GlesBuffers.read(target, offset, data, Double.BYTES);
+        else GL15C.glGetBufferSubData(target, offset, data);
     }
 
     @Override
@@ -1434,7 +1600,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public boolean isSampler(int sampler) {
-        return GL33C.glIsSampler(sampler);
+        return gles != null ? JNI.callZ(sampler, gles.isSampler) : GL33C.glIsSampler(sampler);
     }
 
     @Override
@@ -1484,7 +1650,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer pointer) {
-        GL20C.glVertexAttribPointer(index, size, type, normalized, stride, org.lwjgl.system.MemoryUtil.memAddress(pointer));
+        GL20C.glVertexAttribPointer(index, size, type, normalized, stride, MemoryUtil.memAddress(pointer));
     }
 
     @Override
@@ -1494,7 +1660,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribIPointer(int index, int size, int type, int stride, ByteBuffer pointer) {
-        GL30C.glVertexAttribIPointer(index, size, type, stride, org.lwjgl.system.MemoryUtil.memAddress(pointer));
+        GL30C.glVertexAttribIPointer(index, size, type, stride, MemoryUtil.memAddress(pointer));
     }
 
     @Override
@@ -1509,27 +1675,32 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribDivisor(int index, int divisor) {
-        GL33C.glVertexAttribDivisor(index, divisor);
+        if (gles != null) JNI.callV(index, divisor, gles.vertexAttribDivisor);
+        else GL33C.glVertexAttribDivisor(index, divisor);
     }
 
     @Override
     public void bindVertexBuffer(int bindingindex, int buffer, long offset, int stride) {
-        GL43C.glBindVertexBuffer(bindingindex, buffer, offset, stride);
+        if (gles != null) JNI.callPV(bindingindex, buffer, offset, stride, gles.bindVertexBuffer);
+        else GL43C.glBindVertexBuffer(bindingindex, buffer, offset, stride);
     }
 
     @Override
     public void vertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) {
-        GL43C.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset);
+        if (gles != null) JNI.callV(attribindex, size, type, normalized, relativeoffset, gles.vertexAttribFormat);
+        else GL43C.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset);
     }
 
     @Override
     public void vertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) {
-        GL43C.glVertexAttribIFormat(attribindex, size, type, relativeoffset);
+        if (gles != null) JNI.callV(attribindex, size, type, relativeoffset, gles.vertexAttribIFormat);
+        else GL43C.glVertexAttribIFormat(attribindex, size, type, relativeoffset);
     }
 
     @Override
     public void vertexAttribBinding(int attribindex, int bindingindex) {
-        GL43C.glVertexAttribBinding(attribindex, bindingindex);
+        if (gles != null) JNI.callV(attribindex, bindingindex, gles.vertexAttribBinding);
+        else GL43C.glVertexAttribBinding(attribindex, bindingindex);
     }
 
     @Override
@@ -1559,7 +1730,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texStorage2D(int target, int levels, int internalFormat, int width, int height) {
-        GL42C.glTexStorage2D(target, levels, internalFormat, width, height);
+        if (gles != null) JNI.callV(target, levels, internalFormat, width, height, gles.texStorage2D);
+        else GL42C.glTexStorage2D(target, levels, internalFormat, width, height);
     }
 
     @Override
@@ -1569,22 +1741,24 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texStorage1D(int target, int levels, int internalFormat, int width) {
-        GL42C.glTexStorage1D(target, levels, internalFormat, width);
+        if (gles != null) texStorage2D(GL11C.GL_TEXTURE_2D, levels, internalFormat, width, 1);
+        else GL42C.glTexStorage1D(target, levels, internalFormat, width);
     }
 
     @Override
     public void texParameterIiv(int target, int pname, IntBuffer params) {
-        GL30C.glTexParameterIiv(target, pname, params);
+        GL30C.glTexParameterIiv(textureTarget(target), pname, params);
     }
 
     @Override
     public void texParameterIuiv(int target, int pname, IntBuffer params) {
-        GL30C.glTexParameterIuiv(target, pname, params);
+        GL30C.glTexParameterIuiv(textureTarget(target), pname, params);
     }
 
     @Override
     public void getQueryObjecti(int id, int pname, IntBuffer params) {
-        GL15C.glGetQueryObjectiv(id, pname, params);
+        if (gles != null) GL15C.glGetQueryObjectuiv(id, pname, params);
+        else GL15C.glGetQueryObjectiv(id, pname, params);
     }
 
     @Override
@@ -1594,7 +1768,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void texStorage3D(int target, int levels, int internalFormat, int width, int height, int depth) {
-        GL42C.glTexStorage3D(target, levels, internalFormat, width, height, depth);
+        if (gles != null) JNI.callV(target, levels, internalFormat, width, height, depth, gles.texStorage3D);
+        else GL42C.glTexStorage3D(target, levels, internalFormat, width, height, depth);
     }
 
     @Override
@@ -1789,12 +1964,21 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public int getInteger(int pname) {
-        return GL11C.glGetInteger(pname);
+        return GL11C.glGetInteger(queryName(pname));
     }
 
     @Override
     public void getInteger(int pname, IntBuffer params) {
-        GL11C.glGetIntegerv(pname, params);
+        GL11C.glGetIntegerv(queryName(pname), params);
+    }
+
+    private int queryName(int pname) {
+        if (gles == null) return pname;
+        return switch (pname) {
+            case GL11C.GL_DRAW_BUFFER -> GL20C.GL_DRAW_BUFFER0;
+            case GL11C.GL_TEXTURE_BINDING_1D -> GL11C.GL_TEXTURE_BINDING_2D;
+            default -> pname;
+        };
     }
 
     @Override
@@ -1814,12 +1998,30 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public double getDouble(int pname) {
-        return GL11C.glGetDouble(pname);
+        return gles != null ? GL11C.glGetFloat(queryName(pname)) : GL11C.glGetDouble(pname);
     }
 
     @Override
     public void getDouble(int pname, DoubleBuffer params) {
-        GL11C.glGetDoublev(pname, params);
+        if (gles == null) {
+            GL11C.glGetDoublev(pname, params);
+            return;
+        }
+        int count = switch (pname) {
+            case GL11C.GL_VIEWPORT, GL11C.GL_SCISSOR_BOX, GL11C.GL_COLOR_CLEAR_VALUE, GL11C.GL_COLOR_WRITEMASK,
+                 GL14C.GL_BLEND_COLOR -> 4;
+            case GL11C.GL_DEPTH_RANGE, GL11C.GL_MAX_VIEWPORT_DIMS, GL12C.GL_ALIASED_LINE_WIDTH_RANGE -> 2;
+            case GL13C.GL_COMPRESSED_TEXTURE_FORMATS -> GL11C.glGetInteger(GL13C.GL_NUM_COMPRESSED_TEXTURE_FORMATS);
+            case GL41C.GL_PROGRAM_BINARY_FORMATS -> GL11C.glGetInteger(GL41C.GL_NUM_PROGRAM_BINARY_FORMATS);
+            case GL41C.GL_SHADER_BINARY_FORMATS -> GL11C.glGetInteger(GL41C.GL_NUM_SHADER_BINARY_FORMATS);
+            default -> 1;
+        };
+        if (params.remaining() < count) throw new IllegalArgumentException("Insufficient result buffer for glGetDoublev");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer values = stack.mallocFloat(Math.max(4, count));
+            GL11C.glGetFloatv(queryName(pname), values);
+            for (int i = 0; i < count; i++) params.put(params.position() + i, values.get(i));
+        }
     }
 
     @Override
@@ -1909,7 +2111,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public int getQueryObjecti(int id, int pname) {
-        return GL15C.glGetQueryObjecti(id, pname);
+        return gles != null ? GL15C.glGetQueryObjectui(id, pname) : GL15C.glGetQueryObjecti(id, pname);
     }
 
     @Override
@@ -1937,17 +2139,25 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void clearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, ByteBuffer data) {
-        GL43C.glClearBufferSubData(target, internalFormat, offset, size, format, type, data);
+        if (gles != null) GlesBuffers.clear(target, internalFormat, offset, size, format, type, data);
+        else GL43C.glClearBufferSubData(target, internalFormat, offset, size, format, type, data);
     }
 
     @Override
     public void clearBufferData(int target, int internalformat, int format, int type, ByteBuffer data) {
-        GL43C.glClearBufferData(target, internalformat, format, type, data);
+        if (gles != null) GlesBuffers.clear(target, internalformat, 0, GlesBuffers.size(target), format, type, data);
+        else GL43C.glClearBufferData(target, internalformat, format, type, data);
     }
 
     @Override
     public void clearTexImage(int texture, int level, int format, int type) {
-        if (caps.OpenGL44) {
+        if (gles != null) {
+            if (gles.clearTexImage != 0) {
+                JNI.callPV(texture, level, format, type, 0L, gles.clearTexImage);
+            } else {
+                GlesTextureClear.clear(texture, level);
+            }
+        } else if (caps.OpenGL44) {
             GL44C.glClearTexImage(texture, level, format, type, (ByteBuffer) null);
         } else {
             ARBClearTexture.glClearTexImage(texture, level, format, type, (ByteBuffer) null);
@@ -1956,19 +2166,27 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        if (gles != null) {
+            JNI.callV(unit, texture, level, layered, layer, access, texture == 0 ? GL11C.GL_RGBA8 : format, gles.bindImageTexture);
+        } else {
+            GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        }
     }
 
     @Override
     public void memoryBarrier(int barriers) {
-        GL42C.glMemoryBarrier(barriers);
+        if (gles != null) JNI.callV(barriers, gles.memoryBarrier);
+        else GL42C.glMemoryBarrier(barriers);
     }
 
     @Override
     public void copyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ,
                                   int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ,
                                   int srcWidth, int srcHeight, int srcDepth) {
-        GL43C.glCopyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ,
+        if (gles != null) JNI.callV(srcName, textureTarget(srcTarget), srcLevel, srcX, srcY, srcZ,
+            dstName, textureTarget(dstTarget), dstLevel, dstX, dstY, dstZ,
+            srcWidth, srcHeight, srcDepth, gles.copyImageSubData);
+        else GL43C.glCopyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ,
             dstName, dstTarget, dstLevel, dstX, dstY, dstZ,
             srcWidth, srcHeight, srcDepth);
     }

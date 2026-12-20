@@ -1,6 +1,10 @@
 package com.mitchej123.lwjgl.lwjgl3;
 
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.lwjgl3.IndirectMultidraw;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -26,13 +30,15 @@ public record LWJGL3Service(
         VAOMode vaoMode,
         TimerQueryMode timerQueryMode,
         DebugMode debugMode,
-        VertexAttribIMode vertexAttribIMode) implements LWJGLService {
+        VertexAttribIMode vertexAttribIMode,
+        boolean gles) implements LWJGLService {
     private static final Logger LOGGER = LogManager.getLogger("Celeritas/LWJGL3Service");
     private static final LWJGL3DebugSupport debugSupport = new LWJGL3DebugSupport();
 
     @Override
     public boolean isOpenGLVersionSupported(int major, int minor) {
         GLCapabilities caps = GL.getCapabilities();
+        if (gles) return major == 3 && minor >= 0 && minor <= 2;
         return switch (major * 10 + minor) {
             case 11 -> caps.OpenGL11;
             case 12 -> caps.OpenGL12;
@@ -125,7 +131,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBufferStorage(int target, long size, int flags) {
-        GL44C.glBufferStorage(target, size, flags);
+        if (gles) GLSMBuffers.glBufferStorage(target, size, flags);
+        else GL44C.glBufferStorage(target, size, flags);
     }
 
     @Override
@@ -135,12 +142,12 @@ public record LWJGL3Service(
 
     @Override
     public long nglMapBuffer(int target, int access) {
-        return GL15C.nglMapBuffer(target, access);
+        return gles ? GLSMBuffers.nglMapBuffer(target, access) : GL15C.nglMapBuffer(target, access);
     }
 
     @Override
     public ByteBuffer glMapBuffer(int target, int access) {
-        return GL15C.glMapBuffer(target, access, null);
+        return gles ? GLSMBuffers.glMapBuffer(target, access, null) : GL15C.glMapBuffer(target, access, null);
     }
 
     @Override
@@ -213,9 +220,11 @@ public record LWJGL3Service(
     public static LWJGL3Service create() {
         GLCapabilities caps = GL.getCapabilities();
 
+        String version = GL11C.glGetString(GL11C.GL_VERSION);
+        boolean gles = version != null && version.startsWith("OpenGL ES ");
         VAOMode vaoMode;
 
-        if (caps.OpenGL30) {
+        if (gles || caps.OpenGL30) {
             vaoMode = VAOMode.CORE;
         } else if (caps.GL_ARB_vertex_array_object) {
             vaoMode = VAOMode.ARB;
@@ -245,7 +254,7 @@ public record LWJGL3Service(
         }
 
         VertexAttribIMode vertexAttribIMode;
-        if (caps.OpenGL30) {
+        if (gles || caps.OpenGL30) {
             vertexAttribIMode = VertexAttribIMode.CORE;
         } else if (caps.GL_EXT_gpu_shader4) {
             vertexAttribIMode = VertexAttribIMode.EXT;
@@ -253,7 +262,7 @@ public record LWJGL3Service(
             vertexAttribIMode = VertexAttribIMode.NONE;
         }
 
-        return new LWJGL3Service(vaoMode, timerQueryMode, debugMode, vertexAttribIMode);
+        return new LWJGL3Service(vaoMode, timerQueryMode, debugMode, vertexAttribIMode, gles);
     }
 
     @Override
@@ -297,14 +306,17 @@ public record LWJGL3Service(
 
     @Override
     public void glShaderSource(int shader, CharSequence source) {
-        GL20C.glShaderSource(shader, source);
+        if (gles) GLSMPrograms.glShaderSource(shader, source);
+        else GL20C.glShaderSource(shader, source);
     }
 
     @Override
     public void glShaderSourceSafe(int shader, CharSequence source) {
-        // AMD driver workaround: pass null for string length to force null-terminator reliance.
-        // Some AMD drivers don't receive or interpret the length correctly, resulting in an
-        // access violation when the driver tries to read past the string memory.
+        if (gles) {
+            GLSMPrograms.glShaderSource(shader, source);
+            return;
+        }
+        // Some AMD drivers require null-terminated source and a null length pointer.
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
             java.nio.ByteBuffer sourceBuffer = MemoryUtil.memUTF8(source, true);
             org.lwjgl.PointerBuffer pointers = stack.mallocPointer(1);
@@ -337,7 +349,7 @@ public record LWJGL3Service(
 
     @Override
     public int glCreateProgram() {
-        return GL20C.glCreateProgram();
+        return gles ? GLSMPrograms.glCreateProgram() : GL20C.glCreateProgram();
     }
 
     @Override
@@ -347,7 +359,8 @@ public record LWJGL3Service(
 
     @Override
     public void glLinkProgram(int program) {
-        GL20C.glLinkProgram(program);
+        if (gles) GLSMPrograms.glLinkProgram(program);
+        else GL20C.glLinkProgram(program);
     }
 
     @Override
@@ -362,12 +375,14 @@ public record LWJGL3Service(
 
     @Override
     public void glUseProgram(int program) {
-        GL20C.glUseProgram(program);
+        if (gles) GLSMPrograms.glUseProgram(program);
+        else GL20C.glUseProgram(program);
     }
 
     @Override
     public void glDeleteProgram(int program) {
-        GL20C.glDeleteProgram(program);
+        if (gles) GLSMPrograms.glDeleteProgram(program);
+        else GL20C.glDeleteProgram(program);
     }
 
     @Override
@@ -377,7 +392,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBindFragDataLocation(int program, int colorNumber, CharSequence name) {
-        GL30C.glBindFragDataLocation(program, colorNumber, name);
+        if (gles) GLSMPrograms.glBindFragDataLocation(program, colorNumber, name);
+        else GL30C.glBindFragDataLocation(program, colorNumber, name);
     }
 
     @Override
@@ -467,7 +483,8 @@ public record LWJGL3Service(
 
     @Override
     public void glMultiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
-        GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+        if (gles) GLSMDraws.glMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+        else GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
     }
 
     @Override
@@ -625,7 +642,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        if (gles) GLSMTextures.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        else GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
     }
 
     @Override
@@ -710,12 +728,14 @@ public record LWJGL3Service(
 
     @Override
     public void glMatrixMode(int mode) {
-        GL11.glMatrixMode(mode);
+        if (gles) GLSMMatrices.glMatrixMode(mode);
+        else GL11.glMatrixMode(mode);
     }
 
     @Override
     public void glLoadMatrixf(FloatBuffer m) {
-        GL11.glLoadMatrixf(m);
+        if (gles) GLSMMatrices.glLoadMatrix(m);
+        else GL11.glLoadMatrixf(m);
     }
 
     @Override

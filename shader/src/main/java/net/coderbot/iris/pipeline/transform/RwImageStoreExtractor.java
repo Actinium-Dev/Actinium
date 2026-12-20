@@ -380,7 +380,7 @@ public final class RwImageStoreExtractor {
             || s.startsWith("r11f") || s.startsWith("r10");
     }
 
-    private static boolean isImageToken(int t) {
+    static boolean isImageToken(int t) {
         return t == GLSLLexer.IMAGE1D || t == GLSLLexer.IMAGE2D || t == GLSLLexer.IMAGE3D
             || t == GLSLLexer.IIMAGE1D || t == GLSLLexer.IIMAGE2D || t == GLSLLexer.IIMAGE3D
             || t == GLSLLexer.UIMAGE1D || t == GLSLLexer.UIMAGE2D || t == GLSLLexer.UIMAGE3D;
