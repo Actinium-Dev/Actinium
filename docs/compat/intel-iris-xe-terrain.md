@@ -6,7 +6,7 @@ Windows 上的 Intel Iris Xe Graphics 使用驱动 `32.0.101.7092` 时，Actiniu
 `glMultiDrawElementsIndirect` 返回 `GL_INVALID_OPERATION`（1282）。
 
 启动时，Actinium 根据 LWJGL3 OpenGL 后端报告的型号和驱动版本决定是否复用旧缓冲。命中上述组合时，
-失效批次直接释放命令缓冲，下一个批次创建新缓冲。也可以在 `config/actinium-options.json` 中将
+失效批次直接释放命令缓冲，下一个批次创建新缓冲。也可以在 `config/actinium-options.toml` 中将
 `advanced.reuse_indirect_terrain_buffers` 设为 `false`，然后重启客户端。
 
 ## 对照验证

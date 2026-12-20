@@ -129,7 +129,7 @@ boolean mipmap = (minFilter & 1 << 8) == 1;
 - PBR atlas 按动画帧切分并分别生成 mipmap，避免整张动画图被当成单帧上传。
 - PBR atlas 关闭时先清理 `TextureMap` holder，再删除 GL texture，避免资源重载后继续更新旧 atlas。
 - LabPBR mipmap 过滤判断已改为正确的非零位掩码判断。
-- 视频设置 Debug 页面新增 `PBR Texture Debug`，配置持久化到 `actinium-options.json`，并支持 `-Dactinium.pbrDebug` 覆盖。
+- 视频设置 Debug 页面新增 `PBR Texture Debug`，配置持久化到 `actinium-options.toml`，并支持 `-Dactinium.pbrDebug` 覆盖。
 - 新增限量 PBR DEBUG，覆盖资源发现、frame 数量、atlas 上传和关闭事件；atlas 导出仍受同一开关控制。
 
 上述内容已通过 IDE 静态检查，尚未启动 `runClient`。实际客户端验证需要由用户从 IDEA 启动；`run` 下不兼容 1.12.2 的材质包日志不纳入判断。

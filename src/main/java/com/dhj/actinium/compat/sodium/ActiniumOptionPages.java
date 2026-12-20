@@ -9,22 +9,15 @@ import com.dhj.actinium.render.dynamiclights.DynamicLights;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
-import dhj.embeddedt.embeddium.impl.gui.options.CommonOptionPages;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.irisshaders.iris.compat.sodium.IrisConfigEntryPoint;
 
 import java.util.List;
 
-/**
- * Actinium's own built-in option page collection: returns embeddium
- * {@link OptionPage} forms of the Actinium video option pages and the Iris
- * compatibility pages directly, without any Sodium config model conversion.
- */
 public final class ActiniumOptionPages {
     private ActiniumOptionPages() {
     }
 
-    /** Builds all built-in pages Actinium currently exposes (embeddium model). */
     public static List<OptionPage> builtInPages() {
         return builtInPages(ActiniumRuntime.options());
     }
@@ -34,7 +27,7 @@ public final class ActiniumOptionPages {
         List<OptionPage> pages = new ObjectArrayList<>(List.of(
                 ActiniumGameOptionPages.general(),
                 ActiniumGameOptionPages.quality(),
-                CommonOptionPages.performance(options),
+                ActiniumGameOptionPages.performance(options),
                 ActiniumGameOptionPages.advanced()));
         appendGraphicsAndDebug(pages, options);
         pages.add(ResourcePackOptionPage.create(options));

@@ -72,6 +72,7 @@ public final class GraphicsOptionPage {
 
         OptionGroup settings = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create("actinium", "render_backend"))
+                .setName(TextComponent.translatable("options.actinium.graphics.link"))
                 .add(OptionImpl.createBuilder(boolean.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_gpu", boolean.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_gpu"))
@@ -85,6 +86,18 @@ public final class GraphicsOptionPage {
                         .setEnabled(backendEditable)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .setDefaultValue(backendEditable ? Boolean.FALSE : null)
+                        .build())
+                .addConditionally(!launcherControlsGlContext, () -> OptionImpl.createBuilder(GLVersionChoice.class, options)
+                        .setId(OptionIdentifier.create("actinium", "gl_version", GLVersionChoice.class))
+                        .setName(TextComponent.translatable("options.actinium.graphics.gl_version"))
+                        .setTooltip(tooltip("options.actinium.graphics.gl_version.tooltip", null,
+                                SystemProperties.KEY_GL_PROFILE, glEditable ? null : SystemProperties.GL_PROFILE))
+                        .setControl(option -> glVersionControl(option, glCeiling))
+                        .setBinding((opts, value) -> opts.advanced.glVersion = value.version(),
+                                opts -> GLVersionChoice.of(glEditable ? opts.advanced.glVersion : glOverride, glCeiling))
+                        .setEnabled(glEditable)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(glEditable ? GLVersionChoice.AUTO : null)
                         .build())
                 .add(OptionImpl.createBuilder(SdlGpuDriver.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_driver", SdlGpuDriver.class))
@@ -142,22 +155,11 @@ public final class GraphicsOptionPage {
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .setDefaultValue(sdlAvailable ? Boolean.TRUE : null)
                         .build())
-                .addConditionally(!launcherControlsGlContext, () -> OptionImpl.createBuilder(GLVersionChoice.class, options)
-                        .setId(OptionIdentifier.create("actinium", "gl_version", GLVersionChoice.class))
-                        .setName(TextComponent.translatable("options.actinium.graphics.gl_version"))
-                        .setTooltip(tooltip("options.actinium.graphics.gl_version.tooltip", null,
-                                SystemProperties.KEY_GL_PROFILE, glEditable ? null : SystemProperties.GL_PROFILE))
-                        .setControl(option -> glVersionControl(option, glCeiling))
-                        .setBinding((opts, value) -> opts.advanced.glVersion = value.version(),
-                                opts -> GLVersionChoice.of(glEditable ? opts.advanced.glVersion : glOverride, glCeiling))
-                        .setEnabled(glEditable)
-                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
-                        .setDefaultValue(glEditable ? GLVersionChoice.AUTO : null)
-                        .build())
                 .build();
 
         OptionGroup status = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create("actinium", "graphics_runtime"))
+                .setName(TextComponent.translatable("options.actinium.group.graphics_runtime"))
                 .add(readOnly(options, "active", () -> ActiveBackend.DESCRIPTION))
                 .add(readOnly(options, "status", () -> status(options, sdlAvailable, !glEditable)))
                 .addConditionally(platform == Util.EnumOS.OSX, () -> readOnly(options, "moltenvk",
