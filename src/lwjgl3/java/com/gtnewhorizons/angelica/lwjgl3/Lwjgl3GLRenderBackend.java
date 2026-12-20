@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.lwjgl3;
 
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
+import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 
 import com.gtnewhorizons.angelica.glsm.GLESCaps;
@@ -376,7 +378,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void drawElements(int mode, int count, int type, long indices) {
-        submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, indices));
+        // Only peeling and depth capture need a replayable draw. Avoid allocating a closure per model part.
+        if (DepthPeel.active() || DepthEcho.armed()) {
+            submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, indices));
+        } else {
+            GL11C.glDrawElements(mode, count, type, indices);
+        }
     }
 
     @Override
