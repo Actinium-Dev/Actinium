@@ -125,6 +125,7 @@ class MixinLateTest {
                 "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
+                "mixins.actinium.mekeng.json",
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
@@ -134,6 +135,19 @@ class MixinLateTest {
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void gasIndicatorsRequireBothModsAndTheUvLightLoader() {
+        Set<String> mods = Set.of("mekeng", "appliedenergistics2");
+        String bus = "appeng.client.render.cablebus.CableBusModel";
+        String loader = "appeng.client.render.model.UVLModelLoader";
+        Set<String> api = Set.of(bus, loader);
+        assertEquals(List.of(), MixinLate.configsFor("mekeng"::equals, api::contains));
+        assertEquals(List.of(), MixinLate.configsFor("appliedenergistics2"::equals, api::contains));
+        assertEquals(List.of(), MixinLate.configsFor(mods::contains, bus::equals));
+        assertEquals(List.of(), MixinLate.configsFor(mods::contains, loader::equals));
+        assertEquals(List.of("mixins.actinium.mekeng.json"), MixinLate.configsFor(mods::contains, api::contains));
     }
 
     @Test

@@ -74,6 +74,7 @@ class MixinConfigurationTest {
         "mixins.actinium.dragoncore.early.json",
         "mixins.actinium.dsurround.json",
         "mixins.actinium.mekanism.json",
+        "mixins.actinium.mekeng.json",
         "mixins.actinium.libvulpes.json",
         "mixins.actinium.embers.json",
         "mixins.actinium.mmce.json",
