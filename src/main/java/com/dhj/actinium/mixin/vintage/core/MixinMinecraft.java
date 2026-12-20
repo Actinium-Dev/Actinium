@@ -9,6 +9,7 @@ import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
+import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
@@ -23,6 +24,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.dhj.actinium.debug.DebugEntrypoint;
@@ -89,10 +92,11 @@ public class MixinMinecraft {
         if (AngelicaConfig.entityShadowReplayEnabled()) {
             EntityShadowReplay.beginFrame();
         }
-        final int limit = supportsCpuRenderAhead() ? ActiniumRuntime.options().advanced.cpuRenderAheadLimit : 0;
-        if (limit > 0) {
-            celeritas$renderAheadManager.startFrame(limit);
-        }
+        final boolean supported = supportsCpuRenderAhead();
+        final int limit = supported ? ActiniumRuntime.options().advanced.cpuRenderAheadLimit : 0;
+        final boolean shaderWorld = supported && limit == 0 && ((Minecraft) (Object) this).world != null
+                && !SdlGpuBootstrap.isActive() && Iris.enabled && IrisApiV0Impl.INSTANCE.isShaderPackInUse();
+        celeritas$renderAheadManager.startFrame(limit, shaderWorld);
     }
 
     @Inject(
@@ -106,9 +110,7 @@ public class MixinMinecraft {
     private void endStreamingFrame(CallbackInfo ci) {
         GLSMTextureLifetime.onFrameEnd();
         ShaderManager.endFrame();
-        if (supportsCpuRenderAhead() && ActiniumRuntime.options().advanced.cpuRenderAheadLimit > 0) {
-            celeritas$renderAheadManager.endFrame();
-        }
+        celeritas$renderAheadManager.endFrame();
         GlFlightRecording.beginStreamingSync(GlFlightStreamingSource.TESSELLATOR);
         TessellatorStreamingDrawer.endFrame();
         GlFlightRecording.endStreamingSync(GlFlightStreamingSource.TESSELLATOR);
@@ -145,6 +147,7 @@ public class MixinMinecraft {
 
     @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"))
     private void actinium$releaseWorldFrame(CallbackInfo ci) {
+        celeritas$renderAheadManager.clear();
         GuiWorldFrames.discard();
     }
 
