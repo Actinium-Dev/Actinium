@@ -10,6 +10,8 @@ public enum RenderCapability {
     CAMERA_MATRICES,
     /** Motion-vector texture supplied for temporal reconstruction. */
     MOTION_VECTORS,
+    /** Requests input-resolution reactive and transparency masks for temporal reconstruction. */
+    TEMPORAL_MASKS,
     /** First-person hand matrices when hands are drawn into the world target. */
     HAND_MATRICES,
     /** Control of the world projection offset through a temporal session. */

@@ -12,6 +12,7 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
+import com.gtnewhorizons.angelica.glsm.DisplaySwap;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
@@ -92,9 +93,10 @@ public class MixinMinecraft {
         if (AngelicaConfig.entityShadowReplayEnabled()) {
             EntityShadowReplay.beginFrame();
         }
-        final int limit = supportsCpuRenderAhead() ? ActiniumRuntime.options().advanced.cpuRenderAheadLimit : 0;
+        final int limit = supportsCpuRenderAhead()
+            ? WorldRenderFrames.renderAheadLimit(ActiniumRuntime.options().advanced.cpuRenderAheadLimit) : 0;
         if (limit > 0) {
-            celeritas$renderAheadManager.startFrame(limit);
+            FramePacer.awaitRenderAhead(celeritas$renderAheadManager, limit);
         }
     }
 
@@ -155,6 +157,7 @@ public class MixinMinecraft {
     )
     private void actinium$finishDisplaySwap(CallbackInfo ci) {
         GlFlightRecording.endSwap();
+        WorldRenderFrames.displayed();
         GuiWorldFrames.displayed();
     }
 
@@ -238,6 +241,7 @@ public class MixinMinecraft {
                 try {
                     GlFlightRecording.endFrame();
                 } finally {
+                    if (!successful) WorldRenderFrames.skip();
                     GuiWorldFrames.setDisplayTarget(null);
                     RenderFrames.end();
                 }
@@ -265,9 +269,11 @@ public class MixinMinecraft {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;updateDisplay()V"))
     private void actinium$profilePresentation(Minecraft minecraft, Operation<Void> original) {
         long token = RenderProfiling.beginCpu(ProfilePoint.PRESENT);
+        boolean armed = WorldRenderFrames.armDisplaySwap();
         try {
             original.call(minecraft);
         } finally {
+            if (armed) DisplaySwap.cancel();
             RenderProfiling.endCpu(token);
         }
     }

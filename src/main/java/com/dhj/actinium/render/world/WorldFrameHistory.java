@@ -6,6 +6,7 @@ import com.dhj.actinium.api.render.world.CameraMatrices;
 import com.dhj.actinium.api.render.world.HandMatrices;
 import com.dhj.actinium.api.render.world.RenderSize;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.gtnewhorizons.angelica.compat.mojang.InteractionHand;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import net.coderbot.iris.Iris;
@@ -20,8 +21,7 @@ import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
 import java.util.Set;
-
-import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
+import java.util.function.Supplier;
 
 /** Captures temporal matrices on the render thread and publishes them only after presentation. */
 public final class WorldFrameHistory {
@@ -107,7 +107,7 @@ public final class WorldFrameHistory {
         double x = interpolate(view.lastTickPosX, view.posX, partialTicks);
         double y = interpolate(view.lastTickPosY, view.posY, partialTicks);
         double z = interpolate(view.lastTickPosZ, view.posZ, partialTicks);
-        projectionContext = RENDER_BACKEND.getContextHandle();
+        projectionContext = WorldFrameSupport.currentContext();
         worldProjection = TemporalProjection.create(stable, frame.jitter, frame.input);
         projectionPassId = frame.passId;
         if (worldProjection.shifted()) {
@@ -218,7 +218,7 @@ public final class WorldFrameHistory {
         worldProjection = null;
         backgroundProjection = null;
         RenderingState.INSTANCE.setProjectionMatrix(stable);
-        if (RENDER_BACKEND.hasContextOnThread() && RENDER_BACKEND.getContextHandle() == projectionContext) {
+        if (WorldFrameSupport.currentContext() == projectionContext) {
             TemporalProjection.load(stable);
         }
     }
@@ -240,20 +240,39 @@ public final class WorldFrameHistory {
         }
     }
 
-    /** Associates map and arm draws with the vanilla hand call that survived Forge cancellation. */
-    public static void renderHand(EnumHand hand, Runnable draw) {
+    /** A true result skips both the event and vanilla draw in the other hand's Iris pass. */
+    public static boolean renderSpecificHand(EnumHand hand, Supplier<Boolean> event) {
+        HandRenderer renderer = HandRenderer.INSTANCE;
+        if (renderer.isActive()) {
+            InteractionHand side = hand == EnumHand.MAIN_HAND ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+            if (renderer.isRenderingSolid() == renderer.isHandTranslucent(side)) return true;
+        }
+        return renderHand(hand, event);
+    }
+
+    /** The Forge event can draw its own geometry and cancel the subsequent item draw. */
+    public static <T> T renderHand(EnumHand hand, Supplier<T> draw) {
+        if (!HandRenderer.INSTANCE.isActive()) {
+            int scope = DynamicMotion.beginNativeHand(hand);
+            try {
+                return draw.get();
+            } finally {
+                DynamicMotion.endObject(scope);
+            }
+        }
         Candidate frame = activeCandidate();
-        if (frame == null || frame.handProjection == null || !HandRenderer.INSTANCE.isActive()) {
-            draw.run();
-            return;
+        if (frame == null || frame.handProjection == null) {
+            return draw.get();
         }
 
         EnumHand previous = frame.renderingHand;
+        int scope = DynamicMotion.beginHand(hand, frame.handProjection);
         frame.renderingHand = hand;
         try {
-            draw.run();
+            return draw.get();
         } finally {
             frame.renderingHand = previous;
+            DynamicMotion.endObject(scope);
         }
     }
 

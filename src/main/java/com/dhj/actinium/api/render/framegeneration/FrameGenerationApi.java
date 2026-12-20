@@ -20,6 +20,19 @@ public final class FrameGenerationApi {
         WorldRenderFrames.activateGeneration(id);
     }
 
+    /** Returns true on the render thread after HUD capture until a UI is submitted or presentation starts. */
+    public static boolean acceptsUi() {
+        return WorldRenderFrames.acceptsUi();
+    }
+
+    /**
+     * Replaces the automatic UI with a native-sized, premultiplied RGBA texture for this real frame.
+     * Keep the image unchanged through presentation. Call once while acceptsUi() is true.
+     */
+    public static void submitUi(int texture) {
+        WorldRenderFrames.submitUi(texture);
+    }
+
     /** Deactivates the selected provider at the next world frame boundary. */
     public static void deactivate() {
         WorldRenderFrames.deactivateGeneration();

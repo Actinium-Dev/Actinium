@@ -255,6 +255,7 @@ final class WorldRenderFramesTest {
         for (int i = 0; i < 3; i++) {
             dispatch.begin(0.5f);
             dispatch.finish();
+            dispatch.displayed();
         }
 
         ArgumentCaptor<WorldRenderContext> contexts = ArgumentCaptor.forClass(WorldRenderContext.class);
@@ -307,6 +308,7 @@ final class WorldRenderFramesTest {
         dispatch.begin(0.25f);
         dispatch.finish();
         dispatch.end();
+        dispatch.displayed();
         dispatch.begin(0.5f);
         dispatch.finish();
         dispatch.end();
@@ -314,6 +316,7 @@ final class WorldRenderFramesTest {
         dispatch.end();
         dispatch.begin(1.0f);
         dispatch.finish();
+        dispatch.displayed();
 
         InOrder order = inOrder(algorithm, history, targets);
         order.verify(history).prepare(INPUT, OUTPUT);
@@ -339,6 +342,55 @@ final class WorldRenderFramesTest {
         assertEquals(1.0f, contexts.getAllValues().getLast().timing().partialTicks());
         verify(history, times(2)).commit();
         verify(algorithm, times(2)).upscale(any());
+    }
+
+    @Test
+    void onlyAnAcknowledgedWindowSwapPublishesHistoryAndAdvancesTiming() {
+        TemporalSession algorithm = registerTemporal();
+        registrations.activate("temporal");
+        dispatch.begin(0.1f);
+        assertTrue(dispatch.finish());
+        dispatch.end();
+        verify(history, never()).commit();
+
+        dispatch.beginDisplayFrame();
+        verify(history).reset();
+        dispatch.begin(0.3f);
+        assertTrue(dispatch.finish());
+        when(environment.presentationSuppressed()).thenReturn(true, false);
+        assertFalse(dispatch.displayed());
+        verify(history, never()).commit();
+
+        dispatch.begin(0.6f);
+        assertTrue(dispatch.finish());
+        dispatch.end();
+        assertTrue(dispatch.displayed());
+        verify(history).commit();
+        dispatch.begin(0.8f);
+        dispatch.end();
+
+        ArgumentCaptor<WorldRenderContext> frames = ArgumentCaptor.forClass(WorldRenderContext.class);
+        verify(algorithm, times(4)).plan(frames.capture());
+        var contexts = frames.getAllValues();
+        assertEquals(0, contexts.get(0).timing().frameIndex());
+        assertEquals(0, contexts.get(1).timing().frameIndex());
+        assertEquals(0, contexts.get(2).timing().frameIndex());
+        assertEquals(1, contexts.get(3).timing().frameIndex());
+        verify(algorithm, times(2)).invalidateHistory(Set.of(HistoryResetReason.FIRST_FRAME, HistoryResetReason.INTERRUPTED));
+    }
+
+    @Test
+    void contextLossAfterWorldRenderingCannotPublishTheOldCameraOrDeleteOldAttachments() {
+        TemporalSession algorithm = registerTemporal();
+        registrations.activate("temporal");
+        dispatch.begin(0.5f);
+        assertTrue(dispatch.finish());
+        when(environment.contextHandle()).thenReturn(2L);
+        assertFalse(dispatch.displayed());
+        verify(history, never()).commit();
+        verify(history).reset();
+        verify(targets, never()).close();
+        verify(algorithm).close(CloseReason.DEVICE_LOST);
     }
 
     @Test
@@ -380,6 +432,7 @@ final class WorldRenderFramesTest {
         dispatch.begin(0.25f);
         dispatch.finish();
         dispatch.end();
+        dispatch.displayed();
         dispatch.worldChanged();
         dispatch.worldChanged();
 
@@ -398,6 +451,7 @@ final class WorldRenderFramesTest {
         dispatch.begin(0.75f);
         dispatch.finish();
         dispatch.end();
+        dispatch.displayed();
 
         InOrder order = inOrder(provider, oldSession, newSession, history, targets);
         order.verify(history).worldChanged();

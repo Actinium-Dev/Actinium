@@ -1,5 +1,7 @@
 package com.dhj.actinium.api.render.upscaling;
 
+import com.dhj.actinium.api.render.world.ColorSpace;
+
 import java.util.Set;
 
 /** Describes an algorithm and creates its render-thread session. */
@@ -10,10 +12,17 @@ public interface WorldRenderProvider {
     /**
      * Allows a temporal session to run after the shader pack's own temporal AA filter.
      * Called on the render thread when a known temporal AA option is enabled.
-     * The provider chooses its jitter strategy. Offsets applied inside shader programs
-     * are invisible to Actinium and are excluded from the reported projection jitter.
+     * Reported jitter includes additional offsets declared by the shader pack.
      */
     default boolean toleratesShaderPackTemporalAA() {
+        return false;
+    }
+
+    /**
+     * Allows a cooperating pack to run final shading on the reconstructed scene. Both scene textures
+     * use this internal format and transfer function. The default processes the finished world instead.
+     */
+    default boolean acceptsShaderScene(int internalFormat, ColorSpace colorSpace) {
         return false;
     }
 

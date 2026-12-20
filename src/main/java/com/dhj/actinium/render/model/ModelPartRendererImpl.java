@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.model;
 
 import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.dhj.actinium.resourcepack.cem.CemDraw;
 import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
 import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
@@ -87,9 +88,16 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         rendered = true;
         Matrix4f cpuPose = null;
         try {
-            if (!part.cubeList.isEmpty() && !ModelPartBatcher.partDrawLocal(part, scale, local, node)) {
+            if (!part.cubeList.isEmpty() && DynamicMotion.tracking()) {
                 cpuPose = reservePose();
                 local.pose(node, cpuPose);
+                DynamicMotion.model(part, scale, cpuPose);
+            }
+            if (!part.cubeList.isEmpty() && !ModelPartBatcher.partDrawLocal(part, scale, local, node)) {
+                if (cpuPose == null) {
+                    cpuPose = reservePose();
+                    local.pose(node, cpuPose);
+                }
                 if (!ModelPartBatcher.partDraw(part, scale, null, cpuPose)) {
                     GLSMMatrices.glPushMatrix();
                     try {
@@ -136,6 +144,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
         try {
             ModelPartPose.compose(parentPose, pose, part, scale, single);
             rendered = true;
+            DynamicMotion.model(part, scale, pose);
             if (!part.cubeList.isEmpty() && !ModelPartBatcher.partDraw(part, scale, null, pose, context)) {
                 GLSMMatrices.glPushMatrix();
                 try {
@@ -187,6 +196,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
                 rotate(part.rotateAngleX, 1, 0, 0);
             }
             rendered = true;
+            if (DynamicMotion.tracking()) DynamicMotion.model(part, scale, GLStateManager.ctx().modelViewMatrix);
             if (!part.cubeList.isEmpty()
                 && (!batching || !ModelPartBatcher.partDraw(part, scale, null))) {
                 drawGeometry(scale, gibbed);

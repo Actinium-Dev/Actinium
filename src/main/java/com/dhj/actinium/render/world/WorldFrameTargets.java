@@ -21,6 +21,9 @@ interface WorldFrameTargets {
     /** Describes the native color output. */
     WorldRenderTarget output();
 
+    /** Returns the current world and native GL targets, including the unmodified world depth. */
+    OpenGlFrame openGl();
+
     /** Provides the scene to the addon and restores native rendering state. */
     void present(Consumer<OpenGlFrame> callback);
 

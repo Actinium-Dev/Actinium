@@ -9,15 +9,19 @@ import com.dhj.actinium.api.render.upscaling.RenderCapability;
 import com.dhj.actinium.api.render.upscaling.TemporalSession;
 import com.dhj.actinium.api.render.upscaling.UpscalingSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
+import com.dhj.actinium.api.render.world.ColorSpace;
 import com.dhj.actinium.api.render.world.FrameTiming;
 import com.dhj.actinium.api.render.world.RenderSize;
 import com.dhj.actinium.api.render.world.TemporalInputs;
 import com.dhj.actinium.api.render.world.WorldRenderContext;
 import com.dhj.actinium.api.render.world.WorldRenderFrame;
+import com.dhj.actinium.api.render.world.WorldRenderTarget;
 import com.dhj.actinium.render.world.WorldRenderRegistrations.Selection;
+import net.coderbot.iris.rendertarget.ShaderFrame;
 import net.minecraft.client.shader.Framebuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
 
 import java.util.EnumSet;
 import java.util.Objects;
@@ -28,7 +32,8 @@ import java.util.function.Supplier;
 final class WorldFrameDispatch {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/WorldRendering");
     private static final Set<RenderCapability> TEMPORAL_INPUTS = Set.of(RenderCapability.CAMERA_MATRICES,
-        RenderCapability.HAND_MATRICES, RenderCapability.PROJECTION_JITTER, RenderCapability.MOTION_VECTORS);
+        RenderCapability.HAND_MATRICES, RenderCapability.PROJECTION_JITTER, RenderCapability.MOTION_VECTORS,
+        RenderCapability.TEMPORAL_MASKS);
 
     private final WorldRenderRegistrations<WorldRenderProvider> registrations;
     private final Environment environment;
@@ -36,7 +41,11 @@ final class WorldFrameDispatch {
     private final WorldFrameHistoryAccess history;
 
     private final FrameGenerationDispatch generation;
-    private CameraMotionVectors vectors;
+    private TemporalFrameInputs inputs;
+    private WorldColorTarget reconstructed;
+    private ShaderFrame shader;
+    private boolean processedScene;
+    private Throwable sceneFailure;
     private FrameTiming timing;
     private Set<HistoryResetReason> resets;
     private boolean processing;
@@ -45,6 +54,7 @@ final class WorldFrameDispatch {
     private Session active;
     private WorldFrameTargets targets;
     private boolean drawing;
+    private boolean awaitingDisplay;
     private long candidateStart;
     private long lastSuccessStart;
     private long frameIndex;
@@ -59,7 +69,13 @@ final class WorldFrameDispatch {
         this.history = history;
     }
 
+    /** A second display loop or outer pass cannot inherit an image that never reached the window. */
+    void beginDisplayFrame() {
+        if (awaitingDisplay) skip();
+    }
+
     void begin(float partialTicks) {
+        beginDisplayFrame();
         Selection<WorldRenderProvider> requested = registrations.selection();
         boolean idle = requested.entry() == null && !generation.active();
         if (idle && active == null) {
@@ -125,7 +141,8 @@ final class WorldFrameDispatch {
             boolean needsHistory = active.temporal() != null || generation.active();
             if (tracking && !needsHistory) {
                 history.reset();
-                releaseVectors();
+                inputs.close();
+                inputs = null;
             }
             tracking = needsHistory;
             if (tracking) {
@@ -137,6 +154,15 @@ final class WorldFrameDispatch {
                 targets = targetFactory.get();
             }
             targets.begin(main, input);
+            shader = null;
+            processedScene = false;
+            sceneFailure = null;
+            if (tracking) {
+                if (inputs == null) inputs = new TemporalFrameInputs();
+                inputs.begin(generation.active() || processing && requirements.contains(RenderCapability.MOTION_VECTORS),
+                    generation.active() || processing && requirements.contains(RenderCapability.TEMPORAL_MASKS),
+                    !resets.isEmpty());
+            }
             candidateStart = start;
             drawing = true;
         } catch (RuntimeException | Error failure) {
@@ -200,14 +226,13 @@ final class WorldFrameDispatch {
                 return false;
             }
             targets.present(this::present);
-            bypassed = !processing;
-            if (tracking) {
-                history.finishProjection();
-                history.commit();
+            if (sceneFailure != null) {
+                fail(session.selection(), "reconstructing the shader scene", sceneFailure);
+                return false;
             }
-            frameIndex++;
-            lastSuccessStart = candidateStart;
-            interrupted = false;
+            bypassed = !processing;
+            if (tracking) history.finishProjection();
+            awaitingDisplay = true;
             return true;
         } catch (RuntimeException | Error failure) {
             fail(session.selection(), "presenting the world frame", failure);
@@ -215,31 +240,113 @@ final class WorldFrameDispatch {
         }
     }
 
-    private void present(OpenGlFrame gl) {
-        WorldRenderFrame frame = new WorldRenderFrame(targets.source(), targets.output(), gl,
-            tracking ? history.camera() : null, tracking ? history.hands() : null,
-            tracking ? history.appliedJitter() : ProjectionJitter.ZERO);
-        if (tracking) {
-            TemporalInputs inputs = TemporalInputSources.resolve(frame);
-            if (inputs.motionVectors() == null && (generation.active()
-                    || processing && active.requirements().contains(RenderCapability.MOTION_VECTORS))) {
-                if (vectors == null) vectors = new CameraMotionVectors();
-                inputs = inputs.withMotionVectors(vectors.render(frame.source().size(), gl.sourceDepthTexture(), frame.camera()));
+    /** Publishes camera and geometry history once Minecraft has swapped the real image. */
+    boolean displayed() {
+        if (!awaitingDisplay) {
+            skip();
+            return false;
+        }
+        Session session = active;
+        try {
+            long context = environment.contextHandle();
+            if (session.context() != context) {
+                refuse(session.selection(), CloseReason.DEVICE_LOST, "The OpenGL context changed during display", context);
+                return false;
             }
-            frame = new WorldRenderFrame(frame.source(), frame.output(), gl, frame.camera(), frame.hands(),
-                frame.appliedJitter(), inputs);
-            if (generation.active()) generation.prepare(frame, timing, resets);
+            if (environment.presentationSuppressed()) {
+                skip();
+                return false;
+            }
+            awaitingDisplay = false;
+            if (tracking) {
+                history.commit();
+                inputs.commit();
+            }
+            frameIndex++;
+            lastSuccessStart = candidateStart;
+            interrupted = false;
+            return true;
+        } catch (RuntimeException | Error failure) {
+            fail(session.selection(), "committing displayed history", failure);
+            return false;
+        }
+    }
+
+    void captureOpaque() {
+        if (tracking) inputs.captureOpaque(targets.target());
+    }
+
+    int layeredFramebuffer(int target) {
+        return tracking ? inputs.layeredFramebuffer(target) : target;
+    }
+
+    boolean acceptsShaderInputs() {
+        return active() && sceneFailure == null;
+    }
+
+    /** The pack keeps its original color and depth alive until final shading finishes. */
+    int processShaderFrame(ShaderFrame candidate) {
+        if (!acceptsShaderInputs()) return 0;
+        if (candidate.colorTexture() == 0) {
+            shader = candidate;
+            return 0;
+        }
+        if (!processing) return 0;
+        try {
+            ColorSpace colorSpace = ColorSpace.valueOf(candidate.colorSpace().name());
+            if (!active.selection().entry().provider().acceptsShaderScene(candidate.colorFormat(), colorSpace)) {
+                return 0;
+            }
+            if (environment.contextHandle() != active.context()) {
+                throw new IllegalStateException("The OpenGL context changed before shader reconstruction");
+            }
+            RenderSize size = targets.source().size();
+            WorldRenderTarget source = new WorldRenderTarget(size, size, candidate.colorFormat());
+            OpenGlFrame nativeGl = targets.openGl();
+            try (var saved = new WorldFramebufferState()) {
+                if (reconstructed == null) reconstructed = new WorldColorTarget(GL11.GL_LINEAR);
+                reconstructed.bind(targets.output().size(), candidate.colorFormat());
+                OpenGlFrame gl = new OpenGlFrame(candidate.colorTexture(), nativeGl.sourceDepthTexture(),
+                    reconstructed.texture(), reconstructed.framebuffer());
+                shader = candidate;
+                process(source, reconstructed.description(), gl, nativeGl);
+            }
+            // Final now targets the native framebuffer. Commit the frame only after that pass succeeds.
+            processedScene = true;
+            return reconstructed.texture();
+        } catch (RuntimeException | Error failure) {
+            propagateFatal(failure);
+            // Defer cleanup until Iris has finished sampling the original world attachments.
+            sceneFailure = failure;
+            return 0;
+        }
+    }
+
+    private void present(OpenGlFrame gl) {
+        if (sceneFailure != null) {
+            targets.copyColor();
+        } else if (!processedScene) {
+            process(targets.source(), targets.output(), gl, gl);
+        }
+    }
+
+    private void process(WorldRenderTarget source, WorldRenderTarget output, OpenGlFrame gl, OpenGlFrame nativeGl) {
+        TemporalInputs auxiliary = tracking ? TemporalInputs.EMPTY : TemporalFrameInputs.shaderInputs(shader, source.size());
+        WorldRenderFrame frame = new WorldRenderFrame(source, output, gl, tracking ? history.camera() : null,
+            tracking ? history.hands() : null, tracking ? history.appliedJitter() : TemporalFrameInputs.shaderJitter(shader),
+            auxiliary);
+        if (tracking) {
+            frame = inputs.resolve(frame, shader);
+            if (generation.active()) {
+                WorldRenderFrame preparation = gl == nativeGl ? frame : new WorldRenderFrame(source, targets.output(),
+                    new OpenGlFrame(gl.sourceColorTexture(), gl.sourceDepthTexture(), nativeGl.outputColorTexture(),
+                        nativeGl.outputFramebuffer()), frame.camera(), frame.hands(), frame.appliedJitter(),
+                    frame.temporalInputs());
+                generation.prepare(preparation, timing, resets);
+            }
         }
         if (processing) active.algorithm().upscale(frame);
         else targets.copyColor();
-    }
-
-    private void releaseVectors() {
-        if (vectors != null) {
-            CameraMotionVectors owned = vectors;
-            vectors = null;
-            owned.close();
-        }
     }
 
     void end() {
@@ -272,19 +379,25 @@ final class WorldFrameDispatch {
         Selection<WorldRenderProvider> requested = registrations.selection();
         if (active.selection() != requested) {
             closeActive(requested.releaseReason(), environment.contextHandle());
-        } else if (!interrupted) {
+        } else if (awaitingDisplay || !interrupted) {
             interruptHistory();
         }
     }
 
     private void interruptHistory() {
+        awaitingDisplay = false;
         if (active != null && (tracking || active.temporal() != null)) {
             history.reset();
+            if (inputs != null) inputs.reset();
             interrupted = true;
         }
     }
 
     boolean active() {
+        return drawing && !processedScene;
+    }
+
+    boolean pending() {
         return drawing;
     }
 
@@ -329,6 +442,7 @@ final class WorldFrameDispatch {
         active = null;
         targets = null;
         drawing = false;
+        awaitingDisplay = false;
         frameIndex = 0;
         interrupted = false;
         if (session == null) {
@@ -337,8 +451,16 @@ final class WorldFrameDispatch {
 
         boolean lostContext = session.context() != context;
         String id = name(session.selection());
-        if (!lostContext) cleanup(id, "releasing camera motion vectors", this::releaseVectors);
-        vectors = null;
+        if (inputs != null) {
+            TemporalFrameInputs owned = inputs;
+            inputs = null;
+            cleanup(id, "releasing temporal inputs", lostContext ? owned::abandon : owned::close);
+        }
+        if (reconstructed != null && !lostContext) cleanup(id, "releasing the shader scene", reconstructed::close);
+        reconstructed = null;
+        shader = null;
+        processedScene = false;
+        sceneFailure = null;
         bypassed = false;
         if (tracking || session.temporal() != null) {
             tracking = false;
@@ -381,6 +503,9 @@ final class WorldFrameDispatch {
 
         /** Identifies the current graphics context for resource ownership and context-loss checks. */
         long contextHandle();
+
+        /** Reports a real frame for which the backend intentionally skipped the swap. */
+        boolean presentationSuppressed();
 
         /** Returns a reason to reject the requested capabilities, or null when supported. */
         String unsupported(Set<RenderCapability> requirements);

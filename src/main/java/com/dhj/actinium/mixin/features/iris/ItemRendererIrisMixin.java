@@ -3,11 +3,8 @@ package com.dhj.actinium.mixin.features.iris;
 import com.dhj.actinium.render.world.WorldFrameHistory;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.gtnewhorizons.angelica.compat.mojang.InteractionHand;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
-import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.uniforms.ItemIdManager;
-import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.renderer.ItemRenderer;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
@@ -22,6 +19,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ItemRenderer.class)
 public class ItemRendererIrisMixin {
+    @WrapOperation(method = "renderItemInFirstPerson(F)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraftforge/client/ForgeHooksClient;renderSpecificFirstPersonHand(Lnet/minecraft/util/EnumHand;FFFFLnet/minecraft/item/ItemStack;)Z",
+        remap = false), require = 2)
+    private boolean actinium$renderSpecificHand(EnumHand hand, float partialTicks, float pitch, float swingProgress,
+                                               float equipProgress, ItemStack stack, Operation<Boolean> original) {
+        return WorldFrameHistory.renderSpecificHand(hand, () ->
+            original.call(hand, partialTicks, pitch, swingProgress, equipProgress, stack));
+    }
+
     @WrapOperation(method = "renderItemInFirstPerson(F)V", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/ItemRenderer;renderItemInFirstPerson(Lnet/minecraft/client/entity/AbstractClientPlayer;FFLnet/minecraft/util/EnumHand;FLnet/minecraft/item/ItemStack;F)V"),
         require = 2)
@@ -56,19 +62,6 @@ public class ItemRendererIrisMixin {
         require = 2)
     private void actinium$captureLeftArm(CallbackInfo ci) {
         WorldFrameHistory.captureArm(EnumHandSide.LEFT);
-    }
-
-    @Inject(method = "renderItemInFirstPerson(F)V", at = @At("HEAD"), cancellable = true)
-    private void actinium$skipWrongHandPass(float partialTicks, CallbackInfo ci) {
-        if (!IrisApi.getInstance().isShaderPackInUse()) {
-            return;
-        }
-
-        boolean mainHandTranslucent = HandRenderer.INSTANCE.isHandTranslucent(InteractionHand.MAIN_HAND);
-        boolean cancel = HandRenderer.INSTANCE.isRenderingSolid() == mainHandTranslucent;
-        if (cancel) {
-            ci.cancel();
-        }
     }
 
     @Inject(

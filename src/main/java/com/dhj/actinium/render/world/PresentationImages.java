@@ -1,244 +1,232 @@
 package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.api.render.world.RenderSize;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.minecraft.client.shader.Framebuffer;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
-
-import java.nio.IntBuffer;
-import java.util.Objects;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
-/** Owns the HUD-free world snapshot used by frame generation presentation. */
+/** Owns the pre-HUD scene, UI extraction and presentation blits for one display context. */
 public final class PresentationImages implements AutoCloseable {
-    private static final int COLOR_FORMAT = GL11.GL_RGBA;
-    private static final int COLOR_TYPE = GL11.GL_UNSIGNED_BYTE;
-
-    private int hudlessTexture;
-    private int width;
-    private int height;
+    private final WorldColorTarget scene = new WorldColorTarget();
+    private final WorldColorTarget ui = new WorldColorTarget();
+    private WorldRenderProgram extract;
+    private Framebuffer captured;
+    private int colorVersion;
+    private int colorTexture;
+    private int target;
+    private int vao;
+    private int readFramebuffer;
+    private int restoreAlpha;
+    private boolean uiReady;
     private boolean closed;
 
-    /** Captures the native color attachment of the supplied main framebuffer. */
+    /** Leaves RGB intact so destination-dependent GUI blending still sees the scene. */
     public void capture(Framebuffer main) {
         requireOpen();
-        Objects.requireNonNull(main, "main");
-        final TextureSize source = validateMainFramebuffer(main);
-        final SavedState saved = SavedState.capture();
-        int temporaryFramebuffer = 0;
-        int nextTexture = 0;
-        try (WorldFramebufferState ignored = new WorldFramebufferState()) {
-            temporaryFramebuffer = GLSMFramebuffer.glGenFramebuffers();
-            nextTexture = GLSMTextures.glGenTextures();
-            defineSnapshotTexture(nextTexture, source);
-
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
-            GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            requireComplete(GL30.GL_READ_FRAMEBUFFER, "main framebuffer");
-
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, temporaryFramebuffer);
-            GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, nextTexture, 0);
-            GLSMFramebuffer.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            requireComplete(GL30.GL_DRAW_FRAMEBUFFER, "snapshot framebuffer");
-            GLSMFramebuffer.glBlitFramebuffer(0, 0, source.width(), source.height(),
-                    0, 0, source.width(), source.height(), GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-
-            detachColorAttachment(GL30.GL_DRAW_FRAMEBUFFER);
-            GLSMFramebuffer.glDeleteFramebuffers(temporaryFramebuffer);
-            temporaryFramebuffer = 0;
-            replaceSnapshot(nextTexture, source);
-            nextTexture = 0;
-        } catch (RuntimeException | Error failure) {
-            if (temporaryFramebuffer != 0) {
-                detachColorAttachment(GL30.GL_DRAW_FRAMEBUFFER);
-                GLSMFramebuffer.glDeleteFramebuffers(temporaryFramebuffer);
+        if (captured != null) throw new IllegalStateException("Previous HUD capture still active");
+        uiReady = false;
+        if (main.framebufferObject <= 0 || main.framebufferTexture <= 0) {
+            throw new IllegalArgumentException("The native framebuffer has no color attachment");
+        }
+        RenderSize size = new RenderSize(main.framebufferWidth, main.framebufferHeight);
+        try (var ignored = new WorldFramebufferState()) {
+            int format = WorldTexture.require(main.framebufferTexture,
+                new RenderSize(main.framebufferTextureWidth, main.framebufferTextureHeight), "Presentation source");
+            if (size.width() > main.framebufferTextureWidth || size.height() > main.framebufferTextureHeight) {
+                throw new IllegalArgumentException("Presentation area exceeds texture storage");
             }
-            if (nextTexture != 0) GLSMTextures.glDeleteTextures(nextTexture);
-            throw failure;
-        } finally {
-            saved.restore();
+            if (extract == null) {
+                extract = WorldRenderProgram.fullscreen("actinium:extract_ui.frag");
+                extract.bind();
+                GLSMPrograms.glUniform1i(extract.uniform("scene"), 0);
+                GLSMPrograms.glUniform1i(extract.uniform("completeFrame"), 1);
+                restoreAlpha = extract.uniform("restoreAlpha");
+                vao = GLSMVertexInput.glGenVertexArrays();
+            }
+            ui.bind(size, GL11.GL_RGBA8);
+            scene.bind(size, format == GL30.GL_RGBA16F || format == GL30.GL_RGBA32F ? format : GL11.GL_RGBA8);
+            GLSMRasterizer.disableScissorTest();
+            copyFrom(main.framebufferTexture, scene.framebuffer(), size);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, main.framebufferObject);
+            GLSMBlend.glColorMask(false, false, false, true);
+            GLSMBlend.glClearColor(0, 0, 0, 0);
+            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            colorVersion = version(main);
+            colorTexture = main.framebufferTexture;
+            target = main.framebufferObject;
+            captured = main;
+            GLSMBlend.setCoverageFramebuffer(target);
         }
     }
 
-    /** Returns the owned 2D texture containing the latest HUD-free snapshot. */
+    private static int version(Framebuffer main) {
+        return main instanceof IRenderTargetExt ext ? ext.iris$getColorBufferVersion() : 0;
+    }
+
+    /** Stops coverage before other passes, extracts premultiplied UI and restores the original scene alpha. */
+    public void endCapture() {
+        Framebuffer main = captured;
+        if (main == null) return;
+        captured = null;
+        boolean valid;
+        try {
+            GLSMBlend.setCoverageFramebuffer(0);
+        } finally {
+            valid = matches(main);
+            if (valid) extractUi();
+        }
+        uiReady = valid;
+    }
+
+    private boolean matches(Framebuffer main) {
+        RenderSize size = scene.description().size();
+        return target == main.framebufferObject && colorTexture == main.framebufferTexture && colorVersion == version(main)
+            && size.width() == main.framebufferWidth && size.height() == main.framebufferHeight;
+    }
+
+    private void extractUi() {
+        RenderSize size = scene.description().size();
+        try (var ignored = new WorldFramebufferState(); var draw = new WorldFullscreenState(vao, size, 2)) {
+            ui.bind(size, GL11.GL_RGBA8);
+            extract.bind();
+            draw.bindTexture(0, scene.texture());
+            try {
+                draw.bindTexture(1, colorTexture);
+                GLSMPrograms.glUniform1i(restoreAlpha, 0);
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            } finally {
+                draw.bindTexture(1, 0);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target);
+                GLSMBlend.glColorMask(false, false, false, true);
+                GLSMPrograms.glUniform1i(restoreAlpha, 1);
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            }
+        }
+    }
+
+    /** Returns the HUD-free scene borrowed until the next real frame. */
     public int hudlessTexture() {
         requireOpen();
-        if (hudlessTexture == 0) throw new IllegalStateException("No HUD-free frame has been captured");
-        return hudlessTexture;
+        if (captured == null && !uiReady) throw new IllegalStateException("No HUD-free frame has been captured");
+        return scene.texture();
     }
 
-    /** Blits an addon-owned texture to the window backbuffer without swapping buffers. */
+    /** Returns the premultiplied HUD for the same native attachment that was captured. */
+    public int uiTexture(Framebuffer main) {
+        requireOpen();
+        if (!uiReady || !matches(main)) {
+            throw new IllegalStateException("No completed UI capture for this framebuffer");
+        }
+        return ui.texture();
+    }
+
+    /** Checks whether a generated image can be blitted to the window. */
+    public void validate(int texture, RenderSize size) {
+        validate(texture, size, false);
+    }
+
+    /** A missing alpha channel samples as one and would cover the entire generated image. */
+    void validateUi(int texture, RenderSize size) {
+        validate(texture, size, true);
+    }
+
+    private void validate(int texture, RenderSize size, boolean ui) {
+        requireOpen();
+        try (var ignored = new WorldFramebufferState()) {
+            WorldTexture.require(texture, size, "Presentation texture");
+            bindReadTexture(texture);
+            try {
+                WorldFramebufferAttachments.checkComplete();
+                int type = attachment(GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+                if (type == GL11.GL_INT || type == GL11.GL_UNSIGNED_INT) {
+                    throw new IllegalArgumentException("Integer textures cannot be presented to the window");
+                }
+                if (ui && (attachment(GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE) == 0
+                    || attachment(GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE) == 0
+                    || attachment(GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE) == 0
+                    || attachment(GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE) == 0)) {
+                    throw new IllegalArgumentException("UI textures require RGBA channels");
+                }
+            } finally {
+                WorldFramebufferAttachments.attach(GL30.GL_COLOR_ATTACHMENT0, 0);
+            }
+        }
+    }
+
+    private static int attachment(int parameter) {
+        return GLSMFramebuffer.glGetFramebufferAttachmentParameteri(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, parameter);
+    }
+
+    /** Draws an already validated provider texture to the backbuffer without processing window events. */
     public void draw(int texture, RenderSize size) {
         requireOpen();
-        Objects.requireNonNull(size, "size");
-        validateExternalTexture(texture, size);
-        final SavedState saved = SavedState.capture();
-        int temporaryFramebuffer = 0;
-        try (WorldFramebufferState ignored = new WorldFramebufferState()) {
-            temporaryFramebuffer = GLSMFramebuffer.glGenFramebuffers();
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, temporaryFramebuffer);
-            GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, texture, 0);
-            GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            requireComplete(GL30.GL_READ_FRAMEBUFFER, "generation-frame framebuffer");
-
+        try (var ignored = new WorldFramebufferState()) {
+            GLSMRasterizer.disableScissorTest();
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-            MinecraftFramebufferHelper.restoreDefaultFramebufferBuffers();
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, temporaryFramebuffer);
-            GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            GLSMFramebuffer.glBlitFramebuffer(0, 0, size.width(), size.height(),
-                    0, 0, size.width(), size.height(), GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-
-            detachColorAttachment(GL30.GL_READ_FRAMEBUFFER);
-            GLSMFramebuffer.glDeleteFramebuffers(temporaryFramebuffer);
-            temporaryFramebuffer = 0;
-        } catch (RuntimeException | Error failure) {
-            if (temporaryFramebuffer != 0) {
-                detachColorAttachment(GL30.GL_READ_FRAMEBUFFER);
-                GLSMFramebuffer.glDeleteFramebuffers(temporaryFramebuffer);
+            // GL_DRAW_BUFFER belongs to the window. GLSM's last draw-buffer selection can belong to a named FBO.
+            int previous = RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER);
+            try {
+                if (previous != GL11.GL_BACK) RENDER_BACKEND.drawBuffer(GL11.GL_BACK);
+                copyFrom(texture, 0, size);
+            } finally {
+                if (previous != GL11.GL_BACK) {
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+                    RENDER_BACKEND.drawBuffer(previous);
+                }
             }
-            throw failure;
-        } finally {
-            saved.restore();
         }
+    }
+
+    private void copyFrom(int texture, int destination, RenderSize size) {
+        bindReadTexture(texture);
+        try {
+            WorldFramebufferAttachments.checkComplete();
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination);
+            GLSMFramebuffer.glBlitFramebuffer(0, 0, size.width(), size.height(), 0, 0, size.width(), size.height(),
+                GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, readFramebuffer);
+            WorldFramebufferAttachments.attach(GL30.GL_COLOR_ATTACHMENT0, 0);
+        }
+    }
+
+    private void bindReadTexture(int texture) {
+        if (readFramebuffer == 0) readFramebuffer = GLSMFramebuffer.glGenFramebuffers();
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, readFramebuffer);
+        WorldFramebufferAttachments.attach(GL30.GL_COLOR_ATTACHMENT0, texture);
+    }
+
+    private void requireOpen() {
+        if (closed) throw new IllegalStateException("Presentation images have been released");
+    }
+
+    void abandon() {
+        closed = true;
+        captured = null;
+        if (extract != null) extract.abandon();
     }
 
     @Override
     public void close() {
         if (closed) return;
-        closed = true;
-        if (hudlessTexture != 0) {
-            GLSMTextures.glDeleteTextures(hudlessTexture);
-            hudlessTexture = 0;
-        }
-        width = 0;
-        height = 0;
-    }
-
-    private void replaceSnapshot(int texture, TextureSize size) {
-        if (hudlessTexture != 0) GLSMTextures.glDeleteTextures(hudlessTexture);
-        hudlessTexture = texture;
-        width = size.width();
-        height = size.height();
-    }
-
-    private static void defineSnapshotTexture(int texture, TextureSize size) {
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12_CLAMP_TO_EDGE);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12_CLAMP_TO_EDGE);
-        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, size.width(), size.height(), 0,
-                COLOR_FORMAT, COLOR_TYPE, (java.nio.ByteBuffer) null);
-    }
-
-    private static final int GL12_CLAMP_TO_EDGE = 0x812F;
-
-    private static TextureSize validateMainFramebuffer(Framebuffer main) {
-        if (main.framebufferObject <= 0 || main.framebufferTexture <= 0) {
-            throw new IllegalArgumentException("The main framebuffer has no native color attachment");
-        }
-        if (!GLSMTextures.glIsTexture(main.framebufferTexture)) {
-            throw new IllegalArgumentException("The main framebuffer color attachment is not a texture");
-        }
-        final TextureSize textureSize = queryTextureSize(main.framebufferTexture);
-        if (textureSize.width() != main.framebufferTextureWidth || textureSize.height() != main.framebufferTextureHeight
-                || main.framebufferTextureWidth <= 0 || main.framebufferTextureHeight <= 0) {
-            throw new IllegalArgumentException("The main framebuffer color attachment has invalid dimensions");
-        }
-        return textureSize;
-    }
-
-    private static void validateExternalTexture(int texture, RenderSize size) {
-        if (texture <= 0 || !GLSMTextures.glIsTexture(texture)) {
-            throw new IllegalArgumentException("The generated frame texture is not a valid texture");
-        }
-        final TextureSize textureSize = queryTextureSize(texture);
-        if (textureSize.width() != size.width() || textureSize.height() != size.height()) {
-            throw new IllegalArgumentException("The generated frame texture dimensions do not match the render size");
-        }
-        final int framebuffer = GLSMFramebuffer.glGenFramebuffers();
         try {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
-            GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, texture, 0);
-            GLSMFramebuffer.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            requireComplete(GL30.GL_FRAMEBUFFER, "generation-frame texture");
+            endCapture();
         } finally {
-            detachColorAttachment(GL30.GL_FRAMEBUFFER);
-            GLSMFramebuffer.glDeleteFramebuffers(framebuffer);
-        }
-    }
-
-    private static TextureSize queryTextureSize(int texture) {
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        final int width = RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-        final int height = RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        if (width <= 0 || height <= 0) throw new IllegalArgumentException("The texture has no complete level zero image");
-        return new TextureSize(width, height);
-    }
-
-    private static void requireComplete(int target, String description) {
-        final int status = GLSMFramebuffer.glCheckFramebufferStatus(target);
-        if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-            throw new IllegalStateException(description + " is incomplete: 0x" + Integer.toHexString(status));
-        }
-    }
-
-    private static void detachColorAttachment(int target) {
-        GLSMFramebuffer.glFramebufferTexture2D(target, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
-    }
-
-    private void requireOpen() {
-        if (closed) throw new IllegalStateException("Presentation images are closed");
-    }
-
-    private record TextureSize(int width, int height) {}
-
-    private record SavedState(int drawFramebuffer, int readFramebuffer, int drawBuffer, int readBuffer,
-                              int viewportX, int viewportY, int viewportWidth, int viewportHeight,
-                              int scissorX, int scissorY, int scissorWidth, int scissorHeight,
-                              boolean scissorEnabled, int activeTextureUnit, int activeTextureBinding,
-                              int unitZeroBinding) {
-        static SavedState capture() {
-            final int[] viewport = new int[4];
-            final int[] scissor = new int[4];
-            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, scissor);
-            final int activeUnit = GLSMTextures.getActiveTextureUnit();
-            final int activeBinding = GLSMTextures.getBoundTextureForServerState(activeUnit);
-            final int unitZeroBinding = activeUnit == 0 ? activeBinding : GLSMTextures.getBoundTextureForServerState(0);
-            return new SavedState(GLSMFramebuffer.getDrawFramebuffer(), GLSMFramebuffer.getReadFramebuffer(),
-                    GL11.glGetInteger(GL11.GL_DRAW_BUFFER), GL11.glGetInteger(GL11.GL_READ_BUFFER),
-                    viewport[0], viewport[1], viewport[2], viewport[3], scissor[0], scissor[1], scissor[2], scissor[3],
-                    GL11.glIsEnabled(GL11.GL_SCISSOR_TEST), activeUnit, activeBinding, unitZeroBinding);
-        }
-
-        void restore() {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
-            if (drawFramebuffer == 0) MinecraftFramebufferHelper.restoreDefaultFramebufferBuffers();
-            GLSMFramebuffer.glDrawBuffer(drawBuffer);
-            GLSMFramebuffer.glReadBuffer(readBuffer);
-            GLSMRasterizer.glViewport(viewportX, viewportY, viewportWidth, viewportHeight);
-            GLSMRasterizer.glScissor(scissorX, scissorY, scissorWidth, scissorHeight);
-            if (scissorEnabled) GLSMRasterizer.enableScissorTest();
-            else GLSMRasterizer.disableScissorTest();
-            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, unitZeroBinding);
-            if (activeTextureUnit != 0) {
-                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTextureUnit);
-                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, activeTextureBinding);
-            }
+            closed = true;
+            if (extract != null) extract.close();
+            if (vao != 0) GLSMVertexInput.glDeleteVertexArrays(vao);
+            if (readFramebuffer != 0) GLSMFramebuffer.glDeleteFramebuffers(readFramebuffer);
+            scene.close();
+            ui.close();
         }
     }
 }

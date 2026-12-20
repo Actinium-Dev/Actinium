@@ -95,9 +95,9 @@ public final class WorldPass {
             return;
         }
         TranslucencyLayers.INSTANCE.composite();
+        if (worldFrameStarted && WorldRenderFrames.active()) finishWireframe();
         finishOuter.run();
-        if (worldFrameStarted && WorldRenderFrames.active()) {
-            finishWireframe();
+        if (worldFrameStarted) {
             WorldRenderFrames.finish();
         }
     }

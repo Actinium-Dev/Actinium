@@ -131,6 +131,13 @@ public final class WorldFramebuffer implements WorldFrameTargets, AutoCloseable 
     }
 
     @Override
+    public OpenGlFrame openGl() {
+        requireOpen();
+        return new OpenGlFrame(attachments.world().framebufferTexture, attachments.world().iris$getDepthTextureId(),
+            main.framebufferTexture, attachments.outputFramebuffer());
+    }
+
+    @Override
     public void present(Consumer<OpenGlFrame> callback) {
         requireOpen();
         Objects.requireNonNull(callback, "callback");
@@ -153,8 +160,7 @@ public final class WorldFramebuffer implements WorldFrameTargets, AutoCloseable 
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, attachments.outputFramebuffer());
             MinecraftFramebufferHelper.restoreMinecraftFramebufferBuffers();
             GLSMRasterizer.glViewport(0, 0, output.size().width(), output.size().height());
-            callback.accept(new OpenGlFrame(attachments.world().framebufferTexture,
-                    attachments.world().iris$getDepthTextureId(), main.framebufferTexture, attachments.outputFramebuffer()));
+            callback.accept(openGl());
         } catch (RuntimeException | Error thrown) {
             failure = thrown;
             throw thrown;

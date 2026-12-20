@@ -72,6 +72,7 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
     private int depthTex;
     private GlFramebuffer main;
     private GlFramebuffer scene;
+    private GlFramebuffer composite;
     private int sceneDepthTex;
     private int sceneWidth;
     private int quadProgram;
@@ -104,6 +105,7 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         vao = GLSMVertexInput.glGenVertexArrays();
         layers = new TranslucencyLayers(new TranslucencyLayers.MainTarget() {
             @Override public int framebuffer() { return scene.getId(); }
+            @Override public int compositeFramebuffer() { return composite == null ? framebuffer() : composite.getId(); }
             @Override public int depthTexture() { return sceneDepthTex; }
             @Override public int width() { return sceneWidth; }
             @Override public int height() { return 1; }
@@ -444,6 +446,55 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
         layers.composite();
         final ByteBuffer again = readColor();
         for (int i = 0; i < WIDTH * 4; i++) assertEquals(color.get(i), again.get(i), "a composite with no new layer draws changes nothing");
+    }
+
+    @Test
+    void maskedCompositeAccumulatesVisibleAlphaAndSeparatesAdditiveLight() {
+        int reactive = texture(GL30.GL_R8, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE);
+        int transparency = texture(GL30.GL_R8, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE);
+        composite = new GlFramebuffer();
+        try {
+            composite.addColorAttachment(0, colorTex);
+            composite.addColorAttachment(1, reactive);
+            composite.addColorAttachment(2, transparency);
+            composite.addDepthAttachment(depthTex);
+            composite.drawBuffers(new int[]{1, 2});
+            composite.bind();
+            GLSMBlend.glClearColor(0, 0, 0, 0);
+            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            composite.drawBuffers(new int[]{0, 1, 2});
+            main.bind();
+            layers.beginFrame();
+            drawInto(TranslucentLayer.TERRAIN, 0, 0.3f, 0, 1, 0, 0.5f);
+            drawInto(TranslucentLayer.PARTICLES, 0, 0.5f, 0, 0, 1, 0.5f);
+            drawInto(TranslucentLayer.WEATHER, 1, 0.4f, 0, 0.4f, 0, 0, GL11.GL_ONE, GL11.GL_ONE);
+            drawInto(TranslucentLayer.TERRAIN, 2, 0.3f, 0, 1, 0, 0.5f);
+            draw(2, 0.2f, 0, 0, 1, 1);
+            layers.composite();
+
+            assertEquals(main.getId(), GLSMFramebuffer.getDrawFramebuffer());
+            assertColumn(readColor(), 0, 64, 128, 64);
+            assertColumn(readColor(), 2, 0, 0, 255);
+            assertEquals(0.3f, readDepth().get(0), 1e-4f);
+            composite.bindAsReadBuffer();
+            GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT1);
+            ByteBuffer reactions = readColor();
+            assertColumn(reactions, 0, 191, 0, 0);
+            assertColumn(reactions, 1, 102, 0, 0);
+            assertColumn(reactions, 2, 0, 0, 0);
+            GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT2);
+            ByteBuffer coverage = readColor();
+            assertColumn(coverage, 0, 191, 0, 0);
+            assertColumn(coverage, 1, 0, 0, 0);
+            assertColumn(coverage, 2, 0, 0, 0);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            main.bind();
+            composite.destroy();
+            composite = null;
+            GLSMTextures.glDeleteTextures(reactive);
+            GLSMTextures.glDeleteTextures(transparency);
+        }
     }
 
     @Test

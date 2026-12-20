@@ -344,12 +344,12 @@ class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
         return shader;
     }
 
-    private static final class NativeTarget extends Framebuffer implements IRenderTargetExt, AutoCloseable {
+    static final class NativeTarget extends Framebuffer implements IRenderTargetExt, AutoCloseable {
         private int depthTexture;
         private int colorVersion;
         private int depthVersion;
 
-        private NativeTarget(RenderSize size) {
+        NativeTarget(RenderSize size) {
             super(size.width(), size.height(), true);
             rebuild(size);
         }
@@ -360,7 +360,7 @@ class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
             framebufferHeight = framebufferTextureHeight = height;
         }
 
-        private void rebuild(RenderSize size) {
+        void rebuild(RenderSize size) {
             int oldFramebuffer = framebufferObject;
             int oldColor = framebufferTexture;
             int oldDepth = depthTexture;

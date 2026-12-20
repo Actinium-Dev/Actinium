@@ -27,6 +27,14 @@ public record TemporalInputs(@Nullable MotionVectorFrame motionVectors, ColorSpa
             : new TemporalInputs(motion, colorSpace, exposureTexture, reactiveMaskTexture, transparencyMaskTexture);
     }
 
+    /** Replaces the two input-sized masks without changing exposure or motion. */
+    public TemporalInputs withMasks(@Nullable Integer reactive, @Nullable Integer transparency) {
+        if (Objects.equals(reactive, reactiveMaskTexture) && Objects.equals(transparency, transparencyMaskTexture)) {
+            return this;
+        }
+        return new TemporalInputs(motionVectors, colorSpace, exposureTexture, reactive, transparency);
+    }
+
     private static void validateTexture(@Nullable Integer texture, String name) {
         if (texture != null && texture <= 0) {
             throw new IllegalArgumentException(name + " texture id must be positive");

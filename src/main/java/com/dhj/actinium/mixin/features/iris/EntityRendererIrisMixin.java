@@ -39,6 +39,7 @@ import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleManager;
+import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.ItemRenderer;
 import net.minecraft.client.renderer.RenderGlobal;
@@ -534,6 +535,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;F)V", shift = At.Shift.AFTER)
     )
     private void actinium$checkAfterBlockDamage(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        WorldRenderFrames.captureOpaque();
         IrisGlDebug.markStage("render-world-pass:" + pass + ":after-block-damage");
         IrisGlDebug.recordWorldPassStage("block-damage-to-lit-particles");
     }
@@ -845,7 +847,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;renderWorldBorder(Lnet/minecraft/entity/Entity;F)V")
     )
-    private void actinium$renderWorldBorder(RenderGlobal renderGlobal, net.minecraft.entity.Entity entity, float partialTicks) {
+    private void actinium$renderWorldBorder(RenderGlobal renderGlobal, Entity entity, float partialTicks) {
         if (RenderWorldRecursionGuard.isNested()) {
             renderGlobal.renderWorldBorder(entity, partialTicks);
             return;
@@ -909,7 +911,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;F)V")
     )
-    private void actinium$renderBlockDamage(RenderGlobal renderGlobal, Tessellator tessellator, net.minecraft.client.renderer.BufferBuilder bufferBuilder, net.minecraft.entity.Entity entity, float partialTicks) {
+    private void actinium$renderBlockDamage(RenderGlobal renderGlobal, Tessellator tessellator, BufferBuilder bufferBuilder, Entity entity, float partialTicks) {
         if (RenderWorldRecursionGuard.isNested()) {
             renderGlobal.drawBlockDamageTexture(tessellator, bufferBuilder, entity, partialTicks);
             return;
@@ -927,6 +929,19 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         if (pipeline != null) {
             pipeline.setPhase(WorldRenderingPhase.NONE);
         }
+    }
+
+    @Inject(method = "renderHand(FI)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraftforge/client/ForgeHooksClient;renderFirstPersonHand(Lnet/minecraft/client/renderer/RenderGlobal;FI)Z",
+        remap = false))
+    private void actinium$beginNativeHand(CallbackInfo ci) {
+        WorldRenderFrames.beginNativeHand(this.mc.getFramebuffer());
+    }
+
+    @Inject(method = "renderHand(FI)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/GlStateManager;popMatrix()V", ordinal = 0))
+    private void actinium$endNativeHand(CallbackInfo ci) {
+        WorldRenderFrames.endNativeHand(this.mc.getFramebuffer());
     }
 
     @Redirect(

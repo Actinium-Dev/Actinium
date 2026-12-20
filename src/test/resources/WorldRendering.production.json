@@ -10,6 +10,7 @@
     "features.iris.EntityRendererProjectionMixin",
     "features.iris.FramebufferIrisMixin",
     "features.iris.ItemRendererIrisMixin",
+    "vintage.core.MixinMinecraft",
     "vintage.core.frustum.MixinClippingHelperImpl"
   ],
   "injectors": {"defaultRequire": 1}

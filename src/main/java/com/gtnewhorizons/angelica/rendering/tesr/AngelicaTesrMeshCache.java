@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
@@ -72,6 +73,7 @@ public final class AngelicaTesrMeshCache {
 
         @Override
         public void queue(TemplateBuffer template, ResourceLocation texture, TesrMaterial material) {
+            DynamicMotion.template(template, material);
             TesrBatchRenderer.INSTANCE.queue(template, texture, material);
         }
 

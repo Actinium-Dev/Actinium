@@ -4,6 +4,10 @@ import com.dhj.actinium.api.render.framegeneration.FrameGenerationProvider;
 import com.dhj.actinium.api.render.upscaling.Registration;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.gtnewhorizons.angelica.glsm.DisplaySwap;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.apiimpl.IrisApiV0Impl;
+import net.coderbot.iris.rendertarget.ShaderFrame;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 
@@ -45,6 +49,7 @@ public final class WorldRenderFrames {
 
     /** Discards incomplete presentation data before Minecraft starts another display frame. */
     public static void beginDisplayFrame() {
+        DISPATCH.beginDisplayFrame();
         GENERATION.beginDisplayFrame();
     }
 
@@ -53,6 +58,23 @@ public final class WorldRenderFrames {
         if (!RenderWorldRecursionGuard.isNested()) {
             GENERATION.capture(main);
         }
+    }
+
+    /** Vanilla clears depth after RenderWorldLast, then draws first-person geometry at native size. */
+    public static void beginNativeHand(Framebuffer main) {
+        if (GENERATION.active() && RenderWorldRecursionGuard.outerPassId() != 0
+            && (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse())) {
+            GENERATION.beginNativeHand(main);
+        }
+    }
+
+    /** Water and block overlays can write fullscreen depth after the hand matrix is popped. */
+    public static void endNativeHand(Framebuffer main) {
+        if (RenderWorldRecursionGuard.outerPassId() != 0) GENERATION.endNativeHand(main);
+    }
+
+    public static boolean acceptsUi() {
+        return GENERATION.acceptsUi();
     }
 
     public static void submitUi(int texture) {
@@ -64,9 +86,48 @@ public final class WorldRenderFrames {
         GENERATION.present(main);
     }
 
+    /** Restricts a separate surface to the one real swap in Minecraft's display loop. */
+    public static boolean armDisplaySwap() {
+        if (!GENERATION.hasExternalSwap()) return false;
+        DisplaySwap.arm(GENERATION::swapReal);
+        return true;
+    }
+
+    /** Confirms the window has swapped the real image after any intermediate images. */
+    public static void displayed() {
+        if (DISPATCH.displayed()) {
+            GENERATION.displayed();
+        } else {
+            GENERATION.skip();
+        }
+    }
+
+    /** Limits CPU queueing to one outstanding real frame while interpolating. */
+    public static int renderAheadLimit(int configured) {
+        return GENERATION.active() ? Math.min(configured, 1) : configured;
+    }
+
     /** Returns a revision that also changes for pending selections, so caches yield to the next world pass. */
     public static long revision() {
         return REGISTRATIONS.revision() + GENERATORS.revision();
+    }
+
+    /** Captures opaque color and depth before particles and translucent geometry. */
+    public static void captureOpaque() {
+        if (active() && (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse())) DISPATCH.captureOpaque();
+    }
+
+    /** Supplies an additional coverage attachment when translucent layers are being resolved. */
+    public static int layeredFramebuffer(int targetFramebuffer) {
+        return active() ? DISPATCH.layeredFramebuffer(targetFramebuffer) : targetFramebuffer;
+    }
+
+    static boolean acceptsShaderInputs() {
+        return active() && DISPATCH.acceptsShaderInputs();
+    }
+
+    static int processShaderFrame(ShaderFrame frame) {
+        return acceptsShaderInputs() ? DISPATCH.processShaderFrame(frame) : 0;
     }
 
     /** Selects and starts the candidate before the first world clear and camera setup. */
@@ -79,7 +140,7 @@ public final class WorldRenderFrames {
 
     /** Presents the completed scene before native overlays. Repeated calls have no effect. */
     public static void finish() {
-        if (active() && !DISPATCH.finish()) {
+        if (!RenderWorldRecursionGuard.isNested() && DISPATCH.pending() && !DISPATCH.finish()) {
             GENERATION.skip();
         }
     }
@@ -87,7 +148,7 @@ public final class WorldRenderFrames {
     /** Aborts a candidate that did not reach presentation. Call from the outer pass's finally block. */
     public static void end() {
         if (!RenderWorldRecursionGuard.isNested()) {
-            if (DISPATCH.active()) {
+            if (DISPATCH.pending()) {
                 GENERATION.skip();
             }
             DISPATCH.end();

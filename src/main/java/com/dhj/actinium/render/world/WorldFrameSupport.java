@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
 import org.lwjgl.opengl.GL11;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.Set;
 
@@ -22,6 +23,8 @@ import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 /** Checks that the current backend and shader pack can provide the requested frame inputs. */
 final class WorldFrameSupport implements WorldFrameDispatch.Environment {
     private static final long NO_CONTEXT = Long.MIN_VALUE;
+    private static WeakReference<Object> legacyContext = new WeakReference<>(null);
+    private static long legacyId;
     private static final Set<String> TEMPORAL_OPTIONS = Set.of("TAA", "TEMPORAL_AA", "TEMPORAL_ANTIALIASING");
     private final int[] viewportLimits = new int[2];
 
@@ -32,7 +35,26 @@ final class WorldFrameSupport implements WorldFrameDispatch.Environment {
 
     @Override
     public long contextHandle() {
-        return RENDER_BACKEND.hasContextOnThread() ? RENDER_BACKEND.getContextHandle() : NO_CONTEXT;
+        return currentContext();
+    }
+
+    @Override
+    public boolean presentationSuppressed() {
+        return RENDER_BACKEND.isPresentSuppressed();
+    }
+
+    static long currentContext() {
+        if (!RENDER_BACKEND.hasContextOnThread()) return NO_CONTEXT;
+        long handle = RENDER_BACKEND.getContextHandle();
+        if (handle != 0) return handle;
+        // LWJGL 2 exposes the drawable context identity without a native handle.
+        Object token = GLStateManager.getBoundContextToken();
+        if (token == null) token = GLStateManager.ctx();
+        if (legacyContext.get() != token) {
+            legacyContext = new WeakReference<>(token);
+            legacyId++;
+        }
+        return legacyId;
     }
 
     @Override

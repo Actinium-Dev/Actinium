@@ -1,12 +1,11 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
-import java.util.Map;
-
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.ExitState;
@@ -36,6 +35,7 @@ import org.joml.Matrix4fc;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Records a shadow-pass entity call, then submits its models, fire, and deferred overlays in the main pass.
@@ -127,7 +127,6 @@ public final class EntityShadowReplay {
         }
         if (!shadowViewValid || !ShadowRenderer.ACTIVE || !ModelPartBatcher.INSTANCE.entitiesActive()) return false;
         shadowAvailable = true;
-        // replay() rejects these without a record
         if (isExcluded(entity.getClass()) || entity.shouldRenderInPass(1)) return false;
         if (!inMainView(entity)) {
             outsideMainView++;
@@ -253,6 +252,7 @@ public final class EntityShadowReplay {
             commands.replay(record.start, record.end);
             GLStateManager.applyExitState(record.exitState);
             record.texture.apply();
+            DynamicMotion.replay(entity, mainFromShadow);
         } finally {
             RenderProfiling.endCpu(replayToken);
         }
@@ -296,32 +296,18 @@ public final class EntityShadowReplay {
         return true;
     }
 
-    /**
-     * Records an overlay layer the shadow pass drew inline, so the main view can queue it for the
-     * deferred flush when the entity's draws replay instead of running the renderer again.
-     */
+    /** The main view needs the layer parameters to defer an overlay drawn inline during shadows. */
     public static void recordDeferredOverlay(DeferredEntityOverlay.DeferredEntry overlay) {
         if (isRecording()) {
             commands.overlay(overlay);
         }
     }
 
-    /**
-     * Opens the window in which one inline overlay layer runs.
-     *
-     * <p>The layer draws its own model parts for the shadow map, and those draws must not enter the
-     * record: the main view replays the record's model commands and then flushes the deferred
-     * overlay, which would draw the same shells twice. While the window is open the record keeps no
-     * model, stream or glint command, so the overlay command is the only thing the flush adds.</p>
-     *
-     * <p>Windows nest: a suppressed layer that renders another entity's layers increments the
-     * counter again, and only the outermost close ends the suppression.</p>
-     */
+    /** Suppress nested overlay geometry so the deferred layer draws exactly once in the main view. */
     public static void beginOverlayOnlyRecording() {
         if (overlayOnlyDepth++ == 0) ModelDrawInputs.invalidateCurrent();
     }
 
-    /** Closes the window opened by {@link #beginOverlayOnlyRecording}. */
     public static void endOverlayOnlyRecording() {
         if (overlayOnlyDepth == 0) {
             throw new IllegalStateException("No overlay-only recording window is open");
@@ -329,13 +315,17 @@ public final class EntityShadowReplay {
         if (--overlayOnlyDepth == 0) ModelDrawInputs.invalidateCurrent();
     }
 
-    /** Whether model, stream and glint submissions are being dropped for one inline overlay layer. */
     static boolean isOverlayOnlyRecording() {
         return overlayOnlyDepth > 0;
     }
 
     public static boolean isRecording() {
         return recording != null && recording.rejection == null;
+    }
+
+    /** Inline shadow overlays replay as separate layers without contributing main-view depth. */
+    public static boolean recordsGeometry() {
+        return isRecording() && !isOverlayOnlyRecording();
     }
 
     static int splitCommands() {

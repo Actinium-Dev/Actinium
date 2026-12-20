@@ -62,11 +62,19 @@ public final class TranslucencyLayers {
 
     public static final TranslucencyLayers INSTANCE = new TranslucencyLayers(new MinecraftTarget(), TranslucencyLayers::supportsLayeredPipeline);
 
+    /** Supplies the current world attachments, including any optional temporal mask outputs. */
     interface MainTarget {
+        /** Opaque scene from which each layer inherits depth. */
         int framebuffer();
+        /** Destination sharing the scene attachments during the final layer blend. */
+        default int compositeFramebuffer() { return framebuffer(); }
+        /** Sampleable scene depth. */
         int depthTexture();
+        /** Width of the active scene in pixels. */
         int width();
+        /** Height of the active scene in pixels. */
         int height();
+        /** Generation used to identify replacement depth storage. */
         int depthVersion();
     }
 
@@ -99,8 +107,7 @@ public final class TranslucencyLayers {
     private boolean behindDrawn;
     private boolean replayingGlows;
 
-    private CompositeProgram program;
-    private CompositeProgram behindProgram;
+    private final CompositeProgram[] composites = new CompositeProgram[4];
     private GlProgram<Object> glowMergeProgram;
     private int vao;
     private StateSet prepareState;
@@ -430,9 +437,10 @@ public final class TranslucencyLayers {
 
     private void prepareComposite() {
         final Target snapshot = depthSnapshot();
-        final CompositeProgram composite = compositeProgram(behindDrawn);
+        final int destination = main.compositeFramebuffer();
+        final CompositeProgram composite = compositeProgram(behindDrawn, destination != targetFramebuffer);
         blit(targetFramebuffer, snapshot.framebuffer.getId(), GL11.GL_DEPTH_BUFFER_BIT);
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, targetFramebuffer);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination);
         GLSMBlend.enableBlend();
         GLSMBlend.glBlendEquation(GL14.GL_FUNC_ADD);
         GLSMBlend.tryBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
@@ -512,26 +520,26 @@ public final class TranslucencyLayers {
     public void destroy() {
         endFrame();
         destroyTargets();
-        if (program != null) program.program.delete();
-        if (behindProgram != null) behindProgram.program.delete();
+        for (int i = 0; i < composites.length; i++) {
+            if (composites[i] != null) composites[i].program.delete();
+            composites[i] = null;
+        }
         if (glowMergeProgram != null) glowMergeProgram.delete();
         if (vao != 0) GLSMVertexInput.glDeleteVertexArrays(vao);
-        program = null;
-        behindProgram = null;
         glowMergeProgram = null;
         vao = 0;
     }
 
-    private CompositeProgram compositeProgram(boolean behind) {
-        if (behind) {
-            if (behindProgram == null) {
-                behindProgram = new CompositeProgram("angelica:translucency_composite_behind",
-                    ShaderConstants.builder().add("TERRAIN_BEHIND").build());
-            }
-            return behindProgram;
+    private CompositeProgram compositeProgram(boolean behind, boolean masks) {
+        int variant = (behind ? 1 : 0) | (masks ? 2 : 0);
+        if (composites[variant] == null) {
+            var defines = ShaderConstants.builder();
+            if (behind) defines.add("TERRAIN_BEHIND");
+            if (masks) defines.add("TEMPORAL_MASKS");
+            String name = "angelica:translucency_composite" + (behind ? "_behind" : "") + (masks ? "_masks" : "");
+            composites[variant] = new CompositeProgram(name, defines.build());
         }
-        if (program == null) program = new CompositeProgram("angelica:translucency_composite", ShaderConstants.EMPTY);
-        return program;
+        return composites[variant];
     }
 
     private void prepare(Target target) {
@@ -785,6 +793,7 @@ public final class TranslucencyLayers {
         }
 
         @Override public int framebuffer() { return fb() == null ? 0 : fb().framebufferObject; }
+        @Override public int compositeFramebuffer() { return WorldRenderFrames.layeredFramebuffer(framebuffer()); }
         @Override public int depthTexture() { return fb() instanceof IRenderTargetExt target ? target.iris$getDepthTextureId() : 0; }
         @Override public int width() { return fb().framebufferWidth; }
         @Override public int height() { return fb().framebufferHeight; }
