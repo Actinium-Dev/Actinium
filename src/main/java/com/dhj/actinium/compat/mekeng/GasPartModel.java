@@ -5,6 +5,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import net.minecraft.client.Minecraft;
+import net.minecraftforge.common.ForgeModContainer;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
@@ -17,6 +19,11 @@ import java.nio.charset.StandardCharsets;
 /** Forge cannot bake a vanilla child of an AE2 UVL model. Only pure aliases can use the parent directly. */
 public final class GasPartModel {
     private GasPartModel() {
+    }
+
+    public static ResourceLocation resolve(ResourceLocation id) {
+        if (!ForgeModContainer.forgeLightPipelineEnabled) return id;
+        return resolve(id, Minecraft.getMinecraft().getResourceManager());
     }
 
     public static ResourceLocation resolve(ResourceLocation id, IResourceManager resources) {

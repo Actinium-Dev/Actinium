@@ -1,9 +1,7 @@
 package com.dhj.actinium.mixin.mod.mekeng;
 
 import com.dhj.actinium.compat.mekeng.GasPartModel;
-import net.minecraft.client.Minecraft;
 import net.minecraft.util.ResourceLocation;
-import net.minecraftforge.common.ForgeModContainer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,7 +17,6 @@ abstract class MixinCableBusModel {
         index = 0, require = 0, expect = 0, allow = 1
     )
     private ResourceLocation actinium$resolveGasIndicator(ResourceLocation id) {
-        if (!ForgeModContainer.forgeLightPipelineEnabled || !"mekeng".equals(id.getNamespace())) return id;
-        return GasPartModel.resolve(id, Minecraft.getMinecraft().getResourceManager());
+        return GasPartModel.resolve(id);
     }
 }
