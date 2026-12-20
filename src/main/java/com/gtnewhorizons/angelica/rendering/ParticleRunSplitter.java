@@ -73,6 +73,35 @@ public final class ParticleRunSplitter {
         }
     }
 
+    /** External queues may nest in a shared run or a self-drawing particle callback. */
+    public static void renderBatch(boolean translucent, Runnable draw) {
+        final boolean reopen = beforeNestedDraw();
+        final boolean resume = DeferredDrawBatcher.isActive();
+        try {
+            if (resume) DeferredDrawBatcher.exitAndFlush();
+            final int token = ParticleRendering.beginParticleDraw();
+            try {
+                final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(translucent);
+                try {
+                    DeferredDrawBatcher.enter();
+                    draw.run();
+                    DeferredDrawBatcher.exitAndFlush();
+                } catch (RuntimeException | Error failure) {
+                    DeferredDrawBatcher.discard();
+                    if (reopen) discardBuffer(Tessellator.getInstance().getBuffer());
+                    throw failure;
+                } finally {
+                    GbufferPrograms.endTranslucencyDeclaration(previous);
+                }
+            } finally {
+                ParticleRendering.endParticleDraw(token);
+            }
+        } finally {
+            if (resume) DeferredDrawBatcher.enter();
+            afterNestedDraw(reopen);
+        }
+    }
+
     private static void discardBuffer(BufferBuilder buffer) {
         if (buffer instanceof BufferBuilderExtension extension && extension.actinium$isDrawing()) {
             extension.actinium$discard();

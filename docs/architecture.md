@@ -289,6 +289,11 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部绘制前提交当前批次。光影包、外部程序、
 显示列表和带额外方块元数据的提交沿原绘制路径执行。
 
+外部队列可在客户端渲染线程调用 `com.gtnewhorizons.angelica.api.particles.ParticleRendering.renderBatch(boolean translucent, Runnable draw)`。
+例如 `ParticleRendering.renderBatch(true, queue::draw)` 将整个队列放入半透明粒子阶段。调用方负责配对
+`begin()` 和 `draw()` 并恢复自有 GL 状态。Actinium 在回调退出时恢复外层阶段。关闭合批时回调仍执行一次。
+只需切换粒子阶段的调用方可继续使用 `beginParticleDraw()` 和 `endParticleDraw(token)`。
+
 主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
 
 `TesrBrackets` 为启用批处理的主模型和每次实际执行的 layer 建立模型提交范围。`ModelPartBatcher` 在首个有效部件解析 `GLContextState`、材质、pass 与实例属性，按普通纹理和 atlas 分别绑定 `RetainedTesrGroups.ModelTarget`。后续部件直接使用已绑定的 group，继续提交自己的 mesh、pose 和原有 run、Peel、glint、阴影记录。地形每个 layer 共用一份矩阵，并在后续准备前检查 pending；世界 min/max height 在 `initRenderer` 缓存，随世界切换和 renderer reload 更新。上述 CPU 数据准备使用所属 pass 的 framebuffer、program、viewport、texture unit 与深度/混合设置。

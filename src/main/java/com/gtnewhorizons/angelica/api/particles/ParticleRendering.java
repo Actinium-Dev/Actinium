@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.api.particles;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
@@ -53,6 +54,16 @@ public final class ParticleRendering {
     /** Returns whether any mod supplies particle sizes. */
     public static boolean hasRenderScales() {
         return sources.length != 0;
+    }
+
+    /**
+     * Draws an external particle queue in the requested shader phase on the render thread.
+     * The callback owns its begin/draw pairs and GL state. Adjacent compatible fixed-function
+     * quad draws may merge. The callback also runs when batching is unavailable.
+     */
+    public static void renderBatch(boolean translucent, Runnable draw) {
+        requireRenderThread();
+        ParticleRunSplitter.renderBatch(translucent, Objects.requireNonNull(draw, "draw"));
     }
 
     /**
