@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class SpriteMipPixelsTest {
     @Test
@@ -39,6 +40,34 @@ class SpriteMipPixelsTest {
         assertEquals(MipmapStrategy.DEFAULT, preparation.strategy());
         assertEquals(0x00FF0000, binary[1]);
         assertEquals(0x000000FF, translucent[1]);
+    }
+
+    @Test
+    void translucentBlockRetainsFaintEdgesAndAuthoredMips() {
+        int[][] frame = {{0x01FF0000, 0, 0, 0x010000FF}};
+        var prepared = SpriteMipPixels.prepare(List.<int[][]>of(frame),
+                "test:blocks/pane", 2, true, MipmapGeneration.CELERITAS);
+        int result = prepared.generate(frame, 2, 1)[1][0];
+        assertEquals(1, result >>> 24);
+        assertEquals(0, result & 0xFF00);
+        assertEquals(188, result & 255, 1);
+        assertEquals(result & 255, (result >>> 16) & 255);
+        int[][] rotated = {{0, 0x01FF0000, 0x010000FF, 0}};
+        assertEquals(result, prepared.generate(rotated, 2, 1)[1][0]);
+        int[][] authored = {new int[16], {0x66112233, 0x9B112233, 0xA3112233, 0x66112233}};
+        var chain = prepared.generate(authored, 4, 2);
+        assertSame(authored[1], chain[1]);
+        assertEquals(0x83112233, chain[2][0]);
+        assertNull(prepared.generate(frame, 2, 2));
+    }
+
+    @Test
+    void customAndItemSpritesStillDelegateCeleritasMipmaps() {
+        for (String path : List.of("test:items/pane", "test:gui/pane")) {
+            int[][] frame = {{0x80FF0000, 0, 0, 0}};
+            var prepared = SpriteMipPixels.prepare(List.<int[][]>of(frame), path, 2, true, MipmapGeneration.CELERITAS);
+            assertNull(prepared.generate(frame, 2, 1));
+        }
     }
 
     @Test

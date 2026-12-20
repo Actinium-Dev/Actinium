@@ -14,12 +14,18 @@ public final class SpriteMipPixels {
 
     /** Describes the shared render pass classification and mipmap strategy for a sprite's frames. */
     public record Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy,
-                              MipmapGeneration generation, boolean item) {
+                              MipmapGeneration generation, boolean item, boolean block) {
+        public Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy,
+                           MipmapGeneration generation, boolean item) {
+            this(transparency, strategy, generation, item, false);
+        }
+
         /** A null result delegates this frame to the loader's mipmap generator. */
         public int @Nullable [][] generate(int[][] frame, int width, int levels) {
             return switch (generation) {
                 case VANILLA -> null;
-                case CELERITAS -> strategy.generate(frame, width, levels);
+                case CELERITAS -> strategy.generate(frame, width, levels,
+                        block && transparency == SpriteTransparencyLevel.TRANSLUCENT);
                 case MODERN -> strategy.generateModern(frame, width, levels,
                         transparency == SpriteTransparencyLevel.TRANSPARENT, item);
             };
@@ -44,7 +50,7 @@ public final class SpriteMipPixels {
                 return selected;
             });
         }
-        return new Preparation(transparency, strategy, generation, item);
+        return new Preparation(transparency, strategy, generation, item, block);
     }
 
     /**
