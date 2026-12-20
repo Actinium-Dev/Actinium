@@ -273,12 +273,21 @@ ReplayMod 导出时，地形构建器会等当前视角的搜索完成，按队�
 `vec2 a_TexCoord0`，不声明顶点色、lightmap 与法线属性以免与实例属性共用槽位；网格没有法线，
 pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致，不再读取未提供的 location 4。
 
-第 0 至 2 层的自定义粒子直接写入当前批次的 `BufferBuilder`。绘制期间没有提交该缓冲，且新增顶点恰好构成一个可实例化的四边形时，`ParticleQuadDecoder` 从缓冲尾部读取顶点；实例化成功后只撤回这四个顶点。其余几何留在原批次中。粒子主动调用共享 `Tessellator.draw()` 时，`TessellatorDrawRouter` 在提交前绘制此前积累的实例并暂停延迟批处理；粒子按自己的顺序调用 `draw()` 和 `begin()`，返回后恢复批处理。其他缓冲的提交不触发这一处理。
+第 0 至 2 层的自定义粒子直接写入共享 `BufferBuilder`。当缓冲区为空且使用标准粒子格式时，
+`ParticleQuadDecoder` 逐面验证本次追加的四边形。全部符合相机朝向、矩形 UV、逐面同色和同光照要求时，
+`ParticleInstancer` 才撤回顶点。任一面解码失败时保留本次全部顶点，后续粒子继续追加到原缓冲区，
+直到下一次共享提交。实例按原顺序存入连续缓冲区，只有相邻且材质、混合、深度和透明度声明一致的实例才共用一次绘制。
 
-第 3 层（`renderLitParticles`）由各粒子的原渲染方法管理缓冲区和绘制提交。Actinium 保留视锥裁剪和粒子光影阶段，
-为每个可见粒子声明透明度并在调用后恢复。该调用点把原来的 `BufferBuilder` 直接交给粒子；预先开启共享缓冲区
-或捕获缓冲区，会使原版大爆炸粒子及 Dungeon Additions 等模组的自绘粒子在再次调用 `begin()` 时抛出
-`Already building!`。粒子捕获与实例化只在第 0–2 层运行。
+粒子自行提交共享缓冲区时，`ParticleDrawBoundary` 先绘制已积累的实例。粒子继续执行自己的
+`draw()` 和 `begin()`，返回后恢复收集。独立缓冲区的提交排在尚未提交的共享缓冲区之前。
+第 3 层（`renderLitParticles`）继续由粒子自行管理缓冲区。禁止在回调前对共享缓冲区执行 `begin()`，
+否则原版大爆炸等自绘粒子会抛出 `Already building!`。
+
+无光影且开启延迟粒子合批和直接内存访问时，`DeferredDrawBatcher` 可合并独立缓冲区和第 3 层已提交的
+连续 `GL_QUADS`。它要求固定管线光照关闭、纹理单元 0 激活，接受 `POSITION_TEX_COLOR`、
+`POSITION_TEX_LMAP_COLOR`、`POSITION_TEX_COLOR_NORMAL`、标准粒子格式及追加法线和填充的原版爆炸格式。
+GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部绘制前提交当前批次。光影包、外部程序、
+显示列表和带额外方块元数据的提交沿原绘制路径执行。
 
 主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
 

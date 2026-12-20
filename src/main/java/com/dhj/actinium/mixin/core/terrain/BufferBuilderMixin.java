@@ -268,10 +268,15 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     }
 
     @Override
+    public boolean actinium$hasQuadMetadata() {
+        return this.actinium$activeQuadContext != null || !this.actinium$quadContexts.isEmpty();
+    }
+
+    @Override
     public boolean actinium$canRewindParticleVertices() {
         return this.isDrawing && this.drawMode == GL11.GL_QUADS
             && this.vertexFormat == DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP
-            && this.actinium$activeQuadContext == null && this.actinium$quadContexts.isEmpty();
+            && !this.actinium$hasQuadMetadata();
     }
 
     @Override

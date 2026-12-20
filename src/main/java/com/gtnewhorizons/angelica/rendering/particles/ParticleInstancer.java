@@ -13,6 +13,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.StateSet;
@@ -50,8 +51,7 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 /**
  * Turns a particle run into instanced quad draws.
  *
- * <p>Descriptors emit instances directly. Custom renderers keep the vanilla buffer; only an
- * appended billboard that has not been submitted can be replaced by an instance.</p>
+ * Custom renderers keep their buffer until every quad of the unsubmitted range has decoded.
  */
 public final class ParticleInstancer {
 
@@ -66,12 +66,13 @@ public final class ParticleInstancer {
     private static final ParticleParams SCRATCH = new ParticleParams();
     private static final ParticleRenderState STATE = new ParticleRenderState();
     private static final ObjectArrayList<Group> GROUP_POOL = new ObjectArrayList<>();
+    private static ByteBuffer instances;
     private static int groupCount;
     private static int restoreDepth = -1;
 
     private static final class Group {
         final ParticleRenderState state = new ParticleRenderState();
-        ByteBuffer list;
+        int start;
         boolean translucent;
     }
 
@@ -129,6 +130,7 @@ public final class ParticleInstancer {
 
     static void beginLayer(TesrInstancingPipeline pipeline) {
         layerActive = true;
+        if (instances != null) instances.clear();
         groupCount = 0;
         rotX = 0.0f;
         rotXZ = 0.0f;
@@ -158,19 +160,26 @@ public final class ParticleInstancer {
         rotYZ = rotationYZ;
         rotXY = rotationXY;
 
-        final ParticleDescriptor descriptor = ParticleDescriptorRegistry.forClass(particle.getClass());
+        // A later instance must not pass an earlier vertex waiting for the shared draw.
+        final boolean eligible = runBuffer.getVertexCount() == 0
+            && runBuffer.getDrawMode() == GL11.GL_QUADS
+            && runBuffer.getVertexFormat() == DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP
+            && GLSMTextures.getActiveTextureUnit() == 0
+            && (deferred != null || GLSMPrograms.getActiveProgram() == 0);
+        final ParticleDescriptor descriptor = eligible
+            ? ParticleDescriptorRegistry.forClass(particle.getClass()) : ParticleDescriptorRegistry.CAPTURE;
         if (descriptor != ParticleDescriptorRegistry.CAPTURE) {
             STATE.sample();
             SCRATCH.brightness = particle.getBrightnessForRender(partialTicks);
             if (!descriptor.describe(particle, partialTicks, SCRATCH, STATE)) return true;
 
             SCRATCH.half *= scale;
-            emit(groupFor(STATE, currentTranslucent()));
+            startGroup(STATE, currentTranslucent());
+            emit();
             direct++;
             return true;
         }
 
-        final int firstVertex = runBuffer.getVertexCount();
         final TesrInstancingPipeline activePipeline = deferred;
         final boolean wasDeferring = DeferredDrawBatcher.isActive();
         boolean submitted;
@@ -186,32 +195,52 @@ public final class ParticleInstancer {
                 if (wasDeferring) DeferredDrawBatcher.enter();
             }
         }
-        if (submitted) return true;
+        if (submitted || !eligible) return true;
 
-        final int added = runBuffer.getVertexCount() - firstVertex;
+        final int added = runBuffer.getVertexCount();
         if (added == 0) return true;
-        if (added != ParticleQuadMesh.VERTEX_COUNT) {
+        if (added % ParticleQuadMesh.VERTEX_COUNT != 0) {
             spilled++;
             return true;
         }
-        final ParticleVertexRange range = (ParticleVertexRange) runBuffer;
-        if ((firstVertex % ParticleQuadMesh.VERTEX_COUNT) != 0 || !range.actinium$canRewindParticleVertices()
-            || !ParticleQuadDecoder.decode(runBuffer.getByteBuffer(), firstVertex, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY, SCRATCH)) {
+        if (!(runBuffer instanceof ParticleVertexRange range) || !range.actinium$canRewindParticleVertices()
+            || GLSMTextures.getActiveTextureUnit() != 0 || (deferred == null && GLSMPrograms.getActiveProgram() != 0)
+            || !LAYER_MODELVIEW.equals(GLSMMatrices.getModelViewMatrix()) || !LAYER_TARGET.matches()
+            || !captureQuads(runBuffer.getByteBuffer(), added)) {
             undecodable++;
             return true;
         }
 
-        STATE.sample();
-        emit(groupFor(STATE, currentTranslucent()));
-        range.actinium$rewindParticleVertices(firstVertex);
-        captured++;
+        range.actinium$rewindParticleVertices(0);
+        captured += added / ParticleQuadMesh.VERTEX_COUNT;
+        return true;
+    }
+
+    /** Roll back the entire renderer if any face requires the original vertex stream. */
+    private static boolean captureQuads(ByteBuffer vertices, int count) {
+        final int start = instances == null ? 0 : instances.position();
+        final int previousGroups = groupCount;
+        for (int first = 0; first < count; first += ParticleQuadMesh.VERTEX_COUNT) {
+            if (!ParticleQuadDecoder.decode(vertices, first, rotX, rotXZ, rotZ, rotYZ, rotXY, SCRATCH)) {
+                if (first != 0) {
+                    instances.position(start);
+                    groupCount = previousGroups;
+                }
+                return false;
+            }
+            if (first == 0) {
+                STATE.sample();
+                startGroup(STATE, currentTranslucent());
+            }
+            emit();
+        }
         return true;
     }
 
     static void beforeCustomDraw() {
-        if (groupCount == 0 && !DeferredDrawBatcher.hasPendingDraws()) {
+        DeferredDrawBatcher.exitAndFlush();
+        if (groupCount == 0) {
             endLayer();
-            DeferredDrawBatcher.exitAndFlush();
             return;
         }
         // A self-drawing particle may already have applied its local transform and material.
@@ -226,16 +255,6 @@ public final class ParticleInstancer {
         try {
             LAYER_TARGET.apply();
             endLayer();
-            if (DeferredDrawBatcher.hasPendingDraws()) {
-                int depth = GLSMAttribStack.pushState(StateSet.BATCH);
-                try {
-                    DeferredDrawBatcher.exitAndFlush();
-                } finally {
-                    GLSMAttribStack.popStateTo(depth);
-                }
-            } else {
-                DeferredDrawBatcher.exitAndFlush();
-            }
         } finally {
             CUSTOM_TARGET.apply();
             if (changedMatrix) GLSMMatrices.setModelViewMatrix(CUSTOM_MODELVIEW);
@@ -249,20 +268,19 @@ public final class ParticleInstancer {
         if (!layerActive) {
             return;
         }
+        // Independent buffers were submitted before the still-open shared draw.
+        DeferredDrawBatcher.flush();
         layerActive = false;
         Throwable failure = null;
         try {
             if (groupCount > 0) {
                 restoreDepth = GLSMAttribStack.pushState(StateSet.BATCH);
-                final Object[] groupPoolArray = GROUP_POOL.elements();
+                final int end = instances.position();
                 for (int i = 0; i < groupCount; i++) {
-                    final Group group = (Group) groupPoolArray[i];
-                    if (!group.translucent) flush(group);
-                }
-                final Object[] groupPoolArray2 = GROUP_POOL.elements();
-                for (int i = 0; i < groupCount; i++) {
-                    final Group group = (Group) groupPoolArray2[i];
-                    if (group.translucent) flush(group);
+                    final Group group = GROUP_POOL.get(i);
+                    final int limit = i + 1 < groupCount ? GROUP_POOL.get(i + 1).start : end;
+                    instances.limit(limit).position(group.start);
+                    flush(group, instances);
                 }
             }
         } catch (Throwable t) {
@@ -284,11 +302,7 @@ public final class ParticleInstancer {
                     }
                 }
             }
-            final Object[] groupPoolArray3 = GROUP_POOL.elements();
-            for (int i = 0; i < groupCount; i++) {
-                final ByteBuffer list = ((Group) groupPoolArray3[i]).list;
-                if (list != null) list.clear();
-            }
+            if (instances != null) instances.clear();
             groupCount = 0;
             deferred = null;
         }
@@ -306,11 +320,7 @@ public final class ParticleInstancer {
     public static void clear() {
         discardLayer();
         immediateReplay = null;
-        final var groupPoolSize = GROUP_POOL.size();
-        final Object[] groupPoolArray = GROUP_POOL.elements();
-        for (int i = 0; i < groupPoolSize; i++) {
-            ((Group) groupPoolArray[i]).list = null;
-        }
+        instances = null;
         GROUP_POOL.clear();
         ParticleQuadMesh.delete();
         ParticleDescriptorRegistry.clearCache();
@@ -320,29 +330,26 @@ public final class ParticleInstancer {
         return deferred != null && ParticleRunSplitter.currentRunTranslucent();
     }
 
-    private static void emit(Group group) {
-        final ByteBuffer list = MeshBuffer.ensureCapacity(group.list, STRIDE, true);
-        group.list = list;
-        ParticleInstancedAttribs.writeInstance(memAddress0(list) + list.position(),
+    private static void emit() {
+        instances = MeshBuffer.ensureCapacity(instances, STRIDE, true);
+        ParticleInstancedAttribs.writeInstance(memAddress0(instances) + instances.position(),
             SCRATCH.centerX, SCRATCH.centerY, SCRATCH.centerZ, SCRATCH.half,
             SCRATCH.u0, SCRATCH.v0, SCRATCH.u1, SCRATCH.v1,
             SCRATCH.colorABGR, SCRATCH.brightness);
-        list.position(list.position() + STRIDE);
+        instances.position(instances.position() + STRIDE);
     }
 
-    private static Group groupFor(ParticleRenderState state, boolean translucent) {
-        final Object[] groupPoolArray = GROUP_POOL.elements();
-        for (int i = 0; i < groupCount; i++) {
-            final Group group = (Group) groupPoolArray[i];
-            if (group.translucent == translucent && group.state.matches(state)) return group;
+    private static void startGroup(ParticleRenderState state, boolean translucent) {
+        if (groupCount > 0) {
+            final Group group = GROUP_POOL.get(groupCount - 1);
+            if (group.translucent == translucent && group.state.matches(state)) return;
         }
         if (groupCount == GROUP_POOL.size()) GROUP_POOL.add(new Group());
         final Group group = GROUP_POOL.get(groupCount++);
         group.state.set(state);
         group.translucent = translucent;
-        if (group.list != null) group.list.clear();
-        group.list = MeshBuffer.ensureCapacity(group.list, INITIAL_BYTES, true);
-        return group;
+        if (instances == null) instances = MeshBuffer.ensureCapacity(null, INITIAL_BYTES, true);
+        group.start = instances.position();
     }
 
     private static DeferredWorldRenderingPipeline pipeline() {
@@ -354,16 +361,12 @@ public final class ParticleInstancer {
         return TesrBatchRenderer.INSTANCE.instanceRing();
     }
 
-    private static void flush(Group group) {
-        final ByteBuffer list = group.list;
-        final boolean listTranslucent = group.translucent;
-        final int count = list.position() / STRIDE;
-        if (count == 0) return;
+    private static void flush(Group group, ByteBuffer list) {
+        final int count = list.remaining() / STRIDE;
         group.state.apply();
-        list.flip();
 
         if (deferred != null) {
-            GbufferPrograms.setTranslucencyDeclaration(listTranslucent);
+            GbufferPrograms.setTranslucencyDeclaration(group.translucent);
             deferred.rebindCurrentPass();
             if (!deferred.hasInstancedVariant(Instancing.PARTICLE)) {
                 // The shared buffer may already contain vertices for a different material or renderer.
@@ -372,13 +375,11 @@ public final class ParticleInstancer {
                 replayGroupAsVertices(group.state, list, count, immediateReplay, rotX, rotXZ, rotZ, rotYZ, rotXY);
                 immediateReplay.finishDrawing();
                 VanillaBufferBuilderRenderer.draw(immediateReplay, "ParticleReplay");
-                list.clear();
                 return;
             }
         }
 
         final long base = ring().upload(list, STRIDE);
-        list.clear();
 
         if (deferred != null) {
             final TesrInstancingPipeline pipeline = deferred;
@@ -410,6 +411,13 @@ public final class ParticleInstancer {
             drawFramebuffer = GLSMFramebuffer.getDrawFramebuffer();
             program = GLSMPrograms.getActiveProgram();
             viewport.set(GLSMRasterizer.getViewportState());
+        }
+
+        boolean matches() {
+            final ViewportState current = GLSMRasterizer.getViewportState();
+            return drawFramebuffer == GLSMFramebuffer.getDrawFramebuffer() && program == GLSMPrograms.getActiveProgram()
+                && viewport.x == current.x && viewport.y == current.y
+                && viewport.width == current.width && viewport.height == current.height;
         }
 
         void apply() {
@@ -446,7 +454,7 @@ public final class ParticleInstancer {
                                       float rotX, float rotXZ, float rotZ, float rotYZ, float rotXY) {
         state.apply();
         for (int i = 0; i < count; i++) {
-            final int base = i * STRIDE;
+            final int base = list.position() + i * STRIDE;
             final float cx = list.getFloat(base);
             final float cy = list.getFloat(base + 4);
             final float cz = list.getFloat(base + 8);

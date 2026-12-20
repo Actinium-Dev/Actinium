@@ -35,6 +35,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
@@ -388,8 +389,8 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(before + 2, ParticleInstancer.getCaptured());
             assertEquals(0, run.getVertexCount());
             finishLayer(run);
-            assertEquals(deferDraws ? List.of(Instancing.PARTICLE, Instancing.NONE)
-                : List.of(Instancing.NONE, Instancing.PARTICLE), submissions);
+            assertEquals(List.of(Instancing.NONE, Instancing.PARTICLE), submissions,
+                "the independent draw precedes the shared builder's final submission");
         } finally {
             ParticleRunSplitter.endParticles();
         }
@@ -479,21 +480,104 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void keepsTheVerticesTheBatchCannotTakeForTheRunsOwnDraw() {
+    void capturesEveryBillboardOfOneRendererInOrder() {
         final BufferBuilder run = new ParticleTestBuffer();
-        final long spilledBefore = ParticleInstancer.getSpilled();
+        final long before = ParticleInstancer.getCaptured();
         beginRun(run);
         try {
-            render(new SpillingParticle(), run);
+            render(new DoubleQuad(), run);
             ParticleInstancer.endLayer();
-            assertEquals(8, run.getVertexCount(), "both quads belong to the run's own draw");
-            assertEquals(drawsBefore, ParticleInstancer.getDraws());
-            assertEquals(spilledBefore + 1, ParticleInstancer.getSpilled());
-            draw(run);
             assertEquals(0, run.getVertexCount());
+            assertEquals(drawsBefore + 1, ParticleInstancer.getDraws());
+            assertEquals(before + 2, ParticleInstancer.getCaptured());
+            draw(run);
             assertClosedBuilder(run);
         } finally {
             ParticleRunSplitter.endParticles();
+        }
+    }
+
+    @Test
+    void rejectsBothQuadsWhenOnlyTheSecondHasAColorGradient() {
+        final BufferBuilder run = new ParticleTestBuffer();
+        final long before = ParticleInstancer.getCaptured();
+        beginRun(run);
+        try {
+            render(new CaptureParticle(), run);
+            render(new DoubleQuad() {
+                @Override
+                public void renderParticle(BufferBuilder b, Entity viewer, float tick, float x, float xz,
+                                           float z, float yz, float xy) {
+                    super.renderParticle(b, viewer, tick, x, xz, z, yz, xy);
+                    b.putColorRGB_F(1, 0, 0, 1);
+                }
+            }, run);
+            assertEquals(8, run.getVertexCount());
+            assertEquals(before + 1, ParticleInstancer.getCaptured());
+        } finally {
+            endRun(run);
+        }
+        assertEquals(drawsBefore + 1, ParticleInstancer.getDraws());
+    }
+
+    @Test
+    void selfDrawRestoresTheParticleTextureAndReturnsToTheCallersActiveUnit() {
+        final BufferBuilder run = new ParticleTestBuffer();
+        final int atlas = GLSMTextures.glGenTextures();
+        final int custom = GLSMTextures.glGenTextures();
+        final IntList textures = new IntArrayList();
+        final List<Boolean> depth = new ArrayList<>();
+        GLSMHooks.drawCallObserver = flags -> {
+            textures.add(GLSMTextures.getBoundTextureForServerState(0));
+            depth.add(GLStateManager.getDepthTest().isEnabled());
+        };
+        try {
+            GLStateManager.enableDepthTest();
+            GLStateManager.bindTexture(atlas);
+            beginRun(run);
+            render(new CaptureParticle(), run);
+            render(new CaptureParticle() {
+                @Override
+                public void renderParticle(BufferBuilder b, Entity viewer, float tick, float x, float xz,
+                                           float z, float yz, float xy) {
+                    GLStateManager.disableDepthTest();
+                    GLStateManager.bindTexture(custom);
+                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+                    super.renderParticle(b, viewer, tick, x, xz, z, yz, xy);
+                    draw(b);
+                    assertEquals(1, GLSMTextures.getActiveTextureUnit());
+                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+                    b.begin(GL11.GL_QUADS, DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP);
+                }
+            }, run);
+            endRun(run);
+            assertEquals(List.of(atlas, custom), textures);
+            assertEquals(List.of(true, false), depth);
+        } finally {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            GLSMTextures.glDeleteTextures(atlas);
+            GLSMTextures.glDeleteTextures(custom);
+        }
+    }
+
+    @Test
+    void preservesNonAdjacentTextureGroups() {
+        final BufferBuilder run = new ParticleTestBuffer();
+        final int first = GLSMTextures.glGenTextures();
+        final int second = GLSMTextures.glGenTextures();
+        final IntList textures = new IntArrayList();
+        GLSMHooks.drawCallObserver = flags -> textures.add(GLStateManager.getBoundTextureForServerState());
+        try {
+            beginRun(run);
+            for (int texture : new int[]{first, second, first, first}) {
+                GLStateManager.bindTexture(texture);
+                render(new CaptureParticle(), run);
+            }
+            endRun(run);
+            assertEquals(List.of(first, second, first), textures);
+        } finally {
+            GLSMTextures.glDeleteTextures(first);
+            GLSMTextures.glDeleteTextures(second);
         }
     }
 
@@ -564,7 +648,7 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static final class SpillingParticle extends CaptureParticle {
+    private static class DoubleQuad extends CaptureParticle {
         @Override
         public void renderParticle(BufferBuilder buffer, Entity entityIn, float partialTicks, float rotationX,
                                    float rotationZ, float rotationYZ, float rotationXY, float rotationXZ) {

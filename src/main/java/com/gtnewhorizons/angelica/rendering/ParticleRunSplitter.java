@@ -45,16 +45,15 @@ public final class ParticleRunSplitter {
     public static void renderPass(boolean lit, Runnable draw) {
         final int token = ParticleRendering.beginParticleDraw();
         try {
-            if (!lit) beginParticles();
+            if (lit) DeferredDrawBatcher.enter();
+            else beginParticles();
             try {
                 draw.run();
-                if (!lit) DeferredDrawBatcher.exitAndFlush();
+                DeferredDrawBatcher.exitAndFlush();
             } catch (RuntimeException | Error failure) {
                 try {
-                    if (!lit) {
-                        ParticleInstancer.discardLayer();
-                        DeferredDrawBatcher.discard();
-                    }
+                    if (!lit) ParticleInstancer.discardLayer();
+                    DeferredDrawBatcher.discard();
                     discardBuffer(Tessellator.getInstance().getBuffer());
                     if (!lit) {
                         // Vanilla skips its depth, blend and alpha epilogue on a failed draw.
@@ -150,8 +149,9 @@ public final class ParticleRunSplitter {
      */
     public static boolean beforeNestedDraw() {
         if (!runOpen) return false;
-        ParticleInstancer.endLayer();
         final BufferBuilder run = Tessellator.getInstance().getBuffer();
+        if (run instanceof BufferBuilderExtension extension && !extension.actinium$isDrawing()) return false;
+        ParticleInstancer.endLayer();
         nestedDrawMode = run.getDrawMode();
         nestedVertexFormat = run.getVertexFormat();
         nestedBatcherActive = DeferredDrawBatcher.isActive();
