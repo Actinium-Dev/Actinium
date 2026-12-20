@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
@@ -69,6 +70,7 @@ public final class GLSMFramebuffer {
             mask &= ~GL11.GL_DEPTH_BUFFER_BIT;
             if (mask == 0) return;
         }
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         recordGpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.BEGIN, mask, 0);
         if (firstClearPending && GLStateManager.isMainThread() && getDrawFramebuffer() == 0) {
             firstClearPending = false;
@@ -140,6 +142,9 @@ public final class GLSMFramebuffer {
         rejectExitCapture();
         int previousDraw = ctx().drawFramebuffer;
         int previousRead = ctx().readFramebuffer;
+        if ((target == GL30.GL_FRAMEBUFFER || target == GL30.GL_DRAW_FRAMEBUFFER) && previousDraw != framebuffer) {
+            BatchStateGuard.beforeTextureOrFramebufferAccess();
+        }
         if (target == GL30.GL_FRAMEBUFFER) {
             if (ctx().drawFramebuffer == framebuffer && ctx().readFramebuffer == framebuffer) return;
             if (ctx().drawFramebuffer != framebuffer) {
@@ -168,6 +173,7 @@ public final class GLSMFramebuffer {
     public static void glDeleteFramebuffers(int framebuffer) {
         rejectExitCapture();
         if (ctx().drawFramebuffer == framebuffer) {
+            BatchStateGuard.beforeTextureOrFramebufferAccess();
             ctx().invalidateModelDrawInputs();
             ctx().drawFramebuffer = 0;
         }
@@ -299,16 +305,17 @@ public final class GLSMFramebuffer {
     private static int swapDrawFramebuffer(int framebuffer) {
         final GLContextState glCtx = ctx();
         final int previous = glCtx.drawFramebuffer;
-        if (previous != framebuffer) glCtx.invalidateModelDrawInputs();
+        if (previous != framebuffer) {
+            BatchStateGuard.beforeTextureOrFramebufferAccess();
+            glCtx.invalidateModelDrawInputs();
+        }
         glCtx.drawFramebuffer = framebuffer;
         RENDER_BACKEND.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         return previous;
     }
 
     public static void attachTextureForReading(int attachment, int texture) {
-        if (GLSMTextureLifetime.isDeferredDelete(texture)) return;
-        final GLContextState glCtx = ctx();
-        GLSMTextureLifetime.trackFramebufferAttachment(glCtx, glCtx.readFramebuffer, attachment, texture);
+        if (!GLSMTextureLifetime.beginAttach(GL30.GL_READ_FRAMEBUFFER, attachment, texture)) return;
         RENDER_BACKEND.framebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, attachment, GL11.GL_TEXTURE_2D, texture, 0);
     }
 
@@ -318,15 +325,21 @@ public final class GLSMFramebuffer {
 
     public static void glBindRenderbuffer(int target, int renderbuffer) { rejectExitCapture(); RENDER_BACKEND.bindRenderbuffer(target, renderbuffer); }
 
-    public static void glDeleteRenderbuffers(int renderbuffer) { rejectExitCapture(); RENDER_BACKEND.deleteRenderbuffers(renderbuffer); }
+    public static void glDeleteRenderbuffers(int renderbuffer) {
+        rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
+        RENDER_BACKEND.deleteRenderbuffers(renderbuffer);
+    }
 
     public static void glRenderbufferStorage(int target, int internalformat, int width, int height) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.renderbufferStorage(target, internalformat, width, height);
     }
 
     public static void glRenderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.renderbufferStorageMultisample(target, samples, internalformat, width, height);
     }
 
@@ -363,6 +376,7 @@ public final class GLSMFramebuffer {
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         type = remapPixelTypeForGLES(format, type);
         suspendPixelPackBuffer();
         try {
@@ -374,6 +388,7 @@ public final class GLSMFramebuffer {
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         type = remapPixelTypeForGLES(format, type);
         suspendPixelPackBuffer();
         try {
@@ -385,6 +400,7 @@ public final class GLSMFramebuffer {
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         type = remapPixelTypeForGLES(format, type);
         suspendPixelPackBuffer();
         try {
@@ -396,9 +412,10 @@ public final class GLSMFramebuffer {
 
     public static void glReadPixels(int x, int y, int width, int height, int format, int type, long pixelBufferOffset) {
         rejectExitCapture();
-            type = remapPixelTypeForGLES(format, type);
-            RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixelBufferOffset);
-        }
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
+        type = remapPixelTypeForGLES(format, type);
+        RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixelBufferOffset);
+    }
 
     public static void glFramebufferTexture(int target, int attachment, int texture, int level) {
         rejectExitCapture();
@@ -408,6 +425,7 @@ public final class GLSMFramebuffer {
 
     public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter) {
         rejectExitCapture();
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         if ((mask & GL11.GL_DEPTH_BUFFER_BIT) != 0 && DepthEcho.protectsDepth(getDrawFramebuffer())) {
             mask &= ~GL11.GL_DEPTH_BUFFER_BIT;
             if (mask == 0) return;
