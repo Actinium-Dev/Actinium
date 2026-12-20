@@ -25,13 +25,10 @@ import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
-import com.gtnewhorizons.angelica.rendering.tesr.ImmediateDrawOrder;
-import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.PendingTesrDraws;
-import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrGlowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
@@ -636,44 +633,14 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     @Override
     public int renderBlockEntities(TileEntityRenderContext tileEntityRenderContext) {
         int pass = MinecraftForgeClient.getRenderPass();
-        // TESRs such as HBM-CE machines can leak GL state into translucent terrain and the HUD.
-        TileEntityGlStateGuard.push();
-        TesrBatchRenderer.INSTANCE.beginPass(pass <= 0 ? TesrBatchRenderer.PASS_MAIN_0 : TesrBatchRenderer.PASS_MAIN_1,
-            GLSMMatrices.getModelViewMatrix(), TileEntityRendererDispatcher.staticPlayerX,
-            TileEntityRendererDispatcher.staticPlayerY, TileEntityRendererDispatcher.staticPlayerZ);
-        ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
-        final boolean orderedPass = !RenderWorldRecursionGuard.isNested() && !ShaderProviderHolder.isShadowPass()
-                && !DepthEcho.replaying();
-        PendingTesrDraws.beginPass();
-        if (orderedPass) {
-            TranslucentPeel.beginPass();
-            ImmediateDrawOrder.beginPass();
-        }
-        try {
-            TileEntityRendererDispatcher.instance.preDrawBatch();
-            try {
-                AngelicaTesrMeshCache.INSTANCE.tick();
-                if (ActiniumRuntime.options().performance.translucencyMode.sorts()
-                        && !RenderWorldRecursionGuard.isNested() && !ShaderProviderHolder.isShadowPass()) {
-                    return this.renderSortedBlockEntities(tileEntityRenderContext);
-                }
-                return super.renderBlockEntities(tileEntityRenderContext);
-            } finally {
-                TileEntityGlStateGuard.restoreForBatch();
-                TileEntityRendererDispatcher.instance.drawBatch(pass);
+        return TesrBrackets.renderBlockEntities(pass, () -> {
+            AngelicaTesrMeshCache.INSTANCE.tick();
+            if (ActiniumRuntime.options().performance.translucencyMode.sorts()
+                    && !RenderWorldRecursionGuard.isNested() && !ShaderProviderHolder.isShadowPass()) {
+                return this.renderSortedBlockEntities(tileEntityRenderContext);
             }
-        } finally {
-            if (orderedPass) ImmediateDrawOrder.endPass();
-            try {
-                PendingTesrDraws.endPass();
-                if (orderedPass) TranslucentPeel.flush();
-                ModelPartBatcher.INSTANCE.flush();
-                TesrBatchRenderer.INSTANCE.flush();
-            } finally {
-                if (orderedPass) TranslucentPeel.endPass();
-                TileEntityGlStateGuard.pop();
-            }
-        }
+            return super.renderBlockEntities(tileEntityRenderContext);
+        });
     }
 
     private final BoxVisibility entityBoxVisibility = this::isBoxVisibleWithinVolume;

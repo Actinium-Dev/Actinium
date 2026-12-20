@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
@@ -11,19 +12,26 @@ public final class TesrLifecycle {
 
     /** Abandon unsubmitted work without destroying reusable geometry or atlas pages. */
     public static void abortFrame(Throwable failure) {
-        PendingTesrDraws.discardPass();
-        ImmediateDrawOrder.endPass();
-        TranslucentPeel.endPass();
+        BatchStateGuard.suspend();
         try {
-            BatchEligibility.reset();
-            ModelPartBatcher.INSTANCE.discardInterruptedPass();
+            PendingTesrDraws.discardPass();
+            ImmediateDrawOrder.endPass();
+            TranslucentPeel.endPass();
+            try {
+                BatchEligibility.reset();
+                ModelPartBatcher.INSTANCE.discardInterruptedPass();
+            } catch (Throwable cleanup) {
+                RenderFailures.suppress(failure, cleanup);
+            }
+            try {
+                TesrBatchRenderer.INSTANCE.discardDeferred();
+            } catch (Throwable cleanup) {
+                RenderFailures.suppress(failure, cleanup);
+            }
         } catch (Throwable cleanup) {
             RenderFailures.suppress(failure, cleanup);
-        }
-        try {
-            TesrBatchRenderer.INSTANCE.discardDeferred();
-        } catch (Throwable cleanup) {
-            RenderFailures.suppress(failure, cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 
