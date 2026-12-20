@@ -20,12 +20,14 @@ public class BlendModeStorage {
 	@Getter private static boolean hasDeferredChanges;
 	@Getter private static boolean overrideHeld;
 	private static boolean hasGlobalOverride;
+	private static TemporaryBlend temporary;
 	/** Null values disable blending for that buffer; other buffers follow vanilla state. */
 	private static final Int2ObjectOpenHashMap<BlendState> bufferOverrides = new Int2ObjectOpenHashMap<>();
 	private static final BlendStateAccess DEFAULT_STATE_ACCESS = new BlendStateAccessImpl();
 	private static BlendStateAccess stateAccess = DEFAULT_STATE_ACCESS;
 
 	public static void overrideBlend(BlendState override) {
+		temporary = null;
 		captureVanilla();
 
 		setOverrideHeld(true);
@@ -81,7 +83,7 @@ public class BlendModeStorage {
 	}
 
 	public static void flushDeferredBlend() {
-		if (!hasDeferredChanges || hasGlobalOverride) {
+		if (!hasDeferredChanges || hasGlobalOverride || temporary != null) {
 			return;
 		}
 
@@ -89,14 +91,78 @@ public class BlendModeStorage {
 		blendLocked = false;
 		try {
 			applyOriginalBlend();
-			// Global blend calls update every buffer, so reapply the pack's indexed overrides.
-			for (var iterator = bufferOverrides.int2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
-				var entry = iterator.next();
-				applyBufferBlend(entry.getIntKey(), entry.getValue());
-			}
+			applyBufferOverrides();
 			hasDeferredChanges = false;
 		} finally {
 			blendLocked = previousLock;
+		}
+	}
+
+	// Global blend calls update every buffer, so reapply the pack's indexed overrides.
+	private static void applyBufferOverrides() {
+		if (bufferOverrides.isEmpty()) return;
+		for (var iterator = bufferOverrides.int2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
+			var entry = iterator.next();
+			applyBufferBlend(entry.getIntKey(), entry.getValue());
+		}
+	}
+
+	/** A short-lived draw override inside a locked pass. Only the pass owns the indexed blend table. */
+	public static final class TemporaryBlend {
+		private final BlendState saved = new BlendState();
+		private boolean enabled;
+		private TemporaryBlend previous;
+
+		public void apply(BlendState requested) {
+			if (!blendLocked) throw new IllegalStateException("Temporary blending requires a locked pass");
+			previous = temporary;
+			enabled = stateAccess.isBlendEnabled();
+			stateAccess.copyBlendState(saved);
+			temporary = this;
+			blendLocked = false;
+			try {
+				stateAccess.setBlendEnabled(true);
+				stateAccess.setBlendFunction(requested);
+				// A pack can store non-color data in any target, including draw buffer zero.
+				applyBufferOverrides();
+			} catch (RuntimeException | Error failure) {
+				try {
+					restore();
+				} catch (RuntimeException | Error cleanup) {
+					if (cleanup != failure) failure.addSuppressed(cleanup);
+				}
+				throw failure;
+			} finally {
+				blendLocked = overrideHeld;
+			}
+		}
+
+		public void restore() {
+			// A pass switch has already installed a new owner and its overrides.
+			if (temporary != this) return;
+			temporary = previous;
+			previous = null;
+			blendLocked = false;
+			try {
+				if (temporary != null || hasGlobalOverride) {
+					stateAccess.setBlendEnabled(enabled);
+					stateAccess.setBlendFunction(saved);
+				} else {
+					applyOriginalBlend();
+					hasDeferredChanges = false;
+				}
+			} catch (RuntimeException | Error failure) {
+				// A listener can fail after the driver has already reset all indexed targets.
+				try {
+					applyBufferOverrides();
+				} catch (RuntimeException | Error cleanup) {
+					if (cleanup != failure) failure.addSuppressed(cleanup);
+				}
+				throw failure;
+			} finally {
+				blendLocked = overrideHeld;
+			}
+			applyBufferOverrides();
 		}
 	}
 
@@ -105,12 +171,17 @@ public class BlendModeStorage {
 			return;
 		}
 
+		temporary = null;
 		hasGlobalOverride = false;
 		blendLocked = false;
 		bufferOverrides.clear();
-		applyOriginalBlend();
-		hasDeferredChanges = false;
-		setOverrideHeld(false);
+		try {
+			applyOriginalBlend();
+		} finally {
+			// The pass is over even if a blend-change listener throws after the driver write.
+			hasDeferredChanges = false;
+			setOverrideHeld(false);
+		}
 	}
 
 	private static void prepareDeferredState() {
@@ -166,6 +237,7 @@ public class BlendModeStorage {
 	}
 
 	private static void resetStorageState() {
+		temporary = null;
 		blendLocked = false;
 		hasDeferredChanges = false;
 		overrideHeld = false;
