@@ -18,7 +18,9 @@ import com.google.gson.JsonSyntaxException;
 import org.apache.logging.log4j.LogManager;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -26,6 +28,7 @@ import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Properties;
 
 /** Shared file selection and parsing for early startup and the video options screen. */
 public final class GameOptionsFile {
@@ -150,12 +153,28 @@ public final class GameOptionsFile {
         }
     }
 
-    private String serializeToml(JsonObject options) {
+    private String serializeToml(JsonObject options) throws IOException {
         // Updating the parsed tables retains comments and options supplied by other versions.
         update(toml, options);
+        addMissingComments();
         TomlWriter writer = new TomlWriter();
         writer.setIndent("");
         return writer.writeToString(toml);
+    }
+
+    private void addMissingComments() throws IOException {
+        Properties comments = new Properties();
+        try (var input = GameOptionsFile.class.getResourceAsStream("game-option-comments.properties")) {
+            if (input == null) {
+                throw new IOException("Missing game-option-comments.properties");
+            }
+            comments.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+        }
+        for (String key : comments.stringPropertyNames()) {
+            if (toml.contains(key) && toml.getComment(key) == null) {
+                toml.setComment(key, " " + comments.getProperty(key));
+            }
+        }
     }
 
     private static void update(CommentedConfig table, JsonObject options) {

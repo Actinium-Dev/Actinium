@@ -7,13 +7,17 @@
 
 视频设置保存在 `config/actinium-options.toml`。手动编辑前请退出客户端，按分组查找选项。
 例如，`performance.deferred_block_ids` 对应 `[performance]` 下的 `deferred_block_ids`。
+新建或迁移配置时，每个选项上方都会生成一行英文说明。已有 TOML 会在下次保存设置时补齐缺失的说明，并保留手写注释。
 
 ```toml
 [performance]
+# Capture these block models on the render thread, e.g. ["example:machine"].
 deferred_block_ids = ["example:machine"]
 
 [performance_indicator]
+# Show the performance overlay.
 enabled = true
+# List metrics in display order (fps, fps_low, memory, cpu, gpu, vram).
 rows = ["fps"]
 ```
 

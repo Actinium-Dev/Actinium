@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.gui;
 
+import com.electronwill.nightconfig.core.UnmodifiableCommentedConfig;
 import com.electronwill.nightconfig.toml.TomlParser;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -22,6 +23,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +54,29 @@ class SodiumGameOptionsSerializationTest {
             }
         }
         Files.delete(testConfigDirectory);
+    }
+
+    @Test
+    void generatedTomlDocumentsEachOptionOnceAcrossSaves() throws IOException {
+        selectConfig("actinium-options.toml");
+        SodiumGameOptions.load(testConfigName);
+        var generated = new TomlParser().parse(Files.readString(testConfigPath));
+        assertOptionComments(generated);
+
+        SodiumGameOptions.load(testConfigName).save();
+        var saved = new TomlParser().parse(Files.readString(testConfigPath));
+        assertEquals(generated.getComment("quality.circular_fog"), saved.getComment("quality.circular_fog"));
+    }
+
+    private static void assertOptionComments(UnmodifiableCommentedConfig config) {
+        for (var entry : config.entrySet()) {
+            if (entry.getValue() instanceof UnmodifiableCommentedConfig section) {
+                assertOptionComments(section);
+            } else {
+                assertNotNull(entry.getComment(), entry.getKey());
+                assertFalse(entry.getComment().isBlank(), entry.getKey());
+            }
+        }
     }
 
     @Test
@@ -111,6 +136,7 @@ class SodiumGameOptionsSerializationTest {
                 """);
 
         assertEquals(TranslucencyMode.OFF, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
+        assertOptionComments(new TomlParser().parse(Files.readString(testConfigPath)));
         Files.delete(legacy);
         assertEquals(TranslucencyMode.OFF, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
     }
@@ -132,6 +158,7 @@ class SodiumGameOptionsSerializationTest {
         Files.writeString(testConfigPath, """
                 [window]
                 fullscreen_mode = "BORDERLESS"
+                prefer_mailbox = true
                 [quality]
                 # Local preference
                 circular_fog = false
@@ -151,6 +178,8 @@ class SodiumGameOptionsSerializationTest {
 
         var saved = new TomlParser().parse(Files.readString(testConfigPath));
         assertEquals("Local preference", saved.getComment("quality.circular_fog").trim());
+        assertNotNull(saved.getComment("window.prefer_mailbox"));
+        assertNotNull(saved.getComment("window.last_fullscreen_mode"));
         assertEquals("keep", saved.get("quality.custom_key"));
         assertEquals(LocalDate.of(2026, 1, 4), saved.get("quality.custom_date"));
         SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
