@@ -246,9 +246,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private WorldRenderingPhase phase = WorldRenderingPhase.NONE;
 	private boolean isBeforeTranslucent;
 	private boolean isRenderingShadow = false;
+	private final Consumer<Pass> bindPass = this::beginPassNow;
 	private InputAvailability inputs = new InputAvailability(false, false);
 	private SpecialCondition special = null;
-	private final Consumer<Pass> bindPass = this::beginPassNow;
 	private final DeferredProgramMatch programMatch = DeferredProgramMatch.forDisplayLists(
 		this,
 		DeferredWorldRenderingPipeline::selectionOwnedElsewhere,
