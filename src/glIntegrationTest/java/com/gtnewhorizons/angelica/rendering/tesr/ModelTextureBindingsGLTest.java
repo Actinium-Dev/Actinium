@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
@@ -32,6 +33,11 @@ class ModelTextureBindingsGLTest extends GLStateManagerIntegrationFixture {
     private boolean batching;
     private boolean atlas;
     private int selected;
+
+    @BeforeAll
+    static void initializeDisplay() {
+        initializeDisplaySupport();
+    }
 
     @BeforeEach
     void beginModelPass() {
