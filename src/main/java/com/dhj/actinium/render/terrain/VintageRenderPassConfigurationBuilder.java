@@ -178,7 +178,15 @@ public class VintageRenderPassConfigurationBuilder {
 
     private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType,
             ChunkVertexType vertexType, boolean mipped, TerrainSampling sampling) {
+        return builderForRenderType(chunkRenderType, vertexType, mipped, sampling, false);
+    }
+
+    private static TerrainRenderPass.TerrainRenderPassBuilder builderForRenderType(BlockRenderLayer chunkRenderType,
+            ChunkVertexType vertexType, boolean mipped, TerrainSampling sampling, boolean filterTranslucent) {
         var extraDefines = new Object2ObjectOpenHashMap<String, String>();
+        if (filterTranslucent) {
+            extraDefines.put("ACTINIUM_TRANSLUCENT_MINIFICATION", "");
+        }
 
         if (chunkRenderType == BlockRenderLayer.TRANSLUCENT
                 && !BackendManager.RENDER_BACKEND.isSDLGPU()
@@ -202,8 +210,10 @@ public class VintageRenderPassConfigurationBuilder {
         // Single-level atlases must never select mipmapped materials.
         boolean mipEnabled = Minecraft.getMinecraft().gameSettings.mipmapLevels > 0;
         // Only the live renderer owns a current GL context. Pack inspection also builds pass layouts.
-        return build(vertexType, mipEnabled, TerrainPackRules.snapshot(),
-                !ShaderProviderHolder.isActive() && supportsTexelBlending());
+        boolean builtIn = !ShaderProviderHolder.isActive() && supportsTexelBlending();
+        int atlasLevels = builtIn && mipEnabled
+                ? ((TextureMapExtension) Minecraft.getMinecraft().getTextureMapBlocks()).celeritas$getMipLevel() : 0;
+        return build(vertexType, mipEnabled, TerrainPackRules.snapshot(), builtIn, atlasLevels);
     }
 
     /** Builds materials from the same published pack generation used by chunk meshing. */
@@ -214,14 +224,21 @@ public class VintageRenderPassConfigurationBuilder {
 
     static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType, boolean mipEnabled,
             TerrainPackRules.Snapshot snapshot, boolean builtInModernGl) {
+        return build(vertexType, mipEnabled, snapshot, builtInModernGl, 0);
+    }
+
+    private static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType, boolean mipEnabled,
+            TerrainPackRules.Snapshot snapshot, boolean builtInModernGl, int atlasLevels) {
         var glass = snapshot == null ? BetterGlass.Settings.DEFAULT : snapshot.glass();
         TerrainSampling sampling = createTerrainSampling();
         boolean coverage = builtInModernGl && sampling == TerrainSampling.NATIVE;
+        boolean filterSurfaces = coverage && mipEnabled && ActiniumRuntime.options().quality.terrainAnisotropy <= 1;
         Map<String, String> cutoutDefines = coverage ? Map.of("ACTINIUM_GLASS_COVERAGE", "") : Map.of();
 
         TerrainRenderPass solidPass, cutoutMippedPass, translucentPass, fluidPass;
 
         solidPass = builderForRenderType(BlockRenderLayer.SOLID, vertexType, mipEnabled, sampling)
+                .extraDefines(filterSurfaces ? Map.of("ACTINIUM_SOLID_MINIFICATION", "") : Map.of())
                 .name("solid")
                 .fragmentDiscard(false)
                 .useReverseOrder(false)
@@ -246,7 +263,7 @@ public class VintageRenderPassConfigurationBuilder {
                 .writesDepth(true)
                 .useTranslucencySorting(ActiniumRuntime.options().performance.translucencyMode.sorts())
                 .build();
-        translucentPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled, sampling)
+        translucentPass = builderForRenderType(BlockRenderLayer.TRANSLUCENT, vertexType, mipEnabled, sampling, filterSurfaces)
                 .pipelineState(glassState(mipEnabled, Pass.TRANSLUCENT, glass, sampling))
                 .name("translucent")
                 .fragmentDiscard(false)
@@ -302,17 +319,26 @@ public class VintageRenderPassConfigurationBuilder {
         renderTypeToMaterialMap.put(BlockRenderLayer.CUTOUT_MIPPED, cutoutMippedMaterial);
         renderTypeToMaterialMap.put(BlockRenderLayer.TRANSLUCENT, translucentMaterial);
 
+        var namedMaterials = new Object2ObjectOpenHashMap<String, Material>();
         for (BlockRenderLayer layer : SOURCE_LAYERS) {
             if (!renderTypeToMaterialMap.containsKey(layer)) {
                 ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
-                TerrainRenderPass pass = builderForRenderType(layer, vertexType, mipEnabled, sampling).name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true).useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
+                boolean bloom = filterSurfaces && atlasLevels > 0 && layer.name().equals("BLOOM");
+                var builder = builderForRenderType(layer, vertexType, mipEnabled, sampling);
+                if (bloom) {
+                    builder.extraDefines(Map.of("ACTINIUM_BLOOM_LEVELS", Integer.toString(Math.min(4, atlasLevels))));
+                }
+                TerrainRenderPass pass = builder.name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true)
+                        .useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
+                if (bloom) {
+                    namedMaterials.put(CutoutGlass.BLOOM_KEY, Material.coverageBloom(pass));
+                }
                 Material material = new Material(pass, AlphaCutoffParameter.HALF, mipEnabled);
                 vanillaRenderStages.put(layer, pass);
                 renderTypeToMaterialMap.put(layer, material);
             }
         }
 
-        var namedMaterials = new Object2ObjectOpenHashMap<String, Material>();
         if (coverage) {
             namedMaterials.put(CutoutGlass.KEY, Material.coverageCutout(cutoutMaterial.pass));
         }

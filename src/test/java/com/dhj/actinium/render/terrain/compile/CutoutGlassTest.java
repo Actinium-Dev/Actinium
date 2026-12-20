@@ -44,6 +44,21 @@ class CutoutGlassTest {
         assertSame(cutout, CutoutGlass.select(config, cutout, null));
     }
 
+    @Test
+    void bloomOnlyMarksBinaryMasksOfTheExpectedSizeInTheSameMippedPass() {
+        var bloom = Material.coverageBloom(pass);
+        var config = config(Map.of(CutoutGlass.BLOOM_KEY, bloom));
+        var lamp = new Sprite(16, 16, SpriteTransparencyLevel.TRANSPARENT);
+        assertSame(bloom, CutoutGlass.selectBloom(config, mipped, lamp));
+        assertSame(mipped, CutoutGlass.selectBloom(config(Map.of()), mipped, lamp));
+        assertSame(cutout, CutoutGlass.selectBloom(config, cutout, lamp));
+        assertSame(mipped, CutoutGlass.selectBloom(config, mipped, null));
+        assertSame(mipped, CutoutGlass.selectBloom(config, mipped, new Sprite(16, 8, SpriteTransparencyLevel.TRANSPARENT)));
+        assertSame(mipped, CutoutGlass.selectBloom(config, mipped, new Sprite(32, 0, SpriteTransparencyLevel.TRANSPARENT)));
+        assertSame(mipped, CutoutGlass.selectBloom(config, mipped, new Sprite(16, 0, SpriteTransparencyLevel.TRANSLUCENT)));
+        assertSame(mipped, CutoutGlass.selectBloom(config, mipped, new Sprite(16, 0, SpriteTransparencyLevel.OPAQUE)));
+    }
+
     private static final class Sprite extends TextureAtlasSprite implements SpriteTransparencyLevel.Holder {
         private final SpriteTransparencyLevel transparency;
 

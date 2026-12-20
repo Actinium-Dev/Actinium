@@ -10,11 +10,25 @@ import org.jetbrains.annotations.Nullable;
 
 import static net.minecraft.block.material.Material.GLASS;
 
-/** Marks ordinary binary glass after render-pass optimization, without changing the mesh layout. */
+/** Selects tile-local coverage for binary glass and emissive masks without changing the mesh layout. */
 public final class CutoutGlass {
     public static final String KEY = "actinium:cutout_glass";
+    public static final String BLOOM_KEY = "actinium:bloom_coverage";
 
     private CutoutGlass() { }
+
+    /** Only fully aligned, binary masks can use tile-local taps. Animated frames share this classification. */
+    public static Material selectBloom(RenderPassConfiguration<?> config, Material selected,
+                                       @Nullable TextureAtlasSprite sprite) {
+        Material bloom = config.namedMaterials().get(BLOOM_KEY);
+        if (bloom == null || selected.pass != bloom.pass || !selected.mipped || sprite == null
+                || sprite.getIconWidth() != 16 || sprite.getIconHeight() != 16
+                || ((sprite.getOriginX() | sprite.getOriginY()) & 15) != 0
+                || SpriteTransparencyLevel.Holder.getTransparencyLevel(sprite) != SpriteTransparencyLevel.TRANSPARENT) {
+            return selected;
+        }
+        return bloom;
+    }
 
     public static boolean eligibleBlock(BlockRenderLayer layer, IBlockState state) {
         return layer == BlockRenderLayer.CUTOUT && state.getMaterial() == GLASS;
@@ -28,7 +42,7 @@ public final class CutoutGlass {
                 || SpriteTransparencyLevel.Holder.getTransparencyLevel(sprite) != SpriteTransparencyLevel.TRANSPARENT) {
             return selected;
         }
-        // The shader clamps its sample to a 16-texel tile. Also accept aligned 2x2 CTM sheets.
+        // The shader clamps its taps to a 16-texel tile. Also accept aligned 2x2 CTM sheets.
         return aligned(sprite.getOriginX(), sprite.getOriginY(), sprite.getIconWidth(), sprite.getIconHeight())
                 ? coverage : selected;
     }

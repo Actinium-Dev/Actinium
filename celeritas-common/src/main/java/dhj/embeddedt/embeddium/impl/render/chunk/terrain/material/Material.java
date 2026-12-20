@@ -32,6 +32,11 @@ public final class Material {
         return new Material(pass, AlphaCutoffParameter.HALF, false, MaterialParameters.CUTOUT_COVERAGE);
     }
 
+    /** The bloom pass uses the existing coverage bit without changing its mip or fallback cutoff. */
+    public static Material coverageBloom(TerrainRenderPass pass) {
+        return new Material(pass, AlphaCutoffParameter.HALF, true, MaterialParameters.CUTOUT_COVERAGE);
+    }
+
     private Material(TerrainRenderPass pass, AlphaCutoffParameter alphaCutoff, boolean mipped, int flags) {
         if (alphaCutoff != AlphaCutoffParameter.ZERO && !pass.supportsFragmentDiscard()) {
             throw new IllegalArgumentException("Pass does not support fragment discard");

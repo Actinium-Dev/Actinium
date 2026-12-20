@@ -435,6 +435,8 @@ public class VintageBlockRenderer {
             if (CutoutGlass.eligibleBlock(this.currentRenderLayer, this.currentState)
                     && !isCurrentFluid() && (this.packQuad == null || this.packQuad.renderPass() == null)) {
                 quadMaterial = CutoutGlass.select(config, quadMaterial, sprite);
+            } else if (this.currentRenderLayer != null && this.currentRenderLayer.name().equals("BLOOM")) {
+                quadMaterial = CutoutGlass.selectBloom(config, quadMaterial, sprite);
             }
             ChunkModelBuilder buffer = (quadMaterial == material) ? defaultBuffer : buffers.get(quadMaterial);
             this.prepareEncoder(buffer, pos);

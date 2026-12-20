@@ -19,7 +19,22 @@ class GlassPassTest {
         try {
             var layout = VintageRenderPassConfigurationBuilder.build(ChunkMeshFormats.COMPACT, true, null);
             assertFalse(layout.namedMaterials().containsKey(CutoutGlass.KEY));
+            String filter = "ACTINIUM_SOLID_MINIFICATION";
+            assertFalse(layout.getMaterialForRenderType(BlockRenderLayer.SOLID).pass.extraDefines().containsKey(filter));
+            var unmipped = VintageRenderPassConfigurationBuilder.build(ChunkMeshFormats.COMPACT, false, null, true);
+            assertFalse(unmipped.getMaterialForRenderType(BlockRenderLayer.SOLID).pass.extraDefines().containsKey(filter));
             var live = VintageRenderPassConfigurationBuilder.build(ChunkMeshFormats.COMPACT, true, null, true);
+            for (var layer : BlockRenderLayer.values()) {
+                assertEquals(layer == BlockRenderLayer.SOLID,
+                        live.getMaterialForRenderType(layer).pass.extraDefines().containsKey(filter));
+            }
+            String translucent = "ACTINIUM_TRANSLUCENT_MINIFICATION";
+            assertTrue(live.defaultTranslucentMaterial().pass.extraDefines().containsKey(translucent));
+            assertFalse(live.defaultFluidMaterial().pass.extraDefines().containsKey(translucent));
+            assertFalse(unmipped.defaultTranslucentMaterial().pass.extraDefines().containsKey(translucent));
+            assertFalse(layout.defaultTranslucentMaterial().pass.extraDefines().containsKey(translucent));
+            assertEquals(live.defaultFluidMaterial().pass.extraDefines().containsKey("TRANSLUCENCY_SPLIT"),
+                    live.defaultTranslucentMaterial().pass.extraDefines().containsKey("TRANSLUCENCY_SPLIT"));
             var glass = live.namedMaterials().get(CutoutGlass.KEY);
             assertNotNull(glass);
             assertSame(live.getMaterialForRenderType(BlockRenderLayer.CUTOUT).pass, glass.pass);
