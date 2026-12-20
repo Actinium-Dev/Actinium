@@ -300,9 +300,17 @@ GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部
 带光照的几何必须满足当前 pass 的光源、材质和法线变换要求。箭在关闭固定管线光照时可合批，
 经验球在光照开启且缩放后的法线长度需要保留时沿原路径绘制。
 
-掉落物和第三人称手持物共用 `ItemModelGeometry`。启用 Forge 的 `allowEmissiveItems` 时，
+掉落物、第三人称手持物和普通实体绘制的物品共用 `ItemModelGeometry`。启用 Forge 的 `allowEmissiveItems` 时，
 所有方向及通用面的顶点都使用 `ITEM` 格式且允许漫反射的稳定模型可实例化。带独立光照坐标或关闭漫反射的面
 由 Forge 绘制整个模型。资源重载会清除缓存，后续绘制重新采样模型，每次提交使用当前实体光照。
+
+世界实体的最外层 `Render.doRender` 及其附加层可直接调用 `RenderItem.renderItem(stack, transform)`
+或带实体参数的重载，使用 `GROUND`、`NONE`、`FIXED`、`HEAD`。Actinium 在 Forge 返回视角变换后的模型时
+检查物品图集、颜色、法线变换、光源、程序、绘制目标和材质。通过检查的物品沿用手持物附魔效果，
+只对掉落物应用 `glintWorld`。首轮观察执行原绘制，后续同一渲染器可提交实例。
+GUI、第一人称、轮廓、阴影、递归绘制、嵌套 TESR、自定义物品绘制和资源包专用效果沿原路径执行。
+展示框重新设置灯光后若与实体阶段不符，或头部透明物品关闭深度写入时，也执行原绘制。
+启用光影时，新接入的四种变换仅接受正交且单位长度的模型基向量。
 
 主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
 

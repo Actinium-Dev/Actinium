@@ -651,6 +651,22 @@ public final class ModelPartBatcher {
         return !DrawState.liveLit(ctx, material) || activeSource.matchesPassLighting(ctx);
     }
 
+    /** Forge perspective callbacks can change the atlas binding or install a custom transform. */
+    public boolean canBatchWorldEntityItem() {
+        if (!entityPassActive() || !EntityRenderCalls.insideWorldEntityModel() || !GLStateManager.isMainThread()
+            || BatchStateGuard.isSuspended() || DeferredDrawBatcher.isActive() || activeGroups.glintCapture != null
+            || lastBoundGlId <= 0 || lastBoundGlintSlot != ShaderGlint.NO_TINT
+            || !TextureMap.LOCATION_BLOCKS_TEXTURE.equals(lastBoundLocation)) return false;
+        final GLContextState ctx = GLStateManager.ctx();
+        if (!ctx.textures.getTextureUnitStates(0).isEnabled() || DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId
+            || !ctx.blendMode.isEffectivelyEnabled() || ctx.scissorTest.isEnabled() || ctx.stencilTest.isEnabled()
+            || ctx.colorLogicOpState.isEnabled()
+            || ctx.polygonState.getOffsetClamp() != 0 || !unitTexIdentity(ctx)) return false;
+        final boolean allowScale = shaderPipeline == null && (!ctx.lightingState.isEnabled()
+            || ctx.normalizeState.isEnabled() || ctx.rescaleNormalState.isEnabled());
+        return EntityMaterials.supportsTransform(ctx.modelViewMatrix, allowScale);
+    }
+
     public boolean replayGlint(GlintCapture capture) {
         return replayGlint(capture, GLStateManager.getTextures().getTextureUnitMatrix(0));
     }

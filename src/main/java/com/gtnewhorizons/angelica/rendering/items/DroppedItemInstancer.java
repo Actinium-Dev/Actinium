@@ -5,7 +5,9 @@ import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
 import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
+import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
+import com.dhj.actinium.render.RenderingState;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
@@ -31,7 +33,9 @@ import com.gtnewhorizons.angelica.rendering.tesr.TemplateCapture;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.pipeline.HandRenderer;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
@@ -233,15 +237,17 @@ public final class DroppedItemInstancer {
 
     private static void renderItemModel(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
                                         TransformType transform, Runnable original) {
-        if (stack.getItem() instanceof CustomHeldItemRenderer || ItemPackRendering.requiresImmediate(stack, model)) {
+        if (stack.getItem() instanceof CustomHeldItemRenderer
+            || renderer instanceof RenderItem itemRenderer && itemRenderer.getClass() != RenderItem.class
+            || ItemPackRendering.requiresImmediate(stack, model)) {
+            EntityShadowReplay.rejectForeignDraw();
             original.run();
             return;
         }
         final boolean entityBatchActive = ModelPartBatcher.INSTANCE.entitiesActive();
-        final String bypassReason = transform != TransformType.THIRD_PERSON_LEFT_HAND
-            && transform != TransformType.THIRD_PERSON_RIGHT_HAND ? "transform"
-            : scopeDepth != 0 ? "item_scope" : !entityBatchActive ? "batch_inactive" : null;
+        final String bypassReason = bypassReason(transform, entityBatchActive);
         if (bypassReason != null) {
+            EntityShadowReplay.rejectForeignDraw();
             drawHeldItemImmediate(original, stack, model, transform, bypassReason, entityBatchActive);
             return;
         }
@@ -253,6 +259,19 @@ public final class DroppedItemInstancer {
                 reportFallback(drawnFrom);
             }
         }
+    }
+
+    private static String bypassReason(TransformType transform, boolean entityBatchActive) {
+        if (!entityBatchActive) return "batch_inactive";
+        if (scopeDepth != 0 || itemModelDepth != 1 || ItemPackRendering.nestedPerspective()) return "item_scope";
+        if (RenderingState.isRenderingGuiItem() || GuiGlStateBoundary.isEntityGuiSurface()
+            || HandRenderer.INSTANCE.isActive()) return "view";
+        return switch (transform) {
+            case THIRD_PERSON_LEFT_HAND, THIRD_PERSON_RIGHT_HAND -> null;
+            case GROUND, NONE, FIXED, HEAD -> whiteCurrentColor() && ModelPartBatcher.INSTANCE.canBatchWorldEntityItem()
+                ? null : "world_entity_item";
+            default -> "transform";
+        };
     }
 
     private static void drawHeldItemImmediate(Runnable original, ItemStack stack, IBakedModel model, TransformType transform,

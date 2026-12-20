@@ -34,29 +34,39 @@ import org.lwjgl.opengl.GL11;
 
 /** Applies pack effects at the final item draw, after model overrides and perspective. */
 public final class ItemPackRendering {
-    private static final ThreadLocal<CitConditions.Hand> HAND = new ThreadLocal<>();
+    private static final ThreadLocal<Perspective> PERSPECTIVE = ThreadLocal.withInitial(Perspective::new);
+
+    private static final class Perspective {
+        CitConditions.Hand hand = CitConditions.Hand.MAIN;
+        int depth;
+    }
 
     private ItemPackRendering() {}
 
     public static void withPerspective(TransformType transform, EnumHandSide primaryHand, Runnable render) {
-        CitConditions.Hand previous = HAND.get();
-        CitConditions.Hand current = switch (transform) {
+        final Perspective scope = PERSPECTIVE.get();
+        final CitConditions.Hand previous = scope.hand;
+        scope.hand = switch (transform) {
             case FIRST_PERSON_LEFT_HAND, THIRD_PERSON_LEFT_HAND -> primaryHand == EnumHandSide.LEFT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             case FIRST_PERSON_RIGHT_HAND, THIRD_PERSON_RIGHT_HAND -> primaryHand == EnumHandSide.RIGHT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             default -> CitConditions.Hand.MAIN;
         };
-        HAND.set(current);
+        scope.depth++;
         try {
             render.run();
         } finally {
-            if (previous == null) HAND.remove();
-            else HAND.set(previous);
+            scope.depth--;
+            scope.hand = previous;
         }
     }
 
     static CitConditions.Hand hand() {
-        CitConditions.Hand current = HAND.get();
-        return current == null ? CitConditions.Hand.MAIN : current;
+        return PERSPECTIVE.get().hand;
+    }
+
+    /** Overrides and Forge perspective callbacks can invoke RenderItem before the outer model draw. */
+    public static boolean nestedPerspective() {
+        return PERSPECTIVE.get().depth > 1;
     }
 
     public static IBakedModel selectModel(ItemStack stack, IBakedModel model) {
@@ -72,7 +82,7 @@ public final class ItemPackRendering {
     }
 
     public static IBakedModel selectModelForDraw(ItemStack stack, IBakedModel model) {
-        return HAND.get() == null ? selectModel(stack, model) : model;
+        return PERSPECTIVE.get().depth == 0 ? selectModel(stack, model) : model;
     }
 
     private static ResourceLocation asset(Map<String, ResourceLocation> replacements, TextureAtlasSprite sprite, String fallback) {
