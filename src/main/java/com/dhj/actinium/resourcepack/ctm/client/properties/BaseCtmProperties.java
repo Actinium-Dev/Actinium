@@ -59,6 +59,7 @@ public class BaseCtmProperties implements CtmProperties {
 
 	@Nullable
 	protected Set<ResourceLocation> matchTilesSet;
+	protected boolean inferredTile;
 	@Nullable
 	protected Predicate<IBlockState> matchBlocksPredicate;
 	protected List<ResourceLocation> spriteIds = Collections.emptyList();
@@ -201,8 +202,10 @@ public class BaseCtmProperties implements CtmProperties {
 		ResourceLocation texture = new ResourceLocation(resourceId.getNamespace(), "textures/" + path + ".png");
 		try (IResource ignored = resourceManager.getResource(texture)) {
 			matchTilesSet = Collections.singleton(new ResourceLocation(resourceId.getNamespace(), path));
+			inferredTile = true;
 		} catch (FileNotFoundException missing) {
-			// Leave validation to reject a rule without a matching sprite.
+			CtmRuleTypes.LOGGER.warn("Missing inferred texture '{}' for '{}' in pack '{}'", texture, resourceId, packId);
+			valid = false;
 		} catch (IOException error) {
 			CtmRuleTypes.LOGGER.warn("Cannot check inferred texture '{}' for '{}' in pack '{}'", texture, resourceId, packId, error);
 			valid = false;
@@ -210,7 +213,7 @@ public class BaseCtmProperties implements CtmProperties {
 	}
 
 	protected void validateMatches() {
-		if (matchTilesSet == null && matchBlocksPredicate == null) {
+		if (valid && matchTilesSet == null && matchBlocksPredicate == null) {
 			CtmRuleTypes.LOGGER.error("No tile or block matches provided in file '" + resourceId + "' in pack '" + packId + "'");
 			valid = false;
 		}
