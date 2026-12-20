@@ -25,17 +25,6 @@ public class ChunkBufferBuilder extends BufferBuilder {
         this.layer = layer;
     }
 
-    /**
-     * LoliASM 5.32 makes BufferBuilder implement IStateful and calls this virtual method in
-     * its constructor. Its crash handler finishes all registered buffers on the client thread
-     * before the mesh workers have stopped. Only the owning build context may finish this one.
-     * Keep the optional interface out of the class signature when LoliASM is absent.
-     */
-    @SuppressWarnings("unused")
-    public void register() {
-        // Deliberately excluded from the client-thread reset registry.
-    }
-
     public VintageChunkBuildContext getContext() {
         return this.context;
     }

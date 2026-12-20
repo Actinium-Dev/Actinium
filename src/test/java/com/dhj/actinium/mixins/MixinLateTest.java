@@ -125,6 +125,7 @@ class MixinLateTest {
                 "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
+                "mixins.actinium.loliasm.json",
                 "mixins.actinium.mekeng.json",
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
@@ -135,6 +136,15 @@ class MixinLateTest {
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void chunkRecoveryRequiresLoliAsmAndItsCrashInterface() {
+        String stateful = "zone.rong.loliasm.common.crashes.IStateful";
+        assertEquals(List.of(), MixinLate.configsFor(id -> false, stateful::equals));
+        assertEquals(List.of(), MixinLate.configsFor("loliasm"::equals, name -> false));
+        assertEquals(List.of("mixins.actinium.loliasm.json"),
+            MixinLate.configsFor("loliasm"::equals, stateful::equals));
     }
 
     @Test
