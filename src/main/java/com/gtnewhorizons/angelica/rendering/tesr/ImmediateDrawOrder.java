@@ -29,7 +29,7 @@ public final class ImmediateDrawOrder {
 
     /** Clears the draw callback when the block entity pass exits. */
     public static void endPass() {
-        BatchStateGuard.drawFlush = null;
+        if (BatchStateGuard.drawFlush == FLUSH) BatchStateGuard.drawFlush = null;
     }
 
     private static void flush() {

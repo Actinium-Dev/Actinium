@@ -41,6 +41,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.mixins.interfaces.ModelBoxData;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -55,6 +56,7 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -388,6 +390,125 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void failedShadowEntityLoopDiscardsModelsBeforeRestoringState() {
+        var failure = new IllegalStateException("second shadow entity");
+        checkInterruptedShadowEntities(failure, null);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    @Test
+    void failedShadowEntityRestoreKeepsTheDispatchError() {
+        var failure = new IllegalStateException("shadow entity");
+        var cleanup = new IllegalStateException("shadow restore");
+        checkInterruptedShadowEntities(failure, cleanup);
+        assertEquals(1, failure.getSuppressed().length);
+        assertSame(cleanup, failure.getSuppressed()[0]);
+    }
+
+    @Test
+    void repeatedShadowEntityErrorDoesNotSuppressItself() {
+        var failure = new IllegalStateException("repeated shadow error");
+        checkInterruptedShadowEntities(failure, failure);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    private void checkInterruptedShadowEntities(RuntimeException failure, RuntimeException cleanup) {
+        prepareOpaquePass();
+        long draws = GLSMDraws.drawCalls;
+        var camera = new Vector3d(RenderingState.INSTANCE.getCameraPosition());
+        var modelView = new Matrix4f(GLSMMatrices.getModelViewMatrix());
+        int depth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix());
+        var safelyDiscarded = new AtomicBoolean();
+        GLSMMatrices.glPushMatrix();
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0, 0.1F, 0));
+        RenderingState.INSTANCE.setCameraPosition(12, 34, 56);
+        assertSame(failure, assertThrows(RuntimeException.class, () -> {
+            try {
+                TesrBrackets.beginShadowEntities();
+                queueThenFail(failure);
+            } catch (Throwable thrown) {
+                TesrBrackets.endShadowEntities(thrown, () -> {
+                    safelyDiscarded.set(BatchStateGuard.isSuspended() && !batcher.hasQueuedGeometry()
+                        && BatchStateGuard.drawFlush == null);
+                    BatchStateGuard.beforeChange();
+                    RenderingState.INSTANCE.setCameraPosition(camera.x, camera.y, camera.z);
+                    GLSMMatrices.glPopMatrix();
+                    if (cleanup != null) throw cleanup;
+                });
+                throw thrown;
+            }
+        }));
+        assertTrue(safelyDiscarded.get());
+        assertEquals(camera, RenderingState.INSTANCE.getCameraPosition());
+        assertEquals(modelView, new Matrix4f(GLSMMatrices.getModelViewMatrix()));
+        assertEquals(depth, GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix()));
+        // Reopen the same source before switching to the main view, which uses a different queue.
+        TesrBrackets.beginShadowEntities();
+        assertFalse(batcher.hasQueuedGeometry());
+        TesrBrackets.endShadowEntities(null, () -> {});
+        assertDiscardedAndNextFrameDraws(draws);
+    }
+
+    @Test
+    void completedShadowEntitiesSubmitBeforeRestoringState() {
+        queueDrawableShadowModel();
+        long draws = GLSMDraws.drawCalls;
+        var restored = new AtomicBoolean();
+        TesrBrackets.endShadowEntities(null, () -> {
+            assertTrue(GLSMDraws.drawCalls > draws);
+            assertFalse(batcher.hasQueuedGeometry());
+            assertFalse(BatchStateGuard.isSuspended());
+            assertFalse(restored.getAndSet(true));
+        });
+        assertTrue(restored.get());
+        assertPixel(-0.6F, 255, 0, 0);
+    }
+
+    @Test
+    void shadowSubmissionErrorSurvivesASecondFailureDuringRestore() {
+        queueDrawableShadowModel();
+        var submit = new IllegalStateException("shadow submission");
+        var restore = new IllegalStateException("shadow restore");
+        var previous = GLSMHooks.drawCallObserver;
+        try {
+            GLSMHooks.drawCallObserver = flags -> { throw submit; };
+            assertSame(submit, assertThrows(IllegalStateException.class, () ->
+                TesrBrackets.endShadowEntities(null, () -> { throw restore; })));
+        } finally {
+            GLSMHooks.drawCallObserver = previous;
+        }
+        assertEquals(1, submit.getSuppressed().length);
+        assertSame(restore, submit.getSuppressed()[0]);
+        assertFalse(BatchStateGuard.isSuspended());
+        assertNull(BatchStateGuard.drawFlush);
+        assertFalse(batcher.hasQueuedGeometry());
+    }
+
+    private void queueDrawableShadowModel() {
+        // The standalone fixture has no texture manager. Depth writes keep its untextured
+        // overlay eligible for the shadow pass instead of treating it as a decal.
+        endScope();
+        BatchEligibility.reset();
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        TesrBrackets.beginShadowEntities();
+        queueTestModel();
+    }
+
+    @Test
+    void abortKeepsADrawHookInstalledByAnotherRenderer() {
+        prepareOpaquePass();
+        TesrBrackets.beginShadowEntities();
+        Runnable otherHook = () -> {};
+        BatchStateGuard.drawFlush = otherHook;
+        try {
+            TesrBrackets.endShadowEntities(new IllegalStateException("dispatch"), () -> {});
+            assertSame(otherHook, BatchStateGuard.drawFlush);
+        } finally {
+            BatchStateGuard.drawFlush = null;
+        }
+    }
+
+    @Test
     void failedShadowBlockEntityPassDropsQueuedModels() {
         prepareOpaquePass();
         var failure = new IllegalStateException("shadow block entity");
@@ -446,13 +567,17 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private void queueThenFail(RuntimeException failure) {
+        queueTestModel();
+        throw failure;
+    }
+
+    private void queueTestModel() {
         assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
         beginScope();
         drawAt(-0.6F);
         endScope();
         BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         assertTrue(batcher.hasQueuedGeometry());
-        throw failure;
     }
 
     private void assertDiscardedAndNextFrameDraws(long draws) {

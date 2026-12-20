@@ -271,12 +271,30 @@ public final class TesrBrackets {
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES, true);
     }
 
-    /** Submits shadow models before restoring their camera and matrix state, including on failure. */
-    public static void endShadowEntities(Runnable restoreState) {
+    /** Submit only a completed loop, while its shadow camera and matrices are still installed. */
+    public static void endShadowEntities(Throwable failure, Runnable restoreState) {
+        if (failure != null) {
+            abortShadowEntities(failure, restoreState);
+            return;
+        }
         try {
             ModelPartBatcher.INSTANCE.flush();
-        } finally {
+        } catch (Throwable submit) {
+            abortShadowEntities(submit, restoreState);
+            throw submit;
+        }
+        restoreState.run();
+    }
+
+    private static void abortShadowEntities(Throwable failure, Runnable restoreState) {
+        BatchStateGuard.suspend();
+        try {
+            TesrLifecycle.abortFrame(failure);
             restoreState.run();
+        } catch (Throwable cleanup) {
+            RenderFailures.suppress(failure, cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 
