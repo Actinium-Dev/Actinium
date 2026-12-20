@@ -629,6 +629,16 @@ public final class ModelPartBatcher {
         return GLSMPrograms.getActiveProgram() == (shaderPipeline != null ? shaderPipeline.getActivePassProgramId() : 0);
     }
 
+    /** Entity and item geometry must replay with the same program, render target and lights. */
+    public boolean matchesEntityPass(TesrMaterial material) {
+        if (!entitiesActive() || GLStateManager.isForeignDraw() || !passProgramBound()) return false;
+        if (shaderPipeline == null ? !BatchDrawDefaults.drawsToPassFramebuffer() : !shaderPipeline.isActivePassFramebufferBound()) {
+            return false;
+        }
+        final GLContextState ctx = GLStateManager.ctx();
+        return !DrawState.liveLit(ctx, material) || activeSource.matchesPassLighting(ctx);
+    }
+
     public boolean replayGlint(GlintCapture capture) {
         return replayGlint(capture, GLStateManager.getTextures().getTextureUnitMatrix(0));
     }

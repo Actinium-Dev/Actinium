@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
@@ -40,6 +41,7 @@ import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.pipeline.LightUtil;
+import net.minecraftforge.common.ForgeModContainer;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -47,6 +49,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
 
 import java.net.URL;
 import java.util.ArrayList;
@@ -276,6 +279,71 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             "disabling glint must not remove the base item");
         assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced(), "the base geometry is still instanced");
         assertEquals(glintBefore, DroppedItemInstancer.statGlintInstanced(), "no glint layer may be queued while world glint is off");
+    }
+
+    @Test
+    void forgeLightingKeepsRegularInstancesAndLeavesMixedModelsToTheOriginalDraw() {
+        final boolean previous = ForgeModContainer.allowEmissiveItems;
+        ForgeModContainer.allowEmissiveItems = true;
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        try {
+            final BakedQuad face = quad(EnumFacing.NORTH, -1, -1);
+            final IBakedModel regular = model(face, genericQuad(0, -1));
+            final IBakedModel mixed = model(face, new BakedQuad(vertexData(-1), -1, null, null, false,
+                DefaultVertexFormats.ITEM));
+            final ItemStack stack = stack(false);
+            final long instanced = DroppedItemInstancer.statInstanced();
+            final long rejected = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.EMISSIVE);
+            assertTrue(DroppedItemInstancer.inItemScope());
+            assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, mixed));
+            vanillaDraw();
+            DroppedItemInstancer.endPart();
+            assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, regular));
+            DroppedItemInstancer.endPart();
+            DroppedItemInstancer.exitScope();
+
+            final HeldItemProbe renderer = new HeldItemProbe();
+            renderer.draw(stack, regular, TransformType.THIRD_PERSON_LEFT_HAND);
+            renderer.draw(stack, mixed, TransformType.THIRD_PERSON_RIGHT_HAND);
+            renderer.draw(stack, regular, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(1, renderer.immediateDraws);
+            assertFalse(DroppedItemInstancer.inItemScope());
+            assertEquals(instanced + 3, DroppedItemInstancer.statInstanced());
+            assertEquals(rejected + 2, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.EMISSIVE));
+        } finally {
+            ForgeModContainer.allowEmissiveItems = previous;
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        }
+    }
+
+    @Test
+    void heldModelsRespectTemporaryFramebufferAndLightChanges() {
+        DroppedItemInstancer.exitScope();
+        final HeldItemProbe renderer = new HeldItemProbe();
+        final ItemStack stack = stack(false);
+        final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
+        final int original = GLSMFramebuffer.getDrawFramebuffer();
+        final int temporary = GLSMFramebuffer.glGenFramebuffers();
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        try {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, temporary);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(1, renderer.immediateDraws);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, original);
+            GLSMLighting.enableLighting();
+            GLSMLighting.enableLight(0);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
+            assertEquals(2, renderer.immediateDraws);
+            GLSMLighting.disableLight(0);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
+            assertEquals(2, renderer.immediateDraws);
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, original);
+            GLSMFramebuffer.glDeleteFramebuffers(temporary);
+            GLSMLighting.disableLight(0);
+            GLSMLighting.disableLighting();
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        }
     }
 
     @Test

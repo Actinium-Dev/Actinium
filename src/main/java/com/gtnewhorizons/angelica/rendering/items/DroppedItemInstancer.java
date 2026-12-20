@@ -10,7 +10,6 @@ import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
-import java.util.Map;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -41,15 +40,14 @@ import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
-import net.minecraft.util.EnumFacing;
 import net.minecraftforge.common.ForgeModContainer;
 import org.lwjgl.opengl.GL11;
 
 import java.util.List;
+import java.util.Map;
 
-/** Shares baked item capture between dropped items and items held by world entities. */
+/** Shares baked geometry between dropped items, entity renderers and their layers. */
 public final class DroppedItemInstancer {
-
 
     /** The item was queued; the caller must not run the vanilla draw. */
     public static final long SKIP = -2L;
@@ -64,7 +62,6 @@ public final class DroppedItemInstancer {
      */
     private static final int ITEM_GLINT_COLOR = 0xFFCC4080;
     private static final int CAPTURE_BYTES = 16 * 1024;
-    private static final EnumFacing[] FACINGS = EnumFacing.VALUES;
     private static final int[] MODEL_SOURCE = new int[0];
 
     private static final ItemPropCache<ItemMesh> MESHES = new ItemPropCache<>(
@@ -72,6 +69,7 @@ public final class DroppedItemInstancer {
     private static final BufferBuilder CAPTURE = new BufferBuilder(CAPTURE_BYTES);
 
     private static int scopeDepth;
+    private static int itemModelDepth;
     private static final List<EntityItem> scopeEntities = new ObjectArrayList<>();
     private static long part = RUN;
     private static final ObjectArrayList<DiagnosticFrame> diagnosticFrames = new ObjectArrayList<>();
@@ -89,9 +87,6 @@ public final class DroppedItemInstancer {
         if (model.isBuiltInRenderer()) {
             return BailReason.MODEL;
         }
-        if (ForgeModContainer.allowEmissiveItems) {
-            return BailReason.EMISSIVE;
-        }
         if (ItemVertexAlphaOverrides.isActive()) {
             return BailReason.ALPHA_OVERRIDE;
         }
@@ -104,12 +99,10 @@ public final class DroppedItemInstancer {
         return null;
     }
 
-    private static BailReason checkModel(ItemStack stack, IBakedModel model) {
-        final BailReason reason = checkModelEligibility(stack, model);
-        if (reason != null) {
-            return reason;
-        }
-        return hasItemQuads(model) ? null : BailReason.FORMAT;
+    private static BailReason checkGeometry(ItemModelGeometry geometry) {
+        // Forge can change diffuse lighting or the lightmap between quads of a single model.
+        if (ForgeModContainer.allowEmissiveItems && !geometry.simpleLit()) return BailReason.EMISSIVE;
+        return geometry.itemFormat() ? null : BailReason.FORMAT;
     }
 
     private static final class DiagnosticFrame {
@@ -169,10 +162,7 @@ public final class DroppedItemInstancer {
         }
     }
 
-    /**
-     * Opens the scope a dropped item render runs in. Only draws inside this scope are instanced,
-     * which keeps the GUI, the held item and item frames on the vanilla path.
-     */
+    /** Distinguishes dropped items from other callers of RenderItem.renderItem. */
     public static void enterScope(EntityItem entity) {
         scopeDepth++;
         scopeEntities.add(entity);
@@ -180,6 +170,11 @@ public final class DroppedItemInstancer {
 
     public static void enterScope() {
         enterScope(null);
+    }
+
+    /** Keeps entity tessellation from capturing custom item renderers and Forge lighting segments. */
+    public static boolean inItemScope() {
+        return scopeDepth != 0 || itemModelDepth != 0;
     }
 
     /** Closes the scope opened by {@link #enterScope}. */
@@ -200,7 +195,8 @@ public final class DroppedItemInstancer {
         if (scopeDepth == 0) {
             return BailReason.SCOPE;
         }
-        return checkModel(stack, model);
+        final BailReason reason = checkModelEligibility(stack, model);
+        return reason == null ? checkGeometry(modelGeometry(model)) : reason;
     }
 
     /** Drops the per-draw state a renderer that threw in the middle of an item left behind. */
@@ -218,7 +214,7 @@ public final class DroppedItemInstancer {
     /** Returns {@link #SKIP} after queueing a dropped item or the draw count for its vanilla path. */
     public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
         beginDiagnosticFrame(stack, model);
-        if (scopeDepth == 0) {
+        if (scopeDepth == 0 || itemModelDepth != 0) {
             return part = bail(BailReason.SCOPE, RUN);
         }
         return part = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
@@ -227,6 +223,16 @@ public final class DroppedItemInstancer {
     /** Only a queued instance replaces the original, possibly redirected, draw. */
     public static void renderHeldItem(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
                                       TransformType transform, Runnable original) {
+        itemModelDepth++;
+        try {
+            renderItemModel(renderer, stack, model, transform, original);
+        } finally {
+            itemModelDepth--;
+        }
+    }
+
+    private static void renderItemModel(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
+                                        TransformType transform, Runnable original) {
         if (stack.getItem() instanceof CustomHeldItemRenderer || ItemPackRendering.requiresImmediate(stack, model)) {
             original.run();
             return;
@@ -289,7 +295,7 @@ public final class DroppedItemInstancer {
             return bail(BailReason.CAPTURE, drawsBefore);
         }
         final TesrMaterial material = EntityMaterials.itemFromCurrentState(true);
-        if (material == null || GLSMMatrices.getMatrixMode().getMode() != GL11.GL_MODELVIEW
+        if (material == null || !batcher.matchesEntityPass(material) || GLSMMatrices.getMatrixMode().getMode() != GL11.GL_MODELVIEW
             || GLSMTextures.getActiveTextureUnit() != 0) {
             return bail(BailReason.MATERIAL, drawsBefore);
         }
@@ -303,8 +309,9 @@ public final class DroppedItemInstancer {
 
         final ItemMesh owner = modelEntry(model);
         final ItemModelGeometry geometry = owner.geometry;
-        if (!geometry.itemFormat()) {
-            return bail(BailReason.FORMAT, drawsBefore);
+        final BailReason geometryReason = checkGeometry(geometry);
+        if (geometryReason != null) {
+            return bail(geometryReason, drawsBefore);
         }
         final List<BakedQuad>[] faces = geometry.faces();
         final boolean layered = geometry.whiteColors() && whiteCurrentColor();
@@ -422,11 +429,7 @@ public final class DroppedItemInstancer {
         MESHES.clear();
     }
 
-    /**
-     * The template this stack and model draw from, captured on first use.
-     *
-     * @return the template, or {@code null} when the model has no quads in the {@code ITEM} format
-     */
+    /** Returns the captured template, or null for empty models or incompatible vertex data and lighting. */
     public static TemplateBuffer template(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
         final ItemMesh mesh = mesh(writer, colors, stack, model);
         return mesh == null ? null : mesh.base;
@@ -436,7 +439,7 @@ public final class DroppedItemInstancer {
     private static ItemMesh mesh(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
         final ItemModelGeometry geometry = FastLitItemDisplayListCache.isStableModel(model)
             ? modelGeometry(model) : ItemModelGeometry.sample(model);
-        return mesh(writer, colors, stack, model, geometry.faces());
+        return checkGeometry(geometry) == null ? mesh(writer, colors, stack, model, geometry.faces()) : null;
     }
 
     /** Returns the source owned by the existing item cache after the caller has checked model stability. */
@@ -469,42 +472,6 @@ public final class DroppedItemInstancer {
         mesh.base = base;
         captured++;
         return mesh;
-    }
-
-    private static boolean hasItemQuads(IBakedModel model) {
-        for (EnumFacing facing : FACINGS) {
-            if (!itemFormat(model.getQuads(null, facing, 0L))) {
-                return false;
-            }
-        }
-        return itemFormat(model.getQuads(null, null, 0L));
-    }
-
-    @SuppressWarnings("unchecked")
-    static List<BakedQuad>[] gatherItemQuads(IBakedModel model) {
-        final List<BakedQuad>[] faces = new List[FACINGS.length + 1];
-        for (int i = 0; i < FACINGS.length; i++) {
-            final List<BakedQuad> quads = model.getQuads(null, FACINGS[i], 0L);
-            if (!itemFormat(quads)) {
-                return null;
-            }
-            faces[i] = quads;
-        }
-        final List<BakedQuad> general = model.getQuads(null, null, 0L);
-        if (!itemFormat(general)) {
-            return null;
-        }
-        faces[FACINGS.length] = general;
-        return faces;
-    }
-
-    private static boolean itemFormat(List<BakedQuad> quads) {
-        for (BakedQuad quad : quads) {
-            if (!FastLitItemDisplayListCache.isItemFormat(quad)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -552,7 +519,7 @@ public final class DroppedItemInstancer {
         STACK,
         /** The model renders through its tile entity item stack renderer. */
         MODEL,
-        /** Forge's lit item path owns the draw. */
+        /** Forge must handle the model's lightmap or non-diffuse quads. */
         EMISSIVE,
         /** A mod is scaling item vertex alpha, so the captured colours would be stale. */
         ALPHA_OVERRIDE,
@@ -566,7 +533,7 @@ public final class DroppedItemInstancer {
          * The current draw changes vertex colors or model visibility outside the retained mesh.
          */
         DYNAMIC_VERTICES,
-        /** The model has no quads in the {@code ITEM} format. */
+        /** At least one quad uses a vertex layout other than {@code ITEM}. */
         FORMAT,
         /** No entity batch is open. */
         NOT_ALLOWED,
