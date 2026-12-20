@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -100,6 +101,52 @@ class LegacyCtmPropertiesTest {
                 zip.close();
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sandstone_normal", "red_sandstone_normal", "sandstone_smooth", "red_sandstone_smooth"})
+    void legacyTopRuleInfersOnlyAnExistingSpriteInItsNamespace(String name) throws Exception {
+        var values = new Properties();
+        values.setProperty("method", "top");
+        values.setProperty("connect", "tile");
+        values.setProperty("tiles", "0");
+        values.setProperty("faces", "sides");
+        var id = new ResourceLocation("mcpatcher/ctm/legacy/" + name + ".properties");
+        Path lower = directory.resolve("lower");
+        Path textures = lower.resolve("assets/minecraft/textures/blocks");
+        Files.createDirectories(textures);
+        Files.write(textures.resolve(name + ".png"), png());
+        Files.createDirectories(directory.resolve(ASSET_PATH));
+        Files.write(directory.resolve(ASSET_PATH + "0.png"), png());
+        var manager = manager(new FolderResourcePack(lower.toFile()));
+        manager.reloadResourcePack(new FolderResourcePack(directory.toFile()));
+
+        var rule = parse(values, id, manager);
+        assertNotNull(rule);
+        assertEquals(Set.of(new ResourceLocation("blocks/" + name)), rule.getMatchTilesSet());
+        assertEquals(List.of(sprite(0)), rule.getSpriteIds());
+        assertNull(parse(values, new ResourceLocation("other", id.getPath()), manager));
+        assertNull(parse(values, RULE, manager));
+        assertNull(parse(values, new ResourceLocation("optifine/ctm/" + name + ".properties"), manager));
+
+        values.setProperty("metadata", "0");
+        var narrowed = parse(values, id, manager);
+        assertEquals(rule.getMatchTilesSet(), narrowed.getMatchTilesSet());
+        assertTrue(narrowed.getMatchBlocksPredicate().test(Blocks.SANDSTONE.getStateFromMeta(0)));
+        assertFalse(narrowed.getMatchBlocksPredicate().test(Blocks.SANDSTONE.getStateFromMeta(1)));
+        assertNull(parse(values, RULE, manager));
+        var block = parse(values, new ResourceLocation("mcpatcher/ctm/block_sandstone.properties"), manager);
+        assertTrue(block.getMatchBlocksPredicate().test(Blocks.SANDSTONE.getStateFromMeta(0)));
+        assertFalse(block.getMatchBlocksPredicate().test(Blocks.STONE.getStateFromMeta(0)));
+        values.remove("metadata");
+
+        values.setProperty("matchTiles", "blocks/stone");
+        assertEquals(Set.of(new ResourceLocation("blocks/stone")), parse(values, id, manager).getMatchTilesSet());
+        values.setProperty("matchTiles", " ");
+        assertNull(parse(values, id, manager));
+        values.remove("matchTiles");
+        values.setProperty("matchBlocks", "stone");
+        assertNull(parse(values, id, manager).getMatchTilesSet());
     }
 
     @Test
