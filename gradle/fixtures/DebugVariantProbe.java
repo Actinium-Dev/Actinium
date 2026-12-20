@@ -25,10 +25,13 @@ import java.util.jar.JarFile;
 public final class DebugVariantProbe {
     public static void main(String[] arguments) throws Exception {
         boolean debug = Boolean.parseBoolean(arguments[0]);
-        Path startupConfig = Path.of("config", "actinium-options.json");
+        Path startupConfig = Path.of("config", "actinium-options.toml");
         Files.createDirectories(startupConfig.getParent());
         Files.writeString(startupConfig, """
-            {"debug":{"enable_redirector_debug":true,"enable_redirector_log_spam":true,"enable_redirector_class_dump":true}}
+            [debug]
+            enable_redirector_debug = true
+            enable_redirector_log_spam = true
+            enable_redirector_class_dump = true
             """);
         if (DebugEntrypoint.isAvailable() != debug) throw new AssertionError("Wrong variant entry");
         DebugEntrypoint.initializeEarly();
@@ -114,7 +117,7 @@ public final class DebugVariantProbe {
                 throw new AssertionError("Individual tool selection bypassed artifact capability");
             }
         }
-        String name = "diagnostic-selection-probe.json";
+        String name = "diagnostic-selection-probe.toml";
         Path file = Path.of("config", name);
         Files.deleteIfExists(file);
         try {
@@ -124,13 +127,15 @@ public final class DebugVariantProbe {
             options.debug.profilerTracyGpu = true;
             options.debug.renderDoc = true;
             options.debug.renderDocVulkanLayer = true;
-            options.debug.renderDocPath = "capture runtime";
+            String renderDocPath = "D:\\capture runtime\\renderdoc.dll";
+            options.debug.renderDocPath = renderDocPath;
             options.save();
+            if (!Files.isRegularFile(file)) throw new AssertionError("Missing saved configuration: " + file);
             var restored = SodiumGameOptions.load(name).debug;
             if (!restored.profilerTracy
                 || !restored.jfrRecording || !restored.profilerJvmMetrics || !restored.profilerTracyGpu
                 || !restored.renderDoc || !restored.renderDocVulkanLayer
-                || !restored.renderDocPath.equals(options.debug.renderDocPath)) {
+                || !renderDocPath.equals(restored.renderDocPath)) {
                 throw new AssertionError("Saved diagnostic choices were lost");
             }
             if (restored.collectCpuProfiles() != debug) {

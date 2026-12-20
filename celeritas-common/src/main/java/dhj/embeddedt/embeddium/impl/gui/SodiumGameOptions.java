@@ -5,7 +5,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import com.google.gson.JsonSyntaxException;
 import com.google.gson.annotations.SerializedName;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
@@ -21,20 +20,15 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
-import java.io.Reader;
 import java.lang.reflect.Modifier;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     private static final Logger LOGGER = LogManager.getLogger();
-
-    private static final String DEFAULT_FILE_NAME = "actinium-options.json";
-    private static final List<String> LEGACY_FILE_NAMES = List.of("embeddium-options.json");
 
     /** Retained for older configuration files; page availability follows the artifact. */
     public boolean enableDebugTab = false;
@@ -67,11 +61,11 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
     private boolean readOnly;
 
-    private Path configPath;
+    private GameOptionsFile file;
 
     public static SodiumGameOptions defaults() {
         var options = new SodiumGameOptions();
-        options.configPath = getConfigPath(DEFAULT_FILE_NAME);
+        options.file = new GameOptionsFile(Paths.get("config", GameOptionsFile.FILE_NAME));
 
         return options;
     }
@@ -92,12 +86,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         LOGGER.info("Flushed changes to Actinium configuration");
     }
 
-    private static SodiumGameOptions read(Reader reader) {
-        JsonObject json = GSON.fromJson(reader, JsonObject.class);
-        if (json == null) {
-            throw new JsonSyntaxException("Expected a configuration object");
-        }
-
+    private static SodiumGameOptions read(JsonObject json) {
         SodiumGameOptions config = GSON.fromJson(json, SodiumGameOptions.class);
         if (!(json.get("advanced") instanceof JsonObject advanced && advanced.has("ignore_framebuffer_errors"))) {
             config.advanced.ignoreFramebufferErrors = config.debug.ignoreFramebufferErrors;
@@ -481,19 +470,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             throw new IllegalStateException("Config file is read-only");
         }
 
-        Path dir = config.configPath.getParent();
-
-        if (!Files.exists(dir)) {
-            Files.createDirectories(dir);
-        } else if (!Files.isDirectory(dir)) {
-            throw new IOException("Not a directory: " + dir);
-        }
-
-        Path tempPath = config.configPath.resolveSibling(config.configPath.getFileName() + ".tmp");
-
-        Files.writeString(tempPath, GSON.toJson(config));
-
-        Files.move(tempPath, config.configPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        config.file.write(GSON.toJsonTree(config).getAsJsonObject());
     }
 
     public enum GraphicsQuality implements TextProvider {
@@ -548,7 +525,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
     private static final Gson GSON = new GsonBuilder()
             .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
-            .setPrettyPrinting()
+            .serializeNulls()
             .excludeFieldsWithModifiers(Modifier.PRIVATE)
             .create();
 
@@ -592,31 +569,24 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public static SodiumGameOptions load() {
-        return load(DEFAULT_FILE_NAME);
+        return load(GameOptionsFile.FILE_NAME);
     }
 
     public static SodiumGameOptions load(String name) {
-        Path path = getConfigPath(name);
-        Path readPath = getReadPath(name, path);
+        Path path = Paths.get("config", name);
+        GameOptionsFile file = new GameOptionsFile(path);
         SodiumGameOptions config;
-
-        if (Files.exists(readPath)) {
-            try (Reader reader = Files.newBufferedReader(readPath)) {
-                config = read(reader);
-            } catch (IOException e) {
-                throw new RuntimeException("Could not parse config", e);
-            } catch (JsonSyntaxException e) {
-                LOGGER.error("Could not parse {}; using read-only default settings", readPath, e);
-                config = new SodiumGameOptions();
+        try {
+            config = read(file.read());
+            if (file.isMigrationPending()) {
                 config.setReadOnly();
             }
-        } else {
+        } catch (IOException | RuntimeException | LinkageError e) {
+            LOGGER.error("Could not load {}; using read-only default settings", path, e);
             config = new SodiumGameOptions();
+            config.setReadOnly();
         }
-
-        config.configPath = path;
-
-        // TODO Embeddium: Remove the field completely in 0.4
+        config.file = file;
         config.notifications.forceDisableDonationPrompts = false;
 
         if (config.advanced.streamingUploadStrategy == null) {
@@ -639,37 +609,22 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             config.performanceIndicator.rows = new ArrayList<>(PerformanceIndicatorSettings.DEFAULT_ROWS);
         }
 
+        for (var values : List.of(config.performance.deferredBlockIds, config.performance.entityShadowReplayExcludedClasses,
+                config.performance.glowDepthReplayExcludedClasses, config.performanceIndicator.rows)) {
+            if (values.removeIf(Objects::isNull)) {
+                LOGGER.warn("Removed null list entries from configuration for {}", path);
+            }
+        }
+
         try {
-            if (!config.isReadOnly()) {
+            if (!config.isReadOnly() && file.shouldWriteAfterLoad()) {
                 config.writeChanges();
-                if (!readPath.equals(path)) {
-                    LOGGER.info("Migrated Actinium configuration from {} to {}", readPath.getFileName(), path.getFileName());
-                }
             }
         } catch (IOException e) {
             throw new RuntimeException("Couldn't update config file", e);
         }
 
         return config;
-    }
-
-    private static Path getReadPath(String name, Path defaultPath) {
-        if (Files.exists(defaultPath) || !DEFAULT_FILE_NAME.equals(name)) {
-            return defaultPath;
-        }
-
-        for (String legacyFileName : LEGACY_FILE_NAMES) {
-            Path legacyPath = getConfigPath(legacyFileName);
-            if (Files.exists(legacyPath)) {
-                return legacyPath;
-            }
-        }
-
-        return defaultPath;
-    }
-
-    private static Path getConfigPath(String name) {
-        return Paths.get("config", name);
     }
 
     @Deprecated
@@ -686,6 +641,6 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
     }
 
     public String getFileName() {
-        return this.configPath.getFileName().toString();
+        return this.file.path.getFileName().toString();
     }
 }

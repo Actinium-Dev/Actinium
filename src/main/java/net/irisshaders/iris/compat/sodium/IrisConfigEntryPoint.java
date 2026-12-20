@@ -112,6 +112,7 @@ public final class IrisConfigEntryPoint {
 
         OptionGroup group = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(MOD_ID, "shadow"))
+                .setName(TextComponent.translatable("options.actinium.group.shadow"))
                 .add(shadow)
                 .add(angle)
                 .add(horizon)
@@ -140,6 +141,7 @@ public final class IrisConfigEntryPoint {
 
         OptionGroup cacheGroup = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(MOD_ID, "shader_cache"))
+                .setName(TextComponent.translatable("options.actinium.group.shader_cache"))
                 .add(saveCompiled)
                 .add(precompile)
                 .build();

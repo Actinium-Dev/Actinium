@@ -34,11 +34,7 @@ def debugShadow = tasks.register('debugShadowRemapJar', shadowType) {
     destinationDirectory.set(layout.buildDirectory.dir('intermediates/debug/shadow'))
     configurations.set([project.configurations.shadowBundle])
     from(tasks.named('remapDebugJar').map { zipTree(it.archiveFile) })
-    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
-    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
-    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
-    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
-    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    project.ext.relocateActiniumLibraries(delegate)
     filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
     manifest.inheritFrom(debugJar.get().manifest)
@@ -135,11 +131,7 @@ tasks.register('debugDevShadowJar', shadowType) {
             path = 'META-INF/licenses/jgdt/' + name
         }
     }
-    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
-    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
-    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
-    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
-    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    project.ext.relocateActiniumLibraries(delegate)
     filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
     manifest.attributes('Implementation-Version': project.version, 'Actinium-Debug': 'true', 'Multi-Release': 'true')

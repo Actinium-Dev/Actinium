@@ -23,17 +23,17 @@ public final class ResourcePackOptionPage {
         var group = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create("actinium", "resource_pack_features"))
                 .add(toggle(options, "connected_textures", true, s -> s.connectedTextures, (s, v) -> s.connectedTextures = v))
-                .add(toggle(options, "natural_textures", true, s -> s.naturalTextures, (s, v) -> s.naturalTextures = v))
                 .add(toggle(options, "ctm_mod_textures", true, s -> s.ctmModTextures, (s, v) -> s.ctmModTextures = v))
                 .add(toggle(options, "ctm_connect_inside", false, s -> s.ctmConnectInside, (s, v) -> s.ctmConnectInside = v))
+                .add(toggle(options, "natural_textures", true, s -> s.naturalTextures, (s, v) -> s.naturalTextures = v))
+                .add(toggle(options, "extended_textures", true, s -> s.extendedTextures, (s, v) -> s.extendedTextures = v))
                 .add(toggle(options, "emissive", true, s -> s.emissive, (s, v) -> s.emissive = v))
                 .add(toggle(options, "cit", true, s -> s.cit, (s, v) -> s.cit = v))
                 .add(toggle(options, "custom_colors", true, s -> s.customColors, (s, v) -> s.customColors = v))
                 .add(toggle(options, "random_entities", true, s -> s.randomEntities, (s, v) -> s.randomEntities = v))
-                .add(toggle(options, "custom_sky", true, s -> s.customSky, (s, v) -> s.customSky = v))
-                .add(toggle(options, "extended_textures", true, s -> s.extendedTextures, (s, v) -> s.extendedTextures = v))
-                .add(toggle(options, "custom_guis", true, s -> s.customGuis, (s, v) -> s.customGuis = v))
                 .add(toggle(options, "custom_entity_models", true, s -> s.customEntityModels, (s, v) -> s.customEntityModels = v))
+                .add(toggle(options, "custom_sky", true, s -> s.customSky, (s, v) -> s.customSky = v))
+                .add(toggle(options, "custom_guis", true, s -> s.customGuis, (s, v) -> s.customGuis = v))
                 .build();
         return new OptionPage(OptionIdentifier.create("actinium", "resource_packs"),
                 TextComponent.translatable("options.actinium.resource_packs"), ImmutableList.of(group));
