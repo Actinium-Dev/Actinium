@@ -48,6 +48,7 @@ public final class VulkanSwapchain implements AutoCloseable {
         device = queue.getDevice();
         physical = device.getPhysicalDevice();
         family = source.presentationQueueFamily();
+        VulkanDevices.logSelection(device, family);
         presentFences = source.swapchainMaintenanceEnabled();
         var instanceCaps = physical.getCapabilities();
         var caps = device.getCapabilities();

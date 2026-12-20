@@ -111,11 +111,7 @@ final class SwapchainDevice implements AutoCloseable {
 
     private void selectDevice(MemoryStack stack) {
         IntBuffer count = stack.ints(0);
-        check(vkEnumeratePhysicalDevices(instance, count, null), "count physical devices");
-        var adapters = stack.mallocPointer(count.get(0));
-        check(vkEnumeratePhysicalDevices(instance, count, adapters), "enumerate physical devices");
-        while (adapters.hasRemaining()) {
-            var gpu = new VkPhysicalDevice(adapters.get(), instance);
+        for (var gpu : VulkanDevices.enumerate(instance)) {
             if (!extension(gpu, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
             if (maintenance) {
                 if (!extension(gpu, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) continue;
