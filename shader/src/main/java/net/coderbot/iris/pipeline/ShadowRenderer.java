@@ -599,13 +599,12 @@ public class ShadowRenderer {
                 Entity entity = (Entity) renderedEntitiesListArray[entityIndex];
 				renderManager.renderEntityStatic(entity, tickDelta, false);
 			}
+			renderedShadowEntities = renderedEntitiesList.size();
 		} finally {
+			renderedEntitiesList.clear();
 			// The batch hook can fail after setup has entered the entity phase.
 			if (entityShadowPhaseActive) teardownEntityShadowState();
 		}
-
-		renderedShadowEntities = renderedEntitiesList.size();
-		renderedEntitiesList.clear();
 
 		profiler.endSection();
 	}

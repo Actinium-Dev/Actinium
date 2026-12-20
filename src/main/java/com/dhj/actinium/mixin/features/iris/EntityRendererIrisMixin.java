@@ -30,6 +30,7 @@ import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.Program;
+import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.SkyRenderDistance;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
@@ -112,6 +113,18 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             } else {
                 TranslucencyLayers.INSTANCE.renderNested(() -> original.call(pass, partialTicks, finishTimeNano));
             }
+        } catch (Throwable failure) {
+            // Nested views share the outer pipeline. Only its owner can abandon the frame.
+            if (outerPass && Iris.enabled) {
+                try {
+                    if (Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline) {
+                        pipeline.abortLevelRendering();
+                    }
+                } catch (Throwable cleanup) {
+                    if (cleanup != failure) failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
         } finally {
             try {
                 if (layerFrame) {

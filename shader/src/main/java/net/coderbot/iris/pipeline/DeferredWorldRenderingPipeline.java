@@ -74,6 +74,7 @@ import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
+import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.TextureType;
@@ -2201,6 +2202,54 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return flippedAfterTranslucent;
 	}
 
+	/**
+	 * A failed world pass skips final composition. The crash GUI can draw immediately, before
+	 * another frame calls checkWorld(). Stop matching world programs before releasing the pass
+	 * or its blend and texture callbacks can select a gbuffer again.
+	 */
+	public void abortLevelRendering() {
+		if (!isRenderingWorld && !isRenderingFullScreenPass) {
+			return;
+		}
+		ModelDrawInputs.invalidateCurrent();
+		isRenderingWorld = false;
+		isRenderingShadow = false;
+		isRenderingFullScreenPass = false;
+		isPostChain = false;
+		phase = WorldRenderingPhase.NONE;
+		overridePhase = null;
+		programMatch.clear();
+		try {
+			beginPass(null);
+		} finally {
+			current = null;
+			try {
+				resetInterruptedPass();
+			} finally {
+				MinecraftFramebufferHelper.restoreMainFramebuffer(true);
+			}
+		}
+	}
+
+	// A fullscreen pass can own uniforms and overrides without a current gbuffer pass.
+	// The crash screen must be able to write color and depth before the next world starts.
+	static void resetInterruptedPass() {
+		DepthColorStorage.unlockDepthColor();
+		BlendModeOverride.restore();
+		AlphaTestOverride.restore();
+		GLSMDepthStencilAlpha.glDepthMask(true);
+		GLSMBlend.glColorMask(true, true, true, true);
+		Program.unbind();
+		try {
+			for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
+				GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
+				GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+			}
+		} finally {
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+		}
+	}
+
 	@Override
 	public void finalizeLevelRendering() {
         IrisGlDebug.check("level:finalize:start");
@@ -2272,14 +2321,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             try {
                 GpuTimings.end(finalizeToken);
             } finally {
-                try {
-                    RenderProfiling.endCpu(finalizeCpuToken);
-                } finally {
-                    if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
-                    isRenderingFullScreenPass = false;
-                }
+                RenderProfiling.endCpu(finalizeCpuToken);
             }
         }
+        // Only successful composition releases ownership here. On failure the outer
+        // renderWorldPass guard still needs to restore the main framebuffer and viewport.
+        if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
+        isRenderingFullScreenPass = false;
         IrisGlDebug.check("level:finalized");
     }
 

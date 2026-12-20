@@ -345,79 +345,77 @@ public class CompositeRenderer {
         GLStateManager.disableBlend();
         GLStateManager.disableAlphaTest();
 
-		FullScreenQuadRenderer.INSTANCE.begin();
-
-		for (Pass renderPass : passes) {
-            try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, textureStage.name(), false)) {
-                boolean ranCompute = false;
-                for (ComputeProgram computeProgram : renderPass.computes) {
-                    if (computeProgram != null) {
-                        ranCompute = true;
-                        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-                        computeProgram.use();
-                        ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
-                        this.customUniforms.push(computeProgram);
-                        computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+        try (FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass()) {
+            for (Pass renderPass : passes) {
+                try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, textureStage.name(), false)) {
+                    boolean ranCompute = false;
+                    for (ComputeProgram computeProgram : renderPass.computes) {
+                        if (computeProgram != null) {
+                            ranCompute = true;
+                            final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+                            computeProgram.use();
+                            ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
+                            this.customUniforms.push(computeProgram);
+                            computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                        }
                     }
-                }
 
-                if (ranCompute) {
-                    RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-                    IrisGlDebug.check("composite:compute-barrier");
-                }
-
-                Program.unbind();
-
-                if (renderPass instanceof ComputeOnlyPass) {
-                    continue;
-                }
-
-                if (!renderPass.mipmappedBuffers.isEmpty()) {
-                    IrisGlDebug.markStage("composite:mipmap");
-                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-                    for (int index : renderPass.mipmappedBuffers) {
-                        setupMipmapping(CompositeRenderer.this.renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                    if (ranCompute) {
+                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                        IrisGlDebug.check("composite:compute-barrier");
                     }
+
+                    Program.unbind();
+
+                    if (renderPass instanceof ComputeOnlyPass) {
+                        continue;
+                    }
+
+                    if (!renderPass.mipmappedBuffers.isEmpty()) {
+                        IrisGlDebug.markStage("composite:mipmap");
+                        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+
+                        for (int index : renderPass.mipmappedBuffers) {
+                            setupMipmapping(CompositeRenderer.this.renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                        }
+                    }
+
+                    final float scaledWidth = renderPass.viewWidth * renderPass.viewportScale.scale();
+                    final float scaledHeight = renderPass.viewHeight * renderPass.viewportScale.scale();
+                    final float viewportX = renderPass.viewWidth * renderPass.viewportScale.viewportX();
+                    final float viewportY = renderPass.viewHeight * renderPass.viewportScale.viewportY();
+                    GLSMRasterizer.glViewport((int) viewportX, (int) viewportY, (int) scaledWidth, (int) scaledHeight);
+
+                    IrisGlDebug.markStage("composite:draw");
+                    if (renderPass.preRasterCompute != null) {
+                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
+                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
+                            renderPass.viewWidth, renderPass.viewHeight, customUniforms);
+                    }
+                    renderPass.framebuffer.bind();
+                    IrisGlDebug.check("composite:bind-fbo");
+                    applyBlendOverrides(renderPass);
+                    renderPass.program.use();
+                    ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+                    IrisGlDebug.check("composite:use-program");
+
+                    this.customUniforms.push(renderPass.program);
+                    IrisGlDebug.check("composite:uniforms");
+                    IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
+                    IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
+                    IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
+                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
+                    FullScreenQuadRenderer.uploadCompositeMatrices();
+                    IrisGlDebug.check("composite:matrices");
+
+                    quad.renderQuad();
+                    IrisGlDebug.check("composite:render-quad");
+                    IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
+                    restoreBlendOverrides(renderPass);
                 }
-
-                final float scaledWidth = renderPass.viewWidth * renderPass.viewportScale.scale();
-                final float scaledHeight = renderPass.viewHeight * renderPass.viewportScale.scale();
-                final float viewportX = renderPass.viewWidth * renderPass.viewportScale.viewportX();
-                final float viewportY = renderPass.viewHeight * renderPass.viewportScale.viewportY();
-                GLSMRasterizer.glViewport((int) viewportX, (int) viewportY, (int) scaledWidth, (int) scaledHeight);
-
-                IrisGlDebug.markStage("composite:draw");
-                if (renderPass.preRasterCompute != null) {
-                    renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                        renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                        renderPass.viewWidth, renderPass.viewHeight, customUniforms);
-                }
-                renderPass.framebuffer.bind();
-                IrisGlDebug.check("composite:bind-fbo");
-                applyBlendOverrides(renderPass);
-                renderPass.program.use();
-                ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-                IrisGlDebug.check("composite:use-program");
-
-                this.customUniforms.push(renderPass.program);
-                IrisGlDebug.check("composite:uniforms");
-                IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
-                IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
-                IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
-                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
-                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                FullScreenQuadRenderer.uploadCompositeMatrices();
-                IrisGlDebug.check("composite:matrices");
-
-                FullScreenQuadRenderer.INSTANCE.renderQuad();
-                IrisGlDebug.check("composite:render-quad");
-                IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
-                restoreBlendOverrides(renderPass);
             }
-		}
-
-		FullScreenQuadRenderer.end();
+        }
 
         IrisGlDebug.check("composite:end");
         MinecraftFramebufferHelper.bindMainFramebuffer(true);
