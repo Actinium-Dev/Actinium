@@ -31,7 +31,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
+class DrawableContextIntegrationTest extends OutlandsDisplayFixture {
     private static final Object DISPLAY_TOKEN = new Object();
 
     @BeforeEach

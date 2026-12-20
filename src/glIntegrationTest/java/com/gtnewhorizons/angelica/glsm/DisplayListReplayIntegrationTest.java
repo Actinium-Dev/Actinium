@@ -20,7 +20,7 @@ import java.nio.ShortBuffer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture {
+class DisplayListReplayIntegrationTest extends OutlandsDisplayFixture {
     private int list;
     private int vao;
     private int ebo;
