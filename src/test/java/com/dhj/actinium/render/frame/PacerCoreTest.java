@@ -19,6 +19,7 @@ import static com.dhj.actinium.render.frame.PacerTestClock.cpuHighNanos;
 import static com.dhj.actinium.render.frame.PacerTestClock.driverPaced;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PacerCoreTest {
@@ -55,6 +56,111 @@ class PacerCoreTest {
         core.presentGenerated(0, 1, () -> clock.now += MS);
         assertEquals(MS, clock.now);
         assertEquals(0, clock.parks);
+    }
+
+    @Test
+    void aLateFirstImageSpreadsTheRestOfTheBatchOverTheRemainingBudget() {
+        Rig rig = new Rig(0, false, 50);
+        rig.frame(MS);
+        rig.frame(MS);
+        long lastReal = rig.frame(MS);
+        rig.core.beginFrame(rig.time.now);
+        rig.core.markFrameStart(rig.time.now);
+        rig.time.now += MS;
+        LongList swaps = new LongArrayList();
+        for (int i = 0; i < 3; i++) {
+            rig.core.presentGenerated(i, 3, () -> swaps.add(rig.time.now));
+        }
+        long real = rig.core.beforePresent(rig.time.now, 0);
+        swaps.add(real);
+        long spacing = (real - swaps.getLong(0)) / 3;
+        assertTrue(spacing > 0);
+        for (int i = 1; i < swaps.size(); i++) {
+            assertEquals(spacing, swaps.getLong(i) - swaps.getLong(i - 1), PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+        }
+        assertEquals(cadenceNanos(rig.core), real - lastReal, PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+    }
+
+    @Test
+    void aFailedSwapDoesNotChargeDriverWaitToTheNextCpuEstimate() {
+        Rig rig = new Rig(0, false, 50);
+        rig.frame(MS);
+        rig.core.beginFrame(rig.time.now);
+        rig.core.markFrameStart(rig.time.now);
+        rig.time.now += MS;
+        assertThrows(IllegalStateException.class, () -> rig.core.presentGenerated(0, 1, () -> {
+            rig.time.now += 4 * MS;
+            throw new IllegalStateException("Driver rejected the window swap");
+        }));
+        rig.core.beforePresent(rig.time.now, 0);
+        rig.core.beginFrame(rig.time.now);
+
+        assertEquals(MS, cpuHighNanos(rig.core));
+    }
+
+    @Test
+    void aBlockingSwapOnlyLeavesTheRemainingTimeForSubsequentImages() {
+        Rig rig = new Rig(0, false, 50);
+        rig.frame(MS);
+        rig.core.beginFrame(rig.time.now);
+        rig.core.markFrameStart(rig.time.now);
+        rig.time.now += MS;
+        rig.generatedSwap(0, 2, 0);
+        rig.generatedSwap(1, 2, 0);
+        long start = rig.core.beforePresent(rig.time.now, 0);
+
+        rig.core.beginFrame(start);
+        rig.core.markFrameStart(rig.time.now);
+        rig.time.now += MS;
+        long first = rig.generatedSwap(0, 2, 3 * MS);
+        long second = rig.generatedSwap(1, 2, 0);
+        long real = rig.core.beforePresent(rig.time.now, 0);
+
+        assertEquals(cadenceNanos(rig.core), real - start, PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+        assertEquals(real - second, second - first, 2 * PacerSleeper.MIN_SPIN_FLOOR_NANOS);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"30,1", "20,2", "15,3", "15,1"})
+    void aVsyncSwapHasTimeToReachItsRefreshSlot(int cap, int generated) {
+        Rig rig = new Rig(P60, true, cap);
+        int lockedBatches = 0;
+        for (int batch = 0; batch < 12; batch++) {
+            int parks = rig.time.parks;
+            long interval = rig.vsyncBatch(generated);
+            if (rig.core.locked()) {
+                lockedBatches++;
+                assertEquals(cadenceNanos(rig.core), interval);
+                if (cadenceNanos(rig.core) == (generated + 1L) * P60) {
+                    assertEquals(parks, rig.time.parks, "all available slots are already paced by the driver");
+                }
+            }
+        }
+        assertTrue(lockedBatches > 1);
+    }
+
+    @Test
+    void aBatchWithoutInterpolationStillHonorsTheRealFrameCap() {
+        Rig rig = new Rig(P60, true, 30);
+        for (int i = 0; i < 12; i++) rig.vsyncBatch(1);
+        assertTrue(rig.core.locked());
+        assertEquals(cadenceNanos(rig.core), rig.vsyncBatch(0));
+        assertEquals(cadenceNanos(rig.core), rig.vsyncBatch(0));
+    }
+
+    @Test
+    void renderAheadWaitsAreCountedAsGpuTimeWithoutBringingTheNextFrameForward() {
+        Rig rig = new Rig(0, false, 50);
+        rig.frame(MS);
+        rig.core.beginFrame(rig.time.now);
+        rig.core.markFrameStart(rig.time.now);
+        rig.time.now += 5 * MS;
+        rig.core.onRenderAheadWait(4 * MS);
+        rig.core.beforePresent(rig.time.now, 0);
+        rig.core.onGpuWait(2 * MS);
+        rig.core.beginFrame(rig.time.now);
+        assertEquals(MS, cpuHighNanos(rig.core));
+        assertEquals(6 * MS, rig.core.lastGpuWaitNanos());
     }
 
     @Test
@@ -377,6 +483,31 @@ class PacerCoreTest {
             time.now = present;
             presents.add(present);
             return present;
+        }
+
+        long generatedSwap(int index, int count, long driverWait) {
+            core.presentGenerated(index, count, () -> time.now += driverWait);
+            return time.now;
+        }
+
+        long vsyncBatch(int generated) {
+            long start = time.now;
+            core.beginFrame(start);
+            core.markFrameStart(time.now);
+            time.now += MS;
+            for (int i = 0; i < generated; i++) {
+                core.presentGenerated(i, generated, this::swapAtVblank);
+            }
+            long submitted = core.beforePresent(time.now, 0);
+            swapAtVblank();
+            core.onGateSample(time.now - submitted, time.now);
+            return time.now - start;
+        }
+
+        private void swapAtVblank() {
+            // The driver must receive the submission before a refresh to use that slot.
+            long ready = time.now + MS / 4;
+            time.now = (ready / P60 + 1) * P60;
         }
 
         void feed(long gateEndNanos, long durationNanos, long atNanos) {

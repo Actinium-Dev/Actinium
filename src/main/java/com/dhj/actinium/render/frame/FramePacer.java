@@ -6,20 +6,15 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend.GateSample;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
-/**
- * Owns the frame cadence when the driver cannot be trusted to provide one.
- *
- * <p>The pacer runs once per frame at the vanilla {@code Thread.yield()} site, reads the gate sample recorded around
- * the last presentation, and decides whether the driver is blocking on vblank. When it is, the pacer stops adding its
- * own delay and lets the driver own the cadence. When it is not, the pacer wakes the main thread just before the next
- * vblank so the wait happens in user space instead of inside the swap call.
- */
+/** Coordinates real and generated swaps using the window's refresh period and measured driver waits. */
 public final class FramePacer {
 
     interface Backend {
@@ -163,12 +158,24 @@ public final class FramePacer {
         return core.lastPresentIntervalNanos();
     }
 
+    /** Accounts for GPU fences at the start of the game loop, after the next CPU frame has already started. */
+    public static void awaitRenderAhead(RenderAheadManager queue, int limit) {
+        long start = nanoTime();
+        queue.startFrame(limit);
+        core.onRenderAheadWait(nanoTime() - start);
+    }
+
     /** Swaps a generated image without polling events or advancing the real-frame clock. */
     public static void swapGenerated(int index, int count) {
         core.presentGenerated(index, count, GLStateManager::swapBuffers);
     }
 
-    /** Sleeps until the scheduled presentation time so the swap call itself does not carry the wait. */
+    /** Includes a second display backend in the real frame's pacing budget. */
+    public static boolean swapGenerated(int index, int count, BooleanSupplier swap) {
+        return core.tryPresentGenerated(index, count, swap);
+    }
+
+    /** Reserves the last presentation slot for Minecraft's real image. */
     public static void beforePresent() {
         core.beforePresent(nanoTime(), GLSMFramebuffer.takeFirstClearBlockNanos());
     }
