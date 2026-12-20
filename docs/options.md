@@ -3,6 +3,26 @@
 记录 Actinium 自有 GUI 选项及其实现位置。选项模型与页面框架来自
 `celeritas-common`，页面以 `OptionIdentifier` 绑定到 `SodiumGameOptions` 的持久化字段。
 
+## 主配置文件
+
+视频设置保存在 `config/actinium-options.toml`。手动编辑前请退出客户端，按分组查找选项。
+例如，`performance.deferred_block_ids` 对应 `[performance]` 下的 `deferred_block_ids`。
+
+```toml
+[performance]
+deferred_block_ids = ["example:machine"]
+
+[performance_indicator]
+enabled = true
+rows = ["fps"]
+```
+
+首次启动时，若 TOML 文件尚未创建，Actinium 会优先导入同目录的 `actinium-options.json`，
+缺少该文件时读取 `embeddium-options.json`。若存在 `actinium-options.json5`，其中明确设置的
+Redirector、LWJGL 和 RenderDoc 启动调试项会覆盖同名值。迁移完成后保留旧文件，后续启动和游戏内保存都使用 TOML。
+
+解析失败时，客户端会记录错误，使用只读的默认设置并保留原文件。修正配置后重启客户端即可恢复保存。
+
 ## 选项的组织方式
 
 - 持久化字段：`celeritas-common` 的 `dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions`，
@@ -223,11 +243,11 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 
 | 选项 | 字段与默认值 | 实现位置 |
 | --- | --- | --- |
-| 实体批处理（`actinium:entity_batching`，需重启） | `performance.enableEntityBatching`，默认 `true`，JSON 键 `performance.enable_entity_batching` | `rendering/tesr/TesrBrackets.renderTileEntity` 决定方块实体渲染器是否进入批处理括号；`ModelPartBatcher.begin` 在既无实例化能力又无延迟管线时把本次批处理标为不活跃；`ModelRendererIrisMixin.actinium$drawModel` 先请求 `ModelPartBatcher.partDraw`，被拒绝才走模型渲染器路径；`DroppedItemInstancer.renderItemPart` 在批处理未激活时以 `BailReason.NOT_ALLOWED` 交回原版 |
+| 实体批处理（`actinium:entity_batching`，需重启） | `performance.enableEntityBatching`，默认 `true`，TOML 键 `performance.enable_entity_batching` | `rendering/tesr/TesrBrackets.renderTileEntity` 决定方块实体渲染器是否进入批处理括号；`ModelPartBatcher.begin` 在既无实例化能力又无延迟管线时把本次批处理标为不活跃；`ModelRendererIrisMixin.actinium$drawModel` 先请求 `ModelPartBatcher.partDraw`，被拒绝才走模型渲染器路径；`DroppedItemInstancer.renderItemPart` 在批处理未激活时以 `BailReason.NOT_ALLOWED` 交回原版 |
 | 立方体实例化（`actinium:cube_instancing`，需重启，仅在实体批处理开启时可用） | `performance.enableCubeInstancing`，默认 `true` | `rendering/tesr/ModelBoxCapture` 把 `ModelBox` 捕获成 `CubeParams`，`ModelPartBatcher` 用 `Instancing.CUBE` 变体按 `a_CubeMid` 与 `a_CubeDelta` 重建 UV 与法线；关闭时部件走 `Instancing.TEMPLATE` 模板 |
 | 实体纹理图集（`actinium:entity_texture_atlas`，需重启，仅在立方体实例化可用时） | `performance.enableEntityTextureAtlas`，默认 `true` | `rendering/tesr/EntityTextureAtlas` 分配图集槽，`ModelPartBatcher.atlasSlotFor` 只给能走立方体实例化的普通材质分配；glint、overlay 与自定义着色器材质继续各自绑定纹理 |
 | 实体阴影回放（`actinium:entity_shadow_replay`，需重启，仅在实体批处理开启时可用） | `performance.enableEntityShadowReplay`，默认 `false` | `rendering/tesr/EntityShadowReplay` 记录阴影 pass 的实体调用，主视图由 `EntityShadowBatcher` 重放模型、火焰与延迟 overlay，不重跑渲染器 |
-| 阴影回放排除类（编辑按钮） | `performance.entityShadowReplayExcludedClasses`，默认 `twilightforest.entity.passive.EntityTFMobileFirefly` 与 `gregtech.common.entity.EntityDrone` | `EntityShadowReplayExcludedClassesScreen` 编辑列表，`EntityShadowReplay` 按类名判断排除；配置文件里显式写 `null` 时装载路径恢复默认列表 |
+| 阴影回放排除类（编辑按钮） | `performance.entityShadowReplayExcludedClasses`，默认 `twilightforest.entity.passive.EntityTFMobileFirefly` 与 `gregtech.common.entity.EntityDrone` | `EntityShadowReplayExcludedClassesScreen` 编辑列表，`EntityShadowReplay` 按类名判断排除；省略该项时使用默认列表，写入 `[]` 可清空列表 |
 | 物品渲染缓存上限（滑杆 256~1024，步长 64） | `performance.itemRendererCacheSize`，默认 `512` | `rendering/items/ItemPropCache` 按条目数限制掉落物网格缓存，每次插入读取当前值；`DroppedItemInstancer` 用 `AngelicaConfig::itemRendererCacheSize` 建缓存 |
 
 ### 与模型渲染器批处理的分工
@@ -245,7 +265,7 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 
 ### 世界物品光效（`quality.glintWorld`）
 
-质量页的 `actinium:glint_world` 绑定 `SodiumGameOptions.quality.glintWorld`（JSON 键
+质量页的 `actinium:glint_world` 绑定 `SodiumGameOptions.quality.glintWorld`（TOML 键
 `quality.glint_world`），默认 `true`。读取入口是 `AngelicaConfig.glintWorld()`，
 `rendering/items/ItemGlint` 的 `eligible` 与 `needsImmediateBase` 用它决定世界内物品的附魔光效是否
 进入批处理光效路径；`eligible` 为 `false` 时 `ItemGlint.begin` 直接返回。
@@ -311,8 +331,8 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 `options.actinium.gpuCullingMode.{tooltip,cpu_only,compute}`，六份 lang 文件均已登记。
 
 `Actinium.onInit` 在图形上下文就绪后检查后端能力。缺少间接多重绘制时，配置中的 `INDIRECT` 改为
-`DIRECT`；缺少 GPU 剔除所需能力时，`COMPUTE` 改为 `CPU_ONLY`。值有变化且配置可写时保存到
-`config/actinium-options.json`。高级页恢复默认时同样检查设备能力。临时指定多重绘制模式的系统属性只影响本次运行。
+`DIRECT`；缺少 GPU 剔除所需能力时，`COMPUTE` 改为 `CPU_ONLY`。这些调整在内存中生效。手动选择的模式保存在
+`config/actinium-options.toml`。高级页恢复默认时同样检查设备能力。临时指定多重绘制模式的系统属性只影响本次运行。
 
 选项的可选性由 `GpuCulling::isAvailable` 决定：间接多重绘制、计算着色器与 SSBO 任一缺失时
 整项禁用，`CPU_ONLY` 不受影响。`CPU_ONLY` 下 `getRegionBatch` 仍走
@@ -330,7 +350,7 @@ section metadata 仅在 compute 可用且启用时发布，CPU 路径不为每�
 
 ## 延迟方块（`performance.deferred_block_ids`）
 
-质量页的延迟捕获方块编辑入口对应 `SodiumGameOptions.performance.deferredBlockIds`，JSON 数组键为
+质量页的延迟捕获方块编辑入口对应 `SodiumGameOptions.performance.deferredBlockIds`，TOML 数组键为
 `performance.deferred_block_ids`，默认空数组。编辑页接收以逗号或空白分隔的 `namespace:block`，
 保存时校验格式、去重并保留输入顺序；取消与 Escape 不保存，调整窗口大小保留草稿。
 
@@ -348,7 +368,7 @@ section metadata 仅在 compute 可用且启用时发布，CPU 路径不为每�
 ## 性能指示器
 
 General 页 INDICATORS 组提供性能指示器总开关与独立设置界面入口。配置保存在
-`config/actinium-options.json` 的 `performance_indicator` 段：`enabled` 默认 `false`，
+`config/actinium-options.toml` 的 `performance_indicator` 段：`enabled` 默认 `false`，
 `refresh_interval_millis` 默认 `500`，`rows` 默认 `["fps"]`。界面左列是启用行，右列是候选项，
 支持左列内拖动排序、右到左启用和左到右移除。布局只保存启用行，右列由六类指标减去启用行生成，
 因此每类最多出现一次。Save 写入草稿，Cancel 和 Escape 放弃草稿，空左列表示不绘制任何行。

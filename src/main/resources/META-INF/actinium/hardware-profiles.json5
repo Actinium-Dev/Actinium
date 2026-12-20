@@ -9,7 +9,7 @@
   //
   // To disable a built-in profile in your pack or user file, declare an entry with the
   // same `id` and `enabled: false`. Options apply in memory at startup without overwriting
-  // config/actinium-options.json; set `force: true` for crash-preventing overrides.
+  // config/actinium-options.toml; set `force: true` for crash-preventing overrides.
   schemaVersion: 1,
   profiles: [
     {

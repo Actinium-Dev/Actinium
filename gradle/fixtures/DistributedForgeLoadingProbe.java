@@ -40,8 +40,11 @@ public final class DistributedForgeLoadingProbe {
         try (LaunchClassLoader loader = new LaunchClassLoader(classpath.toArray(new URL[0]))) {
             Launch.blackboard = new HashMap<String, Object>();
             Launch.classLoader = loader;
-            loader.loadClass("com.dhj.actinium.debug.ActiniumStartupDebugConfig")
+            Object lwjglDebug = loader.loadClass("com.dhj.actinium.debug.ActiniumStartupDebugConfig")
                 .getMethod("enableLwjglDebug").invoke(null);
+            if (!Boolean.valueOf(args[0]).equals(lwjglDebug)) {
+                throw new AssertionError("Unexpected startup debug setting: " + lwjglDebug);
+            }
             Class<?> earlyConfig = loader.loadClass("com.dhj.actinium.compat.ForgeEarlyConfigCompat");
             Object snapshot = earlyConfig.getMethod("snapshot").invoke(null);
             Class<?> snapshotType = loader.loadClass("com.dhj.actinium.compat.ForgeEarlyConfigCompat$Snapshot");
