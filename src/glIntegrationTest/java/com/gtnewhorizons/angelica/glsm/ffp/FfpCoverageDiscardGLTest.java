@@ -1,8 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
-import com.gtnewhorizons.angelica.glsm.DepthPeel;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -50,7 +48,6 @@ class FfpCoverageDiscardGLTest extends GLStateManagerIntegrationFixture {
             GLSMCurrentAttribs.glColor4f(1, 0, 0, 0);
             assertTrue(drawHasCoverage(ffp, query), "ordinary FFP keeps the unmodified fragments");
             final int ordinaryProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-            checkIndexedSubmission(query, echoTarget);
 
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
             GLSMEnable.glEnable(GL11.GL_DEPTH_TEST);
@@ -111,39 +108,6 @@ class FfpCoverageDiscardGLTest extends GLStateManagerIntegrationFixture {
             GL15.glDeleteBuffers(vbo);
             GL30.glDeleteVertexArrays(vao);
             GL30.glDeleteFramebuffers(echoTarget);
-        }
-    }
-
-    private static void checkIndexedSubmission(int query, int target) {
-        final int ebo = GL15.glGenBuffers();
-        final Runnable draw = () -> BackendManager.RENDER_BACKEND.drawElements(
-            GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, Integer.BYTES);
-        try {
-            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ebo);
-            GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, new int[] {0, 0, 1, 2}, GL15.GL_STATIC_DRAW);
-            assertTrue(submitHasCoverage(query, draw), "ordinary indexed draw uses its byte offset");
-            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
-            GLSMEnable.glEnable(GL11.GL_DEPTH_TEST);
-            GLSMDepthStencilAlpha.glDepthMask(false);
-            DepthEcho.arm(target, 0);
-            DepthEcho.beginTracking();
-            assertTrue(submitHasCoverage(query, draw));
-            assertTrue(DepthEcho.endTracking(), "tracked draw must request a replay");
-            DepthEcho.disarm();
-            assertTrue(DepthEcho.takeEchoed());
-            DepthPeel.setPass(DepthPeel.Pass.APPLICATION, false);
-            assertFalse(submitHasCoverage(query, draw), "the application pass skips fixed-function geometry");
-            DepthPeel.setPass(DepthPeel.Pass.OFF, false);
-            assertTrue(submitHasCoverage(query, draw));
-            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
-        } finally {
-            DepthPeel.setPass(DepthPeel.Pass.OFF, false);
-            DepthEcho.disarm();
-            DepthEcho.takeEchoed();
-            GLSMDepthStencilAlpha.glDepthMask(true);
-            GLSMEnable.glDisable(GL11.GL_DEPTH_TEST);
-            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
-            GL15.glDeleteBuffers(ebo);
         }
     }
 

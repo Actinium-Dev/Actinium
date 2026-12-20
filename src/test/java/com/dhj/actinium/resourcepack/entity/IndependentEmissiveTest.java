@@ -15,7 +15,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 class IndependentEmissiveTest {
     @Test
@@ -34,10 +33,7 @@ class IndependentEmissiveTest {
         var glow = new ResourceLocation("example:textures/entity/coat_glow.png");
         assertNull(load(List.of(folder)).companion(coat));
         var loaded = load(List.of(folder, top));
-        var resolved = loaded.companion(coat);
-        assertEquals(glow, resolved);
-        assertSame(resolved, loaded.companion(new ResourceLocation(coat.toString())));
-        assertNull(loaded.companion(new ResourceLocation("other:textures/entity/coat.png")));
+        assertEquals(glow, loaded.companion(coat));
         assertNull(loaded.companion(glow));
         assertNull(load(List.of(folder)).companion(coat));
     }

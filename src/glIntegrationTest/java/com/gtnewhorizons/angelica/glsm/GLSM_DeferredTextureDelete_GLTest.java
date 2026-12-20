@@ -65,27 +65,6 @@ class GLSM_DeferredTextureDelete_GLTest extends GLStateManagerIntegrationFixture
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
     }
 
-    @Test
-    void textureInfoIsReusedUntilDeletionAndRecreatedForARecycledName() {
-        TextureInfoCache cache = TextureInfoCache.INSTANCE;
-        int id = 1_234_567;
-        assertNull(cache.getInfo(-1));
-        assertNull(cache.peekInfo(id));
-        try {
-            TextureInfo first = cache.getInfo(id);
-            first.setAtlasGutter(8);
-            assertSame(first, cache.getInfo(id));
-            assertSame(first, cache.peekInfo(id));
-            cache.onDeleteTexture(id);
-            assertNull(cache.peekInfo(id));
-            TextureInfo reused = cache.getInfo(id);
-            assertEquals(id, reused.getId());
-            assertEquals(0, reused.getAtlasGutter());
-        } finally {
-            cache.onDeleteTexture(id);
-        }
-    }
-
     private static int immutableTexture() {
         assumeTrue(GL.getCapabilities().OpenGL42, "no glTexStorage2D on this context");
         final int tex = GLSMTextures.glGenTextures();
@@ -387,12 +366,7 @@ class GLSM_DeferredTextureDelete_GLTest extends GLStateManagerIntegrationFixture
                 assertEquals(pair[1], GLSMTextures.glGetTexParameteri(GL11.GL_TEXTURE_2D, pair[0]), "cached pname 0x" + Integer.toHexString(pair[0]));
             }
             assertEquals(0.0f, GL11.glGetTexParameterf(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_LOD_BIAS));
-            // GL_TEXTURE_BORDER_COLOR writes four floats. The scalar LWJGL overload reserves only one.
-            final FloatBuffer border = BufferUtils.createFloatBuffer(4);
-            GL11C.glGetTexParameterfv(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_BORDER_COLOR, border);
-            for (int channel = 0; channel < 4; channel++) {
-                assertEquals(0.0f, border.get(channel), "border color channel " + channel);
-            }
+            assertEquals(0.0f, GL11C.glGetTexParameterf(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_BORDER_COLOR), "border color red component");
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         } finally {
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);

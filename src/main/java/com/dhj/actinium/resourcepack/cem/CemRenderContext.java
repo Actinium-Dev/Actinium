@@ -123,7 +123,10 @@ public final class CemRenderContext implements AutoCloseable {
 
     @Override
     public void close() {
-        // Keep the thread-local entry reusable, with no entity retained after the outermost draw.
-        CURRENT.set(previous);
+        if (previous == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(previous);
+        }
     }
 }

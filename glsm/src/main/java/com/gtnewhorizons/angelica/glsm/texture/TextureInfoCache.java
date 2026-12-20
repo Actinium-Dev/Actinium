@@ -65,25 +65,15 @@ public class TextureInfoCache {
         if (id < 0) return null;
 
         if (GLStateManager.isSplashComplete()) {
-            return getOrCreate(id);
+            return cache.computeIfAbsent(id, TextureInfo::new);
         }
 
         lock.lock();
         try {
-            return getOrCreate(id);
+            return cache.computeIfAbsent(id, TextureInfo::new);
         } finally {
             lock.unlock();
         }
-    }
-
-    // The bundled fastutil version resolves computeIfAbsent to Map's boxed overload.
-    private TextureInfo getOrCreate(int id) {
-        TextureInfo info = cache.get(id);
-        if (info == null) {
-            info = new TextureInfo(id);
-            cache.put(id, info);
-        }
-        return info;
     }
 
     @Nullable

@@ -1148,12 +1148,6 @@ public class GLStateManager {
             public static AlphaState getEffectiveAlphaState(AlphaState out) { return GLSMDepthStencilAlpha.getEffectiveAlphaState(out); }
 
     private static int foreignDrawDepth;
-    private static long foreignDrawGeneration;
-
-    /** Changes before the first deferred program bind following a raw GL renderer. */
-    public static long foreignDrawGeneration() {
-        return foreignDrawGeneration;
-    }
 
     /** Marks the beginning of a renderer that may issue raw GL state changes. */
     public static void beginForeignDraw() {
@@ -1168,7 +1162,6 @@ public class GLStateManager {
         }
         ctx().invalidateModelDrawInputs();
         if (--foreignDrawDepth == 0) {
-            foreignDrawGeneration++;
             // A pass change requested while the foreign renderer owned the program runs now, before
             // the next batch decides which program it draws with.
             GLSMHooks.resolvePendingProgram();

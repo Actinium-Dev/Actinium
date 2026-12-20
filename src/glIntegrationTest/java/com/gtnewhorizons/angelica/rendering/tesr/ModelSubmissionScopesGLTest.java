@@ -6,8 +6,6 @@ import com.dhj.actinium.mixinterface.features.iris.TexturedQuadAccess;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
 import com.dhj.actinium.render.model.ModelPoseBatch;
-import com.dhj.actinium.resourcepack.cem.CemRenderContext;
-import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -52,7 +50,6 @@ import net.minecraft.client.model.PositionTextureVertex;
 import net.minecraft.client.model.TexturedQuad;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
-import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
@@ -76,7 +73,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -350,88 +346,6 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(decisions.getFirst().get("stackId"), decision.get("stackId"));
             }
             assertEquals(1200, decisions.stream().map(record -> record.get("sequence")).distinct().count());
-        }
-    }
-
-    @Test
-    void isolatedImmediatePartFlushesInOrderAndKeepsForeignDrawsVisible() {
-        endScope();
-        BatchEligibility.reset();
-        batcher.clear();
-        batcher.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
-        assertFalse(batcher.entitiesActive());
-        assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
-        beginScope();
-        drawAt(-0.6F);
-        assertTrue(batcher.hasQueuedGeometry());
-        long before = GLSMDraws.drawCalls;
-        BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, before);
-        try {
-            BatchStateGuard.beforeChange();
-            assertFalse(batcher.hasQueuedGeometry());
-            assertPixel(-0.6F, 255, 0, 0);
-            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
-            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
-            BatchEligibility.onPartFallback(before, GLSMDraws.drawCalls);
-        } finally {
-            BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
-        }
-        assertTrue(BatchEligibility.batchingAllowed());
-        GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
-        drawAt(0.6F);
-        endScope();
-        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
-        batcher.flush();
-        assertPixel(0.6F, 0, 255, 0);
-
-        long start = GLSMDraws.drawCalls;
-        for (int foreign = 0; foreign <= 1; foreign++) {
-            assertFalse(BatchEligibility.begin(BatchEligibility.UNKNOWN, start));
-            BatchEligibility.onPartFallback(start, start + 1);
-            BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, start + 1);
-            BatchEligibility.onPartFallback(start + 1, start + 3);
-            BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, start + 3);
-            assertEquals(foreign == 0 ? BatchEligibility.SAFE : BatchEligibility.DENIED,
-                BatchEligibility.end(BatchEligibility.UNKNOWN, start + 3 + foreign));
-        }
-    }
-
-    @Test
-    void tileMaterialScopeExcludesNestedEntitiesAndRestoresTheCaller() {
-        assertFalse(ResourcePackEntities.renderingTile());
-        try (var tile = ResourcePackEntities.enter(new TileEntity() {}, -1)) {
-            assertTrue(ResourcePackEntities.renderingTile());
-            try (var entity = ResourcePackEntities.enter(null, false)) {
-                assertFalse(ResourcePackEntities.renderingTile());
-            }
-            assertTrue(ResourcePackEntities.renderingTile());
-        }
-        assertFalse(ResourcePackEntities.renderingTile());
-    }
-
-    @Test
-    void nestedRenderFailureRestoresEyesAndMaterialBeforeTheNextTile() {
-        var failure = new IllegalStateException("nested render");
-        for (int i = 0; i < 2; i++) {
-            try (var tile = ResourcePackEntities.enter(new TileEntity() {}, 0)) {
-                assertFalse(ResourcePackEntities.allowsModelTexture());
-                CemRenderContext.eyes(() -> {
-                    assertSame(failure, assertThrows(IllegalStateException.class, () -> {
-                        try (var material = ResourcePackEntities.enter(null, false);
-                             var animation = new CemRenderContext(null, 0.5F)) {
-                            assertTrue(ResourcePackEntities.allowsModelTexture());
-                            assertFalse(CemRenderContext.eyes());
-                            throw failure;
-                        }
-                    }));
-                    assertTrue(CemRenderContext.eyes());
-                    assertTrue(ResourcePackEntities.renderingTile());
-                    assertFalse(ResourcePackEntities.allowsModelTexture());
-                });
-            }
-            assertFalse(CemRenderContext.eyes());
-            assertFalse(ResourcePackEntities.renderingTile());
-            assertTrue(ResourcePackEntities.allowsModelTexture());
         }
     }
 

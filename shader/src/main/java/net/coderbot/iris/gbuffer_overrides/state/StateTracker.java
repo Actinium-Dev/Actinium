@@ -13,6 +13,6 @@ public class StateTracker {
 	public boolean lightmapSampler;
 
 	public InputAvailability getInputs() {
-		return InputAvailability.of(albedoSampler, lightmapSampler);
+		return new InputAvailability(albedoSampler, lightmapSampler);
 	}
 }

@@ -4,7 +4,6 @@ import com.dhj.actinium.compat.gibbed.ActiniumModelRenderer;
 import com.dhj.actinium.resourcepack.cem.CemDraw;
 import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
 import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
-import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
 import com.dhj.actinium.config.ActiniumRuntimeOptions;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
@@ -212,7 +211,6 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
 
     private void drawGeometry(float scale, boolean gibbed) {
         final long drawsBefore = GLSMDraws.drawCalls;
-        boolean isolated = false;
         try {
             final boolean batchQuads = ActiniumRuntimeOptions.useModelRendererBatching();
             if (!gibbed && (!batchQuads || IrisApi.getInstance().isShaderPackInUse())) {
@@ -228,15 +226,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
             if (!gibbed && batchQuads && ActiniumRuntimeOptions.useModelRendererDisplayLists()) {
                 final int scaleBits = Float.floatToIntBits(scale);
                 if (displayList != 0 && displayListScaleBits != scaleBits) resetDisplayList();
-                if (displayList == 0) {
-                    compileDisplayList(scale, scaleBits);
-                } else if (ModelPartBatcher.isBatchingActive() && !ModelPartBatcher.INSTANCE.entitiesActive()
-                    && IndependentEmissiveDraw.active() && ResourcePackEntities.renderingTile()) {
-                    // Only our compiled geometry is known to be free of foreign draws. The
-                    // companion flushes earlier parts before drawing its base and overlay.
-                    BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
-                    isolated = true;
-                }
+                if (displayList == 0) compileDisplayList(scale, scaleBits);
                 IndependentEmissiveDraw.callList(displayList);
                 return;
             }
@@ -250,11 +240,7 @@ final class ModelPartRendererImpl implements ModelPartRenderer {
                 for (int i = 0; i < part.cubeList.size(); i++) part.cubeList.get(i).render(buffer, scale);
             }
         } finally {
-            try {
-                BatchEligibility.onPartFallback(drawsBefore, GLSMDraws.drawCalls);
-            } finally {
-                if (isolated) BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
-            }
+            BatchEligibility.onPartFallback(drawsBefore, GLSMDraws.drawCalls);
         }
     }
 

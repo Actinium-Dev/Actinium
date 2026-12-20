@@ -3,7 +3,6 @@ package net.coderbot.iris.pipeline;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
-import net.coderbot.iris.gbuffer_overrides.state.StateTracker;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,22 +37,6 @@ class DeferredWorldRenderingPipelineInputTest {
             assertTrue(inputs.lightmap);
             assertEquals(expectedProgram, DeferredWorldRenderingPipeline.gbufferProgramId(
                 DeferredWorldRenderingPipeline.PROGRAM_IDS, condition, inputs));
-        }
-    }
-
-    @Test
-    void trackerSnapshotsSurviveSubsequentTextureAndLightmapChanges() {
-        StateTracker tracker = new StateTracker();
-        InputAvailability[] snapshots = new InputAvailability[4];
-        for (int i = 0; i < snapshots.length; i++) {
-            tracker.albedoSampler = (i & 1) != 0;
-            tracker.lightmapSampler = (i & 2) != 0;
-            snapshots[i] = tracker.getInputs();
-        }
-        for (int i = 0; i < snapshots.length; i++) {
-            assertEquals(new InputAvailability((i & 1) != 0, (i & 2) != 0, true), snapshots[i]);
-            assertEquals(i, snapshots[i].pack());
-            assertSame(snapshots[i], InputAvailability.unpack(i | 4));
         }
     }
 

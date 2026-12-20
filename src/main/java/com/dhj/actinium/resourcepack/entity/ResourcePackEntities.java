@@ -92,12 +92,6 @@ public final class ResourcePackEntities {
         }
     }
 
-    /** Nested entity renders have their own material scope even during a tile pass. */
-    public static boolean renderingTile() {
-        Scope scope = CURRENT.get();
-        return scope != null && scope.tile != null;
-    }
-
     public static boolean allowsModelTexture() {
         Scope scope = CURRENT.get();
         return scope == null || scope.allowModelTexture;
@@ -138,8 +132,8 @@ public final class ResourcePackEntities {
 
         @Override
         public void close() {
-            // A null value releases the outermost subject without recreating the entry for every draw.
-            CURRENT.set(previous);
+            if (previous == null) CURRENT.remove();
+            else CURRENT.set(previous);
         }
     }
 }
