@@ -83,6 +83,8 @@ dependencies {
     compileOnly "org.lwjgl:lwjgl:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-opengl:${lwjglVersion}"
+    // Only the optional Vulkan presentation addon supplies these bindings at runtime.
+    compileOnly "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
 
     // Outlands/FCL supplies the platform native libraries. Actinium only embeds the Java bindings so the
     // backend can load on hosts that provide the matching LWJGL native toolchain.
