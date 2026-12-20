@@ -87,6 +87,13 @@ void main() {
     v_MaterialAlphaCutoff = _material_alpha_cutoff(_material_params);
 #endif
     v_MaterialUseMip = _material_use_mip(_material_params) ? 1.0 : 0.0;
+#ifdef ACTINIUM_GLASS_COVERAGE
+    // Reserve negative values for unmipped glass. Vary the sample phase across overlapping sheets
+    // without a frame counter, another interpolator or a dependence on the order of mesh uploads.
+    if ((_material_params & 8u) != 0u) {
+        v_MaterialUseMip = -2.0 - dot(_vert_position, vec3(0.37, 0.17, 0.61));
+    }
+#endif
 #if defined(USE_FOG) && defined(USE_CHUNK_FADE_IN)
     v_ChunkFade = celeritas_ChunkFade[_draw_id >> 2u][_draw_id & 3u];
 #endif

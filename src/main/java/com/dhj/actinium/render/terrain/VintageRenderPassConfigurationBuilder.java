@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain;
 
+import com.dhj.actinium.render.terrain.compile.CutoutGlass;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.texture.TextureMapExtension;
 import com.google.common.collect.ImmutableListMultimap;
@@ -200,14 +201,23 @@ public class VintageRenderPassConfigurationBuilder {
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType) {
         // Single-level atlases must never select mipmapped materials.
         boolean mipEnabled = Minecraft.getMinecraft().gameSettings.mipmapLevels > 0;
-        return build(vertexType, mipEnabled, TerrainPackRules.snapshot());
+        // Only the live renderer owns a current GL context. Pack inspection also builds pass layouts.
+        return build(vertexType, mipEnabled, TerrainPackRules.snapshot(),
+                !ShaderProviderHolder.isActive() && supportsTexelBlending());
     }
 
     /** Builds materials from the same published pack generation used by chunk meshing. */
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType, boolean mipEnabled,
             TerrainPackRules.Snapshot snapshot) {
+        return build(vertexType, mipEnabled, snapshot, false);
+    }
+
+    static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType, boolean mipEnabled,
+            TerrainPackRules.Snapshot snapshot, boolean builtInModernGl) {
         var glass = snapshot == null ? BetterGlass.Settings.DEFAULT : snapshot.glass();
         TerrainSampling sampling = createTerrainSampling();
+        boolean coverage = builtInModernGl && sampling == TerrainSampling.NATIVE;
+        Map<String, String> cutoutDefines = coverage ? Map.of("ACTINIUM_GLASS_COVERAGE", "") : Map.of();
 
         TerrainRenderPass solidPass, cutoutMippedPass, translucentPass, fluidPass;
 
@@ -219,6 +229,7 @@ public class VintageRenderPassConfigurationBuilder {
                 .writesDepth(true)
                 .build();
         cutoutMippedPass = builderForRenderType(BlockRenderLayer.CUTOUT_MIPPED, vertexType, mipEnabled, sampling)
+                .extraDefines(cutoutDefines)
                 .pipelineState(glassState(mipEnabled, Pass.CUTOUT_MIPPED, glass, sampling))
                 .name("cutout_mipped")
                 .fragmentDiscard(true)
@@ -269,6 +280,7 @@ public class VintageRenderPassConfigurationBuilder {
             TerrainRenderPass cutoutPass;
 
             cutoutPass = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false, sampling)
+                    .extraDefines(cutoutDefines)
                     .pipelineState(glassState(false, Pass.CUTOUT, glass, sampling))
                     .name("cutout")
                     .fragmentDiscard(true)
@@ -301,6 +313,9 @@ public class VintageRenderPassConfigurationBuilder {
         }
 
         var namedMaterials = new Object2ObjectOpenHashMap<String, Material>();
+        if (coverage) {
+            namedMaterials.put(CutoutGlass.KEY, Material.coverageCutout(cutoutMaterial.pass));
+        }
         if (snapshot != null && snapshot.usesPass(Pass.BACKFACE)) {
             var backface = builderForRenderType(BlockRenderLayer.CUTOUT, vertexType, false, sampling)
                     .name(Pass.BACKFACE.key())

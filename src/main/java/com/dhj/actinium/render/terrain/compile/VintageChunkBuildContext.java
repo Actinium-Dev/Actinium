@@ -216,6 +216,10 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         if (buffer instanceof ChunkBufferBuilder chunkBuffer && !chunkBuffer.isAllowRenderPassOptimization()) {
             context = context.keepRenderPass();
         }
+        if (material == null && CutoutGlass.eligibleBlock(layer, state)
+                && context.renderType() != ExtendedDataHelper.FLUID_RENDER_TYPE) {
+            material = this.renderPassConfiguration.namedMaterials().get(CutoutGlass.KEY);
+        }
         if (material != null) context = context.withRenderMaterial(material);
         extension.actinium$setActiveQuadContext(context);
     }
@@ -400,10 +404,15 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
             boolean isFluidQuad = quadContext != null && quadContext.renderType() == ExtendedDataHelper.FLUID_RENDER_TYPE;
             Material translucentMaterial = VintageTranslucentMaterials.select(configuration, layer, material,
                     sourceState == null ? null : sourceState.getBlock(), isFluidQuad, this.writeStainedGlassDepth);
-            Material correctMaterial = quadContext != null && quadContext.renderMaterial() != null
-                    ? quadContext.renderMaterial() : isFluidQuad || translucentMaterial != material
-                    ? translucentMaterial
+            Material override = quadContext == null ? null : quadContext.renderMaterial();
+            boolean glass = override != null && override == configuration.namedMaterials().get(CutoutGlass.KEY);
+            Material correctMaterial = override != null && !glass ? override
+                    : isFluidQuad || translucentMaterial != material ? translucentMaterial
                     : materialSelector.choose(quadContext, facing, sprite, quad);
+            if (glass || (override == null && sourceState != null && !isFluidQuad
+                    && CutoutGlass.eligibleBlock(layer, sourceState))) {
+                correctMaterial = CutoutGlass.select(configuration, correctMaterial, sprite);
+            }
 
             ChunkModelBuilder builder = buffers.get(correctMaterial);
             ContextAwareChunkVertexEncoder encoder = this.prepareVanillaEncoder(builder, quadContext);

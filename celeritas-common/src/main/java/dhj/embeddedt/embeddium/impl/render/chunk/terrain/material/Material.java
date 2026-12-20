@@ -24,12 +24,21 @@ public final class Material {
      * @param mipped whether mipmapping should be enabled on geometry rendered with this material
      */
     public Material(TerrainRenderPass pass, AlphaCutoffParameter alphaCutoff, boolean mipped) {
+        this(pass, alphaCutoff, mipped, 0);
+    }
+
+    /** Keeps depth, draw order and the mip policy of the source cutout pass. */
+    public static Material coverageCutout(TerrainRenderPass pass) {
+        return new Material(pass, AlphaCutoffParameter.HALF, false, MaterialParameters.CUTOUT_COVERAGE);
+    }
+
+    private Material(TerrainRenderPass pass, AlphaCutoffParameter alphaCutoff, boolean mipped, int flags) {
         if (alphaCutoff != AlphaCutoffParameter.ZERO && !pass.supportsFragmentDiscard()) {
             throw new IllegalArgumentException("Pass does not support fragment discard");
         }
 
         this.pass = pass;
-        this.packed = MaterialParameters.pack(alphaCutoff, mipped);
+        this.packed = MaterialParameters.pack(alphaCutoff, mipped) | flags;
 
         this.alphaCutoff = alphaCutoff;
         this.mipped = mipped;

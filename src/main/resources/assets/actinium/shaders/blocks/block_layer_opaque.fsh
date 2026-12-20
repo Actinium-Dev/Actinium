@@ -30,6 +30,9 @@ uniform sampler2D u_BlockTex; // The block texture
 #ifdef CELERITAS_ATLAS_EDGE_MASK
 #import <actinium:include/terrain_sampling.glsl>
 #endif
+#ifdef ACTINIUM_GLASS_COVERAGE
+#import <actinium:include/cutout_glass.glsl>
+#endif
 
 uniform int u_FogShape;
 uniform vec4 u_FogColor; // The color of the shader fog
@@ -69,6 +72,10 @@ void main() {
     vec4 diffuseColor = texture(u_BlockTex, v_TexCoord);
 #elif defined(CELERITAS_ATLAS_EDGE_MASK)
     vec4 diffuseColor = _sample_terrain(u_BlockTex, v_TexCoord, v_MaterialUseMip > 0.5);
+#elif defined(ACTINIUM_GLASS_COVERAGE)
+    vec4 diffuseColor = v_MaterialUseMip > 0.5 ? texture(u_BlockTex, v_TexCoord)
+            : v_MaterialUseMip < -0.5 ? _sample_cutout_glass(u_BlockTex, v_TexCoord, v_MaterialUseMip)
+            : textureLod(u_BlockTex, v_TexCoord, 0.0);
 #else
     vec4 diffuseColor = v_MaterialUseMip > 0.5
             ? texture(u_BlockTex, v_TexCoord)

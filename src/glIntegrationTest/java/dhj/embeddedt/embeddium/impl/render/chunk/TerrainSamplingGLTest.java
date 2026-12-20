@@ -38,6 +38,7 @@ import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
@@ -69,6 +70,103 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             sampling.delete();
         }
+    }
+
+    @Test
+    void movingGlassRetainsThinLinesWithoutReadingAdjacentTiles() {
+        var pass = TerrainRenderPass.builder().name("cutout")
+                .vertexType(ChunkMeshFormats.COMPACT)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED)
+                .extraDefines(Map.of("ACTINIUM_GLASS_COVERAGE", ""))
+                .fragmentDiscard(true).build();
+        assertCompiles(pass, TerrainSampling.NATIVE);
+        var constants = ShaderConstants.builder().add("USE_FRAGMENT_DISCARD").add("ACTINIUM_GLASS_COVERAGE").build();
+        var vertex = new GlShader(ShaderType.VERTEX, "glass_probe.vsh", """
+                #version 330 core
+                uniform vec3 probe;
+                out vec2 v_TexCoord;
+                out float v_MaterialAlphaCutoff;
+                out float v_MaterialUseMip;
+                out vec4 v_Color;
+                void main() {
+                    vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+                    v_TexCoord = vec2((probe.x + (corner.x * 64.0 - 0.5) * probe.y) / 32.0, 0.5);
+                    v_MaterialAlphaCutoff = 0.5;
+                    v_MaterialUseMip = probe.z;
+                    v_Color = vec4(1.0);
+                }
+                """);
+        var fragment = ShaderLoader.loadShader(ShaderType.FRAGMENT, "actinium:blocks/block_layer_opaque.fsh", constants);
+        int vao = GL30.glGenVertexArrays();
+        int atlas = GLStateManager.glGenTextures();
+        var program = GlProgram.builder("moving_glass").attachShader(vertex).attachShader(fragment).link(context -> null);
+        boolean depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        var clear = BufferUtils.createFloatBuffer(4);
+        GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, clear);
+        try {
+            GL30.glBindVertexArray(vao);
+            GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+            GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            var texels = BufferUtils.createIntBuffer(32 * 16);
+            for (int i = 0; i < 32 * 16; i++) {
+                int x = i % 32;
+                // Red mullion, transparent blue glass and an unrelated opaque green neighbor.
+                texels.put(x >= 16 ? 0x00ff00ff : x == 7 ? 0xff0000ff : 0x0000ff00);
+            }
+            GLStateManager.forcePixelUnpackState(PixelStoreState.DEFAULT);
+            try {
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 32, 16, 0,
+                        GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, texels.flip());
+            } finally {
+                GLStateManager.restorePixelUnpackState(PixelStoreState.DEFAULT);
+            }
+            program.bind();
+            GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "u_BlockTex"), 0);
+            int probe = GL20.glGetUniformLocation(program.handle(), "probe");
+            GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glClearColor(0, 0, 0, 0);
+            double rawError = 0, filteredError = 0;
+            for (int frame = 0; frame < 32; frame++) {
+                float origin = 4.0f + frame / 16.0f;
+                // At two texels per pixel the line should occupy half a column on average.
+                rawError += Math.abs(32 - redPixels(probe, origin, 2, 0, 4));
+                filteredError += Math.abs(32 - redPixels(probe, origin, 2, -2, 4));
+                assertEquals(redPixels(probe, origin, 0.25f, 0, 20),
+                        redPixels(probe, origin, 0.25f, -2, 20), "Magnified edge");
+            }
+            assertTrue(rawError > 0 && filteredError < rawError / 3, "Motion error " + rawError + " -> " + filteredError);
+            assertEquals(0, redPixels(probe, 15.9375f, 2, -2, 1), "Neighbor at atlas seam");
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GL11.glClearColor(clear.get(0), clear.get(1), clear.get(2), clear.get(3));
+            if (depthTest) GL11.glEnable(GL11.GL_DEPTH_TEST);
+            program.unbind();
+            program.delete();
+            vertex.delete();
+            fragment.delete();
+            GL30.glBindVertexArray(0);
+            GL30.glDeleteVertexArrays(vao);
+            GLStateManager.glDeleteTextures(atlas);
+        }
+    }
+
+    private static int redPixels(int probe, float origin, float footprint, float material, int columns) {
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        GL20.glUniform3f(probe, origin, footprint, material);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        var pixels = BufferUtils.createByteBuffer(columns * WINDOW_HEIGHT * 4);
+        GL11.glReadPixels(0, 0, columns, WINDOW_HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        int red = 0;
+        for (int i = 0; i < pixels.capacity(); i += 4) {
+            assertEquals(0, pixels.get(i + 1), "Sampled green atlas neighbor");
+            assertEquals(0, pixels.get(i + 2), "Transparent blue leaked");
+            if (pixels.get(i) != 0) red++;
+        }
+        return red;
     }
 
     @Test
