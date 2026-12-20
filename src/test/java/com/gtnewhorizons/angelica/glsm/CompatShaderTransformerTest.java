@@ -14,14 +14,53 @@ import org.taumc.glsl.grammar.GLSLLexer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompatShaderTransformerTest {
+
+    @Test
+    void workerPreparesOnlyLegacySourcesAndDoesNotRunBackendCallbacks(@TempDir Path dir) throws Exception {
+        String vertex = "#version 120\nvoid main() { gl_Position = ftransform(); }";
+        String fragment = "#version 120\nvoid main() { gl_FragColor = vec4(0.5); }";
+        var callbacks = new AtomicInteger();
+        try {
+            ShaderDiskCache.configure(dir, "prepare-menu");
+            CompatShaderTransformer.clearCache();
+            CompatShaderTransformer.setPostTransformListener((s, tree, length, frag) -> callbacks.incrementAndGet());
+            assertFalse(CompatShaderTransformer.prewarm(vertex, false));
+            assertEquals(0, callbacks.get());
+            assertNull(ShaderDiskCache.getString(CompatShaderTransformer.diskKey(vertex, false)));
+            CompatShaderTransformer.setPostTransformListener(null);
+            assertFalse(CompatShaderTransformer.prewarm("#version 330 core\nvoid main() {}", false));
+            var result = CompletableFuture.supplyAsync(() ->
+                    CompatShaderTransformer.prewarm(vertex, false) && CompatShaderTransformer.prewarm(fragment, true));
+            assertTrue(result.get(15, TimeUnit.SECONDS));
+            String vs = ShaderDiskCache.getString(CompatShaderTransformer.diskKey(vertex, false));
+            String fs = ShaderDiskCache.getString(CompatShaderTransformer.diskKey(fragment, true));
+            assertTrue(vs.contains("actinium_ProjectionMatrix"));
+            assertFalse(fs.contains("gl_FragColor"));
+            assertEquals(new ShaderInspection(0, 0), inspectShader(vs));
+            assertEquals(new ShaderInspection(0, 0), inspectShader(fs));
+            CompatShaderTransformer.clearCache();
+            assertEquals(vs, CompatShaderTransformer.transform(vertex, false));
+            assertEquals(fs, CompatShaderTransformer.transform(fragment, true));
+            String replacement = fragment.replace("0.5", "0.75");
+            assertTrue(CompatShaderTransformer.transform(replacement, true).contains("0.75"));
+        } finally {
+            CompatShaderTransformer.setPostTransformListener(null);
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
 
     @Test
     void legacyNormalScaleDoesNotRequireANormalAttributeOrReuseOldGlsl(@TempDir Path dir) {

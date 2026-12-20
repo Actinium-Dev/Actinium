@@ -145,31 +145,43 @@ public class CompatShaderTransformer {
         if (!needsTransform) {
             result = fixupVersion(source);
         } else {
-            final CacheKey key = new CacheKey(source, isFragment);
-            final String cached = getCached(key);
-            if (cached != null) {
-                dumpShader(source, cached, isFragment, needsTransform);
-                return cached;
-            }
-
-            final ShaderDiskCache.Key dk = ShaderDiskCache.isEnabled() ? diskKey(source, isFragment) : null;
-            final String disk = dk != null ? ShaderDiskCache.getString(dk) : null;
-            if (disk != null) {
-                result = disk;
-                putCached(key, result);
-            } else {
-                try {
-                    result = transformInternal(source, isFragment);
-                    putCached(key, result);
-                    if (dk != null) ShaderDiskCache.putString(dk, result);
-                } catch (Exception e) {
-                    LOGGER.warn("CompatShaderTransformer: AST transformation failed, falling back to version fixup only", e);
-                    result = fixupVersion(source);
-                }
+            try {
+                result = resolve(source, isFragment, postTransformListener);
+            } catch (Exception e) {
+                LOGGER.warn("CompatShaderTransformer: AST transformation failed, falling back to version fixup only", e);
+                result = fixupVersion(source);
             }
         }
-
         dumpShader(source, result, isFragment, needsTransform);
+        return result;
+    }
+
+    /**
+     * Prepare only the CPU translation of a known legacy source. No shader capture, GL calls or
+     * backend callbacks belong on a worker. Never cache the fallback for a failed translation.
+     */
+    public static boolean prewarm(String rawSource, boolean fragment) {
+        if (postTransformListener != null) return false;
+        String source = GlslTransformUtils.renameReservedWords(rawSource, minGlslVersion());
+        if (!needsTransformation(source)) return false;
+        resolve(source, fragment, null);
+        return true;
+    }
+
+    private static String resolve(String source, boolean fragment, PostTransformListener listener) {
+        final CacheKey key = new CacheKey(source, fragment);
+        final String cached = getCached(key);
+        if (cached != null) return cached;
+
+        final ShaderDiskCache.Key dk = ShaderDiskCache.isEnabled() ? diskKey(source, fragment) : null;
+        final String disk = dk != null ? ShaderDiskCache.getString(dk) : null;
+        if (disk != null) {
+            putCached(key, disk);
+            return disk;
+        }
+        final String result = transformInternal(source, fragment, listener);
+        putCached(key, result);
+        if (dk != null) ShaderDiskCache.putString(dk, result);
         return result;
     }
 
@@ -201,7 +213,7 @@ public class CompatShaderTransformer {
         return NEEDS_TRANSFORM_PATTERN.matcher(source).find();
     }
 
-    private static String transformInternal(String source, boolean isFragment) {
+    private static String transformInternal(String source, boolean isFragment, PostTransformListener listener) {
         final Matcher versionMatcher = VERSION_PATTERN.matcher(source);
         int declaredVersion = 110;
         if (versionMatcher.find()) {
@@ -326,7 +338,6 @@ public class CompatShaderTransformer {
         // Core profile: attribute → in, varying → out (vertex) / in (fragment)
         output = fixupQualifiers(output, isFragment);
 
-        final PostTransformListener listener = postTransformListener;
         if (listener != null && treeRef[0] != null) {
             listener.onTransformed(output, treeRef[0], header.length(), isFragment);
         }
