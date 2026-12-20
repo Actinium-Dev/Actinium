@@ -14,6 +14,7 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.state.SearchResultOr
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,12 +32,12 @@ final class PageLayout {
         this.contentHeight = contentHeight;
     }
 
-    static PageLayout create(OptionPage page, boolean searchActive, List<SearchResultEntry> results, SearchResultOrder resultOrder, boolean hideDisabledOptions, boolean collapsible, Set<ResourceLocation> collapsedGroups) {
-        if (searchActive) {
+    static PageLayout create(OptionPage page, boolean filterResults, List<SearchResultEntry> results, SearchResultOrder resultOrder, boolean hideDisabledOptions, boolean collapsible, Set<ResourceLocation> collapsedGroups) {
+        if (filterResults) {
             return createSearchLayout(buildSearchEntries(page, results, resultOrder, hideDisabledOptions));
         }
 
-        return createPageLayout(page, hideDisabledOptions, collapsible, collapsedGroups);
+        return createPageLayout(page, hideDisabledOptions, collapsible, collapsedGroups, matchingOptions(results));
     }
 
     List<Row> rows() {
@@ -81,7 +82,8 @@ final class PageLayout {
         return new PageLayout(rows, y);
     }
 
-    private static PageLayout createPageLayout(OptionPage page, boolean hideDisabledOptions, boolean collapsible, Set<ResourceLocation> collapsedGroups) {
+    private static PageLayout createPageLayout(OptionPage page, boolean hideDisabledOptions, boolean collapsible,
+                                               Set<ResourceLocation> collapsedGroups, Set<Option<?>> matches) {
         List<Row> rows = new ObjectArrayList<>();
         ObjectArrayList<VisibleGroup> groups = visibleGroups(page.getGroups(), hideDisabledOptions);
         int y = 0;
@@ -92,7 +94,9 @@ final class PageLayout {
             VisibleGroup visibleGroup = (VisibleGroup) array[i];
             OptionGroup group = visibleGroup.group();
 
-            ResourceLocation collapseKey = collapsible ? groupCollapseKey(group) : null;
+            // Search navigation needs a layout row for every visible match.
+            boolean canCollapse = collapsible && Collections.disjoint(matches, visibleGroup.options());
+            ResourceLocation collapseKey = canCollapse ? groupCollapseKey(group) : null;
             boolean collapsed = collapseKey != null && collapsedGroups.contains(collapseKey);
 
             if (hasLabel(group)) {
@@ -176,15 +180,19 @@ final class PageLayout {
         };
     }
 
-    private static ObjectArrayList<SearchEntry> buildSearchEntriesInPageOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
+    private static Set<Option<?>> matchingOptions(List<SearchResultEntry> results) {
+        if (results.isEmpty()) {
+            return Set.of();
+        }
         Set<Option<?>> resultOptions = new ReferenceOpenHashSet<>();
-        final var resultSize = results.size();
-        final Object[] resultArray = results instanceof ObjectArrayList<?> list ? list.elements() : null;
-        for (int resultIndex = 0; resultIndex < resultSize; resultIndex++) {
-            SearchResultEntry result = resultArray == null ? results.get(resultIndex) : (SearchResultEntry) resultArray[resultIndex];
+        for (SearchResultEntry result : results) {
             resultOptions.add(result.option());
         }
+        return resultOptions;
+    }
 
+    private static ObjectArrayList<SearchEntry> buildSearchEntriesInPageOrder(OptionPage page, List<SearchResultEntry> results, boolean hideDisabledOptions) {
+        Set<Option<?>> resultOptions = matchingOptions(results);
         ObjectArrayList<SearchEntry> entries = new ObjectArrayList<>();
         for (OptionGroup group : page.getGroups()) {
             for (Option<?> option : group.getOptions()) {

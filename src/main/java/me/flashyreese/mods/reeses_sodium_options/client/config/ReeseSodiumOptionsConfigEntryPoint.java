@@ -17,19 +17,12 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/**
- * Actinium's own RSO config page builder: registers Reese's Sodium Options'
- * own configuration (enabled, appearance, behavior) directly as an embeddium
- * {@link OptionPage}, without the Sodium config model. The support group
- * (donation buttons) is removed per the user's requirement.
- */
 public final class ReeseSodiumOptionsConfigEntryPoint {
     private static final String MOD_ID = "reeses-sodium-options";
 
     private ReeseSodiumOptionsConfigEntryPoint() {
     }
 
-    /** Builds the RSO config page (embeddium model). */
     public static OptionPage createOptionsPage() {
         List<OptionGroup> groups = List.of(
                 createGeneralOptions(),
@@ -53,6 +46,10 @@ public final class ReeseSodiumOptionsConfigEntryPoint {
     private static OptionGroup createAppearanceOptions() {
         return OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(MOD_ID, "appearance"))
+                .setName(TextComponent.translatable("rso.options.group.appearance"))
+                .add(booleanOption("tab_headers", true,
+                        () -> ReeseSodiumOptionsConfig.config().isTabHeaders(),
+                        value -> ReeseSodiumOptionsConfig.config().setTabHeaders(value)))
                 .add(booleanOption("tab_header_icons", true,
                         () -> ReeseSodiumOptionsConfig.config().isTabHeaderIcons(),
                         value -> ReeseSodiumOptionsConfig.config().setTabHeaderIcons(value)))
@@ -63,15 +60,9 @@ public final class ReeseSodiumOptionsConfigEntryPoint {
                         ReeseSodiumOptionsConfig.TabHeaderCollapseMode.class,
                         () -> ReeseSodiumOptionsConfig.config().getTabHeaderCollapseMode(),
                         value -> ReeseSodiumOptionsConfig.config().setTabHeaderCollapseMode(value)))
-                .add(booleanOption("tab_headers", true,
-                        () -> ReeseSodiumOptionsConfig.config().isTabHeaders(),
-                        value -> ReeseSodiumOptionsConfig.config().setTabHeaders(value)))
                 .add(booleanOption("collapse_single_page_groups", true,
                         () -> ReeseSodiumOptionsConfig.config().isCollapseSinglePageGroups(),
                         value -> ReeseSodiumOptionsConfig.config().setCollapseSinglePageGroups(value)))
-                .add(booleanOption("collapsible_groups", true,
-                        () -> ReeseSodiumOptionsConfig.config().isCollapsibleGroups(),
-                        value -> ReeseSodiumOptionsConfig.config().setCollapsibleGroups(value)))
                 .add(intOption("tooltip_delay", ReeseSodiumOptionsConfig.DEFAULT_TOOLTIP_DELAY_MS,
                         () -> ReeseSodiumOptionsConfig.config().getTooltipDelayMs(),
                         value -> ReeseSodiumOptionsConfig.config().setTooltipDelayMs(value),
@@ -100,6 +91,10 @@ public final class ReeseSodiumOptionsConfigEntryPoint {
     private static OptionGroup createBehaviorOptions() {
         return OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(MOD_ID, "behavior"))
+                .setName(TextComponent.translatable("rso.options.group.behavior"))
+                .add(booleanOption("collapsible_groups", true,
+                        () -> ReeseSodiumOptionsConfig.config().isCollapsibleGroups(),
+                        value -> ReeseSodiumOptionsConfig.config().setCollapsibleGroups(value)))
                 .add(booleanOption("reverse_cycling_controls", true,
                         () -> ReeseSodiumOptionsConfig.config().isReverseCyclingControls(),
                         value -> ReeseSodiumOptionsConfig.config().setReverseCyclingControls(value)))

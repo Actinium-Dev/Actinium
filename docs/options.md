@@ -29,10 +29,9 @@ Redirector、LWJGL 和 RenderDoc 启动调试项会覆盖同名值。迁移完�
   按 `Performance / Advanced / Quality / Notification / Debug / Window` 分段。
 - 选项 ID：`dhj.embeddedt.embeddium.api.options.structure.StandardOptions`。
   Actinium 自有选项使用 `actinium` 命名空间（`ACTINIUM_MOD_NAME`）。
-- 页面与分组：`src/main/java/com/dhj/actinium/gui/ActiniumGameOptionPages.java`
-  （`general` / `quality` / `advanced`）、`src/debug/java/com/dhj/actinium/debug/DebugOptionPage.java`
-  （`debug`）与 `celeritas-common` 的 `...gui.options.CommonOptionPages`（`performance`）。
-- 标签：`src/main/resources/assets/{actinium,celeritas}/lang/{en_us,zh_cn,ru_ru}.lang`。
+- `ActiniumGameOptionPages` 构建常规、质量、性能和高级页。性能页由 `CommonOptionPages` 组装，区块组还包含快速方块渲染器和延迟捕获方块编辑入口。
+- `src/debug` 中的 `DebugOptionPage` 构建 DEBUG 页。
+- 选项和子 Tab 的翻译位于 `src/main/resources/assets/{actinium,celeritas,iris,reeses-sodium-options}/lang/`。
 - 构建期守卫：`MixinConfigurationTest` 要求每个已编译 Mixin 恰好在配置文件中声明一次，
   新增 Mixin 类必须同步 `src/main/resources/mixins.actinium.vintage.json`。
 
@@ -105,7 +104,7 @@ SDL GPU 显示不支持。关闭开关后停止创建区间，已提交查询继
 
 ## 性能分析与手动抓帧
 
-DEBUG 页的性能分析组提供 Tracy、Tracy GPU、JFR 录制与导出、JVM 指标。
+DEBUG 页的性能分析与基准测试组提供 Tracy、Tracy GPU、JFR 录制与导出、JVM 指标、预热时间和测试时长。
 Tracy GPU 时间线需要同时选择 Tracy 输出，使用现有 OpenGL 查询结果。SDL GPU 当前报告 timestamp 不可用。
 JFR 录制同时启用 JGDT 游戏事件。工具状态显示启用、关闭、不可用或失败。
 DEBUG Jar 内置全部 JGDT 库模块及其原生桥接库，使用者无需另装 JGDT。
@@ -157,7 +156,7 @@ AO 原有的条数限制和 `actinium.aoDebug` 参数已删除。
 实体与方块实体的类型、Java 类、renderer 和位置从手动采集 JSONL 的操作记录读取。
 实体重放保留独立操作；地形按构建任务、网格代次和实际绘制批次关联。
 
-## 性能页 → RENDERING_CULLING 分组
+## 性能页 → 可见性与剔除
 
 遮挡流体面剔除（`actinium:hidden_fluid_culling`）默认开启，对应
 `SodiumGameOptions.performance.useHiddenFluidCulling`，配置文件字段为
@@ -166,30 +165,32 @@ AO 原有的条数限制和 `actinium.aoDebug` 参数已删除。
 启用时方块变化和区域刷新会把 X/Z 重建范围从一格扩大到两格，Y 保持一格。
 该选项减少生成的流体几何，并增加邻域查询和部分区块重建成本。修改后应用设置会重建地形。
 
-## 性能页 → CHUNK_UPDATES 分组
+异步遮挡剔除（`performance.asyncOcclusionMode`）由 `RenderListManager` 控制，`SectionGraph` 提供共享搜索线程。
+新配置和界面恢复默认时，`performance.async_occlusion_mode` 均为全部（`AsyncOcclusionMode.EVERYTHING`），
+为主地形和阴影启用异步搜索。已有配置沿用保存的选择，缺少该字段时使用默认值。应用更改后会重载渲染器。
 
-| 选项 | 字段 | 实现落点 |
+## 性能页 → 区块构建与渲染
+
+| 选项 | 字段 | 实现位置 |
 | --- | --- | --- |
 | 释放过大的区块构建缓冲（`actinium:trim_chunk_build_scratch`，默认开） | `performance.trimChunkBuildScratch` | `ScratchRetentionWindow`（开关 + 连续两个 64 任务窗口低负载才释放的判定）、`ChunkMeshBufferBuilder.finishTask` 与 `TranslucentQuadRecorder.finishTask`（释放点，分别回收原生顶点缓冲与半透明排序暂存数组）、`ActiniumRuntime.loadConfig`（配置装载出口统一同步开关） |
-| 异步遮挡剔除（默认全部） | `performance.asyncOcclusionMode` | `RenderListManager` 按 `AsyncOcclusionMode.EVERYTHING` 为主地形和阴影启用异步搜索，`SectionGraph` 提供共享搜索线程 |
 
 释放后容量不丢：后续构建任务需要更大缓冲时按原有扩容路径重新分配。关闭选项只停用
 释放判定，不影响已保留缓冲的复用。
 
-异步遮挡剔除的新配置默认值和 GUI「恢复默认」均为「全部」。配置文件中的字段为
-`performance.async_occlusion_mode`；已有配置保留已保存的选择，缺失该字段时使用新默认值。
-在 GUI 中更改此选项并应用后，会重载渲染器以切换搜索模式。
+## 质量页 → 画面细节
 
-## 质量页 → DETAILS 分组
-
-| 选项 | 字段 | 实现落点 |
+| 选项 | 字段 | 实现位置 |
 | --- | --- | --- |
 | 天气质量 | `quality.weatherQuality` | `WeatherRenderer` 决定实例化雨雪范围。原版雨雪和粒子使用 `mixin.vintage.features.options.MixinEntityRenderer` 对 `fancyGraphics` 的重定向 |
-| 天气实例化 | `advanced.useInstancedWeather`，默认 `true` | `WeatherRenderer` 控制原版雨雪和模组降水列的实例化。关闭后执行原有 `renderRainSnow` |
 | 树叶质量 | `quality.leavesQuality` | `render/terrain/LeafRenderQuality`（由 `MixinRenderGlobal.onReload` 在 `loadRenderers` 返回后套用） |
 | 生物群系颜色噪声 | `quality.useBiomeColorNoise` 等 | 生物群系染色计算 |
 | 暗角 | `quality.enableVignette` | `mixin.vintage.features.options.MixinGuiIngameForge` |
-| 动态视野 | `quality.dynamicFov` | `mixin.vintage.features.options.MixinEntityRendererDynamicFov` |
+
+## 高级页 → 绘制与上传
+
+天气实例化（`advanced.useInstancedWeather`）默认开启。
+`WeatherRenderer` 控制原版雨雪和模组降水列的实例化，关闭后执行原有 `renderRainSnow`。
 
 ## 质量页总开关
 
@@ -221,7 +222,7 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 
 ## 快速方块渲染器
 
-质量页 SORTING 组的 `celeritas:fast_block_renderer`（`performance.useFastBlockRenderer`，默认开）
+性能页区块构建与渲染组的 `celeritas:fast_block_renderer`（`performance.useFastBlockRenderer`，默认开）
 决定 `EnumBlockRenderType.MODEL` 的方块走哪条构建路径：开启时由 `VintageBlockRenderer` 接管，
 关闭时回落到 vanilla `BlockRendererDispatcher`。这是有意的兼容入口，用于在快速渲染器与模组
 模型行为不一致时退回原版路径，切换带 `REQUIRES_RENDERER_RELOAD`。
@@ -230,9 +231,9 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 始终落到 dispatcher；非 `MODEL` 渲染类型（流体、`ENTITYBLOCK_ANIMATED` 等）同样只走 dispatcher。
 `ActiniumConfig.enableCeleritas` 是 debug bridge 的能力标记，与这个开关无关。
 
-## 实体批处理（高级页 ENTITY_BATCHING 分组）
+## 实体批处理（高级页 → 实体与物品）
 
-高级页的实体批处理分组（`actinium:entity_batching_group`）承载 TESR 与实体实例化路径的开关。
+高级页的实体与物品组（`actinium:entity_batching_group`）提供 TESR 与实体实例化路径的开关。
 开关只保存 `SodiumGameOptions` 的字段：立方体实例化、图集与阴影回放在 GUI 里以
 `enableEntityBatching` 为可用条件（图集再以 `cubeInstancingEnabled` 为条件），读取集中在
 `src/main/java/com/gtnewhorizons/angelica/config/AngelicaConfig.java`。
@@ -296,7 +297,8 @@ Actinium 接管：`MixinRenderGlobal` 在 `loadRenderers` 的 HEAD 注入把 `mc
 
 ## 动态视野（`quality.dynamicFov`）
 
-默认开启；关闭后视野锁定在 `fovSetting`。
+常规页视角组的动态视野默认开启，关闭后视野锁定在 `fovSetting`。
+`MixinEntityRendererDynamicFov` 读取 `quality.dynamicFov`。
 
 原版 1.12.2 的动态视野由三段构成，选项只作用于中间那一段：
 
@@ -350,7 +352,7 @@ section metadata 仅在 compute 可用且启用时发布，CPU 路径不为每�
 
 ## 延迟方块（`performance.deferred_block_ids`）
 
-质量页的延迟捕获方块编辑入口对应 `SodiumGameOptions.performance.deferredBlockIds`，TOML 数组键为
+性能页区块构建与渲染组的延迟捕获方块编辑入口对应 `SodiumGameOptions.performance.deferredBlockIds`，TOML 数组键为
 `performance.deferred_block_ids`，默认空数组。编辑页接收以逗号或空白分隔的 `namespace:block`，
 保存时校验格式、去重并保留输入顺序；取消与 Escape 不保存，调整窗口大小保留草稿。
 

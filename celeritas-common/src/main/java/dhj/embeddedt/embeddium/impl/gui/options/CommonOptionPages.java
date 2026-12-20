@@ -5,6 +5,7 @@ import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
+import dhj.embeddedt.embeddium.api.options.structure.Option;
 import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
 import dhj.embeddedt.embeddium.api.options.structure.OptionGroup;
 import dhj.embeddedt.embeddium.api.options.structure.OptionImpact;
@@ -53,10 +54,15 @@ public class CommonOptionPages {
     }
 
     public static OptionPage performance(SodiumGameOptions sodiumOpts) {
+        return performance(sodiumOpts, List.of());
+    }
+
+    public static OptionPage performance(SodiumGameOptions sodiumOpts, List<Option<?>> blockOptions) {
         List<OptionGroup> groups = new ObjectArrayList<>();
 
-        groups.add(OptionGroup.createBuilder()
+        var chunks = OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.CHUNK_UPDATES)
+                .setName(TextComponent.translatable("options.actinium.group.chunk_updates"))
                 .add(OptionImpl.createBuilder(int.class, sodiumOpts)
                         .setId(StandardOptions.Option.CHUNK_UPDATE_THREADS.cast())
                         .setName(TextComponent.translatable("sodium.options.chunk_update_threads.name"))
@@ -94,47 +100,6 @@ public class CommonOptionPages {
                             opts -> opts.performance.trimChunkBuildScratch)
                         .setDefaultValue(true)
                         .build())
-                .add(OptionImpl.createBuilder(AsyncOcclusionMode.class, sodiumOpts)
-                        .setId(StandardOptions.Option.ASYNC_GRAPH_SEARCH.cast())
-                        .setName(TextComponent.translatable("celeritas.options.async_graph_search.name"))
-                        .setTooltip(TextComponent.translatable("celeritas.options.async_graph_search.tooltip"))
-                        .setControl(o -> new CyclingControl<>(o, AsyncOcclusionMode.class, new TextComponent[] {
-                                TextComponent.translatable("celeritas.options.async_graph_search.off"),
-                                TextComponent.translatable("celeritas.options.async_graph_search.only_shadows"),
-                                TextComponent.translatable("celeritas.options.async_graph_search.everything")
-                        }))
-                        .setImpact(OptionImpact.MEDIUM)
-                        .setBinding((opts, value) -> opts.performance.asyncOcclusionMode = value, opts -> opts.performance.asyncOcclusionMode)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(AsyncOcclusionMode.EVERYTHING)
-                        .build())
-                .build()
-        );
-
-        groups.add(OptionGroup.createBuilder()
-                .setId(StandardOptions.Group.RENDERING_CULLING)
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(StandardOptions.Option.BLOCK_FACE_CULLING.cast())
-                        .setName(TextComponent.translatable("sodium.options.use_block_face_culling.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.use_block_face_culling.tooltip"))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.MEDIUM)
-                        .setBinding((opts, value) -> opts.performance.useBlockFaceCulling = value, opts -> opts.performance.useBlockFaceCulling)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(true)
-                        .build()
-                )
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(OptionIdentifier.create("actinium", "hidden_fluid_culling", boolean.class))
-                        .setName(TextComponent.translatable("sodium.options.actinium.hidden_fluid_culling.name"))
-                        .setTooltip(TextComponent.translatable("sodium.options.actinium.hidden_fluid_culling.tooltip"))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.LOW)
-                        .setBinding((opts, value) -> opts.performance.useHiddenFluidCulling = value,
-                                opts -> opts.performance.useHiddenFluidCulling)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(true)
-                        .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.COMPACT_VERTEX_FORMAT.cast())
                         .setName(TextComponent.translatable("sodium.options.use_compact_vertex_format.name"))
@@ -161,6 +126,54 @@ public class CommonOptionPages {
                         .setDefaultValue(true)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(StandardOptions.Option.RENDER_PASS_CONSOLIDATION.cast())
+                        .setName(TextComponent.translatable("embeddium.options.use_render_pass_consolidation.name"))
+                        .setTooltip(TextComponent.translatable("embeddium.options.use_render_pass_consolidation.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.performance.useRenderPassConsolidation = value, opts -> opts.performance.useRenderPassConsolidation)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(true)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(StandardOptions.Option.RENDER_PASS_OPTIMIZATION.cast())
+                        .setName(TextComponent.translatable("embeddium.options.use_render_pass_optimization.name"))
+                        .setTooltip(TextComponent.translatable("embeddium.options.use_render_pass_optimization.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.performance.useRenderPassOptimization = value, opts -> opts.performance.useRenderPassOptimization)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(true)
+                        .build());
+        blockOptions.forEach(chunks::add);
+        groups.add(chunks.build());
+
+        groups.add(OptionGroup.createBuilder()
+                .setId(StandardOptions.Group.RENDERING_CULLING)
+                .setName(TextComponent.translatable("options.actinium.group.rendering_culling"))
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(StandardOptions.Option.BLOCK_FACE_CULLING.cast())
+                        .setName(TextComponent.translatable("sodium.options.use_block_face_culling.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.use_block_face_culling.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setBinding((opts, value) -> opts.performance.useBlockFaceCulling = value, opts -> opts.performance.useBlockFaceCulling)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(true)
+                        .build()
+                )
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create("actinium", "hidden_fluid_culling", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.actinium.hidden_fluid_culling.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.actinium.hidden_fluid_culling.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, value) -> opts.performance.useHiddenFluidCulling = value,
+                                opts -> opts.performance.useHiddenFluidCulling)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(true)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.FOG_OCCLUSION.cast())
                         .setName(TextComponent.translatable("sodium.options.use_fog_occlusion.name"))
                         .setTooltip(TextComponent.translatable("sodium.options.use_fog_occlusion.tooltip"))
@@ -171,6 +184,20 @@ public class CommonOptionPages {
                         .setDefaultValue(true)
                         .build()
                 )
+                .add(OptionImpl.createBuilder(AsyncOcclusionMode.class, sodiumOpts)
+                        .setId(StandardOptions.Option.ASYNC_GRAPH_SEARCH.cast())
+                        .setName(TextComponent.translatable("celeritas.options.async_graph_search.name"))
+                        .setTooltip(TextComponent.translatable("celeritas.options.async_graph_search.tooltip"))
+                        .setControl(o -> new CyclingControl<>(o, AsyncOcclusionMode.class, new TextComponent[] {
+                                TextComponent.translatable("celeritas.options.async_graph_search.off"),
+                                TextComponent.translatable("celeritas.options.async_graph_search.only_shadows"),
+                                TextComponent.translatable("celeritas.options.async_graph_search.everything")
+                        }))
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setBinding((opts, value) -> opts.performance.asyncOcclusionMode = value, opts -> opts.performance.asyncOcclusionMode)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setDefaultValue(AsyncOcclusionMode.EVERYTHING)
+                        .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.RASTER_OCCLUSION_CULLING.cast())
                         .setName(TextComponent.translatable("celeritas.options.raster_occlusion_culling.name"))
@@ -193,6 +220,15 @@ public class CommonOptionPages {
                         .build()
                 )
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(OptionIdentifier.create("actinium", "particle_culling", boolean.class))
+                        .setName(TextComponent.translatable("sodium.options.use_particle_culling.name"))
+                        .setTooltip(TextComponent.translatable("sodium.options.use_particle_culling.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setBinding((opts, value) -> opts.advanced.useParticleCulling = value, opts -> opts.advanced.useParticleCulling)
+                        .setDefaultValue(true)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
                         .setId(StandardOptions.Option.ANIMATE_VISIBLE_TEXTURES.cast())
                         .setName(TextComponent.translatable("sodium.options.animate_only_visible_textures.name"))
                         .setTooltip(TextComponent.translatable("sodium.options.animate_only_visible_textures.tooltip"))
@@ -203,26 +239,6 @@ public class CommonOptionPages {
                         .setDefaultValue(true)
                         .build()
                 )
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(StandardOptions.Option.RENDER_PASS_CONSOLIDATION.cast())
-                        .setName(TextComponent.translatable("embeddium.options.use_render_pass_consolidation.name"))
-                        .setTooltip(TextComponent.translatable("embeddium.options.use_render_pass_consolidation.tooltip"))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.LOW)
-                        .setBinding((opts, value) -> opts.performance.useRenderPassConsolidation = value, opts -> opts.performance.useRenderPassConsolidation)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(true)
-                        .build())
-                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
-                        .setId(StandardOptions.Option.RENDER_PASS_OPTIMIZATION.cast())
-                        .setName(TextComponent.translatable("embeddium.options.use_render_pass_optimization.name"))
-                        .setTooltip(TextComponent.translatable("embeddium.options.use_render_pass_optimization.tooltip"))
-                        .setControl(TickBoxControl::new)
-                        .setImpact(OptionImpact.LOW)
-                        .setBinding((opts, value) -> opts.performance.useRenderPassOptimization = value, opts -> opts.performance.useRenderPassOptimization)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
-                        .setDefaultValue(true)
-                        .build())
                 .build());
 
         return new OptionPage(StandardOptions.Pages.PERFORMANCE, TextComponent.translatable("sodium.options.pages.performance"), List.copyOf(groups));

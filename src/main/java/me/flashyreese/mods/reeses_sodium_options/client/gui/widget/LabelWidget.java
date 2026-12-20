@@ -1,5 +1,6 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui.widget;
 
+import com.dhj.actinium.gui.rso.compat.CommonComponents;
 import com.dhj.actinium.gui.rso.compat.Component;
 import com.dhj.actinium.gui.rso.compat.ComponentPath;
 import com.dhj.actinium.gui.rso.compat.CursorTypes;
@@ -71,9 +72,9 @@ public class LabelWidget extends BaseWidget implements ControlGuideProvider {
     @Override
     public void extractRenderState(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float delta) {
         if (this.onToggle == null) {
-            int textWidth = this.getStringWidth(this.text);
-            int x = this.getCenterX() - (textWidth / 2);
-            this.drawString(guiGraphics, this.text, x, this.getY(), this.color);
+            Component label = this.fittedLabel(this.getWidth());
+            int x = this.getCenterX() - this.getStringWidth(label) / 2;
+            this.drawString(guiGraphics, label, x, this.getY(), this.color);
             return;
         }
 
@@ -86,7 +87,8 @@ public class LabelWidget extends BaseWidget implements ControlGuideProvider {
         String chevron = this.collapsed ? CHEVRON_COLLAPSED : CHEVRON_EXPANDED;
         int chevronX = this.getX() + TEXT_PADDING;
         this.drawString(guiGraphics, chevron, chevronX, textY, this.color);
-        this.drawString(guiGraphics, this.text, chevronX + this.font.width(chevron) + CHEVRON_GAP, textY, this.color);
+        int textX = chevronX + this.font.width(chevron) + CHEVRON_GAP;
+        this.drawString(guiGraphics, this.fittedLabel(this.getLimitX() - textX - TEXT_PADDING), textX, textY, this.color);
 
         if (this.shouldRenderFocusBorder()) {
             this.drawBorder(guiGraphics, this.getX(), this.getY(), this.getLimitX(), this.getLimitY(), GuiThemes.OPTION_FOCUS_BORDER);
@@ -95,6 +97,12 @@ public class LabelWidget extends BaseWidget implements ControlGuideProvider {
         if (this.hovered) {
             guiGraphics.requestCursor(CursorTypes.POINTING_HAND);
         }
+    }
+
+    private Component fittedLabel(int availableWidth) {
+        return this.getStringWidth(this.text) <= availableWidth
+                ? this.text
+                : Component.literal(this.truncateTextToFit(this.text.getString(), availableWidth));
     }
 
     @Override
@@ -140,7 +148,7 @@ public class LabelWidget extends BaseWidget implements ControlGuideProvider {
         }
 
         Component state = Component.translatable(this.collapsed ? "rso.narration.collapsed" : "rso.narration.expanded");
-        this.addButtonNarration(builder, com.dhj.actinium.gui.rso.compat.CommonComponents.optionNameValue(this.text, state));
+        this.addButtonNarration(builder, CommonComponents.optionNameValue(this.text, state));
     }
 
     @Override
