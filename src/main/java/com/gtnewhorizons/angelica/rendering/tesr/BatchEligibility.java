@@ -9,7 +9,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Excludes renderers that mix batched model parts with their own draws, which reorders their geometry. */
+/** Tracks renderer draws that can bypass the batch's ordering barriers. */
 public final class BatchEligibility {
 
     public static final byte UNKNOWN = 0;
@@ -34,6 +34,8 @@ public final class BatchEligibility {
         return immediateParts;
     }
     private static boolean uncapturedState;
+    private static long orderedDrawAt = -1;
+    private static long orderedThrough;
     private static ModelPartBatcher.BailReason allowedBail;
 
     private static final List<SavedScope> isolatedScopes = new ObjectArrayList<>();
@@ -42,6 +44,7 @@ public final class BatchEligibility {
     private static final class SavedScope {
         int depth, bracketDepth, parts;
         boolean allowed, uncapturedState;
+        long orderedDrawAt, orderedThrough;
         ModelPartBatcher.BailReason allowedBail;
         long drawsAtStart, expectedDraws, foreignDraws, bracketDrawsAtStart, bracketExpectedAtStart, isolatedDrawsAtStart;
 
@@ -49,6 +52,8 @@ public final class BatchEligibility {
             depth = BatchEligibility.depth;
             allowed = BatchEligibility.allowed;
             uncapturedState = BatchEligibility.uncapturedState;
+            orderedDrawAt = BatchEligibility.orderedDrawAt;
+            orderedThrough = BatchEligibility.orderedThrough;
             allowedBail = BatchEligibility.allowedBail;
             drawsAtStart = BatchEligibility.drawsAtStart;
             expectedDraws = BatchEligibility.expectedDraws;
@@ -65,6 +70,8 @@ public final class BatchEligibility {
             BatchEligibility.depth = depth;
             BatchEligibility.allowed = allowed;
             BatchEligibility.uncapturedState = uncapturedState;
+            BatchEligibility.orderedDrawAt = orderedDrawAt;
+            BatchEligibility.orderedThrough = orderedThrough;
             BatchEligibility.allowedBail = allowedBail;
             BatchEligibility.drawsAtStart = drawsAtStart;
             BatchEligibility.expectedDraws = expectedDraws + drawCount - isolatedDrawsAtStart;
@@ -94,6 +101,13 @@ public final class BatchEligibility {
         }
     }
 
+    /** A layer can prove a model-less renderer eligible without exporting its own fallback state. */
+    static void endEntityLayer(byte state, long drawCount) {
+        final boolean drewParts = parts != 0;
+        final byte observed = endIsolated(state, drawCount);
+        if (drewParts && observed == SAFE) parts++;
+    }
+
     public static boolean begin(byte state, long drawCount) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         if (depth++ > 0) return allowed;
@@ -102,6 +116,8 @@ public final class BatchEligibility {
         foreignDraws = 0L;
         parts = 0;
         uncapturedState = false;
+        orderedDrawAt = -1;
+        orderedThrough = drawCount;
         allowedBail = null;
         bracketDepth = 0;
         allowed = state == SAFE;
@@ -137,6 +153,8 @@ public final class BatchEligibility {
         bracketDepth = 0;
         parts = 0;
         uncapturedState = false;
+        orderedDrawAt = -1;
+        orderedThrough = 0;
         allowedBail = null;
         isolatedScopes.clear();
         isolatedDepth = 0;
@@ -147,6 +165,26 @@ public final class BatchEligibility {
     }
 
     static boolean insideRenderer() { return depth != 0; }
+
+    /** The entity draw guard drains earlier geometry before this draw reaches the driver. */
+    static void onOrderedImmediateDraw(long drawCount) {
+        EntityShadowReplay.rejectForeignDraw();
+        orderedDrawAt = drawCount;
+        ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+    }
+
+    /** Preparation can run more than once. Only the matching physical submission gets credit. */
+    static void onDrawSubmitted(long drawsBefore, int count) {
+        if (depth == 0 || orderedDrawAt != drawsBefore) return;
+        orderedDrawAt = -1;
+        orderedThrough = drawsBefore + count;
+        expectedDraws += count;
+    }
+
+    /** Tessellator-only renderers also need a successful observation to leave UNKNOWN. */
+    static void observeEntityGeometry() {
+        parts++;
+    }
 
     static void onUncapturedState() {
         EntityShadowReplay.rejectUncapturedState();
@@ -181,7 +219,7 @@ public final class BatchEligibility {
         EntityShadowReplay.rejectPartFallback();
         parts++;
         if (!allowed) {
-            expectedDraws += drawsNow - drawsBefore;
+            expectedDraws += drawsNow - Math.max(drawsBefore, orderedThrough);
         }
     }
 

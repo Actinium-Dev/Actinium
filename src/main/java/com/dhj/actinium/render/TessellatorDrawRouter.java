@@ -62,7 +62,7 @@ public final class TessellatorDrawRouter {
             return true;
         }
         if (ModelPartBatcher.isBatchingActive()) {
-            ModelPartBatcher.drawTessellator(view);
+            ModelPartBatcher.drawTessellator(view, buffer.getVertexFormat());
             return true;
         }
         return upload(buffer);

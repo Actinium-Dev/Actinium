@@ -370,10 +370,13 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
         assertFalse(batcher.hasQueuedGeometry());
         assertTrue(GLSMDraws.drawCalls > before);
-        assertFalse(BatchEligibility.batchingAllowed());
+        assertTrue(BatchEligibility.batchingAllowed());
         assertPixel(0, 255, 0, 0);
+        drawAt(0.6F);
+        assertTrue(batcher.hasQueuedGeometry());
         BatchStateGuard.beforeDraw();
         assertFalse(batcher.hasQueuedGeometry());
+        assertPixel(0.6F, 255, 0, 0);
     }
 
     @Test
