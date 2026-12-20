@@ -363,6 +363,27 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void interruptedFrameDropsQueuedGeometryWithoutSubmittingIt() {
+        drawAt(0);
+        assertTrue(batcher.hasQueuedGeometry());
+        endScope();
+        long draws = GLSMDraws.drawCalls;
+        Throwable failure = new IllegalStateException("interrupted batch");
+        BatchStateGuard.suspend();
+        try {
+            TesrLifecycle.abortFrame(failure);
+        } finally {
+            BatchStateGuard.resume();
+        }
+        assertEquals(0, failure.getSuppressed().length);
+        assertFalse(batcher.hasQueuedGeometry());
+        assertFalse(TesrBatchRenderer.INSTANCE.hasPendingGeometry());
+        assertFalse(BatchEligibility.insideRenderer());
+        BatchStateGuard.beforeChange();
+        assertEquals(draws, GLSMDraws.drawCalls);
+    }
+
+    @Test
     void immediateDrawBoundarySubmitsQueuedModelBeforeDrawing() {
         drawAt(0);
         assertTrue(batcher.hasQueuedGeometry());

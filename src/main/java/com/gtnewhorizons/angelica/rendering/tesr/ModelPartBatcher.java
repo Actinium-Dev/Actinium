@@ -486,6 +486,16 @@ public final class ModelPartBatcher {
         return shadow && mode == Mode.BLOCK_ENTITIES && hasQueuedGeometry();
     }
 
+    void discardInterruptedPass() {
+        active = false;
+        pendingEntityEffect = null;
+        entityTranslucentsHeld = false;
+        shaderPipeline = null;
+        invalidateModelSubmission();
+        entitySource.discard();
+        bufferSource.discard();
+    }
+
     void discardShadowSegment() {
         if (!active || !shadow || mode != Mode.BLOCK_ENTITIES) return;
         try {

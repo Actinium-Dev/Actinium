@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.features.FeatureFlags;
@@ -21,6 +22,11 @@ import java.util.OptionalInt;
 
 public interface WorldRenderingPipeline {
 	void beginLevelRendering();
+
+	/** Fixed-function rendering owns no shader targets. All pipelines share the layer scopes. */
+	default void abortLevelRendering() {
+		GbufferPrograms.abortFrame();
+	}
 	void renderPreSkyPrepare();
 	void renderShadows(EntityRenderer levelRenderer, Camera camera);
 	void addDebugText(List<String> messages);

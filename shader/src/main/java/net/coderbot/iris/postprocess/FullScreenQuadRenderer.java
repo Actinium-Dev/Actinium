@@ -111,7 +111,18 @@ public class FullScreenQuadRenderer implements AutoCloseable {
                 try {
                     if (projection) {
                         GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
-                        GLSMMatrices.glPopMatrix();
+                        // Preserve the normal flush before changing projection. Even a failed
+                        // flush must release the stack slot, without invoking the callback again.
+                        try {
+                            GLStateManager.beforeUncapturedStateChange();
+                        } finally {
+                            BatchStateGuard.suspend();
+                            try {
+                                GLSMMatrices.glPopMatrix();
+                            } finally {
+                                BatchStateGuard.resume();
+                            }
+                        }
                     }
                 } finally {
                     GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);

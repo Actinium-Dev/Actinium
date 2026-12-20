@@ -2207,10 +2207,24 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	 * another frame calls checkWorld(). Stop matching world programs before releasing the pass
 	 * or its blend and texture callbacks can select a gbuffer again.
 	 */
+	@Override
 	public void abortLevelRendering() {
+		WorldRenderingPipeline.super.abortLevelRendering();
+		special = null;
+		declaredTranslucent = null;
 		if (!isRenderingWorld && !isRenderingFullScreenPass) {
 			return;
 		}
+		// Texture and viewport restoration must not re-enter a failed batch flush.
+		BatchStateGuard.suspend();
+		try {
+			abortActivePass();
+		} finally {
+			BatchStateGuard.resume();
+		}
+	}
+
+	private void abortActivePass() {
 		ModelDrawInputs.invalidateCurrent();
 		isRenderingWorld = false;
 		isRenderingShadow = false;
