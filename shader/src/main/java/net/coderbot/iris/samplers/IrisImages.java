@@ -6,7 +6,6 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
 
@@ -24,17 +23,7 @@ public class IrisImages {
 
 			if (!images.hasImage(name)) continue;
 
-			// Note: image bindings *are* impacted by buffer flips.
-			final IntSupplier textureID = () -> {
-                final IntSet flippedBuffers = flipped.get();
-				final RenderTarget target = renderTargets.get(index);
-
-				if (flippedBuffers.contains(index)) {
-					return target.getAltTexture();
-				} else {
-					return target.getMainTexture();
-				}
-			};
+            final IntSupplier textureID = () -> renderTargets.getColorTexture(index, flipped.get());
 
 			final InternalTextureFormat internalFormat = renderTargets.get(i).getInternalFormat();
 
@@ -43,7 +32,6 @@ public class IrisImages {
 	}
 
 	public static boolean hasShadowImages(ImageHolder images) {
-		// TODO: Generalize
 		if (images == null) {
 			return false;
 		}

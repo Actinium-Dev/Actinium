@@ -19,11 +19,13 @@ import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.util.ReadOnlyIntMaps;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
 
 import java.util.Optional;
 
 public class PackDirectives {
+    @Getter private TemporalDirectives temporalDirectives = TemporalDirectives.NONE;
 	@Getter private int noiseTextureResolution;
 	@Getter private float sunPathRotation;
 	@Getter private float ambientOcclusionLevel;
@@ -78,6 +80,7 @@ public class PackDirectives {
 
     PackDirectives(IntSet supportedRenderTargets, ShaderProperties properties) {
 		this(supportedRenderTargets, new PackShadowDirectives(properties));
+        temporalDirectives = properties.getTemporalDirectives();
 		cloudSetting = properties.getCloudSetting();
 		dhCloudSetting = properties.getDhCloudSetting();
 		underwaterOverlay = properties.getUnderwaterOverlay().orElse(false);
@@ -101,6 +104,7 @@ public class PackDirectives {
 		oldHandLight = properties.getOldHandLight().orElse(true);
 		explicitFlips = properties.getExplicitFlips();
 		scaleOverrides = properties.getTextureScaleOverrides();
+        if (temporalDirectives.hasInputs()) validateTemporalScales();
 		prepareBeforeShadow = properties.getPrepareBeforeShadow().orElse(false);
 		particleRenderingSettings = properties.getParticleRenderingSettings();
 		textureMap = properties.getCustomTexturePatching();
@@ -109,6 +113,7 @@ public class PackDirectives {
 
     PackDirectives(IntSet supportedRenderTargets, PackDirectives directives) {
 		this(supportedRenderTargets, new PackShadowDirectives(directives.getShadowDirectives()));
+        temporalDirectives = directives.temporalDirectives;
 		cloudSetting = directives.cloudSetting;
 		separateAo = directives.separateAo;
 		voxelizeLightBlocks = directives.voxelizeLightBlocks;
@@ -226,7 +231,8 @@ public class PackDirectives {
 				try {
 					index = Integer.parseInt(id);
 				} catch (NumberFormatException e) {
-					// fall through to index == null check for unknown buffer.
+                    Iris.logger.warn("Invalid flip buffer {} in pass {}", buffer, pass, e);
+                    continue;
 				}
 			}
 
@@ -243,29 +249,37 @@ public class PackDirectives {
         return ReadOnlyIntMaps.booleanSnapshot(explicitFlips);
 	}
 
-	public Vector2i getTextureScaleOverride(int index, int dimensionX, int dimensionY) {
-		final String name = "colortex" + index;
+    /** A fixed dimension can happen to match the initial world size and diverge on the next resize. */
+    private void validateTemporalScales() {
+        var inputs = temporalDirectives;
+        for (int index : new int[]{inputs.scene(), inputs.motion(), inputs.motionMask(),
+                inputs.reactiveMask(), inputs.transparencyMask()}) {
+            if (index < 0) continue;
+            var scale = textureScale(index);
+            if (scale != null && (!scale.isXRelative || !scale.isYRelative
+                    || scale.relativeX != 1f || scale.relativeY != 1f)) {
+                throw new IllegalArgumentException("Temporal colortex" + index + " must track the world size (1.0 1.0)");
+            }
+        }
+        if (inputs.exposure() >= 0) {
+            var scale = textureScale(inputs.exposure());
+            if (scale == null || scale.isXRelative || scale.isYRelative || scale.sizeX != 1 || scale.sizeY != 1) {
+                throw new IllegalArgumentException("Exposure requires size.buffer.colortex" + inputs.exposure() + "=1 1");
+            }
+        }
+    }
 
-		// TODO: How do custom textures interact with aliases?
+    private @Nullable TextureScaleOverride textureScale(int index) {
+        if (index < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
+            var legacy = scaleOverrides.get(PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(index));
+            if (legacy != null) return legacy;
+        }
+        return scaleOverrides.get("colortex" + index);
+    }
 
-		final Vector2i scale = new Vector2i();
-
-		if (index < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
-			final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(index);
-
-			if (scaleOverrides.containsKey(legacyName)) {
-				scale.set(scaleOverrides.get(legacyName).getX(dimensionX), scaleOverrides.get(legacyName).getY(dimensionY));
-			} else if (scaleOverrides.containsKey(name)) {
-				scale.set(scaleOverrides.get(name).getX(dimensionX), scaleOverrides.get(name).getY(dimensionY));
-			} else {
-				scale.set(dimensionX, dimensionY);
-			}
-		} else if (scaleOverrides.containsKey(name)) {
-			scale.set(scaleOverrides.get(name).getX(dimensionX), scaleOverrides.get(name).getY(dimensionY));
-		} else {
-			scale.set(dimensionX, dimensionY);
-		}
-
-		return scale;
-	}
+    public Vector2i getTextureScaleOverride(int index, int dimensionX, int dimensionY) {
+        var scale = textureScale(index);
+        return scale == null ? new Vector2i(dimensionX, dimensionY)
+            : new Vector2i(scale.getX(dimensionX), scale.getY(dimensionY));
+    }
 }

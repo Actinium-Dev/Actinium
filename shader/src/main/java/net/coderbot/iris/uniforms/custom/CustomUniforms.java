@@ -26,6 +26,8 @@ import net.coderbot.iris.parsing.IrisOptions;
 import net.coderbot.iris.parsing.VectorType;
 import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
+import net.coderbot.iris.uniforms.custom.cached.Float2VectorCachedUniform;
+import org.joml.Vector2fc;
 
 import java.util.Map;
 import java.util.OptionalInt;
@@ -42,6 +44,8 @@ public class CustomUniforms implements FunctionContext {
     private final ObjectArrayList<CachedUniform> uniformOrder;
 	private final Map<Object, Object2IntMap<CachedUniform>> locationMap = new Object2ObjectOpenHashMap<>();
     private final Map<CachedUniform, ObjectArrayList<CachedUniform>> dependsOn;
+    private CachedUniform temporalJitter;
+    private CachedUniform[] viewportUniforms;
 
 	private CustomUniforms(CustomUniformFixedInputUniformsHolder inputHolder, Map<String, Builder.Variable> variables) {
 		this.inputHolder = inputHolder;
@@ -70,8 +74,6 @@ public class CustomUniforms implements FunctionContext {
 						.getMessage() + " ( = " + variable.expression + ")", e);
 			}
 		}
-
-        // toposort
 
         this.dependsOn = new Object2ObjectOpenHashMap<>();
         Map<CachedUniform, ObjectArrayList<CachedUniform>> requiredBy = new Object2ObjectOpenHashMap<>();
@@ -106,13 +108,11 @@ public class CustomUniforms implements FunctionContext {
                 if (evaluated instanceof CachedUniform) {
                     dependencies.add((CachedUniform) evaluated);
                 } else {
-                    // we are depending on a broken uniform
                     brokenUniforms.add(uniform);
                 }
             }
 
             if (dependencies.isEmpty()) {
-                // can be empty if we rely on broken uniforms
                 continue;
             }
 
@@ -126,11 +126,9 @@ public class CustomUniforms implements FunctionContext {
             }
         }
 
-        // actual toposort:
         ObjectArrayList<CachedUniform> ordered = new ObjectArrayList<>();
         ObjectArrayList<CachedUniform> free = new ObjectArrayList<>();
 
-        // init
         for (CachedUniform entry : requiredBy.keySet()) {
             if (!dependsOnCount.containsKey(entry)) {
                 free.add(entry);
@@ -140,10 +138,8 @@ public class CustomUniforms implements FunctionContext {
         while (!free.isEmpty()) {
             CachedUniform pop = free.remove(free.size() - 1);
             if (!brokenUniforms.contains(pop)) {
-                // only add those that aren't broken
                 ordered.add(pop);
             } else {
-                // mark all those that rely on use as broken too
                 brokenUniforms.addAll(requiredBy.get(pop));
             }
             final ObjectArrayList<CachedUniform> dependents = requiredBy.get(pop);
@@ -214,6 +210,11 @@ public class CustomUniforms implements FunctionContext {
 		locationMap.put(pass, locationMap.remove(holder));
 	}
 
+    /** Releases locations of a destroyed pass or of a builder that failed before producing a pass. */
+    public void removePass(Object pass) {
+        locationMap.remove(pass);
+    }
+
 	public void mapPassLike(Object existingPass, Object pass) {
 		final Object2IntMap<CachedUniform> uniforms = locationMap.get(existingPass);
 		if (uniforms != null) locationMap.put(pass, uniforms);
@@ -265,6 +266,7 @@ public class CustomUniforms implements FunctionContext {
 
     public void optimise(RealtimeSettings settings) {
         Set<CachedUniform> used = new ObjectOpenHashSet<>();
+        if (temporalJitter != null) used.add(temporalJitter);
         if (!settings.isEmpty()) {
             // Terrain programs can bind settings and derived expressions after pipeline creation.
             for (CachedUniform uniform : uniformOrder) {
@@ -280,6 +282,36 @@ public class CustomUniforms implements FunctionContext {
         }
         includeDependencies(used);
         uniformOrder.retainAll(used);
+        viewportUniforms = null;
+    }
+
+    /** Retains the projection offset and its dependencies even when no shader samples it directly. */
+    public Vector2fc retainTemporalJitter(String name) {
+        if (!(variables.get(name) instanceof Float2VectorCachedUniform jitter) || !uniformOrder.contains(jitter)) {
+            throw new IllegalArgumentException("actinium.temporal.jitter needs a valid vec2 uniform or variable: " + name);
+        }
+        temporalJitter = jitter;
+        FunctionReturn value = new FunctionReturn();
+        jitter.writeTo(value);
+        return (Vector2fc) value.objectReturn;
+    }
+
+    /** Refreshes viewport-dependent expressions without advancing frame counters or other stateful inputs. */
+    public void refreshViewport() {
+        if (viewportUniforms == null) {
+            Set<CachedUniform> affected = new ObjectOpenHashSet<>();
+            for (CachedUniform uniform : uniformOrder) {
+                if (uniform == temporalJitter) continue;
+                var dependencies = dependsOn.get(uniform);
+                if (uniform == inputHolder.getUniform("viewWidth") || uniform == inputHolder.getUniform("viewHeight")
+                        || uniform == inputHolder.getUniform("aspectRatio")
+                        || (dependencies != null && dependencies.stream().anyMatch(affected::contains))) {
+                    affected.add(uniform);
+                }
+            }
+            viewportUniforms = uniformOrder.stream().filter(affected::contains).toArray(CachedUniform[]::new);
+        }
+        for (CachedUniform uniform : viewportUniforms) uniform.update();
     }
 
 	@Override
@@ -289,7 +321,6 @@ public class CustomUniforms implements FunctionContext {
 
 	@Override
 	public Expression getVariable(String name) {
-		// TODO: Make the simplify just return these ones
 		final CachedUniform inputUniform = this.inputHolder.getUniform(name);
 		if (inputUniform != null)
 			return inputUniform;

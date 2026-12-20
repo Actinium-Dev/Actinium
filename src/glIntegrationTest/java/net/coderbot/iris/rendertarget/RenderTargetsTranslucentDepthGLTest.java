@@ -42,12 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers the depth copy the deferred pipeline takes before the translucent pass. Bloom compatibility layers call
- * {@code RenderGlobal.renderBlockLayer} for the translucent layer more than once in a pass, and every one of those calls
- * reaches {@code beginTranslucents}, so depthtex1 has to keep the depth captured by the first copy of a pass and take a
- * fresh copy once the next pass starts.
- */
+/** Bloom can repeat the translucent prelude after both the hand and water have written depth. */
 class RenderTargetsTranslucentDepthGLTest extends GLStateManagerIntegrationFixture {
     private static final int SIZE = 8;
     private static final float OPAQUE_DEPTH = 0.25F;
@@ -64,10 +59,6 @@ class RenderTargetsTranslucentDepthGLTest extends GLStateManagerIntegrationFixtu
         RenderSystem.initializeFormatFallbackSupportForTesting(capabilities.OpenGL31, capabilities.OpenGL30);
     }
 
-    /**
-     * Runs the same sequence on both copy strategies: plain depth copies through {@code glCopyTexSubImage2D}, and the
-     * combined depth-stencil blit the main framebuffer uses.
-     */
     @ParameterizedTest
     @EnumSource(value = DepthBufferFormat.class, names = { "DEPTH24", "DEPTH24_STENCIL8" })
     void firstTranslucentDepthCopyHoldsUntilTheNextPass(DepthBufferFormat depthFormat) {
@@ -171,9 +162,15 @@ class RenderTargetsTranslucentDepthGLTest extends GLStateManagerIntegrationFixtu
             targets.copyPreHandDepth();
             writeSceneDepth(scene, TRANSLUCENT_DEPTH);
             targets.copyPreTranslucentDepth();
+            writeSceneDepth(scene, 0.125f);
+            targets.copyPreHandDepth();
+            targets.copyPreTranslucentDepth();
             assertEquals(OPAQUE_DEPTH, readTranslucentDepth(preHand), DEPTH_TOLERANCE);
             assertEquals(TRANSLUCENT_DEPTH, readTranslucentDepth(preTranslucent), DEPTH_TOLERANCE);
             assertEquals(OPAQUE_DEPTH, readTranslucentDepth(dh), DEPTH_TOLERANCE);
+            targets.onLevelRenderStart();
+            targets.copyPreHandDepth();
+            assertEquals(0.125f, readTranslucentDepth(preHand), DEPTH_TOLERANCE);
         } finally {
             GLSMDepthStencilAlpha.glDepthMask(previousDepthMask);
             GLSMDepthStencilAlpha.glClearDepth(previousClearDepth);

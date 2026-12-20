@@ -40,4 +40,16 @@ public final class WorldViewBridge {
         WorldView current = view;
         return current != null ? current.stableProjection(actual) : actual;
     }
+
+    /** Returns whether the host is processing this view. */
+    public static boolean temporalActive() {
+        WorldView current = view;
+        return current != null && current.temporalActive();
+    }
+
+    /** Offers the active side of the pack's color buffers to the host before or after final processing. */
+    public static int processShaderFrame(ShaderFrame frame) {
+        WorldView current = view;
+        return current == null ? 0 : current.processShaderFrame(frame);
+    }
 }

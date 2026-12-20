@@ -26,13 +26,9 @@ import org.lwjgl.opengl.GL30;
 
 
 public class RenderTargets {
-	// When enabled, a failed framebuffer creation is retried once with fresh bindings (actinium.fbRetry)
 	private static final boolean FB_RETRY = Boolean.parseBoolean(System.getProperty("actinium.fbRetry", "true"));
 
-	// Advisory mode: a framebuffer that fails the driver's completeness check is used anyway.
-	// Forced by -Dactinium.advisoryFboStatus=true|false; otherwise follows the GUI option
-	// "Ignore Framebuffer Errors" (debug.ignoreFramebufferErrors). Intended for Android GL
-	// translation layers (e.g. MobileGlues) where the verdict can be a false negative.
+    // Some mobile GL translation layers report incomplete status for renderable attachments.
 	private static boolean loggedAdvisoryBypass;
 
 	private final RenderTarget[] targets;
@@ -54,6 +50,9 @@ public class RenderTargets {
 	@Getter
     private boolean fullClearRequired;
 	private boolean preTranslucentDepthCopied;
+    private boolean preHandDepthCopied;
+    private int finalSceneIndex = -1;
+    private int finalSceneTexture;
 
 	private Object depthOwner;
 	private int cachedDepthBufferVersion;
@@ -74,9 +73,7 @@ public class RenderTargets {
             var entry = iterator.next();
             int index = entry.getIntKey();
             PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
-			// TODO: Handle mipmapping?
 			Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
-			// Apply format fallback for opengl versions with limited color-renderable format support (e.g., macOS GL 2.1)
 			var requestedFormat = settings.getInternalFormat();
 			var actualFormat = requestedFormat.getColorRenderableFallback();
 			if (actualFormat != requestedFormat) {
@@ -132,6 +129,26 @@ public class RenderTargets {
 	public RenderTarget get(int index) {
 		return targets[index];
 	}
+
+    /** Resolves sampler and image bindings without redirecting the pack's persistent history attachments. */
+    public int getColorTexture(int index, IntSet flipped) {
+        if (index == finalSceneIndex) return finalSceneTexture;
+        RenderTarget target = targets[index];
+        return flipped.contains(index) ? target.getAltTexture() : target.getMainTexture();
+    }
+
+    void setFinalScene(int index, int texture) {
+        finalSceneIndex = index;
+        finalSceneTexture = texture;
+    }
+
+    int depthBeforeHand() {
+        return preHandDepthCopied ? noHand.getTextureId() : 0;
+    }
+
+    int depthBeforeTranslucents() {
+        return preTranslucentDepthCopied ? noTranslucents.getTextureId() : 0;
+    }
 
 	public int getDepthTexture() {
 		return currentDepthTexture;
@@ -195,7 +212,7 @@ public class RenderTargets {
         }
 
         if (depthChanged || sizeChanged) {
-            preTranslucentDepthCopied = false;
+            onLevelRenderStart();
         }
 
         return sizeChanged;
@@ -218,26 +235,24 @@ public class RenderTargets {
 		if (preTranslucentDepthCopied) {
 			return;
 		}
-		preTranslucentDepthCopied = true;
         copyStrategy.copy(depthSourceFb, currentDepthTexture, noTranslucentsDestFb, noTranslucents.getTextureId(), cachedWidth, cachedHeight);
+        preTranslucentDepthCopied = true;
     }
 
     public void copyPreHandDepth() {
+        if (preHandDepthCopied) return;
         copyStrategy.copy(depthSourceFb, currentDepthTexture, noHandDestFb, noHand.getTextureId(), cachedWidth, cachedHeight);
+        preHandDepthCopied = true;
     }
 
     public void onFullClear() {
 		fullClearRequired = false;
 	}
 
-	/**
-	 * Marks the start of one level render pass, the point where depthtex1 is allowed to be copied again. Bloom
-	 * compatibility layers re-enter {@code beginTranslucents} after translucent geometry is already in the depth
-	 * buffer; without this marker those repeats would replace the pre-translucent depth that shader packs use to
-	 * measure water thickness.
-	 */
+    /** Bloom may re-enter the translucent pass, so depthtex1 must retain the first copy for this view. */
 	public void onLevelRenderStart() {
 		preTranslucentDepthCopied = false;
+        preHandDepthCopied = false;
 	}
 
 	public GlFramebuffer createFramebufferWritingToMain(int[] drawBuffers) {
@@ -355,7 +370,6 @@ public class RenderTargets {
 			return framebuffer;
 		}
 
-		// Dump full diagnostics before failing: the raw exception alone hides the actual GL status.
 		final String diagnostics = describeFramebuffer(stageWritesToMain, drawBuffers, framebuffer);
 		Iris.logger.warn("Failed to create color framebuffer: status={} ({})\n{}",
 				String.format("0x%04X", status), GLDebug.getFramebufferStatusName(status), diagnostics);
@@ -374,8 +388,7 @@ public class RenderTargets {
 					+ String.format("0x%04X", status) + " (" + GLDebug.getFramebufferStatusName(status) + ")\n" + diagnostics);
 		}
 
-		// Self-heal: unbind everything and rebuild the framebuffer from scratch. Works around GL
-		// translation layers (e.g. MobileGlues) leaving stale framebuffer bindings behind.
+        // Mobile GL translation layers can retain stale framebuffer bindings.
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
 
 		final GlFramebuffer retry = new GlFramebuffer();
@@ -401,7 +414,6 @@ public class RenderTargets {
     private void setupColorAttachments(GlFramebuffer framebuffer, IntSet stageWritesToMain, int[] drawBuffers) {
 		for (int i = 0; i < drawBuffers.length; i++) {
 			if (drawBuffers[i] >= getRenderTargetCount()) {
-				// TODO: This causes resource leaks, also we should really verify this in the shaderpack parser...
 				throw new IllegalStateException("Render target with index " + drawBuffers[i] + " is not supported, only "
 						+ getRenderTargetCount() + " render targets are supported.");
 			}
@@ -466,7 +478,8 @@ public class RenderTargets {
 
 		try {
 			return IrisDebugOptions.ignoreFramebufferErrors();
-		} catch (RuntimeException ignored) {
+		} catch (RuntimeException failure) {
+            Iris.logger.error("Could not read the framebuffer debugging option", failure);
 			return false;
 		}
 	}

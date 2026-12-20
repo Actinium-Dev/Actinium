@@ -1614,9 +1614,10 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        if (GLStateManager.capabilities.OpenGL42 || GLStateManager.capabilities.GL_ARB_shader_image_load_store) {
+        ContextCapabilities current = GLContext.getCapabilities();
+        if (current.OpenGL42 || current.GL_ARB_shader_image_load_store) {
             GL42.glBindImageTexture(unit, texture, level, layered, layer, access, format);
-        } else if (GLStateManager.capabilities.GL_EXT_shader_image_load_store) {
+        } else if (current.GL_EXT_shader_image_load_store) {
             EXTShaderImageLoadStore.glBindImageTextureEXT(unit, texture, level, layered, layer, access, format);
         } else {
             GLStateManager.LOGGER.warn("glBindImageTexture ignored: no image load/store support");
@@ -1625,7 +1626,12 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public void memoryBarrier(int barriers) {
-        GL42.glMemoryBarrier(barriers);
+        ContextCapabilities current = GLContext.getCapabilities();
+        if (!current.OpenGL42 && !current.GL_ARB_shader_image_load_store && current.GL_EXT_shader_image_load_store) {
+            EXTShaderImageLoadStore.glMemoryBarrierEXT(barriers);
+        } else {
+            GL42.glMemoryBarrier(barriers);
+        }
     }
 
     @Override
