@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 
 import java.nio.FloatBuffer;
+import java.util.function.Consumer;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -22,7 +23,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 /**
  * Renders a full-screen textured quad to the screen. Used in composite / deferred rendering.
  */
-public class FullScreenQuadRenderer implements AutoCloseable {
+public class FullScreenQuadRenderer {
 	private final int quadBuffer;
 	private final int vao;
 
@@ -44,15 +45,19 @@ public class FullScreenQuadRenderer implements AutoCloseable {
 	}
 
     public void render() {
-        try (FullScreenQuadRenderer quad = beginPass()) {
-            quad.renderQuad();
-        }
+        renderPass(FullScreenQuadRenderer::renderQuad);
     }
 
-    /** One balanced close per successful begin, without allocating a guard per draw. */
-    public FullScreenQuadRenderer beginPass() {
+    /** Only a completed pass may flush queued draws while restoring the projection. */
+    public void renderPass(Consumer<FullScreenQuadRenderer> draw) {
         begin();
-        return this;
+        try {
+            draw.accept(this);
+        } catch (Throwable failure) {
+            abort(failure, true, true);
+            throw failure;
+        }
+        end();
     }
 
     public void begin() {
@@ -75,26 +80,24 @@ public class FullScreenQuadRenderer implements AutoCloseable {
             GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
             GLSMVertexInput.glBindVertexArray(vao);
         } catch (Throwable failure) {
-            // Popping the projection would otherwise repeat the flush that interrupted setup.
-            BatchStateGuard.suspend();
-            try {
-                release(projection, modelView);
-            } catch (Throwable cleanup) {
-                if (cleanup != failure) failure.addSuppressed(cleanup);
-            } finally {
-                BatchStateGuard.resume();
-            }
+            abort(failure, projection, modelView);
             throw failure;
+        }
+    }
+
+    private static void abort(Throwable failure, boolean projection, boolean modelView) {
+        BatchStateGuard.suspend();
+        try {
+            release(projection, modelView);
+        } catch (Throwable cleanup) {
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 
     public void renderQuad() {
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
-    }
-
-    @Override
-    public void close() {
-        end();
     }
 
     public static void end() {

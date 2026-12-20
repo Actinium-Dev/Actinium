@@ -308,7 +308,7 @@ public class FinalPassRenderer {
             IrisGlDebug.check("final:bind-color-holder");
             GLSMRasterizer.glViewport(0, 0, baseWidth, baseHeight);
 
-            try (FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass()) {
+            FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
                 IrisGlDebug.check("final:quad-begin");
 
                 boolean ranCompute = false;
@@ -363,7 +363,7 @@ public class FinalPassRenderer {
                 IrisGlDebug.check("final:render-quad");
                 IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
                 restoreBlendOverrides(finalPass);
-            }
+            });
             IrisGlDebug.check("final:quad-end");
 		} else {
             IrisGlDebug.markStage("final:copy");

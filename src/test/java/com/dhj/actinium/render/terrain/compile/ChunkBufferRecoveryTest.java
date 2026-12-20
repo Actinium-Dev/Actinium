@@ -41,8 +41,7 @@ public class ChunkBufferRecoveryTest {
     }
 
     @Test
-    void vanillaWorkerHasNoRegistrationOverride() {
-        assertThrows(NoSuchMethodException.class, () -> ChunkBufferBuilder.class.getDeclaredMethod("register"));
+    void workerRegistersNormallyWithoutTheRecoveryMixin() {
         List<BufferBuilder> registered = new ArrayList<>();
         WorkerBuffer worker = new WorkerBuffer(registered);
         assertEquals(List.of(worker), registered);

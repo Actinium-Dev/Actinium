@@ -345,7 +345,7 @@ public class CompositeRenderer {
         GLStateManager.disableBlend();
         GLStateManager.disableAlphaTest();
 
-        try (FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass()) {
+        FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
             for (Pass renderPass : passes) {
                 try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, textureStage.name(), false)) {
                     boolean ranCompute = false;
@@ -415,7 +415,7 @@ public class CompositeRenderer {
                     restoreBlendOverrides(renderPass);
                 }
             }
-        }
+        });
 
         IrisGlDebug.check("composite:end");
         MinecraftFramebufferHelper.bindMainFramebuffer(true);

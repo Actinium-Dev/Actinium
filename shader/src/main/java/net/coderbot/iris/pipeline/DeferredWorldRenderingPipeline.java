@@ -247,7 +247,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private boolean isBeforeTranslucent;
 	private boolean isRenderingShadow = false;
 	private InputAvailability inputs = new InputAvailability(false, false);
-	private SpecialCondition special = null;
+	private final PassConditions conditions = new PassConditions();
 	private final DeferredProgramMatch programMatch = DeferredProgramMatch.forDisplayLists(
 		this,
 		DeferredWorldRenderingPipeline::selectionOwnedElsewhere,
@@ -1312,8 +1312,34 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         };
     }
 
-    private RenderCondition getCondition(WorldRenderingPhase phase) {
-        if (isRenderingShadow) {
+    /** Per-pipeline declarations can outlive the layer that supplied them if its RETURN hook is skipped. */
+    static final class PassConditions {
+        private SpecialCondition special;
+        private Boolean declaredTranslucent;
+
+        void setSpecialCondition(SpecialCondition condition) {
+            if (special != condition) ModelDrawInputs.invalidateCurrent();
+            special = condition;
+        }
+
+        void setDeclaredTranslucency(Boolean translucent) {
+            if (!Objects.equals(declaredTranslucent, translucent)) ModelDrawInputs.invalidateCurrent();
+            declaredTranslucent = translucent;
+        }
+
+        void clear() {
+            special = null;
+            declaredTranslucent = null;
+        }
+
+        RenderCondition select(WorldRenderingPhase phase, boolean shadow) {
+            return getCondition(phase, shadow, special, declaredTranslucent);
+        }
+    }
+
+    private static RenderCondition getCondition(WorldRenderingPhase phase, boolean shadow,
+                                                SpecialCondition special, Boolean declaredTranslucent) {
+        if (shadow) {
             return shadowCondition(phase, special);
         }
 
@@ -1333,16 +1359,16 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             case PARTICLES:
                 // The run declares its translucency, so gbuffers_particles_translucent is selected by
                 // the sprite the run is drawing rather than by the live blend state.
-                return isTranslucentDraw() ? RenderCondition.PARTICLES_TRANSLUCENT : RenderCondition.PARTICLES;
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent) ? RenderCondition.PARTICLES_TRANSLUCENT : RenderCondition.PARTICLES;
             case SKY, SUNSET, CUSTOM_SKY, SUN, MOON, STARS, VOID:
                 return RenderCondition.SKY;
             case TERRAIN_SOLID, TERRAIN_CUTOUT, TERRAIN_CUTOUT_MIPPED:
                 return RenderCondition.TERRAIN_OPAQUE;
             case ENTITIES:
-                return isTranslucentDraw()
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent)
                     ? RenderCondition.ENTITIES_TRANSLUCENT : RenderCondition.ENTITIES;
             case BLOCK_ENTITIES:
-                return isTranslucentDraw()
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent)
                     ? RenderCondition.BLOCK_ENTITIES_TRANSLUCENT : RenderCondition.BLOCK_ENTITIES;
             case DESTROY:
                 return RenderCondition.DESTROY;
@@ -1572,7 +1598,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return;
         }
 
-        if (declaredTranslucent != null) {
+        if (conditions.declaredTranslucent != null) {
             return;
         }
 
@@ -1669,7 +1695,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return;
         }
 
-        final RenderCondition condition = getCondition(getPhase());
+        final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
         final Pass matched = table.match(condition, inputsFor(condition, inputs));
         beginPass(matched);
         IrisGlDebug.logPipelineMatch(
@@ -2210,21 +2236,33 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	@Override
 	public void abortLevelRendering() {
 		WorldRenderingPipeline.super.abortLevelRendering();
-		special = null;
-		declaredTranslucent = null;
 		if (!isRenderingWorld && !isRenderingFullScreenPass) {
+			conditions.clear();
 			return;
 		}
-		// Texture and viewport restoration must not re-enter a failed batch flush.
+		abortActivePass(conditions, this::releaseWorldPass, () -> MinecraftFramebufferHelper.restoreMainFramebuffer(true));
+	}
+
+	static void abortActivePass(PassConditions conditions, Runnable releaseWorld, Runnable bindMain) {
+		// Unbinding a texture or restoring the viewport must not repeat a failed batch flush.
 		BatchStateGuard.suspend();
 		try {
-			abortActivePass();
+			conditions.clear();
+			try {
+				releaseWorld.run();
+			} finally {
+				try {
+					resetInterruptedPass();
+				} finally {
+					bindMain.run();
+				}
+			}
 		} finally {
 			BatchStateGuard.resume();
 		}
 	}
 
-	private void abortActivePass() {
+	private void releaseWorldPass() {
 		ModelDrawInputs.invalidateCurrent();
 		isRenderingWorld = false;
 		isRenderingShadow = false;
@@ -2237,11 +2275,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			beginPass(null);
 		} finally {
 			current = null;
-			try {
-				resetInterruptedPass();
-			} finally {
-				MinecraftFramebufferHelper.restoreMainFramebuffer(true);
-			}
 		}
 	}
 
@@ -2421,27 +2454,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void setSpecialCondition(SpecialCondition special) {
-		if (this.special != special) {
-			ModelDrawInputs.invalidateCurrent();
-		}
-		this.special = special;
+		conditions.setSpecialCondition(special);
 		programMatch.request();
 	}
 
 	@Override
 	public void setDeclaredTranslucency(@Nullable Boolean translucent) {
-		if (!Objects.equals(this.declaredTranslucent, translucent)) {
-			ModelDrawInputs.invalidateCurrent();
-		}
-		this.declaredTranslucent = translucent;
+		conditions.setDeclaredTranslucency(translucent);
 		programMatch.request();
-	}
-
-	@Nullable
-	private Boolean declaredTranslucent;
-
-	private boolean isTranslucentDraw() {
-		return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent);
 	}
 
 	@Override

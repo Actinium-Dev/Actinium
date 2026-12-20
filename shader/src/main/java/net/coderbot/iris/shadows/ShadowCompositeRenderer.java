@@ -217,7 +217,7 @@ public class ShadowCompositeRenderer {
     public void renderAll() {
         GLStateManager.disableBlend();
 
-        try (FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass()) {
+        FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
             for (Pass renderPass : passes) {
                 try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, "shadowcomp", false)) {
                     boolean ranCompute = false;
@@ -270,7 +270,7 @@ public class ShadowCompositeRenderer {
                     quad.renderQuad();
                 }
             }
-        }
+        });
 
         ProgramUniforms.clearActiveUniforms();
         ProgramSamplers.clearActiveSamplers();

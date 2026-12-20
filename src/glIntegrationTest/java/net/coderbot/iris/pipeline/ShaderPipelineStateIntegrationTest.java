@@ -24,8 +24,6 @@ import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.postprocess.ProgramBuildContext;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.ProgramSource;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.shader.Framebuffer;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -33,10 +31,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
-import sun.misc.Unsafe;
 
-import java.lang.reflect.Field;
-import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -69,10 +64,10 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         assertFalse(BatchStateGuard.isSuspended());
         assertEquals(depth, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
         assertTrue(GL11.glIsEnabled(GL11.GL_DEPTH_TEST));
-        try (FullScreenQuadRenderer pass = quad.beginPass()) {
+        quad.renderPass(pass -> {
             assertSame(quad, pass);
             assertEquals(depth + 1, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
-        }
+        });
         assertEquals(depth, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
@@ -84,19 +79,54 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         AtomicInteger calls = new AtomicInteger();
         int projection = GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH);
         int modelView = GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
-        FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass();
         try {
-            BatchStateGuard.flush = () -> {
-                if (GLSMMatrices.getMatrixMode().getMode() == GL11.GL_PROJECTION) {
-                    calls.incrementAndGet();
-                    throw error;
-                }
-            };
-            assertSame(error, assertThrows(IllegalStateException.class, quad::close));
+            assertSame(error, assertThrows(IllegalStateException.class, () ->
+                FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                    BatchStateGuard.flush = () -> {
+                        if (GLSMMatrices.getMatrixMode().getMode() == GL11.GL_PROJECTION) {
+                            calls.incrementAndGet();
+                            throw error;
+                        }
+                    };
+                })));
         } finally {
             BatchStateGuard.flush = previous;
         }
         assertEquals(1, calls.get());
+        assertFalse(BatchStateGuard.isSuspended());
+        assertEquals(projection, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
+        assertEquals(modelView, GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH));
+        assertTrue(GL11.glIsEnabled(GL11.GL_DEPTH_TEST));
+        assertEquals(0, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void viewportFailureDoesNotReenterTheSameFlushDuringQuadRelease() {
+        Runnable previous = BatchStateGuard.flush;
+        IllegalStateException error = new IllegalStateException("viewport");
+        AtomicInteger calls = new AtomicInteger();
+        int projection = GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH);
+        int modelView = GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
+        int[] viewport = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        try {
+            Throwable thrown = assertThrows(RuntimeException.class, () -> {
+                FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                    BatchStateGuard.flush = () -> {
+                        calls.incrementAndGet();
+                        throw error;
+                    };
+                    GLSMRasterizer.glViewport(viewport[0] + 1, viewport[1], viewport[2], viewport[3]);
+                });
+            });
+            assertSame(error, thrown);
+            assertEquals(1, calls.get());
+            assertEquals(0, error.getSuppressed().length);
+        } finally {
+            BatchStateGuard.flush = previous;
+            GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        }
         assertFalse(BatchStateGuard.isSuspended());
         assertEquals(projection, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
         assertEquals(modelView, GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH));
@@ -136,16 +166,10 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
     }
 
     @Test
-    void abortRestoresTheMainTargetWithoutReenteringAFailedFlush() throws Exception {
-        // The GL fixture has no game window or shader pack. Install just the two owners used
-        // by the real abort path and drive their framebuffer and viewport through GLSM.
-        Field access = Unsafe.class.getDeclaredField("theUnsafe");
-        access.setAccessible(true);
-        Unsafe allocator = (Unsafe) access.get(null);
-        Field singleton = fieldOfType(Minecraft.class, Minecraft.class);
-        Field target = fieldOfType(Minecraft.class, Framebuffer.class);
-        Minecraft saved = Minecraft.getMinecraft();
-        Minecraft game = (Minecraft) allocator.allocateInstance(Minecraft.class);
+    void abortRestoresTheMainTargetWithoutReenteringAFailedFlush() {
+        var conditions = new DeferredWorldRenderingPipeline.PassConditions();
+        int color = GLSMFramebuffer.glGenRenderbuffers();
+        int oldColor = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         int main = GLSMFramebuffer.glGenFramebuffers();
         int oldDraw = GLSMFramebuffer.getDrawFramebuffer();
         int oldRead = GLSMFramebuffer.getReadFramebuffer();
@@ -154,26 +178,18 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         int texture = GL11.glGenTextures();
         Runnable previous = BatchStateGuard.flush;
         try {
-            target.set(game, new Framebuffer(1, 1, false) {
-                @Override public void createBindFramebuffer(int width, int height) {}
-                @Override public void bindFramebuffer(boolean viewport) {
-                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main);
-                    if (viewport) GLSMRasterizer.glViewport(0, 0, 320, 180);
-                }
-            });
-            singleton.set(null, game);
-            var type = DeferredWorldRenderingPipeline.class;
-            var pipeline = (DeferredWorldRenderingPipeline) allocator.allocateInstance(type);
-            set(pipeline, "programMatch", DeferredProgramMatch.forDisplayLists(pipeline, () -> false,
-                () -> fail("Aborting must not select a world program")));
-            var condition = type.getDeclaredMethod("getCondition", WorldRenderingPhase.class);
-            condition.setAccessible(true);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main);
+            GLSMFramebuffer.glBindRenderbuffer(GL30.GL_RENDERBUFFER, color);
+            GLSMFramebuffer.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL11.GL_RGBA8, 320, 180);
+            GLSMFramebuffer.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                GL30.GL_RENDERBUFFER, color);
+            assertEquals(GL30.GL_FRAMEBUFFER_COMPLETE, GLSMFramebuffer.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER));
             for (SpecialCondition override : new SpecialCondition[]{SpecialCondition.ENTITY_EYES, SpecialCondition.GLINT}) {
-                set(pipeline, "special", override);
-                set(pipeline, "declaredTranslucent", true);
-                set(pipeline, "isRenderingWorld", true);
-                set(pipeline, "overridePhase", WorldRenderingPhase.ENTITIES);
-                assertEquals(override.name(), condition.invoke(pipeline, WorldRenderingPhase.SKY).toString());
+                conditions.setDeclaredTranslucency(true);
+                assertEquals(RenderCondition.ENTITIES_TRANSLUCENT, conditions.select(WorldRenderingPhase.ENTITIES, false));
+                conditions.setSpecialCondition(override);
+                assertEquals(override == SpecialCondition.ENTITY_EYES ? RenderCondition.ENTITY_EYES : RenderCondition.GLINT,
+                    conditions.select(WorldRenderingPhase.SKY, false));
                 GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
                 GLSMRasterizer.glViewport(7, 11, 29, 31);
                 GLSMRasterizer.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
@@ -184,17 +200,19 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
                 IllegalStateException failure = new IllegalStateException("persistent batch failure");
                 BatchStateGuard.flush = () -> { throw failure; };
                 assertSame(failure, assertThrows(IllegalStateException.class, BatchStateGuard::beforeChange));
-                pipeline.abortLevelRendering();
+                DeferredWorldRenderingPipeline.abortActivePass(conditions, BatchStateGuard::beforeChange, () -> {
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main);
+                    GLSMRasterizer.glViewport(0, 0, 320, 180);
+                });
                 WorldRenderRecovery.restoreFill(failure);
                 assertEquals(0, failure.getSuppressed().length);
                 assertFalse(BatchStateGuard.isSuspended());
                 assertSame(failure, assertThrows(IllegalStateException.class, BatchStateGuard::beforeChange));
                 BatchStateGuard.flush = previous;
-                assertEquals(RenderCondition.SKY, condition.invoke(pipeline, WorldRenderingPhase.SKY));
-                assertEquals(RenderCondition.TERRAIN_OPAQUE, condition.invoke(pipeline, WorldRenderingPhase.TERRAIN_SOLID));
-                Field declaration = type.getDeclaredField("declaredTranslucent");
-                declaration.setAccessible(true);
-                assertNull(declaration.get(pipeline));
+                assertEquals(RenderCondition.SKY, conditions.select(WorldRenderingPhase.SKY, false));
+                assertEquals(RenderCondition.TERRAIN_OPAQUE, conditions.select(WorldRenderingPhase.TERRAIN_SOLID, false));
+                GLStateManager.disableBlend();
+                assertEquals(RenderCondition.ENTITIES, conditions.select(WorldRenderingPhase.ENTITIES, false));
                 assertEquals(main, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
                 assertEquals(main, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
                 int[] viewport = new int[4];
@@ -211,14 +229,19 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
                 GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
                 assertEquals(0, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
                 GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-                try (var next = FullScreenQuadRenderer.INSTANCE.beginPass()) {
-                    assertSame(FullScreenQuadRenderer.INSTANCE, next);
-                }
+                FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                    var rgba = BufferUtils.createFloatBuffer(4).put(new float[]{0, 1, 0, 1}).flip();
+                    GL30.glClearBufferfv(GL11.GL_COLOR, 0, rgba);
+                });
+                var pixel = BufferUtils.createByteBuffer(4);
+                GL11.glReadPixels(3, 3, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+                assertEquals(255, Byte.toUnsignedInt(pixel.get(1)));
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             }
         } finally {
             BatchStateGuard.flush = previous;
-            singleton.set(null, saved);
+            GLSMFramebuffer.glBindRenderbuffer(GL30.GL_RENDERBUFFER, oldColor);
+            GLSMFramebuffer.glDeleteRenderbuffers(color);
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
             GLSMTextures.glDeleteTextures(texture);
             GLSMRasterizer.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
@@ -227,18 +250,6 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
             GLSMFramebuffer.glDeleteFramebuffers(main);
             GLSMRasterizer.glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
         }
-    }
-
-    private static Field fieldOfType(Class<?> owner, Class<?> type) {
-        Field field = Arrays.stream(owner.getDeclaredFields()).filter(f -> f.getType() == type).findFirst().orElseThrow();
-        field.setAccessible(true);
-        return field;
-    }
-
-    private static void set(DeferredWorldRenderingPipeline pipeline, String name, Object value) throws Exception {
-        Field field = DeferredWorldRenderingPipeline.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(pipeline, value);
     }
 
     @Test
@@ -285,15 +296,15 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         Error failure = new LinkageError("composite");
         for (int i = 0; i < 3; i++) {
             boolean fail = i != 1;
-            try (FullScreenQuadRenderer quad = FullScreenQuadRenderer.INSTANCE.beginPass()) {
+            Runnable draw = () -> FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
                 assertSame(FullScreenQuadRenderer.INSTANCE, quad);
                 assertEquals(projection + 1, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
                 assertEquals(modelView + 1, GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH));
                 assertFalse(GL11.glIsEnabled(GL11.GL_DEPTH_TEST));
                 if (fail) throw failure;
-            } catch (LinkageError thrown) {
-                assertSame(failure, thrown);
-            }
+            });
+            if (fail) assertSame(failure, assertThrows(LinkageError.class, draw::run));
+            else draw.run();
             assertEquals(0, failure.getSuppressed().length);
             assertEquals(projection, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH));
             assertEquals(modelView, GLSMQueries.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH));
