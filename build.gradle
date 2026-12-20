@@ -918,6 +918,7 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'assets/celeritasdynamiclights/dynamiclights/item/torch.json',
             'com/dhj/actinium/Actinium.class',
             'com/dhj/actinium/api/render/framegeneration/FrameGenerationApi.class',
+            'com/dhj/actinium/api/render/framegeneration/VulkanDevice.class',
             'com/dhj/actinium/api/render/framegeneration/VulkanFrameGenerationSession.class',
             'com/dhj/actinium/api/render/world/MotionVectorFrame.class',
             'com/dhj/actinium/api/render/world/TemporalInputs.class',

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.world.vulkan;
 
+import com.dhj.actinium.api.render.framegeneration.VulkanDevice;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -24,10 +25,13 @@ import static org.lwjgl.vulkan.KHRGetPhysicalDeviceProperties2.vkGetPhysicalDevi
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceProperties2;
 
-/** Identifies the addon's presentation device before the first shared image import. */
-final class VulkanDevices {
+/** Shares physical device properties between addon selection and presentation diagnostics. */
+public final class VulkanDevices {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/Vulkan");
     private static final UUID UNKNOWN_UUID = new UUID(0, 0);
+
+    private VulkanDevices() {
+    }
 
     static void logSelection(VkDevice device, int family) {
         VkPhysicalDevice selected = device.getPhysicalDevice();
@@ -39,7 +43,7 @@ final class VulkanDevices {
             var devices = enumerate(selected.getInstance());
             for (int index = 0; index < devices.size(); index++) {
                 var gpu = devices.get(index);
-                logDevice(index, gpu, gpu.address() == selected.address(), glIds);
+                logDevice(index, gpu, gpu.physicalDevice().address() == selected.address(), glIds);
             }
         } catch (RuntimeException | LinkageError failure) {
             LOGGER.warn("Could not identify Vulkan presentation devices", failure);
@@ -68,26 +72,27 @@ final class VulkanDevices {
         }
     }
 
-    static List<VkPhysicalDevice> enumerate(VkInstance instance) {
+    public static List<VulkanDevice> enumerate(VkInstance instance) {
         for (int attempt = 0; ; attempt++) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 var count = stack.ints(0);
                 check(vkEnumeratePhysicalDevices(instance, count, null), "count physical devices");
+                if (count.get(0) == 0) return List.of();
                 var handles = stack.mallocPointer(count.get(0));
                 int result = vkEnumeratePhysicalDevices(instance, count, handles);
                 // The device list can grow between the two calls. Retry once on the render thread.
                 if (result == VK_INCOMPLETE && attempt == 0) continue;
                 check(result, "enumerate physical devices");
-                List<VkPhysicalDevice> devices = new ArrayList<>(count.get(0));
+                List<VulkanDevice> devices = new ArrayList<>(count.get(0));
                 for (int i = 0; i < count.get(0); i++) {
-                    devices.add(new VkPhysicalDevice(handles.get(i), instance));
+                    devices.add(describe(new VkPhysicalDevice(handles.get(i), instance)));
                 }
-                return devices;
+                return List.copyOf(devices);
             }
         }
     }
 
-    private static void logDevice(int index, VkPhysicalDevice gpu, boolean selected, List<UUID> glIds) {
+    private static VulkanDevice describe(VkPhysicalDevice gpu) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var caps = gpu.getCapabilities();
             var id = VkPhysicalDeviceIDProperties.calloc(stack).sType$Default();
@@ -102,14 +107,19 @@ final class VulkanDevices {
                 vkGetPhysicalDeviceProperties(gpu, props);
             }
             UUID deviceId = uuid(id.deviceUUID());
-            boolean known = !UNKNOWN_UUID.equals(deviceId);
-            int api = props.apiVersion();
-            LOGGER.info("Vulkan device[{}] {} vendor=0x{} device=0x{} type={} api={}.{}.{} driverRaw=0x{} uuid={} selected={} glMatch={}",
-                index, props.deviceNameString(), Integer.toHexString(props.vendorID()), Integer.toHexString(props.deviceID()),
-                props.deviceType(), VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api),
-                Integer.toHexString(props.driverVersion()), known ? deviceId : "unknown", selected,
-                known && !glIds.isEmpty() ? glIds.contains(deviceId) : "unknown");
+            return new VulkanDevice(gpu, props.deviceNameString(), UNKNOWN_UUID.equals(deviceId) ? null : deviceId,
+                props.vendorID(), props.deviceID(), props.deviceType(), props.apiVersion(), props.driverVersion());
         }
+    }
+
+    private static void logDevice(int index, VulkanDevice gpu, boolean selected, List<UUID> glIds) {
+        int api = gpu.apiVersion();
+        UUID id = gpu.uuid();
+        LOGGER.info("Vulkan device[{}] {} vendor=0x{} device=0x{} type={} api={}.{}.{} driverRaw=0x{} uuid={} selected={} glMatch={}",
+            index, gpu.name(), Integer.toHexString(gpu.vendorId()), Integer.toHexString(gpu.deviceId()),
+            gpu.type(), VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api),
+            Integer.toHexString(gpu.driverVersion()), id != null ? id : "unknown", selected,
+            id != null && !glIds.isEmpty() ? glIds.contains(id) : "unknown");
     }
 
     private static UUID uuid(ByteBuffer bytes) {

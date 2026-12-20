@@ -191,6 +191,21 @@ Windows 上使用 Outlands 的 SDL OpenGL 窗口时，addon 可实现
 父窗口继续持有 OpenGL 上下文、焦点和输入。子窗口按 framebuffer 像素调整大小并独立处理窗口消息。
 当同一批次的真实图像已由 Vulkan 呈现时，GLSM 跳过本次原生 GL 交换，保留消息处理与窗口尺寸检查。
 
+Addon 负责选卡界面和配置。调用 `VulkanDevice.enumerate(instance)` 可按驱动顺序取得物理设备、
+名称、UUID、厂商与设备 ID、设备类型、API 和驱动版本。使用 Vulkan 1.1 实例可查询设备 UUID。
+驱动或实例未提供有效 UUID 时，`uuid()` 返回 `null`，该设备只能在当前实例中按句柄选择。
+跨会话保存 UUID，创建新实例后在 `FrameGenerationProvider.open()` 中用保存的 `UUID savedId` 选择设备。
+
+```java
+VkPhysicalDevice physical = VulkanDevice.find(instance, savedId)
+    .orElseThrow(() -> new IllegalStateException("Vulkan device unavailable: " + savedId))
+    .physicalDevice();
+```
+
+目标设备缺失时 `find` 返回 `Optional.empty()`。Addon 必须在调用 `vkCreateDevice` 前检查所选设备的
+队列、扩展和共享显存条件。切换显卡时，已启用的插件可依次调用 `FrameGenerationApi.deactivate()`
+和 `FrameGenerationApi.activate(id)`，下一次世界帧会关闭旧会话并重新调用 `open()`。
+
 - Addon 提供匹配宿主的 LWJGL Vulkan 绑定和共享图像使用的物理设备。实例必须启用
   `VK_KHR_surface` 与 `VK_KHR_win32_surface`，设备必须启用 `VK_KHR_swapchain`。
   `presentationQueue()` 和 `presentationQueueFamily()` 必须对应一个支持图形及该 surface 呈现的

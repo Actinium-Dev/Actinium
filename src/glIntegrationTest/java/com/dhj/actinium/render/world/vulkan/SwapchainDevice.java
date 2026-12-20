@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.world.vulkan;
 
+import com.dhj.actinium.api.render.framegeneration.VulkanDevice;
 import com.dhj.actinium.api.render.framegeneration.VulkanFrameGenerationSession;
 import com.dhj.actinium.api.render.framegeneration.VulkanImage;
 import com.dhj.actinium.api.render.world.RenderSize;
@@ -36,6 +37,8 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
+import java.util.UUID;
 
 import static com.dhj.actinium.render.world.vulkan.VulkanSwapchain.check;
 import static org.junit.jupiter.api.Assumptions.abort;
@@ -68,10 +71,16 @@ final class SwapchainDevice implements AutoCloseable {
     private final boolean maintenance;
 
     SwapchainDevice(boolean maintenance) {
+        this(maintenance, null);
+    }
+
+    SwapchainDevice(boolean maintenance, UUID selected) {
         this.maintenance = maintenance;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             createInstance(stack);
-            selectDevice(stack);
+            var candidates = selected == null ? VulkanDevice.enumerate(instance)
+                : List.of(VulkanDevice.find(instance, selected).orElseThrow());
+            selectDevice(candidates);
             createDevice(stack);
         } catch (RuntimeException | Error failure) {
             close();
@@ -109,29 +118,38 @@ final class SwapchainDevice implements AutoCloseable {
         }
     }
 
-    private void selectDevice(MemoryStack stack) {
-        IntBuffer count = stack.ints(0);
-        for (var gpu : VulkanDevices.enumerate(instance)) {
-            if (!extension(gpu, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
+    private void selectDevice(List<VulkanDevice> candidates) {
+        for (var candidate : candidates) {
+            family = presentationFamily(candidate.physicalDevice(), maintenance);
+            if (family >= 0) {
+                physical = candidate.physicalDevice();
+                return;
+            }
+        }
+        abort("No compatible Win32 presentation queue, maintenance=" + maintenance);
+    }
+
+    static int presentationFamily(VkPhysicalDevice gpu, boolean maintenance) {
+        if (!extension(gpu, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) return -1;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
             if (maintenance) {
-                if (!extension(gpu, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) continue;
+                if (!extension(gpu, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) return -1;
                 var feature = VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT.calloc(stack).sType$Default();
                 vkGetPhysicalDeviceFeatures2(gpu, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(feature));
-                if (!feature.swapchainMaintenance1()) continue;
+                if (!feature.swapchainMaintenance1()) return -1;
             }
+            IntBuffer count = stack.ints(0);
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, count, null);
             var families = VkQueueFamilyProperties.malloc(count.get(0), stack);
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, count, families);
             for (int i = 0; i < families.capacity(); i++) {
                 if ((families.get(i).queueFlags() & VK_QUEUE_GRAPHICS_BIT) != 0
                     && vkGetPhysicalDeviceWin32PresentationSupportKHR(gpu, i)) {
-                    physical = gpu;
-                    family = i;
-                    return;
+                    return i;
                 }
             }
         }
-        abort("No compatible Win32 presentation queue, maintenance=" + maintenance);
+        return -1;
     }
 
     private void createDevice(MemoryStack stack) {

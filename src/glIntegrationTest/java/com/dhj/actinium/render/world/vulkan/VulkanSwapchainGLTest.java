@@ -1,13 +1,17 @@
 package com.dhj.actinium.render.world.vulkan;
 
+import com.dhj.actinium.api.render.framegeneration.VulkanDevice;
 import com.dhj.actinium.api.render.world.RenderSize;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockMakers;
+
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentWindow;
 import static org.mockito.Mockito.mock;
@@ -26,6 +31,31 @@ import static org.mockito.Mockito.withSettings;
 
 @EnabledOnOs(OS.WINDOWS)
 final class VulkanSwapchainGLTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void resolvesTheSavedDeviceInANewInstanceBeforeCreatingTheQueue(TestReporter reporter) {
+        UUID selected;
+        try (var original = new SwapchainDevice(false)) {
+            var physical = original.session().presentationQueue().getDevice().getPhysicalDevice();
+            var instance = physical.getInstance();
+            assertTrue(VulkanDevice.find(instance, UUID.randomUUID()).isEmpty());
+            var choices = VulkanDevice.enumerate(instance).stream()
+                .filter(device -> device.uuid() != null)
+                .filter(device -> SwapchainDevice.presentationFamily(device.physicalDevice(), false) >= 0)
+                .toList();
+            assumeTrue(!choices.isEmpty(), "No presentable device with a UUID");
+            var target = choices.stream().filter(device -> device.physicalDevice().address() != physical.address())
+                .findFirst().orElse(choices.getFirst());
+            selected = target.uuid();
+        }
+        try (var replacement = new SwapchainDevice(false, selected)) {
+            var physical = replacement.session().presentationQueue().getDevice().getPhysicalDevice();
+            var actual = VulkanDevice.enumerate(physical.getInstance()).stream()
+                .filter(device -> device.physicalDevice().address() == physical.address()).findFirst().orElseThrow();
+            assertEquals(selected, actual.uuid());
+            reporter.publishEntry("Vulkan queue device", actual.name() + " " + actual.uuid());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void presentsAndRecyclesImagesAcrossResizeAndVsyncChanges(boolean maintenance) {
