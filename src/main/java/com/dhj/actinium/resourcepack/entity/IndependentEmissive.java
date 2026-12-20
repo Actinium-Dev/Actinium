@@ -58,10 +58,13 @@ final class IndependentEmissive {
     ResourceLocation companion(ResourceLocation selected) {
         String path = selected.getPath();
         if (!path.endsWith(".png") || path.endsWith(ending)) return null;
-        return companions.computeIfAbsent(selected, base -> {
-            var glow = new ResourceLocation(base.getNamespace(), path.substring(0, path.length() - 4) + ending);
-            return index.exists(glow) ? Optional.of(glow) : Optional.empty();
-        }).orElse(null);
+        Optional<ResourceLocation> cached = companions.get(selected);
+        if (cached == null) {
+            var glow = new ResourceLocation(selected.getNamespace(), path.substring(0, path.length() - 4) + ending);
+            cached = index.exists(glow) ? Optional.of(glow) : Optional.empty();
+            companions.put(selected, cached);
+        }
+        return cached.orElse(null);
     }
 
     Draw bound(TextureManager manager, ResourceLocation selected) {
