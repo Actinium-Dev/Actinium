@@ -2,6 +2,7 @@ package com.dhj.actinium.render.fps;
 
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -12,9 +13,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldFrameCacheGLTest extends GLStateManagerIntegrationFixture {
+    @BeforeAll
+    static void initializeGlsm() {
+        initializeDisplaySupport();
+        installDefaultGlsmConfig();
+    }
+
     @Test
     void restoresBothHalvesOfTheWorldAcrossRepeatedGuiFrames() {
-        installDefaultGlsmConfig();
         try (WorldFrameCache cache = new WorldFrameCache(WINDOW_WIDTH, WINDOW_HEIGHT)) {
             GL11.glClearColor(0, 0, 1, 1);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);

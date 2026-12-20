@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
@@ -33,6 +34,11 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
 class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     private static final Object DISPLAY_TOKEN = new Object();
+
+    @BeforeAll
+    static void initializeDisplay() {
+        initializeDisplaySupport();
+    }
 
     @BeforeEach
     void bindDisplay() {
