@@ -41,7 +41,8 @@ public final class BloomStateGuard {
         if (occupied) {
             LOGGER.warn("Bloom GL state push while a snapshot is already held; discarding the older one");
         }
-        SAVED.framebuffer = GLSMQueries.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        SAVED.drawFramebuffer = GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        SAVED.readFramebuffer = GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         SAVED.activeUnit = GLStateManager.getActiveTextureUnit();
         for (int unit = 0; unit < GLStateManager.MAX_TEXTURE_UNITS; unit++) {
             SAVED.bindings[unit] = GLStateManager.getBoundTextureForServerState(unit);
@@ -70,7 +71,13 @@ public final class BloomStateGuard {
         // The bloom pass must run with program 0 afterwards; CCL releases its programs
         // but force it in case an early return skipped a release.
         GLSMPrograms.glUseProgram(0);
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, SAVED.framebuffer);
+        // A combined bind also changes the read source, which may differ after a blit.
+        if (SAVED.drawFramebuffer == SAVED.readFramebuffer) {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, SAVED.drawFramebuffer);
+        } else {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, SAVED.drawFramebuffer);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, SAVED.readFramebuffer);
+        }
         for (int unit = GLStateManager.MAX_TEXTURE_UNITS - 1; unit >= 0; unit--) {
             restoreUnit(unit, SAVED.bindings[unit], SAVED.textures[unit]);
         }
@@ -119,7 +126,8 @@ public final class BloomStateGuard {
         }
         divergenceLogged = true;
         final StringBuilder report = new StringBuilder("Bloom pass GL state divergence on first frame:");
-        appendDiff(report, "framebuffer", SAVED.framebuffer, GLSMQueries.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING));
+        appendDiff(report, "drawFramebuffer", SAVED.drawFramebuffer, GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+        appendDiff(report, "readFramebuffer", SAVED.readFramebuffer, GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
         appendDiff(report, "activeTextureUnit", SAVED.activeUnit, GLStateManager.getActiveTextureUnit());
         for (int unit = 0; unit < GLStateManager.MAX_TEXTURE_UNITS; unit++) {
             appendDiff(report, "textureBinding[" + unit + "]", SAVED.bindings[unit], GLStateManager.getBoundTextureForServerState(unit));
@@ -140,7 +148,8 @@ public final class BloomStateGuard {
     }
 
     private static final class Saved {
-        int framebuffer;
+        int drawFramebuffer;
+        int readFramebuffer;
         int activeUnit;
         final int[] bindings = new int[GLStateManager.MAX_TEXTURE_UNITS];
         final boolean[] textures = new boolean[GLStateManager.MAX_TEXTURE_UNITS];

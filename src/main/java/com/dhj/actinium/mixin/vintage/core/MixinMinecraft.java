@@ -7,6 +7,7 @@ import com.dhj.actinium.render.EndPortalCompositeRenderer;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.render.frame.FramePacer;
+import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -187,6 +188,7 @@ public class MixinMinecraft {
 
     @WrapMethod(method = "runGameLoop")
     private void actinium$recordRenderFrame(Operation<Void> original) {
+        final int modelViewDepth = WorldRenderRecovery.modelViewDepth();
         RenderFrames.begin();
         long cpuToken = 0;
         boolean successful = false;
@@ -195,6 +197,9 @@ public class MixinMinecraft {
             cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
             original.call();
             successful = true;
+        } catch (Throwable failure) {
+            WorldRenderRecovery.restoreFrameModelView(modelViewDepth, failure);
+            throw failure;
         } finally {
             try {
                 try {

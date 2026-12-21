@@ -219,7 +219,7 @@ public final class TesrBatchRenderer {
             ? deferred : null;
     }
 
-    private void discardDeferred() {
+    void discardDeferred() {
         activePass = -1;
         deferredFlushPending = false;
         pendingDeferredHook = null;

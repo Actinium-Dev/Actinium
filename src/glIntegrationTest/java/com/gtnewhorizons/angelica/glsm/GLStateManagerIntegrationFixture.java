@@ -10,10 +10,13 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL;
+import top.outlands.foundation.boot.MainThreadExecutor;
 import org.lwjgl.system.MemoryUtil;
 
 import java.net.URL;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +51,12 @@ public abstract class GLStateManagerIntegrationFixture {
      */
     protected static void installDefaultGlsmConfig() {
         GLStateManager.applyInitConfig(GLSMInitConfig.builder().build());
+    }
+
+    /** VAO setup and framebuffer blits can query Outlands Display. GL stays on the current SDL thread. */
+    protected static void initializeDisplaySupport() {
+        CompletableFuture.runAsync(Display::getDesktopDisplayMode,
+            task -> MainThreadExecutor.start("GL display test", task)).join();
     }
 
     private static boolean formatRoutingRegistered;

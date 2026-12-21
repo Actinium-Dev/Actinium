@@ -1,5 +1,8 @@
 package com.dhj.actinium.render.terrain;
 
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
+
 import java.util.Objects;
 
 /**
@@ -7,6 +10,14 @@ import java.util.Objects;
  */
 public final class TileEntityBatchDrawGuard {
     private TileEntityBatchDrawGuard() {
+    }
+
+    /** Cancel a batch acquired with preDrawBatch without submitting partially built vertices. */
+    public static void discard(TileEntityRendererDispatcher dispatcher) {
+        dispatcher.drawingBatch = false;
+        var buffer = dispatcher.batchBuffer.getBuffer();
+        ((BufferBuilderExtension) buffer).actinium$discard();
+        buffer.setTranslation(0, 0, 0);
     }
 
     /**

@@ -1,6 +1,7 @@
 {
   "package": "com.dhj.actinium.mixin.mod.dragoncore",
   "required": true,
+  "plugin": "com.dhj.actinium.mixins.DragonCoreMixinConfigPlugin",
   "refmap": "mixins.actinium-refmap.json",
   "target": "@env(DEFAULT)",
   "minVersion": "0.8.5",
