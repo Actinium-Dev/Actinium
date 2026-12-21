@@ -91,6 +91,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -305,6 +306,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (!persistentSync.onPersistentBufferWrite(glId, offset, size)) {
             warnInvalidBufferOp("persistent write out of range", glId);
         }
+    }
+
+    @Override
+    public Object contextIdentity(Object token) {
+        return token instanceof DrawableGL drawable ? drawable.getContext() : token;
     }
 
     @Override

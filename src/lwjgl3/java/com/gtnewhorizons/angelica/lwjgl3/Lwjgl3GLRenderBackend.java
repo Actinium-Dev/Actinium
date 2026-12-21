@@ -16,6 +16,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
+import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
 import org.lwjgl.opengl.GL;
@@ -1462,6 +1463,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public int genVertexArrays() {
         return GL30C.glGenVertexArrays();
+    }
+
+    @Override
+    public Object contextIdentity(Object token) {
+        return token instanceof DrawableGL drawable ? drawable.getContext() : token;
     }
 
     @Override

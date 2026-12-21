@@ -1,3 +1,4 @@
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 
@@ -31,6 +32,11 @@ public final class DistributedForgeLoadingProbe {
     public static void main(String[] args) throws Exception {
         if (DistributedForgeLoadingProbe.class.getClassLoader().getResource(FOUNDATION_RESOURCE) != null) {
             throw new AssertionError("Outlands Foundation leaked into the Forge probe classpath");
+        }
+        // Even a non-drawable token forces the JVM to resolve the target of an instanceof check.
+        Object token = new Object();
+        if (BackendManager.RENDER_BACKEND.contextIdentity(token) != token) {
+            throw new AssertionError("LWJGL 2 changed the context identity");
         }
         List<URL> classpath = new ArrayList<URL>();
         for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {

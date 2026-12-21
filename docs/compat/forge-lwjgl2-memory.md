@@ -26,10 +26,8 @@ SDL、Shaderc 等库返回的借用内存仍遵循各自 API 的生命周期。
 普通包和调试包中仍引用 `org.lwjgl.system.MemoryUtil` 的类均来自随包分发的第三方绑定
 `org.lwjgl.util.shaderc` 和 `org.lwjgl.util.spvc`。项目自身的 Java 类已移除对该类型的直接引用。
 
-原版 Forge 还存在两处窗口兼容差异。`ActiniumWindowModeController` 探测 `Display.isBorderless()`
-失败后会记录警告并使用独占全屏。另一个启动报告中，`GLStateManager.bindDrawableContext()`
-执行 `instanceof DrawableGL` 时，原版 LWJGL 2 的包级访问限制触发了 `IllegalAccessError`。
-内存迁移保留了现有上下文绑定逻辑。
+在原版 Forge 上，`ActiniumWindowModeController` 探测 `Display.isBorderless()` 失败后会记录警告并使用独占全屏。
+启用 Splash 时的 `DrawableGL` 访问异常见 [Forge Splash 上下文绑定](forge-splash-progress.md#drawablegl-访问异常)。
 
 ## 验证
 
