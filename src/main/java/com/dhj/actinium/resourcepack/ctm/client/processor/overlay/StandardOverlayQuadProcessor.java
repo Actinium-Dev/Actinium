@@ -269,8 +269,7 @@ public final class StandardOverlayQuadProcessor implements QuadProcessor {
 
 	private static boolean containsAny(Set<ResourceLocation> tiles, List<BakedQuad> quads) {
 		for (BakedQuad quad : quads) {
-			TextureAtlasSprite sprite = quad.getSprite();
-			if (sprite != null && tiles.contains(new ResourceLocation(sprite.getIconName()))) {
+			if (RenderUtil.matchesSprite(tiles, quad.getSprite())) {
 				return true;
 			}
 		}

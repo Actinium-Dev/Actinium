@@ -10,6 +10,7 @@ import javax.annotation.Nullable;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.CachingPredicates;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
+import com.dhj.actinium.resourcepack.ctm.client.util.RenderUtil;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.ResourceLocation;
@@ -34,11 +35,7 @@ public class BaseCachingPredicates implements CachingPredicates {
 
 	@Override
 	public boolean affectsSprite(TextureAtlasSprite sprite) {
-		if (spriteIdSet != null) {
-			ResourceLocation spriteId = new ResourceLocation(sprite.getIconName());
-			return spriteIdSet.contains(spriteId);
-		}
-		return false;
+		return spriteIdSet != null && RenderUtil.matchesSprite(spriteIdSet, sprite);
 	}
 
 	@Override
