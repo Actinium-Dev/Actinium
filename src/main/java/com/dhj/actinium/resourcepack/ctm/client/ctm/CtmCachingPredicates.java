@@ -6,17 +6,12 @@ import java.util.Set;
 import java.util.function.Function;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.CachingPredicates;
-import com.dhj.actinium.resourcepack.ctm.api.client.CtmProperties;
+import com.dhj.actinium.resourcepack.ctm.client.util.RenderUtil;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.ResourceLocation;
 
-/**
- * Texture-driven predicates for the CTM Mod format: a definition applies to a blockstate if that
- * state's sprite (or one of the state's face sprites) is the base texture of the definition. This
- * mirrors how CTM picks textures by sprite identity rather than by a properties {@code matchBlocks}
- * predicate.
- */
+/** CTM metadata targets the base texture of a face independently of its block state. */
 public class CtmCachingPredicates implements CachingPredicates {
 	protected final Set<ResourceLocation> spriteIdSet;
 
@@ -31,8 +26,7 @@ public class CtmCachingPredicates implements CachingPredicates {
 
 	@Override
 	public boolean affectsSprite(TextureAtlasSprite sprite) {
-		ResourceLocation spriteId = new ResourceLocation(sprite.getIconName());
-		return spriteIdSet.contains(spriteId);
+		return RenderUtil.matchesSprite(spriteIdSet, sprite);
 	}
 
 	@Override

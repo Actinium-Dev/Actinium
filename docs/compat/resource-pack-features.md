@@ -129,6 +129,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 地形 CTM 首次替换单张贴图后，后续 `matchTiles` 规则最多再替换三次。例如五条规则依次输出 `a`、`b`、`c`、`d`、`e` 时，最终显示 `d`。两条规则循环引用时同样在第四轮结束。[规则链与循环引用测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java) · [Continuity 上游实现](https://github.com/PepperCode1/Continuity/blob/e283f6e5ba2972d943be28809d80061974f0a6c4/src/main/java/me/pepperbell/continuity/client/model/CtmBakedModel.java)
 
+区块构建时，多条 CTM 规则会检查同一个面，过去每次检查都从贴图名构造 `ResourceLocation`。现在每个构建线程按贴图对象缓存解析结果，CTM 和标准叠层共用该缓存。弱引用键允许旧图集的贴图在资源重载后被回收。回归测试检查同一线程跨规则和多轮匹配时每张贴图只读取一次名称，并验证方块条件和命名空间仍能区分匹配结果。[贴图匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainPackRulesTest.java)
+
 `mcpatcher/ctm` 的 `ctm_compact` 在首轮拆分基础面片后，每个子面片按自己的贴图独立匹配后续三轮规则。资源包可以分别替换边缘和连接处的贴图。旧版紧凑规则只在首轮参与匹配。[紧凑面片规则链测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 连接纹理的 `biomes` 支持群系注册名、旧显示名和 G5 的 `Nether` 别名。旧 MCPatcher 的 `mcpatcher/ctm` 还支持 `biomes=Extreme Hills, Ice Plains` 这样的逗号列表，空值表示不限群系。`!Nether minecraft:plains` 会排除下界和平原，未知名称会记录警告并保留列表中的有效项。[群系面片选择测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
