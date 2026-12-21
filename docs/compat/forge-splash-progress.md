@@ -1,6 +1,6 @@
 # Forge SplashProgress 启动兼容性
 
-最后更新：2026-12-02。VAO 状态崩溃对应 issue #216，修复提交为 `7a5b9361`。
+最后更新于 2026-12-21。VAO 状态崩溃对应 issue #216，修复提交为 `7a5b9361`。
 
 ## 现象与报告环境
 
@@ -76,3 +76,20 @@ GLSM 采用 [Angelica 的初始化方式](https://github.com/GTNewHorizons/Angel
 
 `./gradlew check --no-daemon` 和 29 项 GL 集成测试通过，覆盖首次绑定、上下文切换和属性栈恢复。
 原 Forge 环境待实测，需确认加载画面正常显示并能进入主菜单。
+
+## DrawableGL 访问异常
+
+启用 Forge Splash 时，`SplashProgress.start()` 创建 `SharedDrawable`，并让主线程切换到共享上下文。
+原版 LWJGL 2.9.4 的 `DrawableGL` 只有包级访问权限，LaunchWrapper 又将 `org.lwjgl.` 交给父类加载器。
+因此 `GLStateManager.bindDrawableContext()` 执行 `instanceof DrawableGL` 时会触发 `IllegalAccessError`。
+用户实测关闭 Splash 后可以启动。
+
+LWJGL 2 采用 [Angelica 的处理方式](https://github.com/GTNewHorizons/Angelica/blob/9ccb2977edf8fbce9365bf4ff5097b88e5c29198/glsm/src/main/java/com/gtnewhorizons/angelica/glsm/GLStateManager.java#L540-L585)，
+通过 `drawable == Display.getDrawable()` 识别主窗口，直接用 `Drawable` 对象标识上下文。
+GLSM 在绑定和注销时都调用 `RenderBackend.contextIdentity()`。Outlands 的 LWJGL 3 和 SDL GPU 后端
+继续使用 `getContext()` 返回的对象，使调试捕获与销毁回调使用相同的标识。
+
+在 Java 8 和原版 LWJGL 2.9.4 下，独立 OpenGL 测试用旧包复现了相同的访问异常。
+修复后的普通包和调试包都通过了双线程测试。主线程绑定共享上下文期间，Splash 线程绑定并释放主窗口。
+暂停、恢复和结束加载后，测试核对了各线程当前的原生上下文与 GLSM 标识，并验证了两种上下文的注销。
+原整合包仍需开启 Splash 重启，确认加载画面正常显示并进入主菜单。

@@ -93,7 +93,6 @@ import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.Drawable;
-import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -2056,7 +2055,7 @@ public class GLStateManager {
         }
         if (!splashComplete) drawableGLHolder = Thread.currentThread();
         tlBoundContextHandle.set(nativeHandle);
-        boundContextToken.set(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
+        boundContextToken.set(RENDER_BACKEND.contextIdentity(contextToken));
         if (bindThreadContext(null)) replayStateToBackend();
     }
 
@@ -2106,7 +2105,7 @@ public class GLStateManager {
             retireDisplayContext(contextToken);
             return;
         }
-        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
+        RenderCaptures.retireGraphicsContext(RENDER_BACKEND.contextIdentity(contextToken));
         final GLContextState retired;
         synchronized (GLStateManager.class) {
             retired = drawableContexts.remove(contextToken);
@@ -2116,7 +2115,7 @@ public class GLStateManager {
     }
 
     public static void retireDisplayContext(Object contextToken) {
-        RenderCaptures.retireGraphicsContext(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
+        RenderCaptures.retireGraphicsContext(RENDER_BACKEND.contextIdentity(contextToken));
         synchronized (GLStateManager.class) {
             drawableContexts.remove(contextToken);
             if (displayContextToken == contextToken) {
@@ -2374,7 +2373,7 @@ public class GLStateManager {
         initializeDrawableResources(target);
         if (drawableGLHolder == Thread.currentThread()) drawableGLHolder = null;
         tlBoundContextHandle.set(nativeHandle);
-        boundContextToken.set(contextToken instanceof DrawableGL drawable ? drawable.getContext() : contextToken);
+        boundContextToken.set(RENDER_BACKEND.contextIdentity(contextToken));
         if (bindThreadContext(target)) replayStateToBackend();
     }
 

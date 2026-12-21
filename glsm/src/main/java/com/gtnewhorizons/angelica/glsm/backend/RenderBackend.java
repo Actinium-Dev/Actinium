@@ -413,6 +413,9 @@ public abstract class RenderBackend {
     /** Invalidates pacing samples before the window system recreates the swapchain. */
     public void onPreSwapchainInvalidatingChange(Object change) { bumpDisplayGeneration(); }
 
+    /** Identifies a context from binding through destruction. Vanilla LWJGL 2 exposes only the drawable. */
+    public Object contextIdentity(Object token) { return token; }
+
     /** Returns whether this backend acquired a logical context without the drawable's native GL call. */
     public boolean handleMakeCurrent(Object drawable) { return false; }
 
