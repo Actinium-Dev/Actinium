@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.util.shaderc.Shaderc;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 class ConstantMatrixTransposeTest {
     @Test

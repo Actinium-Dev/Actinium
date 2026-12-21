@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -11,7 +12,6 @@ import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntConsumer;
@@ -114,9 +114,9 @@ public final class TextureOps {
     public long ensureReadbackStaging(long bytes) {
         if (bytes > Integer.MAX_VALUE) throw new IllegalArgumentException("readback of " + bytes + " bytes exceeds the staging limit");
         if (readbackStaging == null || readbackStaging.capacity() < bytes) {
-            if (readbackStaging != null) MemoryUtil.memFree(readbackStaging);
-            readbackStaging = MemoryUtil.memAlloc((int) Math.max(bytes, 64 * 1024));
-            readbackStagingAddress = MemoryUtil.memAddress(readbackStaging);
+            if (readbackStaging != null) MemoryUtilities.memFree(readbackStaging);
+            readbackStaging = MemoryUtilities.memAlloc((int) Math.max(bytes, 64 * 1024));
+            readbackStagingAddress = MemoryUtilities.memAddress(readbackStaging);
         }
         return readbackStagingAddress;
     }
@@ -134,7 +134,7 @@ public final class TextureOps {
 
     public void shutdown() {
         if (readbackStaging != null) {
-            MemoryUtil.memFree(readbackStaging);
+            MemoryUtilities.memFree(readbackStaging);
             readbackStaging = null;
             readbackStagingAddress = 0L;
         }

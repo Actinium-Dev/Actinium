@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.util;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import java.nio.charset.StandardCharsets;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.KHRDebug;
 import org.lwjgl.sdl.SDLLog;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -43,7 +43,7 @@ public final class DebugMessageRelay {
         record(severity, message);
 
         if (target == null) return;
-        final int length = MemoryUtil.memByteBufferNT1(message).remaining();
+        final int length = MemoryUtilities.memByteBufferNT1(message).remaining();
         try {
             target.onMessage(KHRDebug.GL_DEBUG_SOURCE_API, type, 0, severity, length, message, listenerUserParam);
         } catch (Throwable t) {
@@ -61,7 +61,7 @@ public final class DebugMessageRelay {
     }
 
     private static synchronized void record(int severity, long message) {
-        ringMessages[ringHead] = MemoryUtil.memUTF8(message);
+        ringMessages[ringHead] = MemoryUtilities.memUTF8(message);
         ringSeverities[ringHead] = severity;
         ringHead = (ringHead + 1) % RING_CAPACITY;
         if (ringCount < RING_CAPACITY) ringCount++;

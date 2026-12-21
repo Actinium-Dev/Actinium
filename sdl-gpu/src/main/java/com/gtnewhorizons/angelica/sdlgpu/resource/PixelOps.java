@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
@@ -7,7 +8,6 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -222,14 +222,14 @@ public final class PixelOps {
         final int channels = format == GL11.GL_LUMINANCE_ALPHA ? 2 : 1;
         if ((format == GL11.GL_ALPHA || format == GL11.GL_LUMINANCE || format == GL11.GL_LUMINANCE_ALPHA)
             && rowBytes == width * channels) {
-            final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+            final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
             NumericKernels.pixels().expandRgba(src, base, stride, dst, 0, width, height, channels,
                 format == GL11.GL_ALPHA);
             return dst;
         }
         return switch (format) {
             case GL11.GL_ALPHA -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes, pixelCount - written);
                     final int source = base + row * stride;
@@ -242,7 +242,7 @@ public final class PixelOps {
                 yield dst;
             }
             case GL11.GL_LUMINANCE -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes, pixelCount - written);
                     final int source = base + row * stride;
@@ -256,7 +256,7 @@ public final class PixelOps {
                 yield dst;
             }
             case GL11.GL_LUMINANCE_ALPHA -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes / 2, pixelCount - written);
                     final int source = base + row * stride;
@@ -279,7 +279,7 @@ public final class PixelOps {
 
     private static ByteBuffer swapRedBlueCopy(ByteBuffer src, int width, int height, int base, int rowBytes, int stride) {
         final int pixelCount = width * height;
-        final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+        final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
         if (rowBytes == width * 4) {
             NumericKernels.pixels().swapRedBlue(src, base, stride, dst, 0, width, height);
             return dst;
@@ -418,7 +418,7 @@ public final class PixelOps {
         int base, int stride) {
         if ((format == GL11.GL_RGBA || format == GL12.GL_BGRA) && type == GL11.GL_UNSIGNED_BYTE) {
             final int pixelCount = width * height;
-            final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+            final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
             NumericKernels.pixels().packRgb10A2(src, base, stride, dst, 0, width, height, format == GL12.GL_BGRA);
             return dst;
         }
@@ -432,7 +432,7 @@ public final class PixelOps {
         final int srcStride = alignedRowStride(ps.unpackRowLength > 0 ? ps.unpackRowLength : width, pixelBytes, ps.unpackAlignment);
         final int dstStride = width * pixelBytes;
         final int totalDst = dstStride * height;
-        final ByteBuffer dst = MemoryUtil.memAlloc(totalDst);
+        final ByteBuffer dst = MemoryUtilities.memAlloc(totalDst);
         final int basePos = src.position()
             + ps.unpackSkipRows * srcStride
             + ps.unpackSkipPixels * pixelBytes;

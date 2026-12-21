@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.dxbc;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.Library;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.Pointer;
 import org.lwjgl.system.SharedLibrary;
 import org.lwjgl.system.libffi.FFICIF;
@@ -17,11 +17,11 @@ import java.nio.charset.StandardCharsets;
 
 import static org.lwjgl.system.APIUtil.apiGetFunctionAddress;
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.NULL;
-import static org.lwjgl.system.MemoryUtil.memAddress;
-import static org.lwjgl.system.MemoryUtil.memAlloc;
-import static org.lwjgl.system.MemoryUtil.memCopy;
-import static org.lwjgl.system.MemoryUtil.memGetAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.NULL;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetAddress;
 import static org.lwjgl.system.libffi.LibFFI.FFI_DEFAULT_ABI;
 import static org.lwjgl.system.libffi.LibFFI.FFI_OK;
 import static org.lwjgl.system.libffi.LibFFI.ffi_call;
@@ -45,7 +45,7 @@ public final class D3DCompiler {
     private static final FFICIF CIF;
     private static final PointerBuffer ATYPES;
     static {
-        ATYPES = MemoryUtil.memAllocPointer(11);
+        ATYPES = MemoryUtilities.memAllocPointer(11);
         ATYPES.put(0, ffi_type_pointer.address())  // LPCVOID pSrcData
               .put(1, ffi_type_uint64.address())   // SIZE_T  SrcDataSize
               .put(2, ffi_type_pointer.address())  // LPCSTR  pSourceName
@@ -93,21 +93,21 @@ public final class D3DCompiler {
             final PointerBuffer slotTarget      = stack.pointers(memAddress(targetBuf));
             final IntBuffer     slotFlags1      = stack.ints(flags1);
             final IntBuffer     slotFlags2      = stack.ints(flags2);
-            final PointerBuffer slotPpCode      = stack.pointers(memAddress(ppCode));
-            final PointerBuffer slotPpErr       = stack.pointers(memAddress(ppErr));
+            final PointerBuffer slotPpCode      = stack.pointers(ppCode.address());
+            final PointerBuffer slotPpErr       = stack.pointers(ppErr.address());
 
             final PointerBuffer avalues = stack.mallocPointer(11);
-            avalues.put(0, memAddress(slotSrcData));
+            avalues.put(0, slotSrcData.address());
             avalues.put(1, memAddress(slotSrcDataSize));
-            avalues.put(2, memAddress(slotSourceName));
-            avalues.put(3, memAddress(slotDefines));
-            avalues.put(4, memAddress(slotInclude));
-            avalues.put(5, memAddress(slotEntrypoint));
-            avalues.put(6, memAddress(slotTarget));
+            avalues.put(2, slotSourceName.address());
+            avalues.put(3, slotDefines.address());
+            avalues.put(4, slotInclude.address());
+            avalues.put(5, slotEntrypoint.address());
+            avalues.put(6, slotTarget.address());
             avalues.put(7, memAddress(slotFlags1));
             avalues.put(8, memAddress(slotFlags2));
-            avalues.put(9, memAddress(slotPpCode));
-            avalues.put(10, memAddress(slotPpErr));
+            avalues.put(9, slotPpCode.address());
+            avalues.put(10, slotPpErr.address());
 
             final ByteBuffer rvalue = stack.malloc(4);
             ffi_call(CIF, D3D_COMPILE_ADDR, rvalue, avalues);
@@ -153,7 +153,7 @@ public final class D3DCompiler {
         final long dataPtr = JNI.invokePP(blob, getPtr);
         final long dataLen = JNI.invokePP(blob, getSize);
         if (dataPtr == NULL || dataLen <= 0) return "(empty)";
-        final ByteBuffer view = MemoryUtil.memByteBuffer(dataPtr, (int) dataLen);
+        final ByteBuffer view = MemoryUtilities.memByteBuffer(dataPtr, (int) dataLen);
         int end = view.remaining();
         while (end > 0) {
             final byte b = view.get(end - 1);

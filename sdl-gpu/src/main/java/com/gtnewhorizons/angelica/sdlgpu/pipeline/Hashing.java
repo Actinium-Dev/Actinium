@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -20,7 +20,7 @@ public final class Hashing {
     }
 
     public static long hashBytes(ByteBuffer buf, int offset, int length) {
-        final long base = MemoryUtil.memAddress(buf) + offset;
+        final long base = MemoryUtilities.memAddress(buf) + offset;
         long h = 0x9E3779B97F4A7C15L ^ ((long) length * 0xC2B2AE3D27D4EB4FL);
         int i = 0;
         for (; i + 8 <= length; i += 8) {

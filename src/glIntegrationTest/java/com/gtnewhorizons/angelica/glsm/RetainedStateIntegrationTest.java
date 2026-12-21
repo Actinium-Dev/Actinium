@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
 import com.gtnewhorizons.angelica.glsm.stacks.RetainedState;
@@ -12,7 +13,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -213,7 +213,7 @@ class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture.With
         GLStateManager.popStateTo(depth);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             activateContext(drawableToken, drawable, false);

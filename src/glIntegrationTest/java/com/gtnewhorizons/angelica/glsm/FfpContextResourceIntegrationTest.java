@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
@@ -10,7 +11,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.FloatBuffer;
 
@@ -36,7 +36,7 @@ class FfpContextResourceIntegrationTest extends GLStateManagerIntegrationFixture
         final String mainCache = ShaderManager.getInstance().getDebugInfo();
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         try {
             activateContext(drawableToken, drawable, false);
             GLStateManager.recreateDefaultVertexArray();
@@ -120,8 +120,8 @@ class FfpContextResourceIntegrationTest extends GLStateManagerIntegrationFixture
     }
 
     private static void releaseNativeContext() {
-        if (SDL_GL_GetCurrentContext() != MemoryUtil.NULL) {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+        if (SDL_GL_GetCurrentContext() != MemoryUtilities.NULL) {
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
         }
         GL.setCapabilities(null);
         GLStateManager.releaseBoundContext();

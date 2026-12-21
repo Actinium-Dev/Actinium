@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
@@ -15,7 +16,6 @@ import org.lwjgl.opengl.ARBShaderObjects;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.KHRDebug;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -285,7 +285,7 @@ public final class GLSMPrograms {
             loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
         }
         if (loc == -1) {
-            final String text = MemoryUtil.memUTF8(name);
+            final String text = MemoryUtilities.memUTF8(name);
             final String renamed = GlslTransformUtils.renameReservedWords(text, RENDER_BACKEND.getMinGLSLVersion());
             if (!renamed.equals(text)) loc = RENDER_BACKEND.getUniformLocation(program, renamed);
         }

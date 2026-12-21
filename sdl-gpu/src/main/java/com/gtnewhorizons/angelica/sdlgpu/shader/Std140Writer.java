@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.FloatBuffer;
@@ -59,7 +59,7 @@ public final class Std140Writer {
         final int writableFloats = ubo.capacity() - dstFloatIdx;
         if (writableFloats <= 0) return;
         final int writeN = Math.min(floats, writableFloats);
-        final long dstAddr = MemoryUtil.memAddress(ubo) + ((long) dstFloatIdx) * 4L;
+        final long dstAddr = MemoryUtilities.memAddress(ubo) + ((long) dstFloatIdx) * 4L;
         MemoryAccess.copyFloatsToAddr(src, srcOff, dstAddr, writeN);
     }
 
@@ -68,14 +68,14 @@ public final class Std140Writer {
         final int writableFloats = Math.max(0, ubo.capacity() - floatOffset);
         final int writeN = Math.min(n, writableFloats);
         if (writeN > 0) {
-            final long dstAddr = MemoryUtil.memAddress(ubo) + ((long) floatOffset) * 4L;
+            final long dstAddr = MemoryUtilities.memAddress(ubo) + ((long) floatOffset) * 4L;
             MemoryAccess.copyFloatsToAddr(src, srcOffset, dstAddr, writeN);
         }
         final int padN = Math.min(strideWords, writableFloats) - writeN;
         if (padN > 0) {
-            final long padAddr = MemoryUtil.memAddress(ubo) + ((long) (floatOffset + writeN)) * 4L;
+            final long padAddr = MemoryUtilities.memAddress(ubo) + ((long) (floatOffset + writeN)) * 4L;
             for (int i = 0; i < padN; i++) {
-                MemoryUtil.memPutFloat(padAddr + ((long) i) * 4L, 0f);
+                MemoryUtilities.memPutFloat(padAddr + ((long) i) * 4L, 0f);
             }
         }
     }

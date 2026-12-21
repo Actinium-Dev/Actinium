@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.BeforeAll;
@@ -7,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
-import org.lwjgl.system.MemoryUtil;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -36,7 +36,7 @@ class RenderThreadOwnershipIntegrationTest extends GLStateManagerIntegrationFixt
         final Thread owner = Thread.currentThread();
         final GLContextState display = GLStateManager.ctx();
         final long auxiliary = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, auxiliary);
+        assertNotEquals(MemoryUtilities.NULL, auxiliary);
         final Object auxiliaryToken = new Object();
         try {
             ClientRenderThread.bind(new Thread("window-bootstrap"));
@@ -112,7 +112,7 @@ class RenderThreadOwnershipIntegrationTest extends GLStateManagerIntegrationFixt
     }
 
     private static void releaseContext() {
-        assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+        assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
         GL.setCapabilities(null);
         GLStateManager.releaseBoundContext();
     }

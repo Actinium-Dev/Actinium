@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,7 +10,6 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -40,7 +40,7 @@ class VAOContextIntegrationTest extends GLStateManagerIntegrationFixture.WithDis
         configureVboVao(mainVao, mainVbo, mainEbo, 3, 12);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         int drawableVao = 0;
         int drawableVbo = 0;
@@ -96,7 +96,7 @@ class VAOContextIntegrationTest extends GLStateManagerIntegrationFixture.WithDis
         GLSMVertexInput.glBindVertexArray(0);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         int drawableVao = 0;
         try {
@@ -170,8 +170,8 @@ class VAOContextIntegrationTest extends GLStateManagerIntegrationFixture.WithDis
     }
 
     private static void releaseNativeContext() {
-        if (SDL_GL_GetCurrentContext() != MemoryUtil.NULL) {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+        if (SDL_GL_GetCurrentContext() != MemoryUtilities.NULL) {
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
         }
         GL.setCapabilities(null);
         GLStateManager.releaseBoundContext();

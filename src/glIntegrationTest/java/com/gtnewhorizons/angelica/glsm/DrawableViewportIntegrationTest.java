@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
@@ -7,7 +8,6 @@ import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.IntBuffer;
 
@@ -31,7 +31,7 @@ class DrawableViewportIntegrationTest extends GLStateManagerIntegrationFixture.W
         GLSMRasterizer.glViewport(5, 6, 7, 8);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         try {
             activateContext(drawableToken, drawable, false);
             assertViewport(0, 0, Display.getWidth(), Display.getHeight());
@@ -78,8 +78,8 @@ class DrawableViewportIntegrationTest extends GLStateManagerIntegrationFixture.W
     }
 
     private static void releaseNativeContext() {
-        if (SDL_GL_GetCurrentContext() != MemoryUtil.NULL) {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+        if (SDL_GL_GetCurrentContext() != MemoryUtilities.NULL) {
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
         }
         GL.setCapabilities(null);
         GLStateManager.releaseBoundContext();

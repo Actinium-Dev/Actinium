@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -21,7 +22,6 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -91,7 +91,7 @@ class GlGpuCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
         final float[] region = {.25f, .125f, .5f, .25f};
         final ByteBuffer parts = BufferUtils.createByteBuffer(poses.length * GpuCubeLayout.PART_STRIDE);
         for (int part = 0; part < poses.length; part++) {
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(parts) + (long) part * GpuCubeLayout.PART_STRIDE,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(parts) + (long) part * GpuCubeLayout.PART_STRIDE,
                 poses[part], 0, lights[part], colors[part], overlays[part], ids[part], scales[part]);
         }
         final int[][] order = {{1, 0}, {0, 1}, {1, 1}, {0, 0}};
@@ -106,7 +106,7 @@ class GlGpuCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
                 final int cube = order[instance][1];
                 references.putInt(instance * GpuCubeLayout.REFERENCE_STRIDE, part);
                 references.putInt(instance * GpuCubeLayout.REFERENCE_STRIDE + Integer.BYTES, first + cube);
-                final long output = MemoryUtil.memAddress(expected) + (long) instance * CubeInstancedAttribs.STRIDE;
+                final long output = MemoryUtilities.memAddress(expected) + (long) instance * CubeInstancedAttribs.STRIDE;
                 cubes[cube].writeRows(output, poses[part], 0, scales[part]);
                 InstancedAttribs.writeTail(output, colors[part], overlays[part], ids[part]);
                 InstancedAttribs.writeLightmap(output + CubeInstancedAttribs.OFFSET_LIGHTMAP_SCALE, lights[part]);
@@ -166,7 +166,7 @@ class GlGpuCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
             refs.putInt(4, instances.register(replacement, null, 0, 0, 1, 1));
             final ByteBuffer actual = read(instances, instances.prepare(parts, 1, refs, 1), 1);
             final ByteBuffer expected = BufferUtils.createByteBuffer(CubeInstancedAttribs.STRIDE);
-            final long pointer = MemoryUtil.memAddress(expected);
+            final long pointer = MemoryUtilities.memAddress(expected);
             replacement[0].writeRows(pointer, new Matrix4f().get(new float[16]), 0, .0625f);
             InstancedAttribs.writeTail(pointer, 0xFFFFFFFF, 0, InstancedAttribs.DEFAULT_ENTITY_IDS);
             InstancedAttribs.writeLightmap(pointer + CubeInstancedAttribs.OFFSET_LIGHTMAP_SCALE, 0x00F000F0);
@@ -266,7 +266,7 @@ class GlGpuCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static void writePart(ByteBuffer parts, Matrix4f matrix) {
-        GpuCubeLayout.writePart(MemoryUtil.memAddress(parts), matrix.get(new float[16]), 0,
+        GpuCubeLayout.writePart(MemoryUtilities.memAddress(parts), matrix.get(new float[16]), 0,
             0x00F000F0, 0xFFFFFFFF, 0, InstancedAttribs.DEFAULT_ENTITY_IDS, .0625f);
     }
 

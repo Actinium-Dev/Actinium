@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.profiling.DebugCounters;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
@@ -19,7 +20,6 @@ import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Objects;
@@ -148,7 +148,7 @@ public final class TransferThread {
 
     public void freeAfterSeq(ByteBuffer buf, long seq) {
         if (buf == null) return;
-        if (seq <= submittedSeq) { MemoryUtil.memFree(buf); return; }
+        if (seq <= submittedSeq) { MemoryUtilities.memFree(buf); return; }
         synchronized (pendingFrees) {
             PendingFree pf = freePool.isEmpty() ? null : freePool.remove(freePool.size() - 1);
             if (pf == null) pf = new PendingFree();
@@ -164,7 +164,7 @@ public final class TransferThread {
         synchronized (pendingFrees) {
             PendingFree head = pendingFrees.isEmpty() ? null : pendingFrees.first();
             while (head != null && head.seq <= sub) {
-                MemoryUtil.memFree(head.buf);
+                MemoryUtilities.memFree(head.buf);
                 pendingFrees.dequeue();
                 head.buf = null;
                 freePool.add(head);
@@ -177,7 +177,7 @@ public final class TransferThread {
         synchronized (pendingFrees) {
             while (!pendingFrees.isEmpty()) {
                 PendingFree pf = pendingFrees.first();
-                MemoryUtil.memFree(pf.buf);
+                MemoryUtilities.memFree(pf.buf);
                 pendingFrees.dequeue();
                 pf.buf = null;
                 freePool.add(pf);
@@ -365,7 +365,7 @@ public final class TransferThread {
                     StagingReadUpload.release(sr);
                     return;
                 }
-                MemoryUtil.memCopy(MemoryUtil.memAddress0(src) + sr.srcOffset, MemoryUtil.memAddress0(mapped), size);
+                MemoryUtilities.memCopy(MemoryUtilities.memAddress0(src) + sr.srcOffset, MemoryUtilities.memAddress0(mapped), size);
             }
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
             recordBufferUpload(xfer, size, sr.dstGpuBuffer, sr.dstOffset, sr.seq);

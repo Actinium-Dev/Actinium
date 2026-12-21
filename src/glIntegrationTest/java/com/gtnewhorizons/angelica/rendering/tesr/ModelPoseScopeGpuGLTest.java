@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.render.model.ModelPoseBatch;
 import com.gtnewhorizons.angelica.api.tesr.ModelGeometry;
 import com.gtnewhorizons.angelica.api.tesr.ModelGeometryProvider;
@@ -21,7 +22,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -52,8 +52,8 @@ class ModelPoseScopeGpuGLTest extends GLStateManagerIntegrationFixture {
         });
         final ModelGeometry geometry = provider.register(new int[4 * 8], 4, ModelGeometryProvider.QUADS);
         final int partBuffer = GLSMBuffers.glGenBuffers();
-        final ByteBuffer parts = MemoryUtil.memCalloc(4 * GpuCubeLayout.PART_STRIDE);
-        final ByteBuffer expected = MemoryUtil.memCalloc(parts.capacity());
+        final ByteBuffer parts = MemoryUtilities.memCalloc(4 * GpuCubeLayout.PART_STRIDE);
+        final ByteBuffer expected = MemoryUtilities.memCalloc(parts.capacity());
         final GpuModelPoseTransforms transforms = new GlGpuModelPoseTransformsImpl(RENDER_BACKEND);
         try (ModelPoseScope scope = provider.openPoses()) {
             final int root = scope.root(new Matrix4f().translate(3, -4, 5)
@@ -67,9 +67,9 @@ class ModelPoseScopeGpuGLTest extends GLStateManagerIntegrationFixture {
                 assertTrue(scope.trySubmit(geometry, selected[index], 0xA1B2C3D4, 0x00A000F0,
                     0x12345678, 0x0011223344556677L, null, TesrMaterial.CURRENT_STATE));
                 final long offset = (long) index * GpuCubeLayout.PART_STRIDE;
-                GpuCubeLayout.writeLocalPart(MemoryUtil.memAddress(parts) + offset, selected[index],
+                GpuCubeLayout.writeLocalPart(MemoryUtilities.memAddress(parts) + offset, selected[index],
                     0x00A000F0, 0xA1B2C3D4, 0x12345678, 0x0011223344556677L, .0625F);
-                GpuCubeLayout.writePart(MemoryUtil.memAddress(expected) + offset, submission.poses.get(index), 0,
+                GpuCubeLayout.writePart(MemoryUtilities.memAddress(expected) + offset, submission.poses.get(index), 0,
                     0x00A000F0, 0xA1B2C3D4, 0x12345678, 0x0011223344556677L, .0625F);
             }
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, partBuffer);
@@ -94,8 +94,8 @@ class ModelPoseScopeGpuGLTest extends GLStateManagerIntegrationFixture {
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
             GLSMBuffers.glDeleteBuffers(partBuffer);
             if (nativeSource[0] != null) nativeSource[0].delete();
-            MemoryUtil.memFree(parts);
-            MemoryUtil.memFree(expected);
+            MemoryUtilities.memFree(parts);
+            MemoryUtilities.memFree(expected);
         }
     }
 

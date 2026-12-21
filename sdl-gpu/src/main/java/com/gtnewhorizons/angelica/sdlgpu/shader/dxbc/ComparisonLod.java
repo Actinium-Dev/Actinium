@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.dxbc;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.spvc.Spv;
 import org.lwjgl.util.spvc.Spvc;
 
@@ -70,7 +70,7 @@ final class ComparisonLod implements AutoCloseable {
         }
         out.addAll(functions);
         out.set(3, next);
-        transformed = MemoryUtil.memAlloc(out.size() * Integer.BYTES);
+        transformed = MemoryUtilities.memAlloc(out.size() * Integer.BYTES);
         transformed.asIntBuffer().put(out.elements(), 0, out.size());
     }
 
@@ -141,6 +141,6 @@ final class ComparisonLod implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (transformed != null) MemoryUtil.memFree(transformed);
+        if (transformed != null) MemoryUtilities.memFree(transformed);
     }
 }

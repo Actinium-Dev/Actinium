@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.device;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.MoltenVK;
@@ -22,7 +23,6 @@ import org.lwjgl.sdl.SDLVulkan;
 import org.lwjgl.sdl.SDL_DisplayMode;
 import org.lwjgl.sdl.SDL_LogOutputFunction;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.Platform;
 
 import java.nio.IntBuffer;
@@ -74,7 +74,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_FULLSCREEN;
 import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_METAL;
 import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_OPENGL;
 import static org.lwjgl.sdl.SDLVideo.SDL_WINDOW_VULKAN;
-import static org.lwjgl.system.MemoryUtil.memUTF8;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memUTF8;
 
 public final class Device {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -450,7 +450,7 @@ public final class Device {
                 maxH = Math.max(maxH, Math.round(mode.h() * mode.pixel_density()));
             }
         } finally {
-            SDLStdinc.nSDL_free(MemoryUtil.memAddress(displays));
+            SDLStdinc.nSDL_free(MemoryUtilities.memAddress(displays));
         }
         return new int[]{maxW, maxH};
     }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.device;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.ClipDistanceGlsl;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
@@ -21,7 +22,6 @@ import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUGraphicsPipelineCreateInfo;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -108,7 +108,7 @@ class DeviceClipDistanceTest {
         frames.setResourceManager(resources);
         final PipelineApplier applier = new PipelineApplier(frames, resources, shaders, null, null, null, null, null, null, null);
         final ContextState state = new ContextState();
-        final ByteBuffer pixels = MemoryUtil.memAlloc(8 * 8 * 4);
+        final ByteBuffer pixels = MemoryUtilities.memAlloc(8 * 8 * 4);
         long pipeline = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             final int program = shaders.createProgram();
@@ -180,14 +180,14 @@ class DeviceClipDistanceTest {
             if (state.boundProgramObj != null) state.releaseUniformStaging(state.boundProgramObj);
             shaders.shutdown();
             resources.shutdown();
-            MemoryUtil.nmemFree(state.vboBindingsAddr);
+            MemoryUtilities.nmemFree(state.vboBindingsAddr);
             state.eboBinding.free();
             state.cachedViewport.free();
             state.cachedScissor.free();
             state.cachedBlendColor.free();
             state.fragSamplerBindings.free();
             state.vertSamplerBindings.free();
-            MemoryUtil.memFree(pixels);
+            MemoryUtilities.memFree(pixels);
         }
     }
 

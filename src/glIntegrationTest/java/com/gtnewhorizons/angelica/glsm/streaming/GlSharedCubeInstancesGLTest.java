@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
@@ -27,7 +28,6 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -104,11 +104,11 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
             };
             final int descriptor = instances.register(cubes, null, 0, 0, 1, 1);
             reference.putInt(0, 0).putInt(4, descriptor);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(part), new Matrix4f().translate(-0.5F, -0.5F, 0),
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(part), new Matrix4f().translate(-0.5F, -0.5F, 0),
                 0x00F000F0, -1, 0x80000000, InstancedAttribs.packEntityInfo(51, 102, 153), 1);
             final long beforeFences = GlStreamingRing.totalFencesIssued();
             final long first = instances.prepare(part, partCount, reference, 1);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(part), new Matrix4f().translate(-0.5F, -0.5F, 0),
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(part), new Matrix4f().translate(-0.5F, -0.5F, 0),
                 0x00F000F0, -1, 0x40000000, InstancedAttribs.packEntityInfo(153, 51, 102), 1);
             final long second = instances.prepare(part, partCount, reference, 1);
             if (persistent) assertEquals(beforeFences, GlStreamingRing.totalFencesIssued());

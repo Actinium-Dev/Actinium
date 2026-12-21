@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.Buffer;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -17,6 +18,25 @@ import java.nio.IntBuffer;
 import org.junit.jupiter.api.Test;
 
 class MemoryUtilitiesTest {
+
+    @Test
+    void emptyUnterminatedUtf8HasAnOwnedAddressAndNoPayload() {
+        ByteBuffer encoded = MemoryUtilities.memUTF8("", false);
+        try {
+            assertFalse(encoded.hasRemaining());
+            assertNotEquals(NULL, MemoryUtilities.memAddress(encoded));
+        } finally {
+            MemoryUtilities.memFree(encoded);
+        }
+    }
+
+    @Test
+    void explicitPositionUsesAbsoluteElementIndicesForGenericBuffers() {
+        IntBuffer values = ByteBuffer.allocateDirect(32).asIntBuffer();
+        Buffer buffer = values.position(2);
+        assertEquals(MemoryUtilities.memAddress(values), MemoryUtilities.memAddress(buffer));
+        assertEquals(MemoryUtilities.memAddress(values, 1), MemoryUtilities.memAddress(buffer, 1));
+    }
 
     @Test
     void allocCallocReallocAndFreePreserveNativeMemorySemantics() {
@@ -50,6 +70,33 @@ class MemoryUtilitiesTest {
         } finally {
             MemoryUtilities.nmemFree(minimumAllocation);
         }
+    }
+
+    @Test
+    void alignedAllocationsExposeTheEntireRequestedRange() {
+        for (int alignment : new int[] {1, Long.BYTES, 32, 64, 4096}) {
+            int size = alignment + Long.BYTES;
+            long address = MemoryUtilities.nmemAlignedAlloc(alignment, size);
+            assertNotEquals(NULL, address);
+            try {
+                assertEquals(0, address % alignment);
+                MemoryUtilities.memPutByte(address, (byte) 1);
+                MemoryUtilities.memPutByte(address + size - 1, (byte) 2);
+                assertEquals(1, MemoryUtilities.memGetByte(address));
+                assertEquals(2, MemoryUtilities.memGetByte(address + size - 1));
+            } finally {
+                MemoryUtilities.nmemAlignedFree(address);
+            }
+        }
+        MemoryUtilities.nmemAlignedFree(NULL);
+    }
+
+    @Test
+    void alignedAllocationRejectsInvalidSizesAndPaddingOverflow() {
+        assertThrows(IllegalArgumentException.class, () -> MemoryUtilities.nmemAlignedAlloc(0, 1));
+        assertThrows(IllegalArgumentException.class, () -> MemoryUtilities.nmemAlignedAlloc(24, 1));
+        assertThrows(IllegalArgumentException.class, () -> MemoryUtilities.nmemAlignedAlloc(32, -1));
+        assertThrows(ArithmeticException.class, () -> MemoryUtilities.nmemAlignedAlloc(64, Long.MAX_VALUE));
     }
 
     @Test

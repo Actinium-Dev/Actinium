@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.util.shaderc.Shaderc;
-import org.lwjgl.system.MemoryUtil;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -14,8 +14,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.lwjgl.system.MemoryUtil.memFree;
-import static org.lwjgl.system.MemoryUtil.memUTF8;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memUTF8;
 
 /** GLSL -> SPIR-V via shaderc */
 public final class SpirvCompiler {
@@ -174,7 +174,7 @@ public final class SpirvCompiler {
                     return new Result(null, "shaderc returned empty SPIR-V", null);
                 }
 
-                final ByteBuffer copy = MemoryUtil.memAlloc(spirv.remaining());
+                final ByteBuffer copy = MemoryUtilities.memAlloc(spirv.remaining());
                 copy.put(spirv);
                 copy.flip();
                 return new Result(copy, null, null);
@@ -209,7 +209,7 @@ public final class SpirvCompiler {
                 }
                 final ByteBuffer text = Shaderc.shaderc_result_get_bytes(result);
                 if (text == null || text.remaining() == 0) return null;
-                return MemoryUtil.memUTF8(text);
+                return MemoryUtilities.memUTF8(text);
             } finally {
                 if (result != 0L) Shaderc.shaderc_result_release(result);
                 if (entryBuf != null) memFree(entryBuf);

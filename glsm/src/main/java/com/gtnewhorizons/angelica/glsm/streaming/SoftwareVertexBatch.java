@@ -4,9 +4,18 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import org.joml.Matrix4fc;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCalloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Collects source ranges and tiled transform commands without expanding output vertices on the CPU. */
 public final class SoftwareVertexBatch {
@@ -59,10 +68,10 @@ public final class SoftwareVertexBatch {
 
     public SoftwareVertexBatch(int maxBytes) {
         this.maxBytes = maxBytes;
-        staticData = MemoryUtil.memCalloc(Integer.BYTES);
-        dynamicData = MemoryUtil.memCalloc(Integer.BYTES);
-        commands = MemoryUtil.memCalloc(Integer.BYTES);
-        tiles = MemoryUtil.memCalloc(Integer.BYTES);
+        staticData = memCalloc(Integer.BYTES);
+        dynamicData = memCalloc(Integer.BYTES);
+        commands = memCalloc(Integer.BYTES);
+        tiles = memCalloc(Integer.BYTES);
     }
 
     public int maxVertices() { return maxBytes / OUTPUT_STRIDE; }
@@ -91,7 +100,7 @@ public final class SoftwareVertexBatch {
             staticBytes += bytes;
         }
         staticData = grow(staticData, staticBytes);
-        copy(packed, 0, vertices, MemoryUtil.memAddress0(staticData) + offset);
+        copy(packed, 0, vertices, memAddress0(staticData) + offset);
         recordDirtyRange(offset, bytes);
         final Source source = new Source(nextHandle++, offset, vertices);
         sources.put(key, source);
@@ -135,7 +144,7 @@ public final class SoftwareVertexBatch {
         dynamicBytes = Math.addExact(dynamicBytes, Math.multiplyExact(vertices, SOURCE_STRIDE));
         if (dynamicBytes > maxBytes) throw new IllegalArgumentException("Software transform dynamic source is too large");
         dynamicData = grow(dynamicData, dynamicBytes);
-        copy(packed, firstVertex, vertices, MemoryUtil.memAddress0(dynamicData) + offset);
+        copy(packed, firstVertex, vertices, memAddress0(dynamicData) + offset);
         return add(offset, vertices, false, pose, color, light, textureMatrix, instance);
     }
 
@@ -155,26 +164,26 @@ public final class SoftwareVertexBatch {
             dynamicBytes = Math.addExact(dynamicBytes, Math.multiplyExact(vertices, SOURCE_STRIDE));
             if (dynamicBytes > maxBytes) throw new IllegalArgumentException("Software transform dynamic source is too large");
             dynamicData = grow(dynamicData, dynamicBytes);
-            copy(packed, firstVertex, vertices, MemoryUtil.memAddress0(dynamicData) + dynamicOffset);
+            copy(packed, firstVertex, vertices, memAddress0(dynamicData) + dynamicOffset);
         }
         final int firstOutput = writtenVertices;
-        final long destination = MemoryUtil.memAddress0(commands) + (long) commandCount * COMMAND_STRIDE;
-        MemoryUtil.memCopy(MemoryUtil.memAddress(records), destination, (long) count * COMMAND_STRIDE);
+        final long destination = memAddress0(commands) + (long) commandCount * COMMAND_STRIDE;
+        memCopy(memAddress(records), destination, (long) count * COMMAND_STRIDE);
         for (int index = 0; index < count; index++) {
             final long pointer = destination + (long) index * COMMAND_STRIDE;
-            int source = MemoryUtil.memGetInt(pointer);
-            final int sourceVertices = MemoryUtil.memGetInt(pointer + 8);
+            int source = memGetInt(pointer);
+            final int sourceVertices = memGetInt(pointer + 8);
             if (sourceVertices <= 0 || sourceVertices > expectedVertices - writtenVertices) {
                 throw new IllegalArgumentException("Encoded software vertices exceed begin counts");
             }
-            final int flags = MemoryUtil.memGetInt(pointer + 12);
+            final int flags = memGetInt(pointer + 12);
             boolean stored = (flags & SoftwareVertexCommandLayout.STATIC) != 0;
             if (stored && sourceHandles != null) {
                 source = sourceHandles[source];
                 if (source < 0) {
                     source = ~source;
                     stored = false;
-                    MemoryUtil.memPutInt(pointer + 12, flags & ~SoftwareVertexCommandLayout.STATIC);
+                    memPutInt(pointer + 12, flags & ~SoftwareVertexCommandLayout.STATIC);
                 }
             }
             if (stored) {
@@ -182,15 +191,15 @@ public final class SoftwareVertexBatch {
                 if (registered == null || registered.vertices != sourceVertices) {
                     throw new IllegalArgumentException("Encoded software source handle does not match its vertex range");
                 }
-                MemoryUtil.memPutInt(pointer, registered.offset / Integer.BYTES);
+                memPutInt(pointer, registered.offset / Integer.BYTES);
             } else {
                 final int relativeWord = source - Math.multiplyExact(firstVertex, SOURCE_STRIDE / Integer.BYTES);
                 if (relativeWord < 0 || (long) relativeWord + (long) sourceVertices * 8 > (long) vertices * 8) {
                     throw new IllegalArgumentException("Encoded software source exceeds its borrowed vertex range");
                 }
-                MemoryUtil.memPutInt(pointer, dynamicOffset / Integer.BYTES + relativeWord);
+                memPutInt(pointer, dynamicOffset / Integer.BYTES + relativeWord);
             }
-            MemoryUtil.memPutInt(pointer + 4, writtenVertices);
+            memPutInt(pointer + 4, writtenVertices);
             appendTiles(commandCount, sourceVertices);
             writtenVertices += sourceVertices;
             commandCount++;
@@ -204,7 +213,7 @@ public final class SoftwareVertexBatch {
             throw new IllegalStateException("Software transform submissions exceed begin counts");
         }
         final int first = writtenVertices;
-        final long pointer = MemoryUtil.memAddress0(commands) + (long) commandCount * COMMAND_STRIDE;
+        final long pointer = memAddress0(commands) + (long) commandCount * COMMAND_STRIDE;
         SoftwareVertexCommandLayout.write(pointer, sourceOffset / Integer.BYTES, first, vertices, stored,
             pose, color, light, texture, instance);
         appendTiles(commandCount, vertices);
@@ -218,10 +227,10 @@ public final class SoftwareVertexBatch {
         final int required = Math.multiplyExact(tileCount + count, TILE_STRIDE);
         if (required > maxBytes) throw new IllegalArgumentException("Software transform tile table is too large");
         tiles = grow(tiles, required);
-        long tile = MemoryUtil.memAddress0(tiles) + (long) tileCount * TILE_STRIDE;
+        long tile = memAddress0(tiles) + (long) tileCount * TILE_STRIDE;
         for (int vertex = 0; vertex < vertices; vertex += TILE_VERTICES, tile += TILE_STRIDE) {
-            MemoryUtil.memPutInt(tile, command);
-            MemoryUtil.memPutInt(tile + 4, vertex);
+            memPutInt(tile, command);
+            memPutInt(tile + 4, vertex);
         }
         tileCount += count;
     }
@@ -267,10 +276,10 @@ public final class SoftwareVertexBatch {
     }
 
     public void destroy() {
-        MemoryUtil.memFree(staticData);
-        MemoryUtil.memFree(dynamicData);
-        MemoryUtil.memFree(commands);
-        MemoryUtil.memFree(tiles);
+        memFree(staticData);
+        memFree(dynamicData);
+        memFree(commands);
+        memFree(tiles);
         staticData = dynamicData = commands = tiles = null;
         sources.clear();
         byHandle.clear();
@@ -317,7 +326,7 @@ public final class SoftwareVertexBatch {
         final int required = Math.max(Integer.BYTES, bytes);
         if (buffer != null && buffer.capacity() >= required) return buffer;
         final int capacity = Math.min(maxBytes, Math.max(required, buffer == null ? 4096 : buffer.capacity() * 2));
-        return buffer == null ? MemoryUtil.memAlloc(capacity) : MemoryUtil.memRealloc(buffer, capacity);
+        return buffer == null ? memAlloc(capacity) : memRealloc(buffer, capacity);
     }
 
     private static ByteBuffer bytes(ByteBuffer buffer, int length) {
@@ -330,7 +339,7 @@ public final class SoftwareVertexBatch {
     private static void copy(int[] packed, int firstVertex, int vertices, long pointer) {
         final int first = firstVertex * 8;
         final int end = first + vertices * 8;
-        for (int i = first; i < end; i++, pointer += Integer.BYTES) MemoryUtil.memPutInt(pointer, packed[i]);
+        for (int i = first; i < end; i++, pointer += Integer.BYTES) memPutInt(pointer, packed[i]);
     }
 
     private static void checkSourceRange(int[] source, int firstVertex, int vertices) {

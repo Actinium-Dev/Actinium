@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -56,7 +56,7 @@ class PixelUploadTest {
 
     @Test
     void defaultMatchingFormatKeepsCallerBufferOwnershipAndBounds() {
-        final ByteBuffer source = MemoryUtil.memAlloc(32);
+        final ByteBuffer source = MemoryUtilities.memAlloc(32);
         try {
             source.position(8).limit(24);
             assertSame(source, PixelOps.prepareUploadBuffer(GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
@@ -64,14 +64,14 @@ class PixelUploadTest {
             assertEquals(8, source.position());
             assertEquals(24, source.limit());
         } finally {
-            MemoryUtil.memFree(source);
+            MemoryUtilities.memFree(source);
         }
     }
 
     private static void comparePaths(int format, int type, int storage, int width, int height,
         ContextState.PixelStoreState store) {
         final int stride = PixelOps.alignedRowStride(store.unpackRowLength, PixelOps.glPixelSize(format, type), store.unpackAlignment);
-        final ByteBuffer source = MemoryUtil.memAlloc(5 + (store.unpackSkipRows + height) * stride);
+        final ByteBuffer source = MemoryUtilities.memAlloc(5 + (store.unpackSkipRows + height) * stride);
         ByteBuffer unpacked = null;
         ByteBuffer expected = null;
         ByteBuffer actual = null;
@@ -86,10 +86,10 @@ class PixelUploadTest {
             assertEquals(5, source.position());
             assertEquals(source.capacity(), source.limit());
         } finally {
-            if (actual != null && actual != source) MemoryUtil.memFree(actual);
-            if (expected != null && expected != unpacked) MemoryUtil.memFree(expected);
-            if (unpacked != null && unpacked != source) MemoryUtil.memFree(unpacked);
-            MemoryUtil.memFree(source);
+            if (actual != null && actual != source) MemoryUtilities.memFree(actual);
+            if (expected != null && expected != unpacked) MemoryUtilities.memFree(expected);
+            if (unpacked != null && unpacked != source) MemoryUtilities.memFree(unpacked);
+            MemoryUtilities.memFree(source);
         }
     }
 }
