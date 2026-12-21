@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
-class FirstDrawableBindingIntegrationTest extends GLStateManagerIntegrationFixture {
+class FirstDrawableBindingIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     @Test
     void outlandsMakesTheDrawableCurrentBeforeDisplayCreationReturns() {
         Object token = new Object();

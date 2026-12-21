@@ -22,7 +22,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class FfpContextResourceIntegrationTest extends GLStateManagerIntegrationFixture {
+class FfpContextResourceIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     @Test
     void drawableOwnsCurrentStateBrightnessAndShaderCache() {
         WindowBackends.useSdl();

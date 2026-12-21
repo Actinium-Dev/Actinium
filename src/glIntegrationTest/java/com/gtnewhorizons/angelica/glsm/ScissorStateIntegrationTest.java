@@ -15,7 +15,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture {
+class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final Object DISPLAY_TOKEN = new Object();
 
     @BeforeEach

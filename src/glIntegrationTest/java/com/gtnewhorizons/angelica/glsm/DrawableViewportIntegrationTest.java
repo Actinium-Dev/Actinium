@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
@@ -18,7 +19,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class DrawableViewportIntegrationTest extends GLStateManagerIntegrationFixture {
+class DrawableViewportIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     @Test
     void firstDrawableViewportInitDoesNotJoinPreviousContextAttribScope() {
         WindowBackends.useSdl();
@@ -33,12 +34,12 @@ class DrawableViewportIntegrationTest extends GLStateManagerIntegrationFixture {
         assertNotEquals(MemoryUtil.NULL, drawable);
         try {
             activateContext(drawableToken, drawable, false);
-            assertViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+            assertViewport(0, 0, Display.getWidth(), Display.getHeight());
 
             GLSMAttribStack.glPushAttrib(GL11.GL_VIEWPORT_BIT);
             GLSMRasterizer.glViewport(10, 20, 30, 40);
             GLSMAttribStack.glPopAttrib();
-            assertViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+            assertViewport(0, 0, Display.getWidth(), Display.getHeight());
 
             activateContext(displayToken, context, true);
             GLSMAttribStack.glPopAttrib();

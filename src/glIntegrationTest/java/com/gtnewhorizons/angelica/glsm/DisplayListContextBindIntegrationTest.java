@@ -27,7 +27,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_SHARE_WITH_CURRENT_CONTEXT;
  * Vertex array names belong to the context that generated them, so a display list or an
  * indexed draw batch compiled in one context must not replay its array in another.
  */
-class DisplayListContextBindIntegrationTest extends GLStateManagerIntegrationFixture {
+class DisplayListContextBindIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final Object DISPLAY_TOKEN = new Object();
 
     @Test
