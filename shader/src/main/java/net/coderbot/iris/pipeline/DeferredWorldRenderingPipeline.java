@@ -151,6 +151,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -246,6 +247,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private WorldRenderingPhase phase = WorldRenderingPhase.NONE;
 	private boolean isBeforeTranslucent;
 	private boolean isRenderingShadow = false;
+	private final Consumer<Pass> bindPass = this::beginPassNow;
 	private InputAvailability inputs = new InputAvailability(false, false);
 	private final PassConditions conditions = new PassConditions();
 	private final DeferredProgramMatch programMatch = DeferredProgramMatch.forDisplayLists(
@@ -1018,6 +1020,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void restoreActivePass() {
+		customUniforms.invalidateProgramUploads();
 		drivingProgram = true;
 		try {
 			if (programMatch.isPending()) {
@@ -1478,23 +1481,26 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
      */
     public void onModProgramOverride() {
         if (linkingVariant) return;
+        customUniforms.invalidateProgramUploads();
         if (current != null) {
             modProgramOverrode = true;
             overriddenPass = current;
             programBeforeModOverride = current.liveProgram != null ? current.liveProgram.getProgramId() : getActivePassProgramId();
         }
-        IrisGlDebug.logModProgramOverride(
-            "on-mod-program-override",
-            getPhase().name(),
-            inputs.toString(),
-            isRenderingShadow,
-            isMainBound,
-            isRenderingWorld,
-            isRenderingFullScreenPass,
-            isPostChain,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            getActivePassProgramId()
-        );
+        if (IrisGlDebug.shouldCaptureGlState()) {
+            IrisGlDebug.logModProgramOverride(
+                "on-mod-program-override",
+                getPhase().name(),
+                inputs.toString(),
+                isRenderingShadow,
+                isMainBound,
+                isRenderingWorld,
+                isRenderingFullScreenPass,
+                isPostChain,
+                GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
+                getActivePassProgramId()
+            );
+        }
         if (current != null) {
             ModelDrawInputs.invalidateCurrent();
         }
@@ -1729,7 +1735,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     public void beginPass(Pass pass) {
-        programMatch.runUnrecorded(() -> beginPassNow(pass));
+        programMatch.runUnrecorded(bindPass, pass);
     }
 
 	/**
@@ -2419,17 +2425,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			ModelDrawInputs.invalidateCurrent();
 		}
 		this.phase = phase;
-		IrisGlDebug.logPhaseChange(
-			"set-phase",
-			previousPhase.name(),
-			phase.name(),
-			isRenderingShadow,
-			isMainBound,
-			isRenderingWorld,
-			isRenderingFullScreenPass,
-			isPostChain,
-			inputs.toString()
-		);
+		if (IrisGlDebug.shouldCaptureGlState()) {
+			IrisGlDebug.logPhaseChange(
+				"set-phase",
+				previousPhase.name(),
+				phase.name(),
+				isRenderingShadow,
+				isMainBound,
+				isRenderingWorld,
+				isRenderingFullScreenPass,
+				isPostChain,
+				inputs.toString()
+			);
+		}
 		programMatch.request();
 		GbufferPrograms.runPhaseChangeNotifier();
 	}
@@ -2440,15 +2448,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			ModelDrawInputs.invalidateCurrent();
 		}
 		this.inputs = availability;
-		IrisGlDebug.logPipelineInputs(
-			"set-inputs",
-			getPhase().name(),
-			availability.toString(),
-			isRenderingShadow,
-			isMainBound,
-			isRenderingFullScreenPass,
-			isPostChain
-		);
+		if (IrisGlDebug.shouldCaptureGlState()) {
+			IrisGlDebug.logPipelineInputs(
+				"set-inputs",
+				getPhase().name(),
+				availability.toString(),
+				isRenderingShadow,
+				isMainBound,
+				isRenderingFullScreenPass,
+				isPostChain
+			);
+		}
 		programMatch.request();
 	}
 
@@ -2869,7 +2879,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             } else {
                 Program.unbind();
             }
-            customUniforms.push(selected == null || selected == program ? this : selected);
+            Object key = selected == null || selected == program ? this : selected;
+            if (selected != null && !BackendManager.RENDER_BACKEND.isSDLGPU() && !GLStateManager.isForeignDraw()
+                && GLSMPrograms.getActiveProgram() == selected.getProgramId()) {
+                customUniforms.pushForProgram(key);
+            } else {
+                customUniforms.push(key);
+            }
         }
 
         public void stopUsing() {
