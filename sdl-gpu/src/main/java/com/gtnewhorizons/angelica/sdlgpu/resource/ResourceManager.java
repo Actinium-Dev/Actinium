@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
@@ -45,7 +46,6 @@ import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -148,8 +148,8 @@ import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.nSDL_MapGPUTransferBuffer;
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memAlloc;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /**
  * GPU resource lifecycle: buffers, textures, samplers, FBO state, transfer pool.
@@ -1890,9 +1890,9 @@ public final class ResourceManager {
                 + " mapped.capacity=" + mapped.capacity());
         }
         if (data.isDirect() && mapped.isDirect()) {
-            final long src = MemoryUtil.memAddress(data);
-            final long dst = MemoryUtil.memAddress(mapped);
-            MemoryUtil.memCopy(src, dst, size);
+            final long src = MemoryUtilities.memAddress(data);
+            final long dst = MemoryUtilities.memAddress(mapped);
+            MemoryUtilities.memCopy(src, dst, size);
             mapped.position(mapped.position() + size);
         } else {
             mapped.put(data.duplicate());
@@ -2041,7 +2041,7 @@ public final class ResourceManager {
             throw new IllegalStateException("uploadRangeToBuffer: bad mapping size=" + size + " mapSize=" + mapSize + " mapped=" + (mapped == null ? "null" : "cap=" + mapped.capacity()));
         }
         if (src.isDirect()) {
-            MemoryUtil.memCopy(MemoryUtil.memAddress0(src) + srcOff, MemoryUtil.memAddress0(mapped), size);
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress0(src) + srcOff, MemoryUtilities.memAddress0(mapped), size);
         } else {
             mapped.put(0, src, (int) srcOff, (int) size);
         }
@@ -2110,7 +2110,7 @@ public final class ResourceManager {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
                 return false;
             }
-            MemoryUtil.memSet(MemoryUtil.memAddress(mapped), 0, sliceBytes);
+            MemoryUtilities.memSet(MemoryUtilities.memAddress(mapped), 0, sliceBytes);
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
 
             flushBatchedUploads(copyPass);
@@ -2416,7 +2416,7 @@ public final class ResourceManager {
 
             final long mappedPtr = nSDL_MapGPUTransferBuffer(device.getDevice(), xfer, false);
             if (mappedPtr != 0) {
-                final ByteBuffer mapped = MemoryUtil.memByteBuffer(mappedPtr, size);
+                final ByteBuffer mapped = MemoryUtilities.memByteBuffer(mappedPtr, size);
                 output.put(mapped);
             }
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
@@ -2468,7 +2468,7 @@ public final class ResourceManager {
 
             final long mappedPtr = nSDL_MapGPUTransferBuffer(device.getDevice(), xfer, false);
             if (mappedPtr != 0) {
-                final ByteBuffer mapped = MemoryUtil.memByteBuffer(mappedPtr, size);
+                final ByteBuffer mapped = MemoryUtilities.memByteBuffer(mappedPtr, size);
                 output.put(mapped);
             }
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
@@ -2682,7 +2682,7 @@ public final class ResourceManager {
         final long xfer = createTransferBuffer(bytes);
         if (xfer == 0) return;
         final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, false, bytes);
-        if (mapped != null) MemoryUtil.memSet(mapped, 0);
+        if (mapped != null) MemoryUtilities.memSet(mapped, 0);
         SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
 
         final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());

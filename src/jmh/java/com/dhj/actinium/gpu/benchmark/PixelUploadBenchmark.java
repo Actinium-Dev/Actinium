@@ -1,5 +1,6 @@
 package com.dhj.actinium.gpu.benchmark;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
@@ -13,7 +14,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.sdl.SDLError;
-import org.lwjgl.system.MemoryUtil;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -129,7 +129,7 @@ public class PixelUploadBenchmark {
                 }
                 textures[frame] = id;
             }
-            source = MemoryUtil.memAlloc(width * height * 4).order(ByteOrder.nativeOrder());
+            source = MemoryUtilities.memAlloc(width * height * 4).order(ByteOrder.nativeOrder());
             sourceIntegers = source.asIntBuffer();
             int red = sourceFormat == GL12.GL_BGRA ? 2 : 0;
             int blue = 2 - red;
@@ -171,7 +171,7 @@ public class PixelUploadBenchmark {
             frames.frame().swapchainUnavailable = true;
             try {
                 ByteBuffer input = freshSource
-                    ? sourceGlType == GL12.GL_UNSIGNED_INT_8_8_8_8_REV ? MemoryUtil.memByteBuffer(sourceIntegers) : source.duplicate()
+                    ? sourceGlType == GL12.GL_UNSIGNED_INT_8_8_8_8_REV ? MemoryUtilities.memByteBuffer(sourceIntegers) : source.duplicate()
                     : source;
                 long copyPass = batchedUpload ? frames.ensureCopyPass() : 0L;
                 if (batchedUpload && copyPass == 0L) throw failure("begin batched texture copy pass");
@@ -240,7 +240,7 @@ public class PixelUploadBenchmark {
                     workspace = null;
                 }
             } finally {
-                MemoryUtil.memFree(source);
+                MemoryUtilities.memFree(source);
                 source = null;
                 sourceIntegers = null;
                 if (videoInitialized) {

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeDescriptors;
@@ -11,7 +12,6 @@ import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -118,9 +118,9 @@ class GpuCubePreparationTest {
                 epoch++;
             }
             assertTrue(bytes <= capacity);
-            final ByteBuffer input = MemoryUtil.memAlloc(bytes);
+            final ByteBuffer input = MemoryUtilities.memAlloc(bytes);
             try {
-                writer.write(MemoryUtil.memAddress(input), MemoryUtil.memAddress(input) + (long) partCount * GpuCubeLayout.PART_STRIDE);
+                writer.write(MemoryUtilities.memAddress(input), MemoryUtilities.memAddress(input) + (long) partCount * GpuCubeLayout.PART_STRIDE);
                 final int[] colors = new int[cubeCount];
                 for (int cube = 0; cube < cubeCount; cube++) {
                     final int part = input.getInt(partCount * GpuCubeLayout.PART_STRIDE + cube * GpuCubeLayout.REFERENCE_STRIDE);
@@ -134,7 +134,7 @@ class GpuCubePreparationTest {
                 queued++;
                 return token;
             } finally {
-                MemoryUtil.memFree(input);
+                MemoryUtilities.memFree(input);
             }
         }
         int[] draw(GpuCubeSlices.Slice slice) {

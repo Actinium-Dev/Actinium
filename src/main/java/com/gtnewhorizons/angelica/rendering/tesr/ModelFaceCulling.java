@@ -11,11 +11,12 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL21;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.TEXTURE_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.VERTEX_SIZE;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -49,7 +50,7 @@ public final class ModelFaceCulling {
             final PixelStoreState pack = GLStateManager.isCachingEnabled() ? context.pixelPackState : readPackState();
             final int pbo = context.boundPixelPackBuffer;
             final int binding = RENDER_BACKEND.getInteger(GL11.GL_TEXTURE_BINDING_2D);
-            final ByteBuffer rgba = MemoryUtil.memAlloc(Math.multiplyExact(texels, 4));
+            final ByteBuffer rgba = memAlloc(Math.multiplyExact(texels, 4));
             try {
                 PixelStoreState.applyDiff(pack, PixelStoreState.DEFAULT, true);
                 RENDER_BACKEND.bindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
@@ -64,7 +65,7 @@ public final class ModelFaceCulling {
                     RENDER_BACKEND.bindBuffer(GL21.GL_PIXEL_PACK_BUFFER, pbo);
                     PixelStoreState.applyDiff(PixelStoreState.DEFAULT, pack, true);
                 } finally {
-                    MemoryUtil.memFree(rgba);
+                    memFree(rgba);
                 }
             }
         }

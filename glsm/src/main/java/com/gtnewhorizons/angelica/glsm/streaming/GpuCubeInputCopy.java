@@ -1,8 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
-import org.lwjgl.system.MemoryUtil;
-
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 
 /** Reuses the legacy buffer entry point without allocating a captured writer per submission. */
 public final class GpuCubeInputCopy implements GpuCubeInputWriter {
@@ -21,8 +22,8 @@ public final class GpuCubeInputCopy implements GpuCubeInputWriter {
 
     @Override
     public void write(long partAddress, long referenceAddress) {
-        MemoryUtil.memCopy(MemoryUtil.memAddress(parts), partAddress, parts.remaining());
-        MemoryUtil.memCopy(MemoryUtil.memAddress(references), referenceAddress, references.remaining());
+        memCopy(memAddress(parts), partAddress, parts.remaining());
+        memCopy(memAddress(references), referenceAddress, references.remaining());
     }
 
     /** Releases the borrowed views after preparation or a failed write. */

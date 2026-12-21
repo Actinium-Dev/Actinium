@@ -7,10 +7,17 @@ import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetFloat;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Retains the final shared-part format for ordinary stream submissions. */
 final class CompactCubeRecords {
@@ -52,8 +59,8 @@ final class CompactCubeRecords {
         final int required = (part + 1) * GpuCubeLayout.PART_STRIDE;
         if (data == null || data.capacity() < required) {
             final int capacity = Math.max(required, data == null ? 4096 : data.capacity() * 2);
-            data = data == null ? MemoryUtil.memAlloc(capacity) : MemoryUtil.memRealloc(data, capacity);
-            address = MemoryUtil.memAddress(data);
+            data = data == null ? memAlloc(capacity) : memRealloc(data, capacity);
+            address = memAddress(data);
         }
     }
 
@@ -79,26 +86,26 @@ final class CompactCubeRecords {
     }
 
     void copyPart(long target, int part) {
-        MemoryUtil.memCopy(address + (long) part * GpuCubeLayout.PART_STRIDE, target, GpuCubeLayout.PART_STRIDE);
+        memCopy(address + (long) part * GpuCubeLayout.PART_STRIDE, target, GpuCubeLayout.PART_STRIDE);
     }
 
     long writeCubes(long target, int part, CubeParams[] cubes, EntityTextureAtlas.Slot slot) {
         final long source = address + (long) part * GpuCubeLayout.PART_STRIDE;
-        if (MemoryUtil.memGetInt(source + 76) != 0) {
-            localPoses.pose(MemoryUtil.memGetInt(source + 72), scratch);
+        if (memGetInt(source + 76) != 0) {
+            localPoses.pose(memGetInt(source + 72), scratch);
         } else scratch.identity()
-            .m00(MemoryUtil.memGetFloat(source)).m10(MemoryUtil.memGetFloat(source + 4))
-            .m20(MemoryUtil.memGetFloat(source + 8)).m30(MemoryUtil.memGetFloat(source + 12))
-            .m01(MemoryUtil.memGetFloat(source + 16)).m11(MemoryUtil.memGetFloat(source + 20))
-            .m21(MemoryUtil.memGetFloat(source + 24)).m31(MemoryUtil.memGetFloat(source + 28))
-            .m02(MemoryUtil.memGetFloat(source + 32)).m12(MemoryUtil.memGetFloat(source + 36))
-            .m22(MemoryUtil.memGetFloat(source + 40)).m32(MemoryUtil.memGetFloat(source + 44));
-        final float scale = MemoryUtil.memGetFloat(source + GpuCubeLayout.PART_SCALE);
-        final int light = MemoryUtil.memGetInt(source + GpuCubeLayout.PART_LIGHT);
+            .m00(memGetFloat(source)).m10(memGetFloat(source + 4))
+            .m20(memGetFloat(source + 8)).m30(memGetFloat(source + 12))
+            .m01(memGetFloat(source + 16)).m11(memGetFloat(source + 20))
+            .m21(memGetFloat(source + 24)).m31(memGetFloat(source + 28))
+            .m02(memGetFloat(source + 32)).m12(memGetFloat(source + 36))
+            .m22(memGetFloat(source + 40)).m32(memGetFloat(source + 44));
+        final float scale = memGetFloat(source + GpuCubeLayout.PART_SCALE);
+        final int light = memGetInt(source + GpuCubeLayout.PART_LIGHT);
         final EntityTextureAtlas.Slot region = slot != null ? slot : EntityTextureAtlas.Slot.WHOLE_TEXTURE;
         for (CubeParams cube : cubes) {
             cube.writeRows(target, scratch, scale);
-            MemoryUtil.memCopy(source + InstancedAttribs.OFFSET_COLOR, target + InstancedAttribs.OFFSET_COLOR, 16);
+            memCopy(source + InstancedAttribs.OFFSET_COLOR, target + InstancedAttribs.OFFSET_COLOR, 16);
             InstancedAttribs.writeLightmap(target + CubeInstancedAttribs.OFFSET_LIGHTMAP_SCALE, light);
             cube.writeTexture(target, region.u, region.v, region.w, region.h);
             target += CubeInstancedAttribs.STRIDE;
@@ -117,7 +124,7 @@ final class CompactCubeRecords {
     }
 
     void delete() {
-        MemoryUtil.memFree(data);
+        memFree(data);
         data = null;
         address = 0;
         clear();

@@ -8,7 +8,7 @@ import java.util.List;
 
 import static com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 class GeometryShaderCompilerTest {
     static final Bindings BINDINGS = new Bindings(0, 0, 0, 1, 1, 0, 0, 0);

@@ -26,9 +26,11 @@ import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 
 /** Draws ordered receiver rectangles inside their owning entity RenderLayer. */
 public final class EntityShadowInstancesRenderer {
@@ -100,7 +102,7 @@ public final class EntityShadowInstancesRenderer {
             }
             final long offset = entityStorage.reserve(entityBytes, ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
             if (offset < 0) throw new IllegalStateException("Projected shadow entity range exceeds reserved storage");
-            MemoryUtil.memCopy(MemoryUtil.memAddress0(entities), entityStorage.address(offset), entityBytes);
+            memCopy(memAddress0(entities), entityStorage.address(offset), entityBytes);
             entityStorage.commit(offset, entityBytes);
             entityBase = (int) (offset / ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
             receivers.position(0).limit(count * ProjectedShadowInstancedAttribs.STRIDE);

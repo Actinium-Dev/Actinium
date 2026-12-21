@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
@@ -19,7 +20,6 @@ import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.macosx.ObjCRuntime;
 import org.lwjgl.util.shaderc.Shaderc;
 
@@ -58,8 +58,8 @@ public final class ImageAtomicsProbe {
         } catch (RuntimeException e) {
             LOG.warn("Metal image atomics: probe pipeline failed", e);
         } finally {
-            if (msl != null) MemoryUtil.memFree(msl.code());
-            MemoryUtil.memFree(compiled.spirv());
+            if (msl != null) MemoryUtilities.memFree(msl.code());
+            MemoryUtilities.memFree(compiled.spirv());
         }
     }
 
@@ -96,7 +96,7 @@ public final class ImageAtomicsProbe {
             if (upload == 0 || download == 0) return failSdl(width, height, "transfer buffer");
             final long zero = nSDL_MapGPUTransferBuffer(device, upload, false);
             if (zero == 0) return failSdl(width, height, "map");
-            MemoryUtil.memPutInt(zero, 0);
+            MemoryUtilities.memPutInt(zero, 0);
             SDL_UnmapGPUTransferBuffer(device, upload);
 
             cb = SDL_AcquireGPUCommandBuffer(device);
@@ -124,7 +124,7 @@ public final class ImageAtomicsProbe {
 
             final long result = nSDL_MapGPUTransferBuffer(device, download, false);
             if (result == 0) return failSdl(width, height, "map");
-            final int adds = MemoryUtil.memGetInt(result);
+            final int adds = MemoryUtilities.memGetInt(result);
             SDL_UnmapGPUTransferBuffer(device, download);
 
             final int invocations = GROUPS * InvocationDispatch.WORKGROUP_SIZE;

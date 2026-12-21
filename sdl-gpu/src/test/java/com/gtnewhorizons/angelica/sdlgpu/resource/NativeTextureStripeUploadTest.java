@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -15,7 +16,6 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDLError;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -50,8 +50,8 @@ class NativeTextureStripeUploadTest {
         final ShaderManager shaders = new ShaderManager(device);
         final TextureOps operations = new TextureOps(device, frames, resources,
             new FBOClearTracker(frames, resources, shaders));
-        final IntBuffer integers = MemoryUtil.memAllocInt(width * height + 3);
-        final ByteBuffer actual = MemoryUtil.memAlloc(width * height * 4);
+        final IntBuffer integers = MemoryUtilities.memAllocInt(width * height + 3);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(width * height * 4);
         try {
             assertTrue(resources.createTexture(texture, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8,
                 width, height, 1, 1) != 0, SDLError::SDL_GetError);
@@ -65,7 +65,7 @@ class NativeTextureStripeUploadTest {
                         | (format == GL12.GL_BGRA ? red << 16 | blue : blue << 16 | red));
                 }
             }
-            final ByteBuffer input = MemoryUtil.memByteBuffer(integers);
+            final ByteBuffer input = MemoryUtilities.memByteBuffer(integers);
             input.position(4).order(ByteOrder.BIG_ENDIAN);
             frames.beginFrame();
             frames.frame().swapchainUnavailable = true;
@@ -92,8 +92,8 @@ class NativeTextureStripeUploadTest {
             operations.shutdown();
             shaders.shutdown();
             resources.deleteTexture(texture);
-            MemoryUtil.memFree(integers);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(integers);
+            MemoryUtilities.memFree(actual);
         }
     }
 
@@ -103,8 +103,8 @@ class NativeTextureStripeUploadTest {
         final int height = 3;
         final int firstTexture = 9001;
         final int secondTexture = 9002;
-        final ByteBuffer source = MemoryUtil.memAlloc(width * height * 4);
-        final ByteBuffer actual = MemoryUtil.memAlloc(source.capacity());
+        final ByteBuffer source = MemoryUtilities.memAlloc(width * height * 4);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(source.capacity());
         try (PixelUploadWorkspace workspace = new PixelUploadWorkspace()) {
             assertTrue(resources.createTexture(firstTexture, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8,
                 width, height, 1, 1) != 0, SDLError::SDL_GetError);
@@ -146,8 +146,8 @@ class NativeTextureStripeUploadTest {
             if (frames.isFrameActive()) frames.endFrame();
             resources.deleteTexture(firstTexture);
             resources.deleteTexture(secondTexture);
-            MemoryUtil.memFree(source);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(source);
+            MemoryUtilities.memFree(actual);
         }
     }
 
@@ -193,9 +193,9 @@ class NativeTextureStripeUploadTest {
         final int regionHeight = array1D ? 1 : height - 4;
         final int stripeRows = Math.min(regionHeight, 65536 / (regionWidth * 4));
         final int id = target;
-        final ByteBuffer initial = MemoryUtil.memCalloc(width * height * depth * 4);
-        final ByteBuffer stripe = MemoryUtil.memAlloc(regionWidth * stripeRows * 4);
-        final ByteBuffer actual = MemoryUtil.memAlloc(initial.capacity());
+        final ByteBuffer initial = MemoryUtilities.memCalloc(width * height * depth * 4);
+        final ByteBuffer stripe = MemoryUtilities.memAlloc(regionWidth * stripeRows * 4);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(initial.capacity());
         try {
             for (int i = 0; i < stripe.capacity(); i++) stripe.put(i, (byte) (17 + (i % 4) * 41));
             assertTrue(resources.createTexture(id, target, GL11.GL_RGBA8, width, array1D ? depth : height,
@@ -226,9 +226,9 @@ class NativeTextureStripeUploadTest {
             }
         } finally {
             resources.deleteTexture(id);
-            MemoryUtil.memFree(initial);
-            MemoryUtil.memFree(stripe);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(initial);
+            MemoryUtilities.memFree(stripe);
+            MemoryUtilities.memFree(actual);
         }
     }
 }

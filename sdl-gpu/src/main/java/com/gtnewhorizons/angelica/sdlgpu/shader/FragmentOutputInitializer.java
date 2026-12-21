@@ -11,7 +11,7 @@ import org.lwjgl.util.spvc.Spv;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
-import static org.lwjgl.system.MemoryUtil.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 
 /** Adds typed zero stores for the color outputs of a shaderc fragment module. */
 final class FragmentOutputInitializer {

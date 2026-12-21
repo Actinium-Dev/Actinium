@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadback;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -10,7 +11,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -71,7 +71,7 @@ final class GeometryStorageBindings implements AutoCloseable {
                 uniformBlocks[i] = view;
                 ownedUniformBlocks[i] = false;
             } else {
-                var block = uniformBlocks[i] = MemoryUtil.memAlloc(size);
+                var block = uniformBlocks[i] = MemoryUtilities.memAlloc(size);
                 readback.read(handle, offset, size, block);
                 block.flip();
                 ownedUniformBlocks[i] = true;
@@ -235,7 +235,7 @@ final class GeometryStorageBindings implements AutoCloseable {
     public void close() {
         if (uniformBlocks != null && ownedUniformBlocks != null) {
             for (int i = 0; i < uniformBlocks.length; i++) {
-                if (ownedUniformBlocks[i] && uniformBlocks[i] != null) MemoryUtil.memFree(uniformBlocks[i]);
+                if (ownedUniformBlocks[i] && uniformBlocks[i] != null) MemoryUtilities.memFree(uniformBlocks[i]);
             }
         }
         for (int i = saved.size() - 1; i >= 0; i--) {

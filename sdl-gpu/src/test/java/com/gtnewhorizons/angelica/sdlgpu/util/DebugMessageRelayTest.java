@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.util;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.KHRDebug;
 import org.lwjgl.sdl.SDLLog;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -39,10 +39,10 @@ class DebugMessageRelayTest {
     private static List<Received> captureFrom(int priority, String message, boolean validationLayerActive) {
         final List<Received> got = new ArrayList<>();
         DebugMessageRelay.setListener((source, type, id, severity, length, msg, userParam) ->
-            got.add(new Received(source, type, severity, MemoryUtil.memUTF8(MemoryUtil.memByteBuffer(msg, length)))),
+            got.add(new Received(source, type, severity, MemoryUtilities.memUTF8(MemoryUtilities.memByteBuffer(msg, length)))),
             0L, validationLayerActive);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            DebugMessageRelay.onSdlMessage(priority, MemoryUtil.memAddress(stack.UTF8(message)));
+            DebugMessageRelay.onSdlMessage(priority, MemoryUtilities.memAddress(stack.UTF8(message)));
         }
         return got;
     }
@@ -77,8 +77,8 @@ class DebugMessageRelayTest {
     void getDebugMessageLogDrainsOldestFirstThenReportsEmpty() {
         DebugMessageRelay.setListener(null, 0L, true);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtil.memAddress(stack.UTF8("first")));
-            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_WARN, MemoryUtil.memAddress(stack.UTF8("second")));
+            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtilities.memAddress(stack.UTF8("first")));
+            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_WARN, MemoryUtilities.memAddress(stack.UTF8("second")));
 
             final IntBuffer severities = stack.mallocInt(4);
             final IntBuffer lengths = stack.mallocInt(4);
@@ -105,7 +105,7 @@ class DebugMessageRelayTest {
         captureFrom(SDLLog.SDL_LOG_PRIORITY_ERROR, "before", true);
         DebugMessageRelay.setListener(null, 0L, true);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtil.memAddress(stack.UTF8("after")));
+            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtilities.memAddress(stack.UTF8("after")));
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             assertTrue(DebugMessageRelay.drain(8, null, null, null, null, null, stack.malloc(512)) > 0);
@@ -116,7 +116,7 @@ class DebugMessageRelayTest {
     void drainStopsWhenTheMessageLogIsTooSmall() {
         DebugMessageRelay.setListener(null, 0L, true);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtil.memAddress(stack.UTF8("a long message")));
+            DebugMessageRelay.onSdlMessage(SDLLog.SDL_LOG_PRIORITY_ERROR, MemoryUtilities.memAddress(stack.UTF8("a long message")));
 
             assertEquals(0, DebugMessageRelay.drain(4, null, null, null, null, null, stack.malloc(4)));
         }

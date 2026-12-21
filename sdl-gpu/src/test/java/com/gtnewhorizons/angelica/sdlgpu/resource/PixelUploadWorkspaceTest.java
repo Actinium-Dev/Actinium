@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -23,10 +23,10 @@ class PixelUploadWorkspaceTest {
     @ValueSource(ints = {GL11.GL_RGBA, GL12.GL_BGRA})
     void nativePackedRevIntsUseWorkspaceWithoutChangingBufferMetadata(int format) {
         assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
-        final IntBuffer integers = MemoryUtil.memAllocInt(96);
+        final IntBuffer integers = MemoryUtilities.memAllocInt(96);
         try (PixelUploadWorkspace workspace = new PixelUploadWorkspace()) {
             integers.position(2).limit(94);
-            final ByteBuffer source = MemoryUtil.memByteBuffer(integers);
+            final ByteBuffer source = MemoryUtilities.memByteBuffer(integers);
             source.position(4);
             final int limit = source.limit();
             final ContextState.PixelStoreState unpack = new ContextState.PixelStoreState();
@@ -76,13 +76,13 @@ class PixelUploadWorkspaceTest {
             assertSame(source, direct);
             workspace.release(direct, source);
         } finally {
-            MemoryUtil.memFree(integers);
+            MemoryUtilities.memFree(integers);
         }
     }
 
     @Test
     void repeatedConversionsReuseStorageWhileRespectingChangedSourcePositionAndUnpack() {
-        final ByteBuffer source = MemoryUtil.memAlloc(192);
+        final ByteBuffer source = MemoryUtilities.memAlloc(192);
         try (PixelUploadWorkspace workspace = new PixelUploadWorkspace()) {
             final ContextState.PixelStoreState unpack = new ContextState.PixelStoreState();
             unpack.unpackRowLength = 5;
@@ -121,13 +121,13 @@ class PixelUploadWorkspaceTest {
                 previous = converted;
             }
         } finally {
-            MemoryUtil.memFree(source);
+            MemoryUtilities.memFree(source);
         }
     }
 
     @Test
     void directUploadReturnsSourceAndGrowthPreservesLaterConversionOwnership() {
-        final ByteBuffer source = MemoryUtil.memAlloc(128);
+        final ByteBuffer source = MemoryUtilities.memAlloc(128);
         try (PixelUploadWorkspace workspace = new PixelUploadWorkspace()) {
             source.position(8).limit(24);
             final ByteBuffer direct = workspace.prepare(GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
@@ -150,7 +150,7 @@ class PixelUploadWorkspaceTest {
                 }
             }
         } finally {
-            MemoryUtil.memFree(source);
+            MemoryUtilities.memFree(source);
         }
     }
 }

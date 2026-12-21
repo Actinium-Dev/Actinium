@@ -1,12 +1,12 @@
 package com.dhj.actinium.benchmark;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeDescriptors;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import org.joml.Matrix4f;
-import org.lwjgl.system.MemoryUtil;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -77,12 +77,12 @@ public class CubePayloadBenchmark {
         }
         cubesByPart = new CubeParams[partCount][];
         for (int part = 0; part < partCount; part++) cubesByPart[part] = geometries[part % geometryKinds];
-        expanded = MemoryUtil.memAlloc(partCount * cubesPerPart * CubeInstancedAttribs.STRIDE);
-        parts = MemoryUtil.memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
-        references = MemoryUtil.memAlloc(partCount * cubesPerPart * GpuCubeLayout.REFERENCE_STRIDE);
-        expandedAddress = MemoryUtil.memAddress(expanded);
-        partAddress = MemoryUtil.memAddress(parts);
-        referenceAddress = MemoryUtil.memAddress(references);
+        expanded = MemoryUtilities.memAlloc(partCount * cubesPerPart * CubeInstancedAttribs.STRIDE);
+        parts = MemoryUtilities.memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
+        references = MemoryUtilities.memAlloc(partCount * cubesPerPart * GpuCubeLayout.REFERENCE_STRIDE);
+        expandedAddress = MemoryUtilities.memAddress(expanded);
+        partAddress = MemoryUtilities.memAddress(parts);
+        referenceAddress = MemoryUtilities.memAddress(references);
     }
 
     @Benchmark
@@ -123,9 +123,9 @@ public class CubePayloadBenchmark {
 
     @TearDown(Level.Trial)
     public void release() {
-        MemoryUtil.memFree(expanded);
-        MemoryUtil.memFree(parts);
-        MemoryUtil.memFree(references);
+        MemoryUtilities.memFree(expanded);
+        MemoryUtilities.memFree(parts);
+        MemoryUtilities.memFree(references);
         descriptions.destroy();
     }
 }

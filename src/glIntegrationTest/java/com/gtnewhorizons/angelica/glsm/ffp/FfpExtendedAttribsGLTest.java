@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
@@ -15,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -143,9 +143,9 @@ class FfpExtendedAttribsGLTest extends GLStateManagerIntegrationFixture {
                                 int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long dst = dstAddr + (long) vertex * dstStride;
-                MemoryUtil.memPutFloat(dst, MID_U);
-                MemoryUtil.memPutFloat(dst + 4, MID_V);
-                MemoryUtil.memPutInt(dst + 8, 0);
+                MemoryUtilities.memPutFloat(dst, MID_U);
+                MemoryUtilities.memPutFloat(dst + 4, MID_V);
+                MemoryUtilities.memPutInt(dst + 8, 0);
             }
         }
     }

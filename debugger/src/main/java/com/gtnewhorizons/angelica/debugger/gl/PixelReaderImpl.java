@@ -14,7 +14,9 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /** Owns each probe framebuffer only for the duration of a synchronous sampling call. */
 public final class PixelReaderImpl implements PixelReader {
@@ -65,12 +67,12 @@ public final class PixelReaderImpl implements PixelReader {
                 int height = gl.textureParameter(level, GL11.GL_TEXTURE_HEIGHT);
                 if (width <= 0 || height <= 0) throw new IllegalStateException("Texture image has no storage: " + texture + ":" + level);
                 byte[] rgba = new byte[Math.multiplyExact(Math.multiplyExact(width, height), 4)];
-                ByteBuffer pixels = MemoryUtil.memAlloc(rgba.length);
+                ByteBuffer pixels = memAlloc(rgba.length);
                 try {
                     preparePack();
                     gl.textureImage(level, pixels);
                     pixels.get(rgba);
-                } finally { MemoryUtil.memFree(pixels); }
+                } finally { memFree(pixels); }
                 return new Image(width, height, rgba);
             } finally {
                 gl.bindTexture(textureBinding);

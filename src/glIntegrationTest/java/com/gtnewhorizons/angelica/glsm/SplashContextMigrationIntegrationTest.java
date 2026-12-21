@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
@@ -12,7 +13,6 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.FloatBuffer;
 
@@ -40,7 +40,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
         assertTrue(GL30.glIsVertexArray(GLStateManager.getDefaultVAO()));
 
         final long replacement = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, replacement);
+        assertNotEquals(MemoryUtilities.NULL, replacement);
         try {
             bindDisplay(replacementDisplayToken, replacement);
             assertSame(mainState, GLStateManager.ctx());
@@ -62,7 +62,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
             assertFalse(GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK));
             assertFalse(GLStateManager.takeStateSeedPending());
         } finally {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
             GL.setCapabilities(null);
             GLStateManager.releaseBoundContext();
             assertTrue(SDL_GL_DestroyContext(replacement));
@@ -84,7 +84,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
         drawTriangle();
 
         final long replacement = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, replacement);
+        assertNotEquals(MemoryUtilities.NULL, replacement);
         try {
             bindDisplay(replacementDisplayToken, replacement);
             assertTrue(GLStateManager.displayContextMigrated());
@@ -95,7 +95,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
             drawTriangle();
             assertNotEquals(0, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         } finally {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
             GL.setCapabilities(null);
             GLStateManager.releaseBoundContext();
             assertTrue(SDL_GL_DestroyContext(replacement));
@@ -127,7 +127,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
         }
 
         final long replacement = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, replacement);
+        assertNotEquals(MemoryUtilities.NULL, replacement);
         try {
             bindDisplay(replacementDisplayToken, replacement);
             assertTrue(GLStateManager.displayContextMigrated());
@@ -144,7 +144,7 @@ class SplashContextMigrationIntegrationTest extends GLStateManagerIntegrationFix
                     "the replacement context driver never held that storage buffer binding");
             }
         } finally {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
             GL.setCapabilities(null);
             GLStateManager.releaseBoundContext();
             assertTrue(SDL_GL_DestroyContext(replacement));

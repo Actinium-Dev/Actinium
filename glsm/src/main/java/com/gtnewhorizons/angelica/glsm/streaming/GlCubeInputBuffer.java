@@ -7,9 +7,13 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Holds one combined part/reference reservation through its complete CPU write. */
 final class GlCubeInputBuffer {
@@ -69,9 +73,9 @@ final class GlCubeInputBuffer {
         }
         if (staging == null || staging.capacity() < bytes) {
             final int size = Math.max(bytes, staging == null ? 4096 : Math.multiplyExact(staging.capacity(), 2));
-            staging = staging == null ? MemoryUtil.memAlloc(size) : MemoryUtil.memRealloc(staging, size);
+            staging = staging == null ? memAlloc(size) : memRealloc(staging, size);
         }
-        writer.write(MemoryUtil.memAddress0(staging), MemoryUtil.memAddress0(staging) + referenceStart);
+        writer.write(memAddress0(staging), memAddress0(staging) + referenceStart);
         staging.position(0).limit(bytes);
         int destination = align(orphanPosition, partAlignment);
         if (orphan == 0 || bytes > orphanCapacity - destination) {
@@ -146,6 +150,6 @@ final class GlCubeInputBuffer {
         final var size = retiredOrphans.size();
         final var array = retiredOrphans.elements();
         for (int i = 0; i < size; i++) GLSMBuffers.glDeleteBuffers(array[i]);
-        MemoryUtil.memFree(staging);
+        memFree(staging);
     }
 }

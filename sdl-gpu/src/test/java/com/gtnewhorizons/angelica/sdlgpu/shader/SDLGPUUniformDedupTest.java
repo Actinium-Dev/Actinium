@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
@@ -7,7 +8,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.FloatBuffer;
@@ -51,7 +51,7 @@ class SDLGPUUniformDedupTest {
     @AfterEach
     void tearDown() {
         st.releaseUniformStaging(prog);
-        MemoryUtil.nmemFree(st.vboBindingsAddr);
+        MemoryUtilities.nmemFree(st.vboBindingsAddr);
         st.eboBinding.free();
         st.cachedViewport.free();
         st.cachedScissor.free();

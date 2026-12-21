@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
@@ -35,7 +36,6 @@ import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 import org.lwjgl.sdl.SDL_GPUViewport;
 import org.lwjgl.sdl.SDL_Rect;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -372,7 +372,7 @@ public final class PipelineApplier {
         final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
         if (dummyVBO == 0) return;
         if (st.ringChunkStaging == null) {
-            st.ringChunkStaging = MemoryUtil.memAlloc(RING_CHUNK_BYTES);
+            st.ringChunkStaging = MemoryUtilities.memAlloc(RING_CHUNK_BYTES);
         }
         if (st.ringChunkBaseOffset == 0) {
             st.ringChunkBaseOffset = resourceManager.nextAttribRingChunkOffset();
@@ -748,7 +748,7 @@ public final class PipelineApplier {
 
     private long uboRangeAddress(ContextState st, int binding, int size) {
         final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
-        return view != null && view.remaining() == size ? MemoryUtil.memAddress(view) : 0L;
+        return view != null && view.remaining() == size ? MemoryUtilities.memAddress(view) : 0L;
     }
 
     public float[] reuseOrAlloc(ContextState st, int location, int length) {

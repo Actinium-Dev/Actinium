@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import static org.lwjgl.system.MemoryUtil.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 
 /** Typed views of overlapping GL storage ranges sharing one writable SDL descriptor per interval. */
 public final class ComputeStorageAliases {

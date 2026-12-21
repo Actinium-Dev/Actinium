@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -15,7 +16,6 @@ import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilState;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -54,8 +54,8 @@ class NativeShaderDrawTest {
         PipelineStore pipelines = null;
         long pipeline = 0L;
         final ContextState state = new ContextState();
-        final ByteBuffer color = MemoryUtil.memAlloc(16);
-        final ByteBuffer pixels = MemoryUtil.memAlloc(8 * 8 * 4);
+        final ByteBuffer color = MemoryUtilities.memAlloc(16);
+        final ByteBuffer pixels = MemoryUtilities.memAlloc(8 * 8 * 4);
         try {
             assertTrue(device.createDevice(), SDLError::SDL_GetError);
             frames = new FrameManager(device);
@@ -153,9 +153,9 @@ class NativeShaderDrawTest {
                     assertEquals(cleared || painted ? 255 : 0, Byte.toUnsignedInt(pixels.get(offset + 3)), "partial clear alpha at " + x + "," + y);
                 }
             attachmentClear.shutdown();
-            final ByteBuffer compressed = MemoryUtil.memCalloc(8);
-            final ByteBuffer encoded = MemoryUtil.memAlloc(8);
-            final ByteBuffer decoded = MemoryUtil.memAlloc(4 * 4 * 16);
+            final ByteBuffer compressed = MemoryUtilities.memCalloc(8);
+            final ByteBuffer encoded = MemoryUtilities.memAlloc(8);
+            final ByteBuffer decoded = MemoryUtilities.memAlloc(4 * 4 * 16);
             try {
                 compressed.putShort(0, (short) 0xF800);
                 final long compressedTexture = resources.createTexture(2, GL11.GL_TEXTURE_2D,
@@ -175,9 +175,9 @@ class NativeShaderDrawTest {
                 }
                 frames.endFrame();
             } finally {
-                MemoryUtil.memFree(compressed);
-                MemoryUtil.memFree(encoded);
-                MemoryUtil.memFree(decoded);
+                MemoryUtilities.memFree(compressed);
+                MemoryUtilities.memFree(encoded);
+                MemoryUtilities.memFree(decoded);
             }
         } finally {
             if (device.getDevice() != 0L) {
@@ -191,15 +191,15 @@ class NativeShaderDrawTest {
                 if (resources != null) resources.shutdown();
                 device.shutdown();
             }
-            MemoryUtil.nmemFree(state.vboBindingsAddr);
+            MemoryUtilities.nmemFree(state.vboBindingsAddr);
             state.eboBinding.free();
             state.cachedViewport.free();
             state.cachedScissor.free();
             state.cachedBlendColor.free();
             state.fragSamplerBindings.free();
             state.vertSamplerBindings.free();
-            MemoryUtil.memFree(color);
-            MemoryUtil.memFree(pixels);
+            MemoryUtilities.memFree(color);
+            MemoryUtilities.memFree(pixels);
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
     }

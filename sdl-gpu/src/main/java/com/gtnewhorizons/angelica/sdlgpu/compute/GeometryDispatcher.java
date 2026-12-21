@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
@@ -12,7 +13,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.Plan;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler.Metadata;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
@@ -283,8 +283,8 @@ public final class GeometryDispatcher implements AutoCloseable {
         ByteBuffer staging;
         ByteBuffer staging(int bytes) {
             if (staging == null || staging.capacity() < bytes) {
-                ByteBuffer next = MemoryUtil.memAlloc(grow(staging == null ? 0 : staging.capacity(), bytes));
-                if (staging != null) MemoryUtil.memFree(staging);
+                ByteBuffer next = MemoryUtilities.memAlloc(grow(staging == null ? 0 : staging.capacity(), bytes));
+                if (staging != null) MemoryUtilities.memFree(staging);
                 staging = next;
             }
             return staging;
@@ -295,7 +295,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             indices.release();
             records.release();
             output.release();
-            if (staging != null) MemoryUtil.memFree(staging);
+            if (staging != null) MemoryUtilities.memFree(staging);
         }
     }
 

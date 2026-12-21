@@ -4,9 +4,12 @@ import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Stores immutable cube descriptions once per geometry and atlas-region identity. */
 public final class GpuCubeDescriptors {
@@ -37,7 +40,7 @@ public final class GpuCubeDescriptors {
             final int required = Math.multiplyExact(count, GpuCubeLayout.DESCRIPTOR_STRIDE);
             if (data == null || required > data.capacity()) {
                 final int capacity = Math.max(required, data == null ? 4096 : data.capacity() * 2);
-                data = data == null ? MemoryUtil.memAlloc(capacity) : MemoryUtil.memRealloc(data, capacity);
+                data = data == null ? memAlloc(capacity) : memRealloc(data, capacity);
             }
             data.limit(data.capacity());
             for (int cubeIndex = 0; cubeIndex < cubes.length; cubeIndex++) {
@@ -156,7 +159,7 @@ public final class GpuCubeDescriptors {
     /** Releases geometry references and their native description storage. */
     public void destroy() {
         invalidate();
-        MemoryUtil.memFree(data);
+        memFree(data);
         data = null;
     }
 }

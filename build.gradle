@@ -1074,6 +1074,7 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
     inputs.file(productionJar.flatMap { it.archiveFile })
     inputs.file(provider { tasks.named('debugDistributionJar').get().archiveFile.get().asFile })
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java'))
+    inputs.file(layout.projectDirectory.file('gradle/fixtures/ForgePackedInstanceProbe.java'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.toml'))
     inputs.files(configurations.vanillaLaunchwrapper)
@@ -1084,6 +1085,7 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
         [productionJar.get().archiveFile.get().asFile,
             tasks.named('debugDistributionJar').get().archiveFile.get().asFile].eachWithIndex { distributedJar, index ->
             def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java').asFile
+            def packedProbe = layout.projectDirectory.file('gradle/fixtures/ForgePackedInstanceProbe.java').asFile
             def log4jConfig = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml').asFile
             def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.toml').asFile
             def probeRoot = layout.buildDirectory.dir(
@@ -1119,7 +1121,8 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
             }
             runProcess(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp',
                 dependencyClasspath.collect { it.absolutePath }.join(File.pathSeparator),
-                '-d', classesDir.absolutePath, fixture.absolutePath])
+                '-d', classesDir.absolutePath, fixture.absolutePath, packedProbe.absolutePath])
+            runProcess(launcher, ['-cp', classpath, 'com.gtnewhorizons.angelica.rendering.tesr.ForgePackedInstanceProbe'])
             runProcess(launcher, ["-Dlog4j.configurationFile=${log4jConfig.toURI().toString()}",
                 '-cp', classpath, 'DistributedForgeLoadingProbe', (index == 1).toString()])
             logger.lifecycle('Forge loading probe passed: {}', distributedJar.name)

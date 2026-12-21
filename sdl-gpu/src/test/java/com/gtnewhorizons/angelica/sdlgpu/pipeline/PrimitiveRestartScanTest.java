@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -15,14 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 class PrimitiveRestartScanTest {
 
     private static ByteBuffer shortBuf(int... values) {
-        final ByteBuffer b = MemoryUtil.memAlloc(values.length * 2).order(ByteOrder.nativeOrder());
+        final ByteBuffer b = MemoryUtilities.memAlloc(values.length * 2).order(ByteOrder.nativeOrder());
         for (int v : values) b.putShort((short) v);
         b.position(0);
         return b;
     }
 
     private static ByteBuffer intBuf(int... values) {
-        final ByteBuffer b = MemoryUtil.memAlloc(values.length * 4).order(ByteOrder.nativeOrder());
+        final ByteBuffer b = MemoryUtilities.memAlloc(values.length * 4).order(ByteOrder.nativeOrder());
         for (int v : values) b.putInt(v);
         b.position(0);
         return b;
@@ -67,7 +67,7 @@ class PrimitiveRestartScanTest {
         try {
             assertSplits(EBOSplitScanner.scanIndices(b, indices.length, glType, sentinel), expectedPairs);
         } finally {
-            MemoryUtil.memFree(b);
+            MemoryUtilities.memFree(b);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
@@ -36,7 +37,6 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -263,9 +263,9 @@ class SoftwareRetainedGroupsGLTest extends GLStateManagerIntegrationFixture {
                                 int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long target = dstAddr + (long) vertex * dstStride;
-                MemoryUtil.memPutFloat(target, 0.5F);
-                MemoryUtil.memPutFloat(target + 4, 0.5F);
-                MemoryUtil.memPutInt(target + 8, 0);
+                MemoryUtilities.memPutFloat(target, 0.5F);
+                MemoryUtilities.memPutFloat(target + 4, 0.5F);
+                MemoryUtilities.memPutInt(target + 8, 0);
             }
         }
     }

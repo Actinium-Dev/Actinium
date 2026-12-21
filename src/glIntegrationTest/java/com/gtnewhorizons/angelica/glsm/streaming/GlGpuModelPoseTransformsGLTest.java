@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.render.model.ModelPoseBatch;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -16,7 +17,6 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -59,8 +59,8 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
         final long partOffset = GpuCubeLayout.PART_STRIDE;
         for (int part = 0; part < selected.length + 2; part++) {
             final int node = part == 0 || part > selected.length ? -1 : selected[part - 1];
-            final long inputAddress = MemoryUtil.memAddress(input) + (long) part * GpuCubeLayout.PART_STRIDE;
-            final long expectedAddress = MemoryUtil.memAddress(expected) + (long) part * GpuCubeLayout.PART_STRIDE;
+            final long inputAddress = MemoryUtilities.memAddress(input) + (long) part * GpuCubeLayout.PART_STRIDE;
+            final long expectedAddress = MemoryUtilities.memAddress(expected) + (long) part * GpuCubeLayout.PART_STRIDE;
             GpuCubeLayout.writePart(inputAddress, cpu, 0x00A000F0, 0xA1B2C3D4, 0x12345678, 0x0011223344556677L, .0625F);
             if (node >= 0) GpuCubeLayout.writeLocalPart(inputAddress, node, 0x00A000F0, 0xA1B2C3D4,
                 0x12345678, 0x0011223344556677L, .0625F);
@@ -110,7 +110,7 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
             for (int part = 0; part < selected.length; part++) {
                 final int node = selected[part];
                 if (node < 0) continue;
-                final long address = MemoryUtil.memAddress(expected) + (part + 1L) * GpuCubeLayout.PART_STRIDE;
+                final long address = MemoryUtilities.memAddress(expected) + (part + 1L) * GpuCubeLayout.PART_STRIDE;
                 GpuCubeLayout.writePart(address, expectedPoses[node], 0x00A000F0, 0xA1B2C3D4,
                     0x12345678, 0x0011223344556677L, .0625F);
                 expected.putInt((part + 1) * GpuCubeLayout.PART_STRIDE + GpuCubeLayout.PART_NODE, node);
@@ -138,8 +138,8 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
         final ModelPoseBatch source = ModelPoseBatch.create();
         final ModelPoseBatch other = ModelPoseBatch.create();
         final GlGpuModelPoseTransformsImpl transforms = new GlGpuModelPoseTransformsImpl(RENDER_BACKEND);
-        final ByteBuffer input = MemoryUtil.memAlloc(5 * GpuCubeLayout.PART_STRIDE);
-        final ByteBuffer expected = MemoryUtil.memAlloc(input.capacity());
+        final ByteBuffer input = MemoryUtilities.memAlloc(5 * GpuCubeLayout.PART_STRIDE);
+        final ByteBuffer expected = MemoryUtilities.memAlloc(input.capacity());
         final int parts = GLSMBuffers.glGenBuffers();
         final int external = GLSMBuffers.glGenBuffers();
         final Matrix4f rootPose = new Matrix4f().translate(3, -7, 11).rotateXYZ(.2f, -.3f, .4f).scale(.7f, -1.3f, 2);
@@ -206,8 +206,8 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
             transforms.destroy();
             source.delete();
             other.delete();
-            MemoryUtil.memFree(input);
-            MemoryUtil.memFree(expected);
+            MemoryUtilities.memFree(input);
+            MemoryUtilities.memFree(expected);
             for (int slot = 0; slot < 5; slot++) GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, slot, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
@@ -260,8 +260,8 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
                                       Matrix4f cpu) {
         final Matrix4f pose = new Matrix4f();
         for (int part = 0; part < selected.length; part++) {
-            final long in = MemoryUtil.memAddress(input) + (long) part * GpuCubeLayout.PART_STRIDE;
-            final long out = MemoryUtil.memAddress(expected) + (long) part * GpuCubeLayout.PART_STRIDE;
+            final long in = MemoryUtilities.memAddress(input) + (long) part * GpuCubeLayout.PART_STRIDE;
+            final long out = MemoryUtilities.memAddress(expected) + (long) part * GpuCubeLayout.PART_STRIDE;
             final int node = selected[part];
             GpuCubeLayout.writePart(in, cpu, 0x00D000F0, 0xA1B2C3D4, 0x12345678, 0x1122334455667788L, .0625f);
             if (node >= 0) GpuCubeLayout.writeLocalPart(in, node, 0x00D000F0, 0xA1B2C3D4,
@@ -332,13 +332,13 @@ class GlGpuModelPoseTransformsGLTest extends GLStateManagerIntegrationFixture {
 
         private PoseSource(Matrix4f[] rootMatrices, float[][] local) {
             for (int index = 0; index < rootMatrices.length; index++) {
-                GpuModelPoseLayout.writeRoot(MemoryUtil.memAddress(roots) + (long) index * GpuModelPoseLayout.ROOT_STRIDE,
+                GpuModelPoseLayout.writeRoot(MemoryUtilities.memAddress(roots) + (long) index * GpuModelPoseLayout.ROOT_STRIDE,
                     rootMatrices[index]);
             }
             final int[] parents = {-1, 0, -1, 1};
             for (int index = 0; index < local.length; index++) {
                 final float[] values = local[index];
-                GpuModelPoseLayout.writeNode(MemoryUtil.memAddress(nodes) + (long) index * GpuModelPoseLayout.NODE_STRIDE,
+                GpuModelPoseLayout.writeNode(MemoryUtilities.memAddress(nodes) + (long) index * GpuModelPoseLayout.NODE_STRIDE,
                     values[0], values[1], values[2], values[3], values[4], values[5],
                     values[6], values[7], values[8], parents[index], index == 2 ? 1 : 0, index == 2);
             }

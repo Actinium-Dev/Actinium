@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
-import org.lwjgl.system.MemoryUtil;
-
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import java.nio.ByteBuffer;
 
 public final class ByteRegionCopy {
@@ -12,7 +11,7 @@ public final class ByteRegionCopy {
             throw new IllegalStateException("copyByteRegion out of bounds: len=" + len + " srcOff=" + srcOff + " src.capacity=" + src.capacity() + " dstOff=" + dstOff + " dst.capacity=" + dst.capacity());
         }
         if (src.isDirect() && dst.isDirect()) {
-            MemoryUtil.memCopy(MemoryUtil.memAddress(src, srcOff), MemoryUtil.memAddress(dst, dstOff), len);
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress(src, srcOff), MemoryUtilities.memAddress(dst, dstOff), len);
             return;
         }
         dst.put(dstOff, src, srcOff, len);

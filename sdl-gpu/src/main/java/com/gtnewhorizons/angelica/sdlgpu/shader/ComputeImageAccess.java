@@ -11,7 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.List;
 
-import static org.lwjgl.system.MemoryUtil.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 
 /** Resource uses in the remapped compute module. Set 1 begins with writable image descriptors. */
 public final class ComputeImageAccess {
