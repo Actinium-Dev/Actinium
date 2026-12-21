@@ -4,14 +4,18 @@
 
 ## 项目简介
 
-Actinium 是一个面向 Minecraft 1.12.2 / Cleanroom Loader 的渲染与光影兼容模组，目标是让旧版客户端运行现代化渲染管线，同时让光影包、经典模组内容与性能渲染共存。渲染栈由以下子项目组成：
+Actinium 是一个面向 Minecraft 1.12.2 的渲染与光影兼容模组，目标是让旧版客户端运行现代化渲染管线，同时让光影包、经典模组内容与性能渲染共存。渲染栈由以下子项目组成：
 
 - `src/`：生命周期、配置、兼容层与 Actinium 自有渲染代码
 - `celeritas-common/`：区块构建、上传、裁剪与绘制
 - `glsm/`：OpenGL 状态跟踪、重定向与固定管线模拟
 - `shader/`：Iris 风格的光影包解析、GLSL 变换与渲染管线
 - `GTNHLib/`：内存、buffer、后处理与旧版渲染工具
-
+- `sdl-gpu`：SDL GPU后端
+- `lwjgl2-backend`：适用于forge的lwjgl2后端
+- `moltenvk`：用于Apple设备的SDL GPU渲染器
+- `debugger`：独立的Actinium调试器
+- 
 改动渲染管线前，先读 `docs/architecture.md`；光影包兼容现状见 `docs/compatibility-matrix.md`。
 
 ## 开发环境
@@ -110,7 +114,7 @@ Actinium 是一个面向 Minecraft 1.12.2 / Cleanroom Loader 的渲染与光影�
 
 ### Pull Request
 
-- PR 标题使用英文，简短描述改动目的；描述中说明：改了什么、为什么改、如何验证（测试命令 + dev 回归结果）。
+- PR 标题使用英文，风格与Commit一致，简短描述改动目的；描述中说明：改了什么、为什么改、如何验证（测试命令 + dev 回归结果）。
 - 若改动影响光影包或模组兼容性，附上验证过的光影包/模组列表。
 - 引用相关 issue（如 `Closes #123`）。
 
