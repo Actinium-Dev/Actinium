@@ -217,62 +217,60 @@ public class ShadowCompositeRenderer {
     public void renderAll() {
         GLStateManager.disableBlend();
 
-        FullScreenQuadRenderer.INSTANCE.begin();
-
-        for (Pass renderPass : passes) {
-            try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, "shadowcomp", false)) {
-                boolean ranCompute = false;
-                for (ComputeProgram computeProgram : renderPass.computes) {
-                    if (computeProgram != null) {
-                        ranCompute = true;
-                        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-                        computeProgram.use();
-                        ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
-                        this.customUniforms.push(computeProgram);
-                        computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+        FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+            for (Pass renderPass : passes) {
+                try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, "shadowcomp", false)) {
+                    boolean ranCompute = false;
+                    for (ComputeProgram computeProgram : renderPass.computes) {
+                        if (computeProgram != null) {
+                            ranCompute = true;
+                            final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+                            computeProgram.use();
+                            ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
+                            this.customUniforms.push(computeProgram);
+                            computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                        }
                     }
-                }
 
-                if (ranCompute) {
-                    RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-                }
-
-                Program.unbind();
-
-                if (renderPass instanceof ComputeOnlyPass) {
-                    continue;
-                }
-
-                if (!renderPass.mipmappedBuffers.isEmpty()) {
-                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-                    for (int index : renderPass.mipmappedBuffers) {
-                        setupMipmapping(renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                    if (ranCompute) {
+                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
                     }
+
+                    Program.unbind();
+
+                    if (renderPass instanceof ComputeOnlyPass) {
+                        continue;
+                    }
+
+                    if (!renderPass.mipmappedBuffers.isEmpty()) {
+                        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+
+                        for (int index : renderPass.mipmappedBuffers) {
+                            setupMipmapping(renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                        }
+                    }
+
+                    float scaledWidth = renderTargets.getResolution() * renderPass.viewportScale.scale();
+                    float scaledHeight = renderTargets.getResolution() * renderPass.viewportScale.scale();
+                    int beginWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportX());
+                    int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
+                    GLSMRasterizer.glViewport(beginWidth, beginHeight, (int) scaledWidth, (int) scaledHeight);
+
+                    if (renderPass.preRasterCompute != null) {
+                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
+                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
+                            (int) scaledWidth, (int) scaledHeight, customUniforms);
+                    }
+                    renderPass.framebuffer.bind();
+                    renderPass.program.use();
+                    ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+
+                    this.customUniforms.push(renderPass.program);
+
+                    quad.renderQuad();
                 }
-
-                float scaledWidth = renderTargets.getResolution() * renderPass.viewportScale.scale();
-                float scaledHeight = renderTargets.getResolution() * renderPass.viewportScale.scale();
-                int beginWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportX());
-                int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
-                GLSMRasterizer.glViewport(beginWidth, beginHeight, (int) scaledWidth, (int) scaledHeight);
-
-                if (renderPass.preRasterCompute != null) {
-                    renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                        renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                        (int) scaledWidth, (int) scaledHeight, customUniforms);
-                }
-                renderPass.framebuffer.bind();
-                renderPass.program.use();
-                ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-
-                this.customUniforms.push(renderPass.program);
-
-                FullScreenQuadRenderer.INSTANCE.renderQuad();
             }
-        }
-
-        FullScreenQuadRenderer.INSTANCE.end();
+        });
 
         ProgramUniforms.clearActiveUniforms();
         ProgramSamplers.clearActiveSamplers();

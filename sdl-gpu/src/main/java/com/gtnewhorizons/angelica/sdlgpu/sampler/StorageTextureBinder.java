@@ -6,7 +6,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.system.MemoryUtil;
 
 import java.util.List;
 
@@ -99,10 +98,10 @@ public final class StorageTextureBinder {
 
         if (anyChanged) {
             if (fragment) {
-                nSDL_BindGPUFragmentStorageTextures(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+                nSDL_BindGPUFragmentStorageTextures(renderPass, 0, ptrs.address(), count);
                 st.lastFragStorageTexProgram = st.boundProgram;
             } else {
-                nSDL_BindGPUVertexStorageTextures(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+                nSDL_BindGPUVertexStorageTextures(renderPass, 0, ptrs.address(), count);
                 st.lastVertStorageTexProgram = st.boundProgram;
             }
         }
@@ -119,10 +118,10 @@ public final class StorageTextureBinder {
             lastTex[i] = 0L;
         }
         if (fragment) {
-            nSDL_BindGPUFragmentStorageTextures(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+            nSDL_BindGPUFragmentStorageTextures(renderPass, 0, ptrs.address(), count);
             st.lastFragStorageTexProgram = 0;
         } else {
-            nSDL_BindGPUVertexStorageTextures(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+            nSDL_BindGPUVertexStorageTextures(renderPass, 0, ptrs.address(), count);
             st.lastVertStorageTexProgram = 0;
         }
     }

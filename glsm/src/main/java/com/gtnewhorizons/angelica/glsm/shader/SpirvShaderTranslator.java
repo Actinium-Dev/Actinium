@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -17,7 +18,6 @@ import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
@@ -31,7 +31,7 @@ import java.util.Set;
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.startIdx;
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.stopIdx;
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /** GLSL 330 core -> SPIR-V -> GLSL ES 320 via shaderc + SPIRV-Cross */
 public final class SpirvShaderTranslator {
@@ -333,7 +333,7 @@ public final class SpirvShaderTranslator {
                     return null;
                 }
 
-                return MemoryUtil.memUTF8(sourcePtr);
+                return MemoryUtilities.memUTF8(sourcePtr);
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }

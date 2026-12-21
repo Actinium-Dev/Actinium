@@ -1,5 +1,6 @@
 package com.dhj.actinium.test;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
@@ -38,7 +39,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -206,7 +206,7 @@ public final class SoftwareVertexClientProbe {
                 dynamicSnapshot = null;
                 borrowedCopyBytes = 0;
             }
-            cpu = MemoryUtil.memAlloc(Math.multiplyExact(settings.vertices, SoftwareVertexBatch.OUTPUT_STRIDE))
+            cpu = MemoryUtilities.memAlloc(Math.multiplyExact(settings.vertices, SoftwareVertexBatch.OUTPUT_STRIDE))
                 .order(ByteOrder.nativeOrder());
             numeric.bind(cpu);
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
@@ -301,8 +301,8 @@ public final class SoftwareVertexClientProbe {
         void verify() {
             long hash = 0;
             if (settings.verify) {
-                final ByteBuffer reference = MemoryUtil.memAlloc(SIZE * SIZE * 4);
-                final ByteBuffer actual = MemoryUtil.memAlloc(reference.capacity());
+                final ByteBuffer reference = MemoryUtilities.memAlloc(SIZE * SIZE * 4);
+                final ByteBuffer actual = MemoryUtilities.memAlloc(reference.capacity());
                 try {
                     drawState();
                     GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
@@ -323,8 +323,8 @@ public final class SoftwareVertexClientProbe {
                         }
                     }
                 } finally {
-                    MemoryUtil.memFree(actual);
-                    MemoryUtil.memFree(reference);
+                    MemoryUtilities.memFree(actual);
+                    MemoryUtilities.memFree(reference);
                 }
             }
             LOG.info("software-client-probe ready mode={} backend={} provider={} vertices={} commands={} source={} batchesPerFrame={} warmupFrames={} frames={} framebuffer={}x{} vectorized={} vectorBits={} verify={} pixelHash={} collectorCopyBytesPerBatch={} providerCopyBytesPerBatch={} copyScope=heapSnapshot+providerBorrowedInput scope=components-in-client backendSubmit=normal-client gpuElapsedNs=unavailable",
@@ -406,7 +406,7 @@ public final class SoftwareVertexClientProbe {
             gpuMesh.delete();
             if (gpu != null) gpu.destroy();
             numeric.clear();
-            MemoryUtil.memFree(cpu);
+            MemoryUtilities.memFree(cpu);
             GLSMFramebuffer.glDeleteFramebuffers(framebuffer);
             GLSMTextures.glDeleteTextures(texture);
         }

@@ -10,6 +10,7 @@ import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.RevoScreenEffectsGradient;
 import com.dhj.actinium.render.iris.IrisWeatherPass;
+import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
@@ -71,9 +72,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 
 @Mixin(EntityRenderer.class)
 public abstract class EntityRendererIrisMixin implements IResourceManagerReloadListener {
-    @Unique
-    private boolean actinium$wireframeActive;
-
     @Shadow
     public Minecraft mc;
 
@@ -103,19 +101,29 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         boolean outerPass = !RenderWorldRecursionGuard.isNested();
         boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
         long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
+        boolean wireframe = false;
+        Throwable interrupted = null;
         try {
             if (layerFrame) {
                 TranslucencyLayers.INSTANCE.beginFrame();
             }
             if (outerPass) {
+                wireframe = Iris.shouldActivateWireframe() && this.mc.isSingleplayer();
+                if (wireframe) GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
                 original.call(pass, partialTicks, finishTimeNano);
             } else {
                 TranslucencyLayers.INSTANCE.renderNested(() -> original.call(pass, partialTicks, finishTimeNano));
             }
+        } catch (Throwable failure) {
+            interrupted = failure;
+            if (outerPass) WorldRenderRecovery.abort(failure);
+            throw failure;
         } finally {
             try {
-                if (layerFrame) {
-                    TranslucencyLayers.INSTANCE.endFrame();
+                try {
+                    if (wireframe) WorldRenderRecovery.restoreFill(interrupted);
+                } finally {
+                    if (layerFrame) TranslucencyLayers.INSTANCE.endFrame();
                 }
             } finally {
                 RenderWorldRecursionGuard.exit();
@@ -129,28 +137,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
                     }
                 }
             }
-        }
-    }
-
-    @Inject(method = "renderWorldPass(IFJ)V", at = @At("HEAD"))
-    private void actinium$beginWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            return;
-        }
-        if (Iris.shouldActivateWireframe() && this.mc.isSingleplayer()) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
-            this.actinium$wireframeActive = true;
-        }
-    }
-
-    @Inject(method = "renderWorldPass(IFJ)V", at = @At("RETURN"))
-    private void actinium$finishWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            return;
-        }
-        if (this.actinium$wireframeActive) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
-            this.actinium$wireframeActive = false;
         }
     }
 

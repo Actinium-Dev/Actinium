@@ -12,10 +12,12 @@ import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColu
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,10 +97,10 @@ class GpuCubeInputsTest {
 
     private static void verify(InstanceColumns columns, TexRun run, ExpansionOracle backend) {
         final GpuCubeInputs input = new GpuCubeInputs();
-        final ByteBuffer expected = MemoryUtil.memAlloc(run.instances * CubeInstancedAttribs.STRIDE);
+        final ByteBuffer expected = memAlloc(run.instances * CubeInstancedAttribs.STRIDE);
         try {
             final InstanceColumns source = run.source != null ? run.source : columns;
-            long pointer = MemoryUtil.memAddress(expected);
+            long pointer = memAddress(expected);
             for (TexRun segment = run; segment != null; segment = segment.next) {
                 pointer = source.writeCubeRange(pointer, segment.start, segment.end, run.source != null, run.color);
             }
@@ -112,7 +114,7 @@ class GpuCubeInputsTest {
             assertEquals(revision, backend.descriptors.revision());
             assertEquals(expected, backend.expanded);
         } finally {
-            MemoryUtil.memFree(expected);
+            memFree(expected);
             input.destroy();
         }
     }
@@ -137,7 +139,7 @@ class GpuCubeInputsTest {
         int parts, cubes;
 
         ExpansionOracle(int cubes) {
-            expanded = MemoryUtil.memAlloc(cubes * CubeInstancedAttribs.STRIDE);
+            expanded = memAlloc(cubes * CubeInstancedAttribs.STRIDE);
         }
 
         @Override
@@ -153,14 +155,14 @@ class GpuCubeInputsTest {
 
         @Override
         public long prepare(int partCount, int cubeCount, GpuCubeInputWriter writer) {
-            final ByteBuffer input = MemoryUtil.memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
-            final ByteBuffer refs = MemoryUtil.memAlloc(cubeCount * GpuCubeLayout.REFERENCE_STRIDE);
+            final ByteBuffer input = memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
+            final ByteBuffer refs = memAlloc(cubeCount * GpuCubeLayout.REFERENCE_STRIDE);
             try {
-                writer.write(MemoryUtil.memAddress(input), MemoryUtil.memAddress(refs));
+                writer.write(memAddress(input), memAddress(refs));
                 return prepare(input, partCount, refs, cubeCount);
             } finally {
-                MemoryUtil.memFree(input);
-                MemoryUtil.memFree(refs);
+                memFree(input);
+                memFree(refs);
             }
         }
 
@@ -214,7 +216,7 @@ class GpuCubeInputsTest {
         @Override
         public void destroy() {
             descriptors.destroy();
-            MemoryUtil.memFree(expanded);
+            memFree(expanded);
         }
     }
 }

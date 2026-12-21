@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FenceTracker;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -11,7 +12,6 @@ import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.opengl.GL32;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -88,7 +88,7 @@ public final class ReadbackShadows {
             return false;
         }
         try {
-            out.put(MemoryUtil.memByteBuffer(mapped, len));
+            out.put(MemoryUtilities.memByteBuffer(mapped, len));
         } finally {
             SDL_UnmapGPUTransferBuffer(device.getDevice(), slot.transferBuffer);
         }

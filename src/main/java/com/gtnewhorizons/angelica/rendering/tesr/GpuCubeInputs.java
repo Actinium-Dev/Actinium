@@ -7,7 +7,8 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.ModelPoseSource;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
-import org.lwjgl.system.MemoryUtil;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
 
 /** Writes the selected ranges into their backend-owned upload reservation. */
 final class GpuCubeInputs implements GpuCubeInputWriter {
@@ -147,8 +148,8 @@ final class GpuCubeInputs implements GpuCubeInputWriter {
             partAddress += GpuCubeLayout.PART_STRIDE;
             final int count = Math.min(references, cubes.length - firstCube);
             for (int cube = firstCube; cube < firstCube + count; cube++) {
-                MemoryUtil.memPutInt(referenceAddress, partIndex);
-                MemoryUtil.memPutInt(referenceAddress + 4, firstDescriptor + cube);
+                memPutInt(referenceAddress, partIndex);
+                memPutInt(referenceAddress + 4, firstDescriptor + cube);
                 referenceAddress += GpuCubeLayout.REFERENCE_STRIDE;
             }
             references -= count;

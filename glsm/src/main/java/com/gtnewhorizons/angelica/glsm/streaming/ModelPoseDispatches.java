@@ -1,9 +1,13 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
-import org.lwjgl.system.MemoryUtil;
-
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Borrows complete source orders and groups only newly appended nodes for incremental evaluation. */
 public final class ModelPoseDispatches {
@@ -59,9 +63,9 @@ public final class ModelPoseDispatches {
             cursors[depth] = first;
             first += counts[depth];
         }
-        final long address = MemoryUtil.memAddress0(compactOrder);
+        final long address = memAddress0(compactOrder);
         for (int node = firstNode; node < total; node++) {
-            MemoryUtil.memPutInt(address + (long) cursors[nodeDepths[node]]++ * Integer.BYTES, node);
+            memPutInt(address + (long) cursors[nodeDepths[node]]++ * Integer.BYTES, node);
         }
     }
 
@@ -70,7 +74,7 @@ public final class ModelPoseDispatches {
         if (compactOrder == null || compactOrder.capacity() < bytes) {
             final int previous = compactOrder == null ? 0 : compactOrder.capacity() / Integer.BYTES;
             final int capacity = capacity(previous, selectedNodes) * Integer.BYTES;
-            compactOrder = compactOrder == null ? MemoryUtil.memAlloc(capacity) : MemoryUtil.memRealloc(compactOrder, capacity);
+            compactOrder = compactOrder == null ? memAlloc(capacity) : memRealloc(compactOrder, capacity);
         }
         selectedOrder = compactOrder.position(0).limit(bytes);
     }
@@ -78,7 +82,7 @@ public final class ModelPoseDispatches {
     private void selectFromSourceOrder(ModelPoseSource source, int firstNode) {
         final ByteBuffer order = source.depthOrder();
         final int orderBase = order.position();
-        final long address = MemoryUtil.memAddress0(compactOrder);
+        final long address = memAddress0(compactOrder);
         final int sourceDepthCount = source.depthCount();
         int next = 0;
         for (int depth = 0; depth < sourceDepthCount; depth++) {
@@ -88,7 +92,7 @@ public final class ModelPoseDispatches {
             for (int index = first; index < end; index++) {
                 final int node = order.getInt(orderBase + index * Integer.BYTES);
                 if (node < firstNode) continue;
-                MemoryUtil.memPutInt(address + (long) next++ * Integer.BYTES, node);
+                memPutInt(address + (long) next++ * Integer.BYTES, node);
             }
             counts[depth] = next - starts[depth];
             if (counts[depth] > 0) depthCount = depth + 1;
@@ -118,7 +122,7 @@ public final class ModelPoseDispatches {
 
     /** Releases only owned compact storage; full source buffers remain owned by their source. */
     public void destroy() {
-        MemoryUtil.memFree(compactOrder);
+        memFree(compactOrder);
         compactOrder = selectedOrder = null;
         selectedSource = null;
         starts = counts = cursors = new int[0];

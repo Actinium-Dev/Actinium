@@ -1,12 +1,20 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
+import com.dhj.actinium.render.terrain.TileEntityBatchDrawGuard;
+import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.mixins.interfaces.IBatchEligibility;
+import com.gtnewhorizons.angelica.rendering.RenderFailures;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.renderer.EntityRenderer;
@@ -14,16 +22,117 @@ import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.renderer.entity.layers.LayerHeldBlock;
 import net.minecraft.client.renderer.entity.layers.LayerRenderer;
+import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.tileentity.TileEntity;
 import org.joml.Matrix4f;
 
+import java.util.function.IntSupplier;
+
 /** Maintains batch attribution and eligibility around renderer calls. */
 public final class TesrBrackets {
 
     private TesrBrackets() {
+    }
+
+    /** Only the loop that completed may submit its models. A phase change can itself request a flush. */
+    public static void renderEntities(Runnable render) {
+        GbufferPrograms.beginEntityLoop();
+        try {
+            ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES);
+            render.run();
+            GbufferPrograms.endEntityLoop();
+            ModelPartBatcher.INSTANCE.flush();
+        } catch (Throwable failure) {
+            BatchStateGuard.suspend();
+            try {
+                TesrLifecycle.abortFrame(failure);
+                if (GbufferPrograms.isEntityLoopActive()) GbufferPrograms.endEntityLoop();
+            } catch (Throwable cleanup) {
+                RenderFailures.suppress(failure, cleanup);
+            } finally {
+                BatchStateGuard.resume();
+            }
+            throw failure;
+        }
+    }
+
+    public static int renderBlockEntities(int pass, IntSupplier render) {
+        return renderBlockEntities(pass, true, render);
+    }
+
+    /** Mod-supplied entries use the Forge dispatcher without opening a second chunk batch. */
+    public static void renderAdditionalBlockEntities(int pass, Iterable<TileEntity> tiles, float partialTicks) {
+        renderBlockEntities(pass, false, () -> {
+            int count = 0;
+            for (TileEntity tile : tiles) {
+                if (tile.shouldRenderInPass(pass)) {
+                    TileEntityRendererDispatcher.instance.render(tile, partialTicks, -1);
+                    count++;
+                }
+            }
+            return count;
+        });
+    }
+
+    private static int renderBlockEntities(int pass, boolean chunkBatch, IntSupplier render) {
+        final TileEntityRendererDispatcher dispatcher = TileEntityRendererDispatcher.instance;
+        final boolean ordered = chunkBatch && !RenderWorldRecursionGuard.isNested()
+            && !ShaderProviderHolder.isShadowPass() && !DepthEcho.replaying();
+        final int depth = GLSMAttribStack.getAttribDepth();
+        boolean forgeBatch = false;
+        TileEntityGlStateGuard.push();
+        try {
+            if (chunkBatch) {
+                TesrBatchRenderer.INSTANCE.beginPass(pass <= 0 ? TesrBatchRenderer.PASS_MAIN_0 : TesrBatchRenderer.PASS_MAIN_1,
+                    GLSMMatrices.getModelViewMatrix(), TileEntityRendererDispatcher.staticPlayerX,
+                    TileEntityRendererDispatcher.staticPlayerY, TileEntityRendererDispatcher.staticPlayerZ);
+                ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
+                PendingTesrDraws.beginPass();
+                if (ordered) {
+                    TranslucentPeel.beginPass();
+                    ImmediateDrawOrder.beginPass();
+                }
+            }
+            dispatcher.preDrawBatch();
+            forgeBatch = true;
+            int count = render.getAsInt();
+            TileEntityGlStateGuard.restoreForBatch();
+            dispatcher.drawBatch(pass);
+            forgeBatch = false;
+            if (chunkBatch) {
+                if (ordered) ImmediateDrawOrder.endPass();
+                PendingTesrDraws.endPass();
+                if (ordered) TranslucentPeel.flush();
+                ModelPartBatcher.INSTANCE.flush();
+                TesrBatchRenderer.INSTANCE.flush();
+                if (ordered) TranslucentPeel.endPass();
+            }
+            TileEntityGlStateGuard.pop();
+            return count;
+        } catch (Throwable failure) {
+            // The outer world handler runs too late to prevent submissions from a finally block.
+            BatchStateGuard.suspend();
+            try {
+                TesrLifecycle.abortFrame(failure);
+                if (forgeBatch) {
+                    try {
+                        TileEntityBatchDrawGuard.discard(dispatcher);
+                    } catch (Throwable cleanup) {
+                        RenderFailures.suppress(failure, cleanup);
+                    }
+                }
+                // restoreForBatch pops before re-pushing. Never pop an enclosing view on failure.
+                if (GLSMAttribStack.getAttribDepth() > depth) TileEntityGlStateGuard.pop();
+            } catch (Throwable cleanup) {
+                RenderFailures.suppress(failure, cleanup);
+            } finally {
+                BatchStateGuard.resume();
+            }
+            throw failure;
+        }
     }
 
     /** Runs a tile renderer inside its batch, attribution and glow scopes. */
@@ -161,10 +270,12 @@ public final class TesrBrackets {
         PendingTesrDraws.beginPass();
         try {
             render.run();
-        } finally {
             PendingTesrDraws.endPass();
             ModelPartBatcher.INSTANCE.flush();
             TesrBatchRenderer.INSTANCE.flush();
+        } catch (Throwable failure) {
+            TesrLifecycle.abortFrame(failure);
+            throw failure;
         }
     }
 
@@ -173,12 +284,30 @@ public final class TesrBrackets {
         ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES, true);
     }
 
-    /** Submits shadow models before restoring their camera and matrix state, including on failure. */
-    public static void endShadowEntities(Runnable restoreState) {
+    /** Submit only a completed loop, while its shadow camera and matrices are still installed. */
+    public static void endShadowEntities(Throwable failure, Runnable restoreState) {
+        if (failure != null) {
+            abortShadowEntities(failure, restoreState);
+            return;
+        }
         try {
             ModelPartBatcher.INSTANCE.flush();
-        } finally {
+        } catch (Throwable submit) {
+            abortShadowEntities(submit, restoreState);
+            throw submit;
+        }
+        restoreState.run();
+    }
+
+    private static void abortShadowEntities(Throwable failure, Runnable restoreState) {
+        BatchStateGuard.suspend();
+        try {
+            TesrLifecycle.abortFrame(failure);
             restoreState.run();
+        } catch (Throwable cleanup) {
+            RenderFailures.suppress(failure, cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 

@@ -308,63 +308,62 @@ public class FinalPassRenderer {
             IrisGlDebug.check("final:bind-color-holder");
             GLSMRasterizer.glViewport(0, 0, baseWidth, baseHeight);
 
-			FullScreenQuadRenderer.INSTANCE.begin();
-            IrisGlDebug.check("final:quad-begin");
+            FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                IrisGlDebug.check("final:quad-begin");
 
-			boolean ranCompute = false;
+                boolean ranCompute = false;
 
-			for (ComputeProgram computeProgram : finalPass.computes) {
-				if (computeProgram != null) {
-					ranCompute = true;
-                    computeProgram.use();
-                    ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
-                    IrisGlDebug.check("final:compute-use");
-                    this.customUniforms.push(computeProgram);
-                    IrisGlDebug.check("final:compute-uniforms");
-					computeProgram.dispatch(baseWidth, baseHeight);
-                    IrisGlDebug.check("final:compute-dispatch");
-				}
-			}
+                for (ComputeProgram computeProgram : finalPass.computes) {
+                    if (computeProgram != null) {
+                        ranCompute = true;
+                        computeProgram.use();
+                        ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
+                        IrisGlDebug.check("final:compute-use");
+                        this.customUniforms.push(computeProgram);
+                        IrisGlDebug.check("final:compute-uniforms");
+                        computeProgram.dispatch(baseWidth, baseHeight);
+                        IrisGlDebug.check("final:compute-dispatch");
+                    }
+                }
 
-			if (ranCompute) {
-				RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-			}
-            IrisGlDebug.check("final:memory-barrier");
+                if (ranCompute) {
+                    RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                }
+                IrisGlDebug.check("final:memory-barrier");
 
-			if (!finalPass.mipmappedBuffers.isEmpty()) {
-				GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+                if (!finalPass.mipmappedBuffers.isEmpty()) {
+                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
-				for (int index : finalPass.mipmappedBuffers) {
-					setupMipmapping(renderTargets.get(index), finalPass.stageReadsFromAlt.contains(index));
-				}
-			}
+                    for (int index : finalPass.mipmappedBuffers) {
+                        setupMipmapping(renderTargets.get(index), finalPass.stageReadsFromAlt.contains(index));
+                    }
+                }
 
-            if (finalPass.preRasterCompute != null) {
-                finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                    finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
-                    baseWidth, baseHeight, customUniforms);
-            }
-			applyBlendOverrides(finalPass);
-			finalPass.program.use();
-            ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
-            IrisGlDebug.check("final:use-program");
+                if (finalPass.preRasterCompute != null) {
+                    finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
+                        finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
+                        baseWidth, baseHeight, customUniforms);
+                }
+                applyBlendOverrides(finalPass);
+                finalPass.program.use();
+                ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
+                IrisGlDebug.check("final:use-program");
 
-            this.customUniforms.push(finalPass.program);
-            IrisGlDebug.check("final:uniforms");
-            IrisGlDebug.logFullscreenPassState("FINAL", finalPass.sourceName, finalPass.program.getProgramId(), new int[] {0}, finalPass.stageReadsFromAlt, this.renderTargets);
-            IrisGlDebug.logWorldPassState("FINAL", "fullscreen", finalPass.sourceName);
-            IrisGlDebug.capturePassPixels("FINAL:" + finalPass.sourceName, this.renderTargets,
-                this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
-                this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-            FullScreenQuadRenderer.uploadCompositeMatrices();
-            IrisGlDebug.check("final:matrices");
+                this.customUniforms.push(finalPass.program);
+                IrisGlDebug.check("final:uniforms");
+                IrisGlDebug.logFullscreenPassState("FINAL", finalPass.sourceName, finalPass.program.getProgramId(), new int[] {0}, finalPass.stageReadsFromAlt, this.renderTargets);
+                IrisGlDebug.logWorldPassState("FINAL", "fullscreen", finalPass.sourceName);
+                IrisGlDebug.capturePassPixels("FINAL:" + finalPass.sourceName, this.renderTargets,
+                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
+                FullScreenQuadRenderer.uploadCompositeMatrices();
+                IrisGlDebug.check("final:matrices");
 
-			FullScreenQuadRenderer.INSTANCE.renderQuad();
-            IrisGlDebug.check("final:render-quad");
-            IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
-			restoreBlendOverrides(finalPass);
-
-			FullScreenQuadRenderer.end();
+                quad.renderQuad();
+                IrisGlDebug.check("final:render-quad");
+                IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
+                restoreBlendOverrides(finalPass);
+            });
             IrisGlDebug.check("final:quad-end");
 		} else {
             IrisGlDebug.markStage("final:copy");

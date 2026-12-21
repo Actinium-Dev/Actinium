@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.stream.Stream;
@@ -24,22 +24,22 @@ class CopyMappedFromDataBoundsTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("outOfBounds")
     void throws_whenOutOfBounds(String name, int mappedCapacity, int mappedPosition, int dataCapacity, int size) {
-        final ByteBuffer mapped = MemoryUtil.memAlloc(mappedCapacity);
-        final ByteBuffer data = MemoryUtil.memAlloc(dataCapacity);
+        final ByteBuffer mapped = MemoryUtilities.memAlloc(mappedCapacity);
+        final ByteBuffer data = MemoryUtilities.memAlloc(dataCapacity);
         mapped.position(mappedPosition);
         try {
             assertThrows(IllegalStateException.class,
                 () -> ResourceManager.copyMappedFromData(mapped, data, size, 1));
         } finally {
-            MemoryUtil.memFree(mapped);
-            MemoryUtil.memFree(data);
+            MemoryUtilities.memFree(mapped);
+            MemoryUtilities.memFree(data);
         }
     }
 
     @Test
     void copies_whenWithinBounds() {
-        final ByteBuffer mapped = MemoryUtil.memAlloc(64);
-        final ByteBuffer data = MemoryUtil.memAlloc(64);
+        final ByteBuffer mapped = MemoryUtilities.memAlloc(64);
+        final ByteBuffer data = MemoryUtilities.memAlloc(64);
         for (int i = 0; i < 32; i++) data.put(i, (byte) (i + 1));
         try {
             ResourceManager.copyMappedFromData(mapped, data, 32, 1);
@@ -47,8 +47,8 @@ class CopyMappedFromDataBoundsTest {
                 assertEquals((byte) (i + 1), mapped.get(i), "byte " + i);
             }
         } finally {
-            MemoryUtil.memFree(mapped);
-            MemoryUtil.memFree(data);
+            MemoryUtilities.memFree(mapped);
+            MemoryUtilities.memFree(data);
         }
     }
 }

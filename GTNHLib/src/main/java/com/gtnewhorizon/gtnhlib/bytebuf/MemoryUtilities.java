@@ -198,6 +198,28 @@ public final class MemoryUtilities {
         return ALLOCATOR.malloc(size);
     }
 
+    /** Allocates a block with power-of-two alignment. Release it with {@link #nmemAlignedFree}. */
+    public static long nmemAlignedAlloc(long alignment, long size) {
+        if (alignment <= 0 || Long.bitCount(alignment) != 1) {
+            throw new IllegalArgumentException("Alignment must be a positive power of two");
+        }
+        if (size < 0) throw new IllegalArgumentException("Size must be non-negative");
+
+        // FalsePattern's lwjgl2-celeritas LegacyMemoryAdapter stores the original address before the aligned block.
+        alignment = Math.max(alignment, Long.BYTES);
+        long padding = Long.BYTES + alignment - 1;
+        long base = nmemAlloc(Math.addExact(size, padding));
+        if (base == NULL) return NULL;
+        long aligned = (base + padding) & -alignment;
+        memPutLong(aligned - Long.BYTES, base);
+        return aligned;
+    }
+
+    /** Releases a block allocated by {@link #nmemAlignedAlloc}. */
+    public static void nmemAlignedFree(long ptr) {
+        if (ptr != NULL) nmemFree(memGetLong(ptr - Long.BYTES));
+    }
+
     /**
      * Unsafe version of {@link #memAlloc} that checks the returned pointer.
      *
@@ -792,6 +814,11 @@ public final class MemoryUtilities {
 
     /** Polymorphic version of {@link #memAddress(ByteBuffer)}. */
     public static long memAddress(Buffer buffer) {
+        return memAddress(buffer, buffer.position());
+    }
+
+    /** Returns the address at an absolute element index, independent of the buffer's current position. */
+    public static long memAddress(Buffer buffer, int position) {
         int elementShift;
         if (buffer instanceof ByteBuffer) {
             elementShift = 0;
@@ -802,7 +829,7 @@ public final class MemoryUtilities {
         } else {
             elementShift = 3;
         }
-        return address(buffer.position(), elementShift, com.mitchej123.lwjgl.lwjgl2.memory.MemoryUtilities.memAddress0(buffer));
+        return address(position, elementShift, memAddress0(buffer));
     }
 
     /** Null-safe version of {@link #memAddress(ByteBuffer)}. Returns {@link #NULL} if the specified buffer is null. */
@@ -1793,10 +1820,7 @@ public final class MemoryUtilities {
      */
     public static ByteBuffer memUTF8(CharSequence text, boolean nullTerminated) {
         int length = memLengthUTF8(text, nullTerminated);
-        long target = nmemAlloc(length);
-        if (CHECKS && target == NULL) {
-            throw new OutOfMemoryError();
-        }
+        long target = nmemAllocChecked(length);
         encodeUTF8Unsafe(text, nullTerminated, target);
         return wrapBufferByte(target, length);
     }

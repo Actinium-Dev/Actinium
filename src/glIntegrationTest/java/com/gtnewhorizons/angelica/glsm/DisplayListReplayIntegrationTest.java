@@ -30,6 +30,7 @@ class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture 
     @BeforeAll
     static void configureGlsm() {
         installDefaultGlsmConfig();
+        initializeDisplaySupport();
         routeVertexFormats(true);
     }
 

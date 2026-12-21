@@ -74,8 +74,8 @@ public class ProgramSamplers {
         }
         active = null;
 
-        for (SamplerBinding samplerBinding : samplerBindings) {
-            samplerBinding.removeListener();
+        for (int i = 0; i < samplerBindings.size(); i++) {
+            samplerBindings.get(i).removeListener();
         }
     }
 
@@ -99,8 +99,8 @@ public class ProgramSamplers {
 
 		int activeTexture = GLStateManager.getActiveTextureUnitForServerState();
 		try {
-			for (SamplerBinding samplerBinding : samplerBindings) {
-				samplerBinding.update();
+			for (int i = 0; i < samplerBindings.size(); i++) {
+				samplerBindings.get(i).update();
 			}
 		} finally {
 			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);

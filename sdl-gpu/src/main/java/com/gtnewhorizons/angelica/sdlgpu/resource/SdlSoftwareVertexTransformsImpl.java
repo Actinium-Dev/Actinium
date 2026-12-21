@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.streaming.AbstractSoftwareVertexTransforms;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexBatch;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntConsumer;
@@ -138,7 +138,7 @@ public final class SdlSoftwareVertexTransformsImpl extends AbstractSoftwareVerte
             }
             final long offset = buffer.reserve(bytes.remaining(), alignment);
             if (offset < 0) throw new IllegalStateException("Software transform input exceeds the upload capacity");
-            MemoryUtil.memCopy(MemoryUtil.memAddress(bytes), buffer.address(offset), bytes.remaining());
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress(bytes), buffer.address(offset), bytes.remaining());
             buffer.commit(offset, bytes.remaining());
             return offset;
         }

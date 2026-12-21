@@ -13,7 +13,7 @@ import java.nio.ByteBuffer;
 import java.util.UUID;
 
 import static org.lwjgl.system.APIUtil.apiGetFunctionAddress;
-import static org.lwjgl.system.MemoryUtil.*;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.*;
 import static org.lwjgl.system.libffi.LibFFI.*;
 
 /** Compiles advanced texture instructions with IDxcCompiler3 from the DirectX Shader Compiler runtime. */
@@ -37,7 +37,7 @@ final class DxilCompiler {
     static ByteBuffer compile(String hlsl, String target) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var out = stack.callocPointer(1);
-            check(JNI.invokePPPI(guid(stack, COMPILER), guid(stack, COMPILER3), memAddress(out), CREATE), "DxcCreateInstance");
+            check(JNI.invokePPPI(guid(stack, COMPILER), guid(stack, COMPILER3), out.address(), CREATE), "DxcCreateInstance");
             long compiler = out.get(0), result = 0, blob = 0;
             var source = memUTF8(hlsl, false);
             try {
@@ -48,20 +48,20 @@ final class DxilCompiler {
                 input.putInt(2 * ptr, 65001);
                 var args = stack.pointers(stack.UTF16("-E"), stack.UTF16("main"), stack.UTF16("-T"), stack.UTF16(target),
                     stack.UTF16("-HV"), stack.UTF16("2018"));
-                var values = stack.pointers(memAddress(stack.pointers(compiler)), memAddress(stack.pointers(memAddress(input))),
-                    memAddress(stack.pointers(memAddress(args))), memAddress(stack.ints(args.remaining())),
-                    memAddress(stack.pointers(NULL)), memAddress(stack.pointers(guid(stack, RESULT))), memAddress(stack.pointers(memAddress(out))));
+                var values = stack.pointers(stack.pointers(compiler).address(), stack.pointers(memAddress(input)).address(),
+                    stack.pointers(args.address()).address(), memAddress(stack.ints(args.remaining())),
+                    stack.pointers(NULL).address(), stack.pointers(guid(stack, RESULT)).address(), stack.pointers(out.address()).address());
                 var status = stack.callocInt(1);
                 ffi_call(COMPILE, method(compiler, 3), memByteBuffer(memAddress(status), 4), values);
                 check(status.get(0), "IDxcCompiler3.Compile");
                 result = out.get(0);
                 check(JNI.invokePPI(result, memAddress(status), method(result, 3)), "IDxcResult.GetStatus");
                 if (status.get(0) < 0) {
-                    check(JNI.invokePPI(result, memAddress(out), method(result, 5)), "IDxcResult.GetErrorBuffer");
+                    check(JNI.invokePPI(result, out.address(), method(result, 5)), "IDxcResult.GetErrorBuffer");
                     blob = out.get(0);
                     throw new IllegalArgumentException("DXC " + target + ": " + (blob == 0 ? Integer.toHexString(status.get(0)) : memUTF8(buffer(blob))));
                 }
-                check(JNI.invokePPI(result, memAddress(out), method(result, 4)), "IDxcResult.GetResult");
+                check(JNI.invokePPI(result, out.address(), method(result, 4)), "IDxcResult.GetResult");
                 blob = out.get(0);
                 ByteBuffer code = buffer(blob);
                 return memAlloc(code.remaining()).put(code).flip();

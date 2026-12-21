@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -64,7 +64,7 @@ final class Color16Upload {
         if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
             && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
         final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
-        final ByteBuffer output = workspace == null ? MemoryUtil.memAlloc(bytes) : workspace.apply(bytes).buffer();
+        final ByteBuffer output = workspace == null ? MemoryUtilities.memAlloc(bytes) : workspace.apply(bytes).buffer();
         output.position(0).limit(bytes);
         int destination = 0;
         for (int z = 0; z < depth; z++) {

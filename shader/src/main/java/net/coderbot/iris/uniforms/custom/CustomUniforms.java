@@ -3,6 +3,7 @@ package net.coderbot.iris.uniforms.custom;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -27,6 +28,7 @@ import net.coderbot.iris.parsing.VectorType;
 import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -40,7 +42,33 @@ public class CustomUniforms implements FunctionContext {
     private final Object2ObjectMap<String, Expression> variablesExpressions = new Object2ObjectLinkedOpenHashMap<>();
 	private final CustomUniformFixedInputUniformsHolder inputHolder;
     private final ObjectArrayList<CachedUniform> uniformOrder;
-	private final Map<Object, Object2IntMap<CachedUniform>> locationMap = new Object2ObjectOpenHashMap<>();
+	private final Map<Object, ProgramBindings> locationMap = new Object2ObjectOpenHashMap<>();
+    private long uploadGeneration = 1;
+    private long lastForeignDraw;
+
+    // Multiple passes may share one linked program. Variants have their own uniform storage.
+    private static final class ProgramBindings {
+        private final CachedUniform[] uniforms;
+        private final int[] locations;
+        private long uploadedGeneration;
+
+        ProgramBindings(Object2IntMap<CachedUniform> entries) {
+            uniforms = new CachedUniform[entries.size()];
+            locations = new int[entries.size()];
+            int i = 0;
+            for (var iterator = FastutilIterators.fastIterator(entries); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                uniforms[i] = entry.getKey();
+                locations[i++] = entry.getIntValue();
+            }
+        }
+
+        void push() {
+            for (int i = 0; i < uniforms.length; i++) {
+                uniforms[i].pushIfChanged(locations[i]);
+            }
+        }
+    }
     private final Map<CachedUniform, ObjectArrayList<CachedUniform>> dependsOn;
 
 	private CustomUniforms(CustomUniformFixedInputUniformsHolder inputHolder, Map<String, Builder.Variable> variables) {
@@ -207,7 +235,7 @@ public class CustomUniforms implements FunctionContext {
 				throw new RuntimeException(uniform.getName(), e);
 			}
 		}
-		this.locationMap.put(targetHolder, locations);
+		this.locationMap.put(targetHolder, new ProgramBindings(locations));
 	}
 
 	public void mapholderToPass(LocationalUniformHolder holder, Object pass) {
@@ -215,26 +243,48 @@ public class CustomUniforms implements FunctionContext {
 	}
 
 	public void mapPassLike(Object existingPass, Object pass) {
-		final Object2IntMap<CachedUniform> uniforms = locationMap.get(existingPass);
+		final ProgramBindings uniforms = locationMap.get(existingPass);
 		if (uniforms != null) locationMap.put(pass, uniforms);
 	}
 
 
-	public void update() {
-        final var uniformOrderSize = this.uniformOrder.size();
-        final Object[] uniformOrderArray = this.uniformOrder.elements();
-        for (int valueIndex = 0; valueIndex < uniformOrderSize; valueIndex++) {
-            CachedUniform value = (CachedUniform) uniformOrderArray[valueIndex];
-			value.update();
-		}
-	}
+    public void update() {
+        try {
+            final var uniformOrderSize = this.uniformOrder.size();
+            final Object[] uniformOrderArray = this.uniformOrder.elements();
+            for (int i = 0; i < uniformOrderSize; i++) {
+                ((CachedUniform) uniformOrderArray[i]).update();
+            }
+        } finally {
+            invalidateProgramUploads();
+        }
+    }
 
-	public void push(Object pass) {
-		Object2IntMap<CachedUniform> uniforms = this.locationMap.get(pass);
-		if (uniforms != null) {
-			uniforms.forEach(CachedUniform::pushIfChanged);
-		}
-	}
+    public void invalidateProgramUploads() {
+        uploadGeneration++;
+    }
+
+    /** Only for Iris-owned GL programs, where a bind preserves the linked program's uniform values. */
+    public void pushForProgram(Object pass) {
+        long foreignDraw = GLStateManager.foreignDrawGeneration();
+        if (lastForeignDraw != foreignDraw) {
+            lastForeignDraw = foreignDraw;
+            invalidateProgramUploads();
+        }
+        ProgramBindings bindings = locationMap.get(pass);
+        long generation = uploadGeneration;
+        if (bindings == null || bindings.uploadedGeneration == generation) return;
+        bindings.push();
+        bindings.uploadedGeneration = generation;
+    }
+
+    public void push(Object pass) {
+        ProgramBindings bindings = locationMap.get(pass);
+        if (bindings != null) {
+            bindings.uploadedGeneration = 0;
+            bindings.push();
+        }
+    }
 
     // Inputs precede their consumers, so a reverse pass reaches all indirect dependencies.
     private void includeDependencies(Set<CachedUniform> used) {
@@ -249,13 +299,18 @@ public class CustomUniforms implements FunctionContext {
 
     /** Setup runs before the first frame and its output persists until the pipeline is rebuilt. */
     public void initializeSetupInputs(Object pass, RealtimeSettings settings) {
-        Set<CachedUniform> used = new ObjectOpenHashSet<>(locationMap.get(pass).keySet());
+        Set<CachedUniform> used = new ObjectOpenHashSet<>();
+        Collections.addAll(used, locationMap.get(pass).uniforms);
         includeDependencies(used);
-        for (CachedUniform uniform : uniformOrder) {
-            if (used.contains(uniform)) {
-                settings.requireReloadForUniform(uniform.getName());
-                uniform.update();
+        try {
+            for (CachedUniform uniform : uniformOrder) {
+                if (used.contains(uniform)) {
+                    settings.requireReloadForUniform(uniform.getName());
+                    uniform.update();
+                }
             }
+        } finally {
+            invalidateProgramUploads();
         }
     }
 
@@ -276,7 +331,7 @@ public class CustomUniforms implements FunctionContext {
             }
         }
         for (var locations : locationMap.values()) {
-            used.addAll(locations.keySet());
+            Collections.addAll(used, locations.uniforms);
         }
         includeDependencies(used);
         uniformOrder.retainAll(used);

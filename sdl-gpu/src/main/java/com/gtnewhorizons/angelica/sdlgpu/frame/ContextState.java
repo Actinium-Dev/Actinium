@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.frame;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
@@ -28,7 +29,6 @@ import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import org.lwjgl.sdl.SDL_GPUViewport;
 import org.lwjgl.sdl.SDL_Rect;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -248,8 +248,8 @@ public final class ContextState {
 
         public FloatBuffer staging(int sizeBytes) {
             if (buf == null || buf.capacity() < sizeBytes) {
-                if (buf != null) MemoryUtil.memFree(buf);
-                buf = MemoryUtil.memCalloc(sizeBytes);
+                if (buf != null) MemoryUtilities.memFree(buf);
+                buf = MemoryUtilities.memCalloc(sizeBytes);
                 fb = buf.asFloatBuffer();
                 cachedStarts.clear();
                 valueHashes = new long[fb.capacity()];
@@ -282,7 +282,7 @@ public final class ContextState {
 
         public void free() {
             if (buf != null) {
-                MemoryUtil.memFree(buf);
+                MemoryUtilities.memFree(buf);
                 buf = null;
                 fb = null;
             }
@@ -458,7 +458,7 @@ public final class ContextState {
     public ByteBuffer ringChunkStaging;
 
     public ContextState() {
-        vboBindingsAddr = MemoryUtil.nmemCalloc(MAX_VERTEX_ATTRIBS, SDL_GPUBufferBinding.SIZEOF);
+        vboBindingsAddr = MemoryUtilities.nmemCalloc(MAX_VERTEX_ATTRIBS, SDL_GPUBufferBinding.SIZEOF);
         eboBinding = SDL_GPUBufferBinding.calloc();
         cachedViewport = SDL_GPUViewport.calloc();
         cachedScissor = SDL_Rect.calloc();

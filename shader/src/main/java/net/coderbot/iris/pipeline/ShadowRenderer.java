@@ -591,6 +591,7 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("build geometry");
 
+		Throwable failure = null;
 		try {
 			setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
             final var renderedEntitiesListSize = renderedEntitiesList.size();
@@ -599,13 +600,15 @@ public class ShadowRenderer {
                 Entity entity = (Entity) renderedEntitiesListArray[entityIndex];
 				renderManager.renderEntityStatic(entity, tickDelta, false);
 			}
+			renderedShadowEntities = renderedEntitiesList.size();
+		} catch (Throwable thrown) {
+			failure = thrown;
+			throw thrown;
 		} finally {
+			renderedEntitiesList.clear();
 			// The batch hook can fail after setup has entered the entity phase.
-			if (entityShadowPhaseActive) teardownEntityShadowState();
+			if (entityShadowPhaseActive) finishEntityShadowPass(failure);
 		}
-
-		renderedShadowEntities = renderedEntitiesList.size();
-		renderedEntitiesList.clear();
 
 		profiler.endSection();
 	}
@@ -649,6 +652,22 @@ public class ShadowRenderer {
             entityShadowPhaseActive = true;
         } finally {
             if (!entityShadowPhaseActive) restoreEntityShadowState();
+        }
+    }
+
+    private void finishEntityShadowPass(Throwable failure) {
+        if (failure == null) {
+            teardownEntityShadowState();
+            return;
+        }
+        // Phase and matrix changes can request a flush even without the batching mixin.
+        BatchStateGuard.suspend();
+        try {
+            teardownEntityShadowState();
+        } catch (Throwable cleanup) {
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 

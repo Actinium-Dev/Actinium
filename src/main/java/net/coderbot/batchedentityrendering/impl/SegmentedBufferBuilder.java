@@ -20,12 +20,16 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 public class SegmentedBufferBuilder {
 
@@ -148,7 +152,7 @@ public class SegmentedBufferBuilder {
             }
             for (int i = 0, count = commands.size(); i < count; i++) {
                 rejectedSources.add(commands.templates.get(i));
-                rejectedVertexCounts.add(MemoryUtil.memGetInt(MemoryUtil.memAddress0(commands.records)
+                rejectedVertexCounts.add(memGetInt(memAddress0(commands.records)
                     + (long) i * SoftwareVertexCommandLayout.STRIDE + 8));
             }
             rejectedProvider = provider;
@@ -247,8 +251,8 @@ public class SegmentedBufferBuilder {
                  Matrix4fc textureMatrix) {
             final int index = size();
             final int required = (index + 1) * SoftwareVertexCommandLayout.STRIDE;
-            if (records == null) records = MemoryUtil.memAlloc(Math.max(4096, required));
-            else if (records.capacity() < required) records = MemoryUtil.memRealloc(records, Math.max(required, records.capacity() * 2));
+            if (records == null) records = memAlloc(Math.max(4096, required));
+            else if (records.capacity() < required) records = memRealloc(records, Math.max(required, records.capacity() * 2));
             templates.add(template);
             int first = -1;
             if (template == null) {
@@ -258,7 +262,7 @@ public class SegmentedBufferBuilder {
             }
             firstVertices.add(first);
             sourceHandles.add(0);
-            SoftwareVertexCommandLayout.write(MemoryUtil.memAddress0(records) + (long) index * SoftwareVertexCommandLayout.STRIDE,
+            SoftwareVertexCommandLayout.write(memAddress0(records) + (long) index * SoftwareVertexCommandLayout.STRIDE,
                 template != null ? index : first * 8, vertices, count, template != null,
                 matrix, color, light, textureMatrix, template != null);
             vertices += count;
@@ -307,16 +311,16 @@ public class SegmentedBufferBuilder {
         void writeCpu(ByteBuffer output, NumericBuffer view, VertexFormat format) {
             int written = 0;
             for (int i = 0, count = size(); i < count; i++) {
-                final long pointer = MemoryUtil.memAddress0(records) + (long) i * SoftwareVertexCommandLayout.STRIDE;
+                final long pointer = memAddress0(records) + (long) i * SoftwareVertexCommandLayout.STRIDE;
                 SoftwareVertexCommandLayout.readPose(pointer, pose);
                 final Matrix4fc uv = SoftwareVertexCommandLayout.readTexture(pointer, texture);
                 final TemplateBuffer template = templates.get(i);
                 if (template != null) {
                     written = VertexTransform.writeInstance(view, written, format, template, pose, scratch,
-                        MemoryUtil.memGetInt(pointer + 88), MemoryUtil.memGetInt(pointer + 92), uv);
+                        memGetInt(pointer + 88), memGetInt(pointer + 92), uv);
                 } else {
                     written = VertexTransform.writePackedVertices(output, written, format, packed.elements(),
-                        firstVertices.getInt(i), MemoryUtil.memGetInt(pointer + 8), pose, scratch);
+                        firstVertices.getInt(i), memGetInt(pointer + 8), pose, scratch);
                 }
             }
             output.position(written);
@@ -343,7 +347,7 @@ public class SegmentedBufferBuilder {
         }
 
         void delete() {
-            MemoryUtil.memFree(records);
+            memFree(records);
             records = null;
             clear();
         }

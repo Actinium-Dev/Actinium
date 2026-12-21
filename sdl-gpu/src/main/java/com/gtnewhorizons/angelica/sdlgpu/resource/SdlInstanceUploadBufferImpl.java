@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntConsumer;
@@ -76,7 +76,7 @@ public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
         if (reservedBytes < 0 || offset != reservedOffset) {
             throw new IllegalStateException("No matching instance range reserved");
         }
-        return MemoryUtil.memAddress0(reservedMapping) + reservedSourceOffset;
+        return MemoryUtilities.memAddress0(reservedMapping) + reservedSourceOffset;
     }
 
     @Override

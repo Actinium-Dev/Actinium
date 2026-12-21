@@ -1,12 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -82,7 +82,7 @@ class PixelPackTest {
         final ByteBuffer src = direct(texel, texel.length);
         final int outSize = PixelOps.glPixelSize(format, type);
         final ByteBuffer dst = direct(new byte[0], outSize + 8);
-        PixelPack.packColor(MemoryUtil.memAddress(src), sdlFormat, storageBase(sdlFormat), texel.length, 1, 1, false, readPixels, format, type, ps(1), MemoryUtil.memAddress(dst));
+        PixelPack.packColor(MemoryUtilities.memAddress(src), sdlFormat, storageBase(sdlFormat), texel.length, 1, 1, false, readPixels, format, type, ps(1), MemoryUtilities.memAddress(dst));
         for (int i = outSize; i < outSize + 8; i++) assertEquals((byte) SENTINEL, dst.get(i), "wrote past pixel");
         return read(dst, outSize);
     }
@@ -107,7 +107,7 @@ class PixelPackTest {
         final ByteBuffer src = direct(texel, texel.length);
         final int outSize = PixelOps.glPixelSize(format, type);
         final ByteBuffer dst = direct(new byte[0], outSize);
-        PixelPack.packColor(MemoryUtil.memAddress(src), sdlFormat, base, texel.length, 1, 1, false, readPixels, format, type, ps(1), MemoryUtil.memAddress(dst));
+        PixelPack.packColor(MemoryUtilities.memAddress(src), sdlFormat, base, texel.length, 1, 1, false, readPixels, format, type, ps(1), MemoryUtilities.memAddress(dst));
         return read(dst, outSize);
     }
 
@@ -390,7 +390,7 @@ class PixelPackTest {
     private static byte[] packR8(byte[] src, int w, int h, int format, int type, PackState ps, boolean flip, int dstSize) {
         final ByteBuffer s = direct(src, src.length);
         final ByteBuffer d = direct(new byte[0], dstSize);
-        PixelPack.packColor(MemoryUtil.memAddress(s), SDL_GPU_TEXTUREFORMAT_R8_UNORM, GL11.GL_RED, w, w, h, flip, true, format, type, ps, MemoryUtil.memAddress(d));
+        PixelPack.packColor(MemoryUtilities.memAddress(s), SDL_GPU_TEXTUREFORMAT_R8_UNORM, GL11.GL_RED, w, w, h, flip, true, format, type, ps, MemoryUtilities.memAddress(d));
         return read(d, dstSize);
     }
 
@@ -439,7 +439,7 @@ class PixelPackTest {
     void packFlipRowsWithChannelSwap() {
         final ByteBuffer s = direct(b(0xAA, 0x01, 0x02, 0x03, 0xBB, 0x10, 0x20, 0x30), 8);
         final ByteBuffer d = direct(new byte[0], 8);
-        PixelPack.packColor(MemoryUtil.memAddress(s), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 2, true, true, GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE, ps(4), MemoryUtil.memAddress(d));
+        PixelPack.packColor(MemoryUtilities.memAddress(s), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 2, true, true, GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE, ps(4), MemoryUtilities.memAddress(d));
         assertArrayEquals(b(0x20, 0x10, 0xBB, 0x30, 0x02, 0x01, 0xAA, 0x03), read(d, 8));
         assertArrayEquals(b(223, 164, 64, 255), readPix(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, b(223, 164, 64, 255), GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE));
     }
@@ -450,34 +450,34 @@ class PixelPackTest {
         swap.swapBytes = true;
         final ByteBuffer s16 = direct(le16(0x1234, 0xABCD), 4);
         final ByteBuffer d16 = direct(new byte[0], 4);
-        PixelPack.packColor(MemoryUtil.memAddress(s16), SDL_GPU_TEXTUREFORMAT_R16G16_UNORM, GL30.GL_RG, 4, 1, 1, false, true, GL30.GL_RG, GL11.GL_UNSIGNED_SHORT, swap, MemoryUtil.memAddress(d16));
+        PixelPack.packColor(MemoryUtilities.memAddress(s16), SDL_GPU_TEXTUREFORMAT_R16G16_UNORM, GL30.GL_RG, 4, 1, 1, false, true, GL30.GL_RG, GL11.GL_UNSIGNED_SHORT, swap, MemoryUtilities.memAddress(d16));
         assertArrayEquals(b(0x12, 0x34, 0xAB, 0xCD), read(d16, 4));
 
         final ByteBuffer s32 = direct(f32(1.0f), 4);
         final ByteBuffer d32 = direct(new byte[0], 4);
-        PixelPack.packColor(MemoryUtil.memAddress(s32), SDL_GPU_TEXTUREFORMAT_R32_FLOAT, GL11.GL_RED, 4, 1, 1, false, true, GL11.GL_RED, GL11.GL_FLOAT, swap, MemoryUtil.memAddress(d32));
+        PixelPack.packColor(MemoryUtilities.memAddress(s32), SDL_GPU_TEXTUREFORMAT_R32_FLOAT, GL11.GL_RED, 4, 1, 1, false, true, GL11.GL_RED, GL11.GL_FLOAT, swap, MemoryUtilities.memAddress(d32));
         assertArrayEquals(b(0x3F, 0x80, 0x00, 0x00), read(d32, 4));
 
         final ByteBuffer s8888 = direct(b(0xFF, 0x80, 0x00, 0x40), 4);
         final ByteBuffer d8888 = direct(new byte[0], 4);
-        PixelPack.packColor(MemoryUtil.memAddress(s8888), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, swap, MemoryUtil.memAddress(d8888));
+        PixelPack.packColor(MemoryUtilities.memAddress(s8888), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, swap, MemoryUtilities.memAddress(d8888));
         assertArrayEquals(b(0xFF, 0x80, 0x00, 0x40), read(d8888, 4));
 
         final ByteBuffer s565 = direct(b(0xFF, 0x80, 0x00, 0x40), 4);
         final ByteBuffer d565 = direct(new byte[0], 2);
-        PixelPack.packColor(MemoryUtil.memAddress(s565), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGB, GL12.GL_UNSIGNED_SHORT_5_6_5, swap, MemoryUtil.memAddress(d565));
+        PixelPack.packColor(MemoryUtilities.memAddress(s565), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGB, GL12.GL_UNSIGNED_SHORT_5_6_5, swap, MemoryUtilities.memAddress(d565));
         assertArrayEquals(b(0xFC, 0x00), read(d565, 2));
 
         final ByteBuffer sub = direct(b(0x11, 0x22, 0x33, 0x44), 4);
         final ByteBuffer dub = direct(new byte[0], 4);
-        PixelPack.packColor(MemoryUtil.memAddress(sub), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, swap, MemoryUtil.memAddress(dub));
+        PixelPack.packColor(MemoryUtilities.memAddress(sub), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GL11.GL_RGBA, 4, 1, 1, false, true, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, swap, MemoryUtilities.memAddress(dub));
         assertArrayEquals(b(0x11, 0x22, 0x33, 0x44), read(dub, 4));
     }
 
     private static byte[] depth(int type, int outBytes, PackState ps, boolean flip, float... z) {
         final ByteBuffer s = direct(f32(z), z.length * 4);
         final ByteBuffer d = direct(new byte[0], outBytes);
-        PixelPack.packDepth(MemoryUtil.memAddress(s), z.length * 4, z.length, 1, flip, type, ps, MemoryUtil.memAddress(d));
+        PixelPack.packDepth(MemoryUtilities.memAddress(s), z.length * 4, z.length, 1, flip, type, ps, MemoryUtilities.memAddress(d));
         return read(d, outBytes);
     }
 
@@ -500,14 +500,14 @@ class PixelPackTest {
         final ByteBuffer d = direct(new byte[0], 4);
         final PackState swap = ps(1);
         swap.swapBytes = true;
-        PixelPack.packDepth(MemoryUtil.memAddress(s), 4, 1, 2, true, GL11.GL_UNSIGNED_SHORT, swap, MemoryUtil.memAddress(d));
+        PixelPack.packDepth(MemoryUtilities.memAddress(s), 4, 1, 2, true, GL11.GL_UNSIGNED_SHORT, swap, MemoryUtilities.memAddress(d));
         assertArrayEquals(b(0xFF, 0xFF, 0x00, 0x00), read(d, 4));
     }
 
     private static byte[] stencil(int type, int outBytes) {
         final ByteBuffer s = direct(b(0, 1, 0x80, 0xFF), 4);
         final ByteBuffer d = direct(new byte[0], outBytes);
-        PixelPack.packStencil(MemoryUtil.memAddress(s), 4, 4, 1, false, type, ps(4), MemoryUtil.memAddress(d));
+        PixelPack.packStencil(MemoryUtilities.memAddress(s), 4, 4, 1, false, type, ps(4), MemoryUtilities.memAddress(d));
         return read(d, outBytes);
     }
 
@@ -527,7 +527,7 @@ class PixelPackTest {
     void packStencilFlipRows() {
         final ByteBuffer s = direct(b(1, 2, 3, 4), 4);
         final ByteBuffer d = direct(new byte[0], 8);
-        PixelPack.packStencil(MemoryUtil.memAddress(s), 2, 2, 2, true, GL11.GL_UNSIGNED_BYTE, ps(4), MemoryUtil.memAddress(d));
+        PixelPack.packStencil(MemoryUtilities.memAddress(s), 2, 2, 2, true, GL11.GL_UNSIGNED_BYTE, ps(4), MemoryUtilities.memAddress(d));
         assertArrayEquals(b(3, 4, SENTINEL, SENTINEL, 1, 2, SENTINEL, SENTINEL), read(d, 8));
     }
 
@@ -535,7 +535,7 @@ class PixelPackTest {
         final ByteBuffer z = direct(f32(1.0f, 0.5f), 8);
         final ByteBuffer st = direct(b(0xFF, 0x12), 2);
         final ByteBuffer d = direct(new byte[0], outBytes);
-        PixelPack.packDepthStencil(MemoryUtil.memAddress(z), MemoryUtil.memAddress(st), 8, 2, 2, 1, false, type, ps, MemoryUtil.memAddress(d));
+        PixelPack.packDepthStencil(MemoryUtilities.memAddress(z), MemoryUtilities.memAddress(st), 8, 2, 2, 1, false, type, ps, MemoryUtilities.memAddress(d));
         return read(d, outBytes);
     }
 

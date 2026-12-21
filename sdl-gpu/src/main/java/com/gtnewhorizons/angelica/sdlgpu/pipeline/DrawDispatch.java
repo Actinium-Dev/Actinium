@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -13,7 +14,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUBufferCreateInfo;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -137,7 +137,7 @@ public final class DrawDispatch {
         final int uploadOffset = st.fanIndexBufferOffset;
         try (var stack = MemoryStack.stackPush()) {
             final ByteBuffer indexBytes = stack.malloc(indexDataSize);
-            final long base = MemoryUtil.memAddress(indexBytes);
+            final long base = MemoryUtilities.memAddress(indexBytes);
             if (use32bit) {
                 for (int i = 0; i < numTriangles; i++) {
                     final long off = base + (long) i * 12L;

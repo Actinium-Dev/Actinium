@@ -1,24 +1,24 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.Drawable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14;
-import org.lwjgl.system.MemoryUtil;
 
-import java.nio.IntBuffer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -31,7 +31,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
+class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final Object DISPLAY_TOKEN = new Object();
 
     @BeforeEach
@@ -44,7 +44,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
     void drawableSwitchRestoresItsOwnCacheAndDriverState() {
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             GLStateManager.disableBlend();
@@ -90,26 +90,24 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void firstDrawableBindKeepsTheNativeWindowViewport() {
+    void firstDrawableBindUsesDisplaySizeForViewportAndScissor() {
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             assertTrue(SDL_GL_MakeCurrent(window, drawable));
             GL.createCapabilities();
-            final IntBuffer viewport = BufferUtils.createIntBuffer(4);
-            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-            assertEquals(WINDOW_WIDTH, viewport.get(2));
-            assertEquals(WINDOW_HEIGHT, viewport.get(3));
+            GL11C.glViewport(1, 2, 30, 40);
+            GL11C.glScissor(3, 4, 20, 50);
 
             GLStateManager.bindDrawableContext(drawableToken, drawable);
 
-            viewport.clear();
-            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-            assertEquals(0, viewport.get(0));
-            assertEquals(0, viewport.get(1));
-            assertEquals(WINDOW_WIDTH, viewport.get(2));
-            assertEquals(WINDOW_HEIGHT, viewport.get(3));
+            final int[] expected = {0, 0, Display.getWidth(), Display.getHeight()};
+            final int[] rectangle = new int[4];
+            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, rectangle);
+            assertArrayEquals(expected, rectangle);
+            GL11C.glGetIntegerv(GL11.GL_SCISSOR_BOX, rectangle);
+            assertArrayEquals(expected, rectangle);
         } finally {
             releaseNativeContext();
             assertTrue(SDL_GL_DestroyContext(drawable));
@@ -121,7 +119,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
     void workerDrawableDoesNotMutateMainCacheOrDriverState() throws Exception {
         final long workerContext = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, workerContext);
+        assertNotEquals(MemoryUtilities.NULL, workerContext);
         final Object workerToken = new Object();
         final GLContextState mainState = GLStateManager.ctx();
         final CountDownLatch workerModified = new CountDownLatch(1);
@@ -174,7 +172,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
     void makeCurrentSelectsTheDrawableCacheBeforeNativeBindingAndReleaseClearsOwnership() throws Exception {
         final long nativeContext = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, nativeContext);
+        assertNotEquals(MemoryUtilities.NULL, nativeContext);
         final NativeDrawable drawable = new NativeDrawable(nativeContext);
         final GLContextState displayState = GLStateManager.ctx();
         try {
@@ -187,7 +185,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
             assertTrue(GL11.glIsEnabled(GL11.GL_BLEND));
 
             GLStateManager.releaseContext(drawable);
-            assertEquals(MemoryUtil.NULL, GLStateManager.getBoundContextHandle());
+            assertEquals(MemoryUtilities.NULL, GLStateManager.getBoundContextHandle());
             assertFalse(GLStateManager.isCurrent());
             assertSame(displayState, GLStateManager.ctx());
         } finally {
@@ -201,7 +199,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void failedNativeMakeCurrentRestoresThePreviousCacheAndOwnership() {
-        final NativeDrawable drawable = new NativeDrawable(MemoryUtil.NULL);
+        final NativeDrawable drawable = new NativeDrawable(MemoryUtilities.NULL);
         drawable.makeFailure = new IllegalStateException("makeCurrent failed");
         final GLContextState originalState = GLStateManager.ctx();
         final long originalHandle = GLStateManager.getBoundContextHandle();
@@ -221,7 +219,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
     void failedNativeReleaseKeepsTheDrawableCacheAndOwnership() throws Exception {
         final long nativeContext = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, nativeContext);
+        assertNotEquals(MemoryUtilities.NULL, nativeContext);
         final NativeDrawable drawable = new NativeDrawable(nativeContext);
         try {
             GLStateManager.makeCurrent(drawable);
@@ -269,7 +267,7 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
         @Override
         public void releaseContext() {
             if (releaseFailure != null) throw releaseFailure;
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
             GL.setCapabilities(null);
         }
 
@@ -296,8 +294,8 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     }
 
     private static void releaseNativeContext() {
-        if (SDL_GL_GetCurrentContext() != MemoryUtil.NULL) {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+        if (SDL_GL_GetCurrentContext() != MemoryUtilities.NULL) {
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
         }
         GL.setCapabilities(null);
         GLStateManager.releaseBoundContext();

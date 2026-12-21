@@ -162,8 +162,7 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         requireField(classNode, "context", CONTEXT_DESCRIPTOR, false);
         requireMethod(classNode, "getContext", "()" + CONTEXT_DESCRIPTOR, false);
 
-        // DrawableGL is package-private in vanilla LWJGL 2, which prevents instanceof checks in GLStateManager.
-        // Promote it to public so the runtime access check passes.
+        // DisplayContextBinding needs public access to the transformed Outlands drawable.
         final boolean accessChanged = (classNode.access & Opcodes.ACC_PUBLIC) == 0;
         if (accessChanged) {
             classNode.access = (classNode.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) | Opcodes.ACC_PUBLIC;

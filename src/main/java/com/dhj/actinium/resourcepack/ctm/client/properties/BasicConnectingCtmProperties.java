@@ -54,7 +54,8 @@ public class BasicConnectingCtmProperties extends BaseCtmProperties {
 
 	protected void detectConnect() {
 		if (connectionPredicate == null) {
-			if (matchBlocksPredicate != null) {
+			// A metadata filter on an inferred tile does not select blocks by identity.
+			if (matchBlocksPredicate != null && !inferredTile) {
 				connectionPredicate = ConnectionType.BLOCK;
 			} else if (matchTilesSet != null) {
 				connectionPredicate = ConnectionType.TILE;
@@ -63,7 +64,7 @@ public class BasicConnectingCtmProperties extends BaseCtmProperties {
 	}
 
 	protected void validateConnect() {
-		if (connectionPredicate == null) {
+		if (valid && connectionPredicate == null) {
 			CtmRuleTypes.LOGGER.error("No valid connection type provided in file '" + resourceId + "' in pack '" + packId + "'");
 			valid = false;
 		}

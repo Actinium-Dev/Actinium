@@ -14,7 +14,6 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUSamplerCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUFragmentSamplers;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUFragmentStorageTextures;
@@ -147,7 +146,7 @@ public final class SamplerBinder {
         }
         if (raw <= 0) return;
         final SDL_GPUTextureSamplerBinding.Buffer bindings = (fragment ? st.fragSamplerBindings : st.vertSamplerBindings).position(0).limit(raw);
-        final long bindingsBase = MemoryUtil.memAddress(bindings);
+        final long bindingsBase = bindings.address();
         final int[] samplerUnits = SamplerLookup.resolvedUnits(prog, fragment);
         final int integerSamplers = fragment ? prog.fragmentIntegerSamplers : prog.vertexIntegerSamplers;
         if (integerSamplers != 0) {
@@ -220,7 +219,7 @@ public final class SamplerBinder {
     private void bindFallbackForStage(long renderPass, ContextState st, long fallbackTexture, boolean fragment) {
         final int count = ContextState.MAX_SAMPLERS;
         final SDL_GPUTextureSamplerBinding.Buffer bindings = (fragment ? st.fragSamplerBindings : st.vertSamplerBindings).position(0).limit(count);
-        final long bindingsBase = MemoryUtil.memAddress(bindings);
+        final long bindingsBase = bindings.address();
         final long sampler = resourceManager.getOrCreateDefaultSampler();
         final long[] lastTex = fragment ? st.lastFragSamplerTex : st.lastVertSamplerTex;
         final long[] lastSmp = fragment ? st.lastFragSamplerSmp : st.lastVertSamplerSmp;

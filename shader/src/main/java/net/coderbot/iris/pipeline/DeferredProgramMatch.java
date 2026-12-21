@@ -12,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL20;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Coalesces program selection while another renderer owns the GL program or a display list is
@@ -176,6 +177,10 @@ final class DeferredProgramMatch {
 	 * rest of the pass.</p>
 	 */
 	void runUnrecorded(Runnable transition) {
+		runUnrecorded(Runnable::run, transition);
+	}
+
+	<T> void runUnrecorded(Consumer<T> transition, T argument) {
 		if (this.displayLists.isCompiling()) {
 			return;
 		}
@@ -183,13 +188,13 @@ final class DeferredProgramMatch {
 		BatchStateGuard.suspend();
 		try {
 			if (!this.displayLists.isRecording()) {
-				transition.run();
+				transition.accept(argument);
 				return;
 			}
 
 			final CommandRecorder recorder = this.displayLists.pause();
 			try {
-				transition.run();
+				transition.accept(argument);
 			} finally {
 				this.displayLists.resume(recorder);
 			}

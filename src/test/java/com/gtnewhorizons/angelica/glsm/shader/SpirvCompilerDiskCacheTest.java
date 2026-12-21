@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.Shaderc;
 
 import java.nio.ByteBuffer;
@@ -33,7 +33,7 @@ class SpirvCompilerDiskCacheTest {
         ShaderDiskCache.configure(dir, "t");
         final SpirvCompiler.Result first = SpirvCompiler.compile(SRC, Shaderc.shaderc_vertex_shader, "disk-cache-test", opts);
         assertNotNull(first.spirv(), first.error());
-        MemoryUtil.memFree(first.spirv());
+        MemoryUtilities.memFree(first.spirv());
 
         SpirvCompiler.clearCache();
         ShaderDiskCache.put(SpirvCompiler.diskKey(SRC, Shaderc.shaderc_vertex_shader, opts), new byte[] {1, 2, 3, 4});
@@ -43,7 +43,7 @@ class SpirvCompilerDiskCacheTest {
         try {
             assertArrayEquals(new byte[] {1, 2, 3, 4}, ShaderCacheIO.toHeap(spirv));
         } finally {
-            MemoryUtil.memFree(spirv);
+            MemoryUtilities.memFree(spirv);
         }
     }
 
@@ -52,7 +52,7 @@ class SpirvCompilerDiskCacheTest {
         ShaderDiskCache.configure(dir, "t");
         final SpirvCompiler.Result r = SpirvCompiler.compile(SRC, Shaderc.shaderc_vertex_shader, "disk-opt-out", SpirvCompiler.Options.vulkanForced460Core(), false);
         assertNotNull(r.spirv(), r.error());
-        MemoryUtil.memFree(r.spirv());
+        MemoryUtilities.memFree(r.spirv());
         assertFalse(Files.exists(dir.resolve("spirv")));
     }
 }

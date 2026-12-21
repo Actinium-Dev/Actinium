@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -19,7 +20,6 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Random;
@@ -50,8 +50,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final Matrix4f pose = new Matrix4f().translation(1.25f, -2.5f, 3.75f)
             .rotateXYZ(0.17f, -0.29f, 0.41f).scale(0.8f, 1.3f, 1.1f);
         final Matrix4f texture = new Matrix4f().translation(.125f, .25f, 0).scale(.5f, .75f, 1);
-        final ByteBuffer expected = MemoryUtil.memAlloc(126 * SoftwareVertexBatch.OUTPUT_STRIDE);
-        final ByteBuffer actual = MemoryUtil.memAlloc(expected.capacity());
+        final ByteBuffer expected = MemoryUtilities.memAlloc(126 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(expected.capacity());
         final int savedBuffer = GLSMBuffers.glGenBuffers();
         GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, savedBuffer);
         GLSMBuffers.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 512L, GL15.GL_DYNAMIC_DRAW);
@@ -78,8 +78,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             compare(expected, actual, 126);
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
@@ -95,23 +95,23 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final int[] borrowed = vertices(9);
         final Matrix4f pose = new Matrix4f().translate(1.25F, -2.5F, 3.75F).rotateXYZ(.17F, -.29F, .41F).scale(.8F, 1.3F, 1.1F);
         final Matrix4f texture = new Matrix4f().translate(.125F, .25F, 0).scale(.5F, .75F, 1);
-        final ByteBuffer expected = MemoryUtil.memAlloc(7 * SoftwareVertexBatch.OUTPUT_STRIDE);
-        final ByteBuffer actual = MemoryUtil.memAlloc(expected.capacity());
-        final ByteBuffer records = MemoryUtil.memAlloc(2 * SoftwareVertexCommandLayout.STRIDE);
+        final ByteBuffer expected = MemoryUtilities.memAlloc(7 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(expected.capacity());
+        final ByteBuffer records = MemoryUtilities.memAlloc(2 * SoftwareVertexCommandLayout.STRIDE);
         try {
             final int handle = transforms.register(new Object(), staticVertices, 4);
             VertexTransform.writeInstance(expected, 0, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
                 new TemplateBuffer(staticVertices, 4, GL11.GL_POINTS), pose, new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
             VertexTransform.writePackedVertices(expected, 4 * SoftwareVertexBatch.OUTPUT_STRIDE,
                 BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, borrowed, 2, 3, pose, new Vector3f());
-            SoftwareVertexCommandLayout.write(MemoryUtil.memAddress(records), handle, 0, 4, true,
+            SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records), handle, 0, 4, true,
                 pose, 0xA47F91B3, 0x00D00090, texture, true);
-            SoftwareVertexCommandLayout.write(MemoryUtil.memAddress(records) + SoftwareVertexCommandLayout.STRIDE,
+            SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records) + SoftwareVertexCommandLayout.STRIDE,
                 2 * 8, 4, 3, false, pose, -1, 0, null, false);
             transforms.begin(7, 2);
             transforms.addEncoded(records, 2, borrowed, 2, 3);
             borrowed[2 * 8] = Float.floatToRawIntBits(10000);
-            MemoryUtil.memSet(MemoryUtil.memAddress(records), 0, records.capacity());
+            MemoryUtilities.memSet(MemoryUtilities.memAddress(records), 0, records.capacity());
             pose.zero();
             texture.zero();
             transforms.prepare();
@@ -120,9 +120,9 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             compare(expected, actual, 7);
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(records);
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(records);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -135,7 +135,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final int[] second = vertices(4);
         second[0] = Float.floatToRawIntBits(-7.0f);
         final Matrix4f pose = new Matrix4f();
-        final ByteBuffer actual = MemoryUtil.memAlloc(4 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(4 * SoftwareVertexBatch.OUTPUT_STRIDE);
         try {
             final int oldHandle = transforms.register(key, first, 4);
             transforms.begin(4, 1);
@@ -158,7 +158,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(-7.0f, actual.getFloat(0));
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -168,7 +168,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final SoftwareVertexTransforms transforms = new GlSoftwareVertexTransformsImpl(RENDER_BACKEND);
         final int[] source = vertices(32);
         final Matrix4f pose = new Matrix4f();
-        final ByteBuffer actual = MemoryUtil.memAlloc(source.length / 8 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(source.length / 8 * SoftwareVertexBatch.OUTPUT_STRIDE);
         try {
             final int handle = transforms.register(new Object(), source, 32);
             long firstOffset = -1;
@@ -192,7 +192,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(Float.intBitsToFloat(source[0]) + 63, actual.getFloat(0));
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -202,8 +202,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final boolean storage = RenderSystem.supportsBufferStorage();
         RenderSystem.setBufferStorageSupportForTesting(false);
         final int external = GLSMBuffers.glGenBuffers();
-        final ByteBuffer pattern = MemoryUtil.memAlloc(256);
-        final ByteBuffer actual = MemoryUtil.memAlloc(pattern.capacity());
+        final ByteBuffer pattern = MemoryUtilities.memAlloc(256);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(pattern.capacity());
         GlStreamingRing ring = null;
         try {
             for (int word = 0; word < pattern.capacity() / Integer.BYTES; word++) pattern.putInt(word * Integer.BYTES, word * 37 + 11);
@@ -240,8 +240,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             if (ring != null) ring.destroy();
             RenderSystem.setBufferStorageSupportForTesting(storage);
-            MemoryUtil.memFree(pattern);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(pattern);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
@@ -261,7 +261,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final SoftwareVertexTransforms transforms = new GlSoftwareVertexTransformsImpl(RENDER_BACKEND, 4096);
         final int[] source = vertices(32);
         final int bytes = 32 * SoftwareVertexBatch.OUTPUT_STRIDE;
-        final ByteBuffer actual = MemoryUtil.memAlloc(bytes);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(bytes);
         final Matrix4f pose = new Matrix4f();
         try {
             assertEquals(external, RENDER_BACKEND.getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
@@ -299,7 +299,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             transforms.destroy();
             RenderSystem.setBufferStorageSupportForTesting(storage);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
@@ -314,7 +314,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final int[] source = vertices(32);
         final int[] buffers = new int[7];
         final long[] offsets = new long[buffers.length];
-        final ByteBuffer actual = MemoryUtil.memAlloc(32 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(32 * SoftwareVertexBatch.OUTPUT_STRIDE);
         final Matrix4f pose = new Matrix4f();
         try {
             final int handle = transforms.register(source, source, 32);
@@ -340,7 +340,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(beforeRetirement - 4096, transforms.allocatedBytes());
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -351,7 +351,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final Object full = new Object();
         final TemplateBuffer waiting = new TemplateBuffer(vertices(2), 2, GL11.GL_POINTS);
         final Matrix4f pose = new Matrix4f();
-        final ByteBuffer actual = MemoryUtil.memAlloc(2 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(2 * SoftwareVertexBatch.OUTPUT_STRIDE);
         try {
             assertNotEquals(0, transforms.register(full, vertices(8), 8));
             assertEquals(0, waiting.softwareSource(transforms));
@@ -370,7 +370,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(Float.intBitsToFloat(waiting.data[0]), actual.getFloat(0));
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -386,7 +386,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         replacement[0] = Float.floatToRawIntBits(47);
         final Object key = new Object();
         final Matrix4f pose = new Matrix4f();
-        final ByteBuffer actual = MemoryUtil.memAlloc(168 * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(168 * SoftwareVertexBatch.OUTPUT_STRIDE);
         try {
             final int retained = transforms.register(key, first, 4);
             transforms.begin(4, 1);
@@ -415,7 +415,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(23, actual.getFloat(4 * SoftwareVertexBatch.OUTPUT_STRIDE));
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }
@@ -461,8 +461,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final int count = source.length / 8;
         final int vertices = count * poses.length;
         final SoftwareVertexTransforms transforms = new GlSoftwareVertexTransformsImpl(RENDER_BACKEND);
-        final ByteBuffer expected = MemoryUtil.memAlloc(vertices * SoftwareVertexBatch.OUTPUT_STRIDE);
-        final ByteBuffer actual = MemoryUtil.memAlloc(expected.capacity());
+        final ByteBuffer expected = MemoryUtilities.memAlloc(vertices * SoftwareVertexBatch.OUTPUT_STRIDE);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(expected.capacity());
         final Vector3f scratch = new Vector3f();
         try {
             System.out.printf("software-normal-codec joml=%s fma=%s normals=%d poses=%d%n",
@@ -482,8 +482,8 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             compare(expected, actual, vertices);
         } finally {
             transforms.destroy();
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
             GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
         }
     }

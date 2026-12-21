@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -63,8 +63,8 @@ public final class PersistentBufferSync {
             final int size = Math.toIntExact(PersistentMapping.rangeSize(range));
             offset = pm.offset + first;
             handle = resourceManager.getBufferHandle(glId);
-            bytes = MemoryUtil.memAlloc(size);
-            MemoryUtil.memCopy(MemoryUtil.memAddress0(pm.staging) + first, MemoryUtil.memAddress(bytes), size);
+            bytes = MemoryUtilities.memAlloc(size);
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress0(pm.staging) + first, MemoryUtilities.memAddress(bytes), size);
         } finally {
             resourceManager.endPersistentDrain();
         }
@@ -72,7 +72,7 @@ public final class PersistentBufferSync {
             if (RenderProfiling.isEnabled()) frameManager.notePersistentDrain();
             sink.write(glId, handle, offset, bytes);
         } finally {
-            MemoryUtil.memFree(bytes);
+            MemoryUtilities.memFree(bytes);
         }
         return true;
     }

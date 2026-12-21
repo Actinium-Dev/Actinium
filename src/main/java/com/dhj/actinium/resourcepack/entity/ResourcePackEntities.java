@@ -127,6 +127,11 @@ public final class ResourcePackEntities {
         }
     }
 
+   /** Reports whether the active texture scope belongs to a block entity render. */
+    public static boolean renderingTile() {
+        Scope scope = current();
+        return scope != null && scope.tile != null;
+    }
     public static boolean allowsModelTexture() {
         Scope scope = current();
         return scope == null || scope.allowModelTexture;

@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,7 +27,7 @@ class StreamingVaoLifecycleIntegrationTest extends GLStateManagerIntegrationFixt
         GLStateManager.getStreamingVaos().orphanVAOs[0] = oldVaoName;
 
         final long replacement = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, replacement);
+        assertNotEquals(MemoryUtilities.NULL, replacement);
         try {
             bindDisplay(replacementDisplayToken, replacement);
             assertTrue(GLStateManager.displayContextMigrated());
@@ -42,7 +42,7 @@ class StreamingVaoLifecycleIntegrationTest extends GLStateManagerIntegrationFixt
             assertEquals(0, GLStateManager.getStreamingVaos().orphanVAOs[0]);
             assertTrue(GL30.glIsVertexArray(replacementVaoName));
         } finally {
-            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtil.NULL));
+            assertTrue(SDL_GL_MakeCurrent(window, MemoryUtilities.NULL));
             GL.setCapabilities(null);
             GLStateManager.releaseBoundContext();
             assertTrue(SDL_GL_DestroyContext(replacement));

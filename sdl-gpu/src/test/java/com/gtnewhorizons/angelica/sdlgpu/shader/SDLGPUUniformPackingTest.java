@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.FloatBuffer;
 import java.util.stream.Stream;
@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class SDLGPUUniformPackingTest {
 
     private static FloatBuffer wrap(float... values) {
-        final FloatBuffer fb = MemoryUtil.memCallocFloat(values.length);
+        final FloatBuffer fb = MemoryUtilities.memCallocFloat(values.length);
         fb.put(values).flip();
         return fb;
     }
@@ -49,7 +49,7 @@ class SDLGPUUniformPackingTest {
             MatrixMarshal.marshalMatrixToColumnMajor(src, 0, 1, dim, transpose, dst, 0);
             for (int i = 0; i < dst.length; i++) assertEq(expected[i], dst[i], "[" + i + "]");
         } finally {
-            MemoryUtil.memFree(src);
+            MemoryUtilities.memFree(src);
         }
     }
 
@@ -61,7 +61,7 @@ class SDLGPUUniformPackingTest {
             MatrixMarshal.marshalMatrixToColumnMajor(src, 0, 1, 3, false, dst, 0);
             for (int i = 0; i < 9; i++) assertEq(i + 1, dst[i], "[" + i + "]");
         } finally {
-            MemoryUtil.memFree(src);
+            MemoryUtilities.memFree(src);
         }
     }
 
@@ -77,7 +77,7 @@ class SDLGPUUniformPackingTest {
             for (int i = 0; i < 9; i++) assertEq(i + 1, dst[i], "m0[" + i + "]");
             for (int i = 0; i < 9; i++) assertEq((i + 1) * 10, dst[9 + i], "m1[" + i + "]");
         } finally {
-            MemoryUtil.memFree(src);
+            MemoryUtilities.memFree(src);
         }
     }
 }

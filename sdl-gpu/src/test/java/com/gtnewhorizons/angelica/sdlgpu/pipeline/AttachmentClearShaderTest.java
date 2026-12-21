@@ -8,7 +8,7 @@ import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.opengl.GL20;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /** Compiles the generated clear variants, including the depth-only template's empty entry point. */
 class AttachmentClearShaderTest {

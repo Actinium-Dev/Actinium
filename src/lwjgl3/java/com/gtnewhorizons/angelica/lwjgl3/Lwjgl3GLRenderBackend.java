@@ -1,5 +1,8 @@
 package com.gtnewhorizons.angelica.lwjgl3;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
+import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 
 import com.gtnewhorizons.angelica.glsm.GLESCaps;
@@ -13,6 +16,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
+import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
 import org.lwjgl.opengl.GL;
@@ -37,7 +41,6 @@ import org.lwjgl.opengl.GL46C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.GLDebugMessageCallback;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
@@ -376,7 +379,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void drawElements(int mode, int count, int type, long indices) {
-        submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, indices));
+        // Only peeling and depth capture need a replayable draw. Avoid allocating a closure per model part.
+        if (DepthPeel.active() || DepthEcho.armed()) {
+            submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, indices));
+        } else {
+            GL11C.glDrawElements(mode, count, type, indices);
+        }
     }
 
     @Override
@@ -396,7 +404,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void drawElements(int mode, int count, int type, ByteBuffer indices) {
-        submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, MemoryUtil.memAddress(indices)));
+        submitOpenGLDraw(() -> GL11C.glDrawElements(mode, count, type, MemoryUtilities.memAddress(indices)));
     }
 
     @Override
@@ -837,13 +845,13 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            final ByteBuffer encodedSource = MemoryUtil.memUTF8(source, true);
+            final ByteBuffer encodedSource = MemoryUtilities.memUTF8(source, true);
             try {
                 final PointerBuffer pointers = stack.mallocPointer(1);
                 pointers.put(encodedSource);
                 GL20C.nglShaderSource(shader, 1, pointers.address0(), 0L);
             } finally {
-                MemoryUtil.memFree(encodedSource);
+                MemoryUtilities.memFree(encodedSource);
             }
         }
     }
@@ -1458,6 +1466,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public Object contextIdentity(Object token) {
+        return token instanceof DrawableGL drawable ? drawable.getContext() : token;
+    }
+
+    @Override
     public long getContextHandle() {
         return WindowBackends.get().currentContextHandle();
     }
@@ -1484,7 +1497,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer pointer) {
-        GL20C.glVertexAttribPointer(index, size, type, normalized, stride, org.lwjgl.system.MemoryUtil.memAddress(pointer));
+        GL20C.glVertexAttribPointer(index, size, type, normalized, stride, MemoryUtilities.memAddress(pointer));
     }
 
     @Override
@@ -1494,7 +1507,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void vertexAttribIPointer(int index, int size, int type, int stride, ByteBuffer pointer) {
-        GL30C.glVertexAttribIPointer(index, size, type, stride, org.lwjgl.system.MemoryUtil.memAddress(pointer));
+        GL30C.glVertexAttribIPointer(index, size, type, stride, MemoryUtilities.memAddress(pointer));
     }
 
     @Override

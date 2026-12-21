@@ -3,9 +3,12 @@ package com.gtnewhorizons.angelica.glsm.streaming;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL31;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /** Supplies writable upload ranges on contexts without persistent buffer storage. */
 public final class OrphanInstanceUploadBufferImpl implements InstanceUploadBuffer {
@@ -19,7 +22,7 @@ public final class OrphanInstanceUploadBufferImpl implements InstanceUploadBuffe
 
     public OrphanInstanceUploadBufferImpl(int capacity) {
         this.capacity = capacity;
-        staging = MemoryUtil.memAlloc(capacity);
+        staging = memAlloc(capacity);
         buffer = GLSMBuffers.glGenBuffers();
         allocate();
     }
@@ -52,7 +55,7 @@ public final class OrphanInstanceUploadBufferImpl implements InstanceUploadBuffe
         if (reservedBytes < 0 || offset != reservedOffset) {
             throw new IllegalStateException("No matching upload range reserved");
         }
-        return MemoryUtil.memAddress0(staging) + reservedOffset;
+        return memAddress0(staging) + reservedOffset;
     }
 
     @Override
@@ -81,6 +84,6 @@ public final class OrphanInstanceUploadBufferImpl implements InstanceUploadBuffe
     @Override
     public void destroy() {
         GLSMBuffers.glDeleteBuffers(buffer);
-        MemoryUtil.memFree(staging);
+        memFree(staging);
     }
 }

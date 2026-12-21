@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,7 +15,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture {
+class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final Object DISPLAY_TOKEN = new Object();
 
     @BeforeEach
@@ -57,7 +57,7 @@ class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture {
         GLSMRasterizer.glScissor(mainBox[0], mainBox[1], mainBox[2], mainBox[3]);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             activateContext(drawableToken, drawable, false);
@@ -70,7 +70,7 @@ class ScissorStateIntegrationTest extends GLStateManagerIntegrationFixture {
             activateContext(drawableToken, drawable, false);
             assertScissorBox(drawableBox);
         } finally {
-            if (MemoryUtil.NULL != drawable) {
+            if (MemoryUtilities.NULL != drawable) {
                 activateContext(DISPLAY_TOKEN, context, true);
                 GLStateManager.retireDrawableContext(drawableToken);
                 assertTrue(SDL_GL_DestroyContext(drawable));
