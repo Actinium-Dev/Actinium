@@ -22,16 +22,14 @@ public class RenderItemIrisMixin {
         IBakedModel model,
         Operation<Void> original
     ) {
-        if (!model.isBuiltInRenderer()) {
-            original.call(stack, model);
-            return;
-        }
-
-        ItemRenderStateBoundary.begin();
+        final int depth = DroppedItemInstancer.itemFrameDepth();
+        final boolean builtIn = model.isBuiltInRenderer();
+        if (builtIn) ItemRenderStateBoundary.begin();
         try {
             original.call(stack, model);
         } finally {
-            ItemRenderStateBoundary.end();
+            DroppedItemInstancer.discardItemFrames(depth);
+            if (builtIn) ItemRenderStateBoundary.end();
         }
     }
 

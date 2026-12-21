@@ -213,14 +213,22 @@ public final class BatchEligibility {
         parts++;
     }
 
+    /** Marks the expected submissions before an item renderer can recurse or flush a batch. */
+    public static long expectedDraws() {
+        return expectedDraws;
+    }
+
     public static void onPartFallback(long drawsBefore, long drawsNow) {
+        onPartFallback(Math.max(drawsBefore, orderedThrough), drawsNow, expectedDraws);
+    }
+
+    /** Nested callbacks can already have reported part of this same draw interval. */
+    public static void onPartFallback(long drawsBefore, long drawsNow, long expectedBefore) {
         immediateParts++;
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         EntityShadowReplay.rejectPartFallback();
         parts++;
-        if (!allowed) {
-            expectedDraws += drawsNow - Math.max(drawsBefore, orderedThrough);
-        }
+        if (!allowed) expectedDraws = expectedBefore + (drawsNow - drawsBefore);
     }
 
     public static void beginExpectedDraws(long drawCount) {

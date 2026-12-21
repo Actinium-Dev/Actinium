@@ -4,8 +4,10 @@ import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.RenderingState;
+import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.client.renderer.ITessellatorInstance;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -18,6 +20,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.IBatchEligibility;
@@ -25,6 +28,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityTextureFixture;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
+import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
@@ -32,6 +36,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
@@ -46,6 +51,7 @@ import net.minecraft.client.renderer.texture.LoadedSimpleTextureFixture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.entity.Entity;
@@ -419,6 +425,166 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         GbufferPrograms.beginEntityLoop();
     }
 
+    private EntityProbe litItemRenderer(int[] vertices, LitItemTessellator tessellator) {
+        final ItemStack stack = stack(false);
+        final IBakedModel model = new UnstableModel();
+        final BakedQuad quad = new BakedQuad(vertices, 0, EnumFacing.NORTH, null, true, DefaultVertexFormats.ITEM);
+        return new EntityProbe(BatchEligibility.SAFE, () -> {
+            DroppedItemInstancer.enterScope();
+            try {
+                assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, model));
+                tessellator.buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+                tessellator.writer.renderQuads(tessellator.buffer, List.of(quad), -1, stack);
+                DroppedItemInstancer.drawLitItem(tessellator, stack, model);
+                assertEquals(0, tessellator.buffer.getVertexCount());
+                assertFalse(tessellator.buffer.isDrawing());
+            } finally {
+                DroppedItemInstancer.endPart();
+                DroppedItemInstancer.exitScope();
+            }
+        });
+    }
+
+    @Test
+    void mutableItemModelsReuseOnlyTheVerticesTheirWriterActuallySubmitted() {
+        final LitItemTessellator tessellator = new LitItemTessellator();
+        final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
+        final Entity projectile = new EntitySnowball(null);
+        final long before = DroppedItemInstancer.statInstanced();
+        final long cached = DroppedItemInstancer.statCached();
+        final long immediate = BatchEligibility.immediateParts();
+        final long draws = GLSMDraws.drawCalls;
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.75F, -0.25F, 0).scale(0.5F));
+        renderer.draw(projectile);
+        renderer.draw(projectile);
+        assertEquals(before + 2, DroppedItemInstancer.statInstanced());
+        assertEquals(cached + 1, DroppedItemInstancer.statCached());
+        assertEquals(immediate, BatchEligibility.immediateParts());
+        assertEquals(draws, GLSMDraws.drawCalls);
+
+        tessellator.writer = OTHER_QUADS;
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0.25F, -0.25F, 0).scale(0.5F));
+        renderer.draw(projectile);
+        assertEquals(before + 2, DroppedItemInstancer.statInstanced());
+        assertEquals(immediate + 1, BatchEligibility.immediateParts());
+        assertTrue(GLSMDraws.drawCalls > draws);
+        tessellator.writer = QUADS;
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.25F, -0.25F, 0).scale(0.5F));
+        GLSMDepthStencilAlpha.glDepthMask(false);
+        try {
+            renderer.draw(projectile);
+            assertEquals(before + 2, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate + 2, BatchEligibility.immediateParts());
+        } finally {
+            GLSMDepthStencilAlpha.glDepthMask(true);
+        }
+        renderer.draw(projectile);
+        assertEquals(before + 3, DroppedItemInstancer.statInstanced());
+        ModelPartBatcher.INSTANCE.flush();
+        assertTintAt(WINDOW_WIDTH / 4, TINT);
+        assertTintAt(WINDOW_WIDTH / 2, TINT);
+        assertTintAt(3 * WINDOW_WIDTH / 4, OTHER_TINT);
+    }
+
+    @Test
+    void completedItemDrawAllowsOnlyAnInertTwoSidedStencilTest() {
+        final LitItemTessellator tessellator = new LitItemTessellator();
+        final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
+        final Entity projectile = new EntitySnowball(null);
+        final long before = DroppedItemInstancer.statInstanced();
+        final long immediate = BatchEligibility.immediateParts();
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.5F, -0.5F, 0));
+        GLSMEnable.glEnable(GL11.GL_STENCIL_TEST);
+        try {
+            renderer.draw(projectile);
+            assertEquals(before + 1, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate, BatchEligibility.immediateParts());
+            GLSMDepthStencilAlpha.glStencilFuncSeparate(GL11.GL_BACK, GL11.GL_EQUAL, 1, -1);
+            renderer.draw(projectile);
+            assertEquals(before + 1, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate + 1, BatchEligibility.immediateParts());
+            GLSMDepthStencilAlpha.glStencilFuncSeparate(GL11.GL_BACK, GL11.GL_ALWAYS, 0, -1);
+            GLSMDepthStencilAlpha.glStencilOpSeparate(GL11.GL_FRONT, GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_REPLACE);
+            renderer.draw(projectile);
+            assertEquals(before + 1, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate + 2, BatchEligibility.immediateParts());
+            GLSMDepthStencilAlpha.glStencilOpSeparate(GL11.GL_FRONT, GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
+            renderer.draw(projectile);
+            assertEquals(before + 2, DroppedItemInstancer.statInstanced());
+            ModelPartBatcher.INSTANCE.flush();
+            assertTrue(GLSMDepthStencilAlpha.getStencilTest().isEnabled());
+            assertTintAt(WINDOW_WIDTH / 2, TINT);
+        } finally {
+            GLSMDepthStencilAlpha.glStencilFuncSeparate(GL11.GL_BACK, GL11.GL_ALWAYS, 0, -1);
+            GLSMDepthStencilAlpha.glStencilOpSeparate(GL11.GL_FRONT, GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
+            GLSMEnable.glDisable(GL11.GL_STENCIL_TEST);
+        }
+    }
+
+    @Test
+    void scaledLitItemsMatchAnImmediateDrawWithRescalingAndAnInertStencil() {
+        final LitItemTessellator tessellator = new LitItemTessellator();
+        final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
+        final Entity projectile = new EntitySnowball(null);
+        final long before = DroppedItemInstancer.statInstanced();
+        final long immediate = BatchEligibility.immediateParts();
+        GLSMLighting.enableLighting();
+        GLSMEnable.glDisable(GL11.GL_NORMALIZE);
+        GLSMEnable.glEnable(GL12.GL_RESCALE_NORMAL);
+        GLSMEnable.glEnable(GL11.GL_STENCIL_TEST);
+        try {
+            GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.75F, -0.25F, 0).scale(0.5F));
+            tessellator.gtnhlib$setCompiling(true);
+            renderer.draw(projectile);
+            assertEquals(immediate + 1, BatchEligibility.immediateParts());
+            tessellator.gtnhlib$setCompiling(false);
+            GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0.25F, -0.25F, 0).scale(0.5F));
+            renderer.draw(projectile);
+            assertEquals(before + 1, DroppedItemInstancer.statInstanced());
+            ModelPartBatcher.INSTANCE.flush();
+            final ByteBuffer left = pixelAt(WINDOW_WIDTH / 4);
+            final ByteBuffer right = pixelAt(3 * WINDOW_WIDTH / 4);
+            assertTrue(Byte.toUnsignedInt(left.get(1)) > 0);
+            for (int i = 0; i < 4; i++) {
+                assertEquals(Byte.toUnsignedInt(left.get(i)), Byte.toUnsignedInt(right.get(i)), 2);
+            }
+        } finally {
+            GLSMEnable.glDisable(GL11.GL_STENCIL_TEST);
+            GLSMEnable.glDisable(GL12.GL_RESCALE_NORMAL);
+            GLSMLighting.disableLighting();
+        }
+    }
+
+    @Test
+    void shortLitNormalsAndTessellatorCompilationPreserveTheImmediateDraw() {
+        final int[] vertices = prepareTintedQuad();
+        for (int i = 0; i < 4; i++) vertices[i * DefaultVertexFormats.ITEM.getIntegerSize() + 6] = 63 << 16;
+        final LitItemTessellator tessellator = new LitItemTessellator();
+        final EntityProbe renderer = litItemRenderer(vertices, tessellator);
+        final Entity projectile = new EntitySnowball(null);
+        final long before = DroppedItemInstancer.statInstanced();
+        final long immediate = BatchEligibility.immediateParts();
+        GLSMLighting.enableLighting();
+        GLSMEnable.glDisable(GL11.GL_NORMALIZE);
+        GLSMMatrices.setModelViewMatrix(new Matrix4f());
+        try {
+            renderer.draw(projectile);
+            assertEquals(before, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate + 1, BatchEligibility.immediateParts());
+            GLSMEnable.glEnable(GL11.GL_NORMALIZE);
+            tessellator.gtnhlib$setCompiling(true);
+            renderer.draw(projectile);
+            assertEquals(before, DroppedItemInstancer.statInstanced());
+            assertEquals(immediate + 2, BatchEligibility.immediateParts());
+            tessellator.gtnhlib$setCompiling(false);
+            renderer.draw(projectile);
+            assertEquals(before + 1, DroppedItemInstancer.statInstanced());
+        } finally {
+            GLSMEnable.glDisable(GL11.GL_NORMALIZE);
+            GLSMLighting.disableLighting();
+        }
+    }
+
     @Test
     void aGroundProjectileLearnsFromTheOriginalDrawAndInstancesTheNextVisit() {
         beginEntityLoop();
@@ -450,8 +616,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(before + 1, DroppedItemInstancer.statInstanced());
     }
 
-    @Test
-    void consecutiveProjectilesShareOneDrawWithIndependentPosesAndTints() {
+    private int[] prepareTintedQuad() {
         beginEntityLoop();
         GLStateManager.recreateDefaultVertexArray();
         routeVertexFormats(true);
@@ -480,6 +645,12 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             vertices[base + 2] = Float.floatToRawIntBits(0.5F);
             vertices[base + 6] = 127 << 16;
         }
+        return vertices;
+    }
+
+    @Test
+    void consecutiveProjectilesShareOneDrawWithIndependentPosesAndTints() {
+        final int[] vertices = prepareTintedQuad();
         final IBakedModel model = model(new BakedQuad(vertices, 0, EnumFacing.NORTH, null, true,
             DefaultVertexFormats.ITEM), new BakedQuad(vertices, 0, null, null, true, DefaultVertexFormats.ITEM));
         final HeldItemProbe items = new HeldItemProbe();
@@ -502,9 +673,14 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertTintAt(3 * WINDOW_WIDTH / 4, OTHER_TINT);
     }
 
-    private static void assertTintAt(int x, int tint) {
+    private static ByteBuffer pixelAt(int x) {
         final ByteBuffer pixel = BufferUtils.createByteBuffer(4);
         GLSMFramebuffer.glReadPixels(x, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        return pixel;
+    }
+
+    private static void assertTintAt(int x, int tint) {
+        final ByteBuffer pixel = pixelAt(x);
         for (int channel = 0; channel < 3; channel++) {
             assertEquals((tint >>> (16 - channel * 8)) & 255, Byte.toUnsignedInt(pixel.get(channel)), 2);
         }
@@ -816,6 +992,48 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static final class DrawableItem extends Item implements CustomHeldItemRenderer {}
+
+    /** The GL fixture runs without the mixins that expose the live vanilla builder to the draw router. */
+    private static final class LitItemTessellator extends Tessellator implements ITessellatorInstance {
+        final LitBuffer buffer = new LitBuffer();
+        ItemQuadWriter writer = QUADS;
+        boolean compiling;
+
+        LitItemTessellator() { super(256); }
+        @Override public BufferBuilder getBuffer() { return buffer; }
+        @Override public void draw() { assertTrue(TessellatorDrawRouter.draw(buffer, buffer)); }
+        @Override public void discard() { buffer.angelica$reset(); }
+        @Override public boolean gtnhlib$isCompiling() { return compiling; }
+        @Override public void gtnhlib$setCompiling(boolean enabled) { compiling = enabled; }
+    }
+
+    private static final class LitBuffer extends BufferBuilder implements ITessellatorData {
+        private final SharedVertexLayout.PackedVertices packed = new SharedVertexLayout.PackedVertices();
+        private boolean drawing;
+
+        LitBuffer() { super(256); }
+        @Override public void begin(int mode, VertexFormat format) {
+            super.begin(mode, format);
+            drawing = true;
+        }
+        @Override public boolean isDrawing() { return drawing; }
+        @Override public void setDrawing(boolean active) { drawing = active; }
+        @Override public int[] getRawBuffer() { return packed.owned(getByteBuffer(), getVertexFormat(), getVertexCount()); }
+        @Override public int[] getBorrowedRawBuffer() { return packed.borrowed(getByteBuffer(), getVertexFormat(), getVertexCount()); }
+        @Override public int getRawBufferIndex() { return getVertexCount() * SharedVertexLayout.VERTEX_INTS; }
+        @Override public int getRawBufferSize() { return packed.ownedSize(); }
+        @Override public void setRawBufferSize(int size) { throw new AssertionError("Unexpected resize of a single quad"); }
+        @Override public void setRawBuffer(int[] buffer) { packed.setOwned(buffer); }
+        @Override public boolean hasTexture() { return true; }
+        @Override public boolean hasColor() { return true; }
+        @Override public boolean hasNormals() { return true; }
+        @Override public boolean hasBrightness() { return false; }
+        @Override public void angelica$reset() {
+            finishDrawing();
+            reset();
+            packed.reset();
+        }
+    }
 
     private static final class EntityProbe extends Render<Entity> implements IBatchEligibility, LayerRenderer<EntityLivingBase> {
         private final Runnable render;

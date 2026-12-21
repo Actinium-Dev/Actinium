@@ -4,6 +4,7 @@ import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -116,6 +117,63 @@ class DroppedItemBailTest {
         DroppedItemInstancer.exitScope();
 
         assertEquals(DroppedItemInstancer.BailReason.SCOPE, DroppedItemInstancer.check(stack(), model()));
+    }
+
+    @Test
+    void inventoryAndNestedHeldDrawsSkipTheDroppedPackProbe() {
+        final CountingQuads quads = new CountingQuads();
+        final ItemStack stack = stack();
+        final long checks = DroppedItemInstancer.statPackChecks();
+        final long immediate = BatchEligibility.immediateParts();
+        DroppedItemInstancer.exitScope();
+        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model));
+        DroppedItemInstancer.endPart();
+        DroppedItemInstancer.enterScope();
+        DroppedItemInstancer.renderHeldItem(null, stack, quads.model, ItemCameraTransforms.TransformType.GUI, () -> {
+            assertEquals(DroppedItemInstancer.BailReason.SCOPE, DroppedItemInstancer.check(stack, quads.model));
+            assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model));
+            DroppedItemInstancer.endPart();
+        });
+        assertEquals(checks, DroppedItemInstancer.statPackChecks());
+        assertEquals(immediate, BatchEligibility.immediateParts());
+        assertEquals(0, quads.faces.getCalls());
+    }
+
+    @Test
+    void nestedScopeCleanupPreservesTheOuterFallback() {
+        final IBakedModel model = model();
+        final long checks = DroppedItemInstancer.statPackChecks();
+        final long immediate = BatchEligibility.immediateParts();
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
+        DroppedItemInstancer.enterScope();
+        try {
+            assertEquals(DroppedItemInstancer.RUN,
+                DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model));
+        } finally {
+            DroppedItemInstancer.exitScope();
+        }
+        DroppedItemInstancer.endPart();
+        assertEquals(immediate + 1, BatchEligibility.immediateParts());
+        assertEquals(checks + 2, DroppedItemInstancer.statPackChecks());
+    }
+
+    @Test
+    void nestedFallbackCannotHideAFollowingForeignDraw() {
+        final long before = GLSMDraws.drawCalls;
+        final IBakedModel model = model();
+        BatchEligibility.begin(BatchEligibility.UNKNOWN, before);
+        try {
+            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
+            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
+            GLSMDraws.drawCalls++;
+            DroppedItemInstancer.endPart();
+            DroppedItemInstancer.endPart();
+            GLSMDraws.drawCalls++;
+            assertEquals(BatchEligibility.DENIED, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+        } finally {
+            GLSMDraws.drawCalls = before;
+            BatchEligibility.reset();
+        }
     }
 
     @Test

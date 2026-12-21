@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.render.entity.EntityNames;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
 import com.dhj.actinium.resourcepack.cem.CemRenderContext;
 import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
@@ -24,6 +25,13 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 @Mixin(RenderLivingBase.class)
 public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
     implements LivingEntityColorAccess, LivingEntityLayerAccess {
+    @Redirect(method = "applyRotations", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/util/text/TextFormatting;getTextWithoutFormattingCodes(Ljava/lang/String;)Ljava/lang/String;"),
+        require = 0)
+    private String actinium$rotationName(String name) {
+        return EntityNames.rotationName(name);
+    }
+
     @Invoker("getColorMultiplier")
     public abstract int actinium$getColorMultiplier(EntityLivingBase entity, float brightness, float partialTicks);
 

@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.entity;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ResourcePackReload;
@@ -18,7 +19,8 @@ import org.lwjgl.opengl.GL13;
 public final class ResourcePackEntities {
     private static ResourcePackReload.Handle<RandomTexturePack> random;
     private static ResourcePackReload.Handle<IndependentEmissive> emissive;
-    private static final ThreadLocal<Scope> CURRENT = new ThreadLocal<>();
+    private static final ThreadLocal<ScopeStack> STACKS = ThreadLocal.withInitial(ScopeStack::new);
+    private static volatile ScopeStack renderStack;
 
     private ResourcePackEntities() {}
 
@@ -45,22 +47,55 @@ public final class ResourcePackEntities {
     }
 
     public static Scope enter(Entity entity, boolean outline) {
-        return new Scope(entity, null, !outline, true);
+        return enter(entity, null, !outline, true);
     }
 
     public static Scope enter(TileEntity tile, int destroyStage) {
-        return new Scope(null, tile, destroyStage < 0, destroyStage < 0);
+        return enter(null, tile, destroyStage < 0, destroyStage < 0);
+    }
+
+    private static Scope enter(Entity entity, TileEntity tile, boolean allowEmissive, boolean allowModelTexture) {
+        ScopeStack stack = stack();
+        Scope parent = stack.top;
+        if (parent.nested == null) parent.nested = new Scope(parent);
+        Scope scope = parent.nested;
+        scope.entity = entity;
+        scope.tile = tile;
+        scope.allowEmissive = allowEmissive;
+        scope.allowModelTexture = allowModelTexture;
+        stack.top = scope;
+        return scope;
+    }
+
+    /** An owner change never transfers an open scope to the next render thread. */
+    private static ScopeStack stack() {
+        final ScopeStack cached = renderStack;
+        final Thread caller = Thread.currentThread();
+        if (cached != null && cached.owner == caller) return cached;
+        final ScopeStack local = STACKS.get();
+        if (caller == ClientRenderThread.get()) renderStack = local;
+        return local;
+    }
+
+    private static Scope current() {
+        Scope scope = stack().top;
+        return scope.previous == null ? null : scope;
+    }
+
+    private static final class ScopeStack {
+        final Thread owner = Thread.currentThread();
+        Scope top = new Scope(null);
     }
 
     public static ResourceLocation select(ResourceLocation original) {
-        Scope scope = CURRENT.get();
+        Scope scope = current();
         RandomTexturePack rules = random == null ? null : random.get();
         if (scope == null || rules == null || GLSMTextures.getActiveTextureUnit() != 0) return original;
         return scope.select(rules, original);
     }
 
     public static void bound(TextureManager textures, ResourceLocation selected) {
-        Scope scope = CURRENT.get();
+        Scope scope = current();
         IndependentEmissive pack = emissive == null ? null : emissive.get();
         if (scope != null && scope.allowEmissive && pack != null && GLSMTextures.getActiveTextureUnit() == 0) {
             scope.draw = pack.bound(textures, selected);
@@ -75,7 +110,7 @@ public final class ResourcePackEntities {
         int previousId = GLSMTextures.getBoundTextureForServerState(0);
         var batchTexture = new ModelPartBatcher.BoundTexture();
         batchTexture.capture();
-        Scope scope = CURRENT.get();
+        Scope scope = current();
         IndependentEmissive.Draw previousDraw = scope == null ? null : scope.draw;
         var textures = Minecraft.getMinecraft().getTextureManager();
         try {
@@ -93,30 +128,28 @@ public final class ResourcePackEntities {
     }
 
     public static boolean allowsModelTexture() {
-        Scope scope = CURRENT.get();
+        Scope scope = current();
         return scope == null || scope.allowModelTexture;
     }
 
     static IndependentEmissive.Draw activeDraw() {
-        Scope scope = CURRENT.get();
+        Scope scope = current();
         return scope == null ? null : scope.draw;
     }
 
+    /** Each thread retains one cleared scope per nesting depth under an inactive root. */
     public static final class Scope implements AutoCloseable {
-        private final Scope previous = CURRENT.get();
-        private final Entity entity;
-        private final TileEntity tile;
-        private final boolean allowEmissive;
-        private final boolean allowModelTexture;
+        private final Scope previous;
+        private Scope nested;
+        private Entity entity;
+        private TileEntity tile;
+        private boolean allowEmissive;
+        private boolean allowModelTexture;
         private RandomTextureRules.Subject subject;
         private IndependentEmissive.Draw draw;
 
-        private Scope(Entity entity, TileEntity tile, boolean allowEmissive, boolean allowModelTexture) {
-            this.entity = entity;
-            this.tile = tile;
-            this.allowEmissive = allowEmissive;
-            this.allowModelTexture = allowModelTexture;
-            CURRENT.set(this);
+        private Scope(Scope previous) {
+            this.previous = previous;
         }
 
         ResourceLocation select(RandomTexturePack rules, ResourceLocation original) {
@@ -132,8 +165,13 @@ public final class ResourcePackEntities {
 
         @Override
         public void close() {
-            if (previous == null) CURRENT.remove();
-            else CURRENT.set(previous);
+            ScopeStack stack = stack();
+            if (stack.top != this) throw new IllegalStateException("Entity texture scopes closed out of order");
+            entity = null;
+            tile = null;
+            subject = null;
+            draw = null;
+            stack.top = previous;
         }
     }
 }

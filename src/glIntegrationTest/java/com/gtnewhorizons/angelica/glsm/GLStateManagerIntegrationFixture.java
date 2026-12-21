@@ -10,10 +10,13 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
+import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.net.URL;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -90,6 +93,11 @@ public abstract class GLStateManagerIntegrationFixture {
         Launch.blackboard.putIfAbsent("forgeLaunchArgs", new Object2ObjectOpenHashMap<String, String>());
         Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
         if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
+        // Outlands Display reads the desktop mode on Foundation's event loop at
+        // first use. Initialize it before SDL binds the test window to this thread.
+        CompletableFuture.runAsync(Display::getDesktopDisplayMode,
+                task -> MainThreadExecutor.start("GL test display", task)).join();
+        if (GL.getFunctionProvider() == null) GL.create();
         WindowBackends.useSdl();
         assertTrue(SDL_Init(SDL_INIT_VIDEO), () -> sdlError("SDL_Init"));
         try {

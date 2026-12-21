@@ -647,6 +647,8 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         target.packed = packsModelInstances(group, null);
         target.capturingBase = keepsBaseUpload(null);
         target.record = record;
+        target.directPacked = target.instanced && target.packed && !record && !group.gpuCubeData
+            && (group.probe == null || !group.probe.probing);
         target.localPose = target.instanced && group.gpuCubeData && supportsLocalPoses(group.material);
         target.templateInputs = 0;
         if (target.instanced && group.costSelectable) {
@@ -677,11 +679,38 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         final Group group = target.group;
         final boolean record = target.record;
         trackQueuedModel(group, target.instanced);
+        final boolean templateInput = (target.templateInputs & (atlasSlot == null ? NEED_MATRIX : NEED_ATLAS)) != 0;
+        if (target.directPacked) {
+            if (templateInput && cubes != null && cubes.length > 1 && (atlasSlot == null || template.atlasUvCompatible)
+                && group.selectTemplateInput(template, cubes.length, atlasSlot != null)) cubes = null;
+            putPackedPart(group, template, cubes, scale, currentMV, packedLight, colorABGR, overlayABGR, entityInfo,
+                texMatrix, atlasSlot);
+            return;
+        }
         final InstanceColumns captured = storeModel(group, template, cubes, scale, currentMV, packedLight, colorABGR,
             overlayABGR, entityInfo, id, texMatrix, atlasSlot, null, target.instanced, target.packed, target.capturingBase, target.geometry,
-            (target.templateInputs & (atlasSlot == null ? NEED_MATRIX : NEED_ATLAS)) != 0);
+            templateInput);
         if (record) recordModel(captured, template, cubes, scale, group.layer, currentMV, packedLight, colorABGR,
             overlayABGR, entityInfo, id, texMatrix, cubesInsideTexture, inputs);
+    }
+
+    /** Streaming fixed-function parts have no replay, probe, programmable shader or base-upload consumers. */
+    private void putPackedPart(Group group, TemplateBuffer template, CubeParams[] cubes, float scale, Matrix4fc pose,
+                               int light, int color, int overlay, long info, Matrix4f textureMatrix, EntityTextureAtlas.Slot slot) {
+        group.queuedThisFrame = true;
+        final InstanceColumns columns = cubes == null ? group.templateColumns : group.cubeColumns;
+        final TexRun run = group.openOrExtendRun(columns, textureMatrix);
+        if (cubes == null) {
+            columns.addPackedTemplate(template, pose, light, color, overlay, info, slot);
+            recordTemplateInput(1, slot != null);
+            run.instances++;
+        } else {
+            columns.addPackedCubes(cubes, scale, pose, light, color, overlay, info, slot);
+            recordInput("packed_cube", 1, (long) cubes.length * CubeInstancedAttribs.STRIDE);
+            run.instances += cubes.length;
+        }
+        run.last.end = columns.size;
+        run.parts++;
     }
 
     private InstanceColumns storeModel(long scope, TemplateBuffer template, CubeParams[] cubes, float scale, RenderLayer layer, TesrMaterial material, Matrix4fc currentMV, int packedLight, int colorABGR, int overlayABGR, long entityInfo, int id, Matrix4f texMatrix, EntityTextureAtlas.Slot atlasSlot, InstanceRange replayed) {
@@ -857,7 +886,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
     static final class ModelTarget {
         Group group;
         GpuCubeGeometry geometry;
-        boolean instanced, packed, capturingBase, record, localPose;
+        boolean instanced, packed, directPacked, capturingBase, record, localPose;
         int templateInputs;
 
         void clear() {
@@ -1937,7 +1966,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         }
 
         private void addAtlasSlot(EntityTextureAtlas.Slot slot) {
-            atlasSlots.size(size);
+            if (atlasSlots.size() != size) atlasSlots.size(size);
             atlasSlots.add(slot);
             anyAtlasSlot |= slot != null;
         }

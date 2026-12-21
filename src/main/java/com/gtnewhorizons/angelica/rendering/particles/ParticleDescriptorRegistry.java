@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.particles;
 
+import com.dhj.actinium.mixinterface.features.iris.ParticleRenderData;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.client.particle.Particle;
@@ -36,10 +37,20 @@ public final class ParticleDescriptorRegistry {
     };
 
     private static final Object2ObjectOpenHashMap<String, ParticleDescriptor> BY_NAME = new Object2ObjectOpenHashMap<>();
-    private static final Reference2ObjectOpenHashMap<Class<?>, ParticleDescriptor> BY_CLASS = new Reference2ObjectOpenHashMap<>();
+    private static final Reference2ObjectOpenHashMap<Class<?>, Binding> BY_CLASS = new Reference2ObjectOpenHashMap<>();
 
     private static Class<?> lastClass;
-    private static ParticleDescriptor lastDescriptor;
+    private static Binding lastBinding;
+
+    /** A single invalidation also releases the old renderer from particles that remain off screen. */
+    public static final class Binding {
+        /** Null after a registry change, including a world or shader reload. */
+        private volatile ParticleDescriptor descriptor;
+
+        private Binding(ParticleDescriptor descriptor) {
+            this.descriptor = descriptor;
+        }
+    }
 
     static {
         VanillaParticleDescriptors.registerAll();
@@ -47,27 +58,48 @@ public final class ParticleDescriptorRegistry {
 
     private ParticleDescriptorRegistry() {}
 
-    public static void register(String className, ParticleDescriptor descriptor) {
+    public static synchronized void register(String className, ParticleDescriptor descriptor) {
         BY_NAME.put(className, descriptor);
         clearCache();
     }
 
-    public static ParticleDescriptor forClass(Class<?> cls) {
-        if (cls == lastClass) return lastDescriptor;
-        ParticleDescriptor descriptor = BY_CLASS.get(cls);
-        if (descriptor == null) {
-            descriptor = resolve(cls);
-            BY_CLASS.put(cls, descriptor);
-        }
-        lastClass = cls;
-        lastDescriptor = descriptor;
-        return descriptor;
+    /** Mixed particle lists resolve a class once per particle instead of repeating the identity hash every frame. */
+    public static ParticleDescriptor forParticle(Particle particle) {
+        if (!(particle instanceof ParticleRenderData data)) return forClass(particle.getClass());
+        final Binding binding = data.actinium$descriptorBinding();
+        final ParticleDescriptor descriptor = binding == null ? null : binding.descriptor;
+        if (descriptor != null) return descriptor;
+        return bind(data, particle.getClass());
     }
 
-    public static void clearCache() {
+    /** Serialize cache misses with registration and invalidation. Existing bindings need just one volatile read. */
+    private static synchronized ParticleDescriptor bind(ParticleRenderData data, Class<?> cls) {
+        final Binding binding = bindingFor(cls);
+        data.actinium$setDescriptorBinding(binding);
+        return binding.descriptor;
+    }
+
+    public static synchronized ParticleDescriptor forClass(Class<?> cls) {
+        return bindingFor(cls).descriptor;
+    }
+
+    private static Binding bindingFor(Class<?> cls) {
+        if (cls == lastClass) return lastBinding;
+        Binding binding = BY_CLASS.get(cls);
+        if (binding == null) {
+            binding = new Binding(resolve(cls));
+            BY_CLASS.put(cls, binding);
+        }
+        lastClass = cls;
+        lastBinding = binding;
+        return binding;
+    }
+
+    public static synchronized void clearCache() {
+        for (Binding binding : BY_CLASS.values()) binding.descriptor = null;
         BY_CLASS.clear();
         lastClass = null;
-        lastDescriptor = null;
+        lastBinding = null;
     }
 
     private static ParticleDescriptor resolve(Class<?> cls) {

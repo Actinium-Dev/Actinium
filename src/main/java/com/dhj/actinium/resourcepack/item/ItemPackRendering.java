@@ -95,6 +95,12 @@ public final class ItemPackRendering {
         return result == null ? replacements.get(fallback) : result;
     }
 
+    /** Pack probes can invoke custom model callbacks only when the atlas has emissive pairs. */
+    public static boolean probesModel() {
+        AtlasEmissive atlas = ResourcePackItemFeatures.atlasEmissive();
+        return atlas != null && !atlas.isEmpty();
+    }
+
     public static boolean requiresImmediate(ItemStack stack, IBakedModel model) {
         CitSnapshot cit = ResourcePackItemFeatures.cit();
         if (cit != null && (cit.first(CitRule.Type.ITEM, stack, hand()) != null || !cit.glints(stack, hand()).isEmpty()

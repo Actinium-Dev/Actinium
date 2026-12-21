@@ -176,6 +176,50 @@ class CitItemFilterTest {
     }
 
     @Test
+    void mergesWildcardsAndItemRulesInPackOrderAcrossStackChangesAndReloads() throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("assets/minecraft/mcpatcher/cit"));
+        String overlay = "type=overlay\n";
+        String swords = "items=iron_sword diamond_sword\n";
+        for (String name : List.of("a", "b", "c", "d")) Files.createFile(folder.resolve(name + ".png"));
+        Files.writeString(folder.resolve("a.properties"), overlay + "hand=off");
+        Files.writeString(folder.resolve("b.properties"), overlay + swords + "stackSize=2\ndamage=3\nnbt.display.Name=Chosen");
+        Files.writeString(folder.resolve("c.properties"), overlay + "enchantmentIDs=sharpness");
+        Path last = folder.resolve("d.properties");
+        Files.writeString(last, overlay + swords);
+        CitSnapshot snapshot = load();
+        var type = CitRule.Type.ENCHANTMENT;
+        var main = CitConditions.Hand.MAIN;
+        var off = CitConditions.Hand.OFF;
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD, 2, 3);
+        assertNull(snapshot.first(type, ItemStack.EMPTY, off));
+        assertNull(snapshot.first(CitRule.Type.ITEM, sword, off));
+        assertNull(snapshot.first(type, new ItemStack(Items.BOW), main));
+        var a = new ResourceLocation("mcpatcher/cit/a.png");
+        var b = new ResourceLocation("mcpatcher/cit/b.png");
+        var c = new ResourceLocation("mcpatcher/cit/c.png");
+        var d = new ResourceLocation("mcpatcher/cit/d.png");
+        assertEquals(d, snapshot.first(type, sword, main).glint().texture());
+        sword.addEnchantment(Enchantments.SHARPNESS, 1);
+        assertEquals(c, snapshot.first(type, sword, main).glint().texture());
+        sword.setStackDisplayName("Chosen");
+        assertEquals(b, snapshot.first(type, sword, main).glint().texture());
+        assertEquals(a, snapshot.first(type, sword, off).glint().texture());
+        sword.setCount(1);
+        assertEquals(c, snapshot.first(type, sword, main).glint().texture());
+        sword.setCount(2);
+        sword.setItemDamage(4);
+        assertEquals(c, snapshot.first(type, sword, main).glint().texture());
+        assertEquals(c, snapshot.glints(sword, main).getFirst().effect().texture());
+
+        Files.writeString(last, overlay + swords + "weight=1");
+        CitSnapshot reloaded = load();
+        assertEquals(d, reloaded.first(type, sword, off).glint().texture());
+        assertEquals(d, reloaded.glints(sword, off).getFirst().effect().texture());
+        assertEquals(a, snapshot.first(type, sword, off).glint().texture());
+        assertNull(load(List.of()).first(type, sword, off));
+    }
+
+    @Test
     void reloadsEnchantmentFiltersForGlintSelection() throws Exception {
         ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
         sword.addEnchantment(Enchantments.SHARPNESS, 1);

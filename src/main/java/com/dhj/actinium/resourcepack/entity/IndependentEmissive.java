@@ -11,9 +11,10 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 final class IndependentEmissive {
     private static final Logger LOGGER = LogManager.getLogger("Actinium/EntityEmissive");
@@ -32,7 +33,8 @@ final class IndependentEmissive {
 
     private final ResourcePackIndex index;
     private final String ending;
-    private final Map<ResourceLocation, Optional<ResourceLocation>> companions = new HashMap<>();
+    private final Map<ResourceLocation, Optional<ResourceLocation>> companions = new ConcurrentHashMap<>();
+    private final Function<ResourceLocation, Optional<ResourceLocation>> lookup = this::findCompanion;
 
     private IndependentEmissive(ResourcePackIndex index, String suffix) {
         this.index = index;
@@ -58,10 +60,13 @@ final class IndependentEmissive {
     ResourceLocation companion(ResourceLocation selected) {
         String path = selected.getPath();
         if (!path.endsWith(".png") || path.endsWith(ending)) return null;
-        return companions.computeIfAbsent(selected, base -> {
-            var glow = new ResourceLocation(base.getNamespace(), path.substring(0, path.length() - 4) + ending);
-            return index.exists(glow) ? Optional.of(glow) : Optional.empty();
-        }).orElse(null);
+        return companions.computeIfAbsent(selected, lookup).orElse(null);
+    }
+
+    private Optional<ResourceLocation> findCompanion(ResourceLocation base) {
+        String path = base.getPath();
+        var glow = new ResourceLocation(base.getNamespace(), path.substring(0, path.length() - 4) + ending);
+        return index.exists(glow) ? Optional.of(glow) : Optional.empty();
     }
 
     Draw bound(TextureManager manager, ResourceLocation selected) {

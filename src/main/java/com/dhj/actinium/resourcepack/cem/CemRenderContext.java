@@ -6,10 +6,11 @@ import net.minecraft.entity.EntityLivingBase;
 
 /** Keeps animation inputs scoped across nested entity and block entity rendering. */
 public final class CemRenderContext implements AutoCloseable {
-    private static final ThreadLocal<CemRenderContext> CURRENT = new ThreadLocal<>();
-    private final CemRenderContext previous = CURRENT.get();
-    private final EntityLivingBase entity;
-    private final float partialTicks;
+    private static final ThreadLocal<CemRenderContext> CURRENT = ThreadLocal.withInitial(() -> new CemRenderContext(null));
+    private final CemRenderContext previous;
+    private CemRenderContext nested;
+    private EntityLivingBase entity;
+    private float partialTicks;
     private float limbSwing;
     private float limbSpeed;
     private float age;
@@ -18,14 +19,36 @@ public final class CemRenderContext implements AutoCloseable {
     private float scale;
     private boolean eyes;
 
+    private CemRenderContext(CemRenderContext previous) {
+        this.previous = previous;
+    }
+
     public CemRenderContext(Entity entity, float partialTicks) {
+        this(CURRENT.get());
+        activate(entity, partialTicks);
+    }
+
+    /** Borrows the next depth on this thread. The root is inactive between draws. */
+    public static CemRenderContext enter(Entity entity, float partialTicks) {
+        CemRenderContext parent = CURRENT.get();
+        if (parent.nested == null) parent.nested = new CemRenderContext(parent);
+        parent.nested.activate(entity, partialTicks);
+        return parent.nested;
+    }
+
+    private static CemRenderContext current() {
+        CemRenderContext context = CURRENT.get();
+        return context.previous == null ? null : context;
+    }
+
+    private void activate(Entity entity, float partialTicks) {
         this.entity = entity instanceof EntityLivingBase living ? living : null;
         this.partialTicks = partialTicks;
         CURRENT.set(this);
     }
 
     public static void animation(float limbSwing, float limbSpeed, float age, float headYaw, float headPitch, float scale) {
-        CemRenderContext context = CURRENT.get();
+        CemRenderContext context = current();
         if (context != null) {
             context.limbSwing = limbSwing;
             context.limbSpeed = limbSpeed;
@@ -46,7 +69,7 @@ public final class CemRenderContext implements AutoCloseable {
             default -> null;
         };
         return type == null ? null : CemExpressionCompiler.value(type, () -> {
-            CemRenderContext context = CURRENT.get();
+            CemRenderContext context = current();
             return context == null || context.entity == null ? 0 : context.evaluate(name);
         });
     }
@@ -57,14 +80,14 @@ public final class CemRenderContext implements AutoCloseable {
     }
 
     public static boolean eyes() {
-        CemRenderContext context = CURRENT.get();
+        CemRenderContext context = current();
         return context != null && context.eyes;
     }
 
     public static void eyes(Runnable draw) {
-        CemRenderContext context = CURRENT.get();
+        CemRenderContext context = current();
         if (context == null) {
-            try (var nested = new CemRenderContext(null, 0)) {
+            try (var nested = enter(null, 0)) {
                 nested.eyes = true;
                 draw.run();
             }
@@ -123,10 +146,10 @@ public final class CemRenderContext implements AutoCloseable {
 
     @Override
     public void close() {
-        if (previous == null) {
-            CURRENT.remove();
-        } else {
-            CURRENT.set(previous);
-        }
+        if (CURRENT.get() != this) throw new IllegalStateException("CEM render contexts closed out of order");
+        entity = null;
+        partialTicks = limbSwing = limbSpeed = age = headYaw = headPitch = scale = 0;
+        eyes = false;
+        CURRENT.set(previous);
     }
 }

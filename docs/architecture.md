@@ -273,6 +273,8 @@ ReplayMod 导出时，地形构建器会等当前视角的搜索完成，按队�
 `vec2 a_TexCoord0`，不声明顶点色、lightmap 与法线属性以免与实例属性共用槽位；网格没有法线，
 pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致，不再读取未提供的 location 4。
 
+粒子在确认原版取光指令和调用包装后，按三轴向下取整的结果复用不可变的 `BlockPos`。每次仍检查区块是否加载、获取世界亮度并合并动态光。每个粒子首次绘制时保存同类共享的描述符绑定，注册与重载使旧绑定失效。已有绑定通过一次 volatile 读取取得描述符，首次绑定与清空操作使用同一把锁。
+
 第 0 至 2 层的自定义粒子直接写入共享 `BufferBuilder`。当缓冲区为空且使用标准粒子格式时，
 `ParticleQuadDecoder` 逐面验证本次追加的四边形。全部符合相机朝向、矩形 UV、逐面同色和同光照要求时，
 `ParticleInstancer` 才撤回顶点。任一面解码失败时保留本次全部顶点，后续粒子继续追加到原缓冲区，
@@ -304,6 +306,8 @@ GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部
 所有方向及通用面的顶点都使用 `ITEM` 格式且允许漫反射的稳定模型可实例化。带独立光照坐标或关闭漫反射的面
 由 Forge 绘制整个模型。资源重载会清除缓存，后续绘制重新采样模型，每次提交使用当前实体光照。
 
+当掉落物模型无法确认稳定性时，`FastLitItemRenderer` 仍执行模型和逐面的着色回调。最外层绘制完成后，`DroppedItemInstancer` 核对实际输出的 `ITEM` 顶点数和全部顶点数据。每个模型只保存一份首次提交的模板。顶点有变化、光照或法线不符合要求、GTNHLib 正在编译、资源包要求即时绘制时，继续提交原缓冲区。资源重载清除模板。
+
 世界实体的最外层 `Render.doRender` 及其附加层可直接调用 `RenderItem.renderItem(stack, transform)`
 或带实体参数的重载，使用 `GROUND`、`NONE`、`FIXED`、`HEAD`。Actinium 在 Forge 返回视角变换后的模型时
 检查物品图集、颜色、法线变换、光源、程序、绘制目标和材质。通过检查的物品沿用手持物附魔效果，
@@ -330,7 +334,7 @@ MV 与 UV 矩阵缓存同时比较 `GLContextState` 对象身份和对应 genera
 
 `EntityRenderCalls` 在主绘制和 multipass 入口开启 `EntityLighting` scope，复用坐标、World 与已定位 Chunk。已注册客户端线程直接取得稳定实例，其他线程使用独立 ThreadLocal，嵌套调用保留父 scope。packed light 与 float brightness 分别缓存；float 按需通过 Chunk 的 `getLightSubtracted` 和当前天空衰减取亮度，或沿 World 亮度入口采样，动态实体光照在 packed 路径合并。五邻点采光中，与中心同区块的有效位置直接复用已定位 Chunk，跨区块位置继续检查加载状态。scope 结束清除实体、World 与 Chunk 引用。
 
-`EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断直接逐字符比较去格式结果，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
+`EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断在名称含有 `§` 时调用原版去格式方法，否则直接使用原字符串，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
 
 实体循环对一次访问只解析一个 renderer，`shouldRender`、主绘制与 multipass 判断共用一次 `EntityRendererSelection`，仍执行 RenderManager 原方法主体。普通访问使用直接字段，嵌套时保存父选择，异常结束时恢复；outline 和 multipass 的原实体列表配合复用的平行 renderer 数组保持顺序。同次访问保持初选 renderer，下次访问重新解析动态注册与玩家皮肤。
 
@@ -351,6 +355,8 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 `ModelRendererIrisMixin` 的 `render` / `renderWithRotation` 仅委托给 mixin 包外的 `ModelPartRendererImpl`。批次开启、当前为 model-view 且未录制 display list 时，预分配 pose 栈计算部件变换，以显式 `Matrix4fc` 传给 `ModelPartBatcher`。标准 child 直接递归，自定义 child 恢复父 pose 后执行真实虚调用；某个 part 被批次拒绝时，只在该 pose 下绘制这个 part 的几何，随后继续处理 children。普通入口与单部件入口分别保持原版 offset 和旋转顺序，原 display-list / immediate 路径继续服务对应场景。
 
 `ModelAnimationReuseTransformer` 只修改 `VanillaModelAnimationTargets` 中已分析原版模型的 `render` 内 `setRotationAngles` 调用。renderer 原始计算由 `PreparedModelAnimation.prepare` 执行，主模型 scope 仅在同一 model、entity 与六个 float 输入完全匹配时消费一次结果；其它调用执行原 typed 动画方法。scope 与嵌套栈复用预分配状态，结束或异常时清除引用。
+
+固定功能管线已绑定实例目标时，`RetainedTesrGroups` 直接记录模板或立方体属性。附魔、重放、可编程光影和分层透明沿原模型提交顺序绘制。充能苦力怕与凋灵护盾先匹配内置图层，扩展图层按注册顺序查找。实体纹理仍按线程独立维护嵌套作用域，渲染线程只复用自己的栈引用。
 
 实体调用由 `EntityRenderCalls` 与 `TesrBrackets` 接收 primitive 参数，直接执行主模型、layer、颜色、nameplate、RenderManager 模型/effects/bounds/multipass，并管理掉落物 scope。普通/fast TESR 与 Beacon、chest、ender chest、sign、skull 经 typed `TileEntityRenderCalls` 和访问接口执行；手持物品与 armor glint 使用 typed `ItemRenderCalls`。粒子的逐对象选择与直接调用位于 `ParticleRunSplitter`，shadow pass 的逐实体和方块实体调用同样保留 primitive 签名。阴影、火焰和 TESR 光照缓存直接调用 `World`，未改变的 `EntityPhase` 共用不变实例。
 

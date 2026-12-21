@@ -20,6 +20,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.rendering.SkippedGlintBlock;
@@ -28,8 +29,10 @@ import com.gtnewhorizons.angelica.rendering.tesr.EntityMaterials;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.FlattenedItemLighting;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
+import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateCapture;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -47,6 +50,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraftforge.common.ForgeModContainer;
 import org.lwjgl.opengl.GL11;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -75,10 +79,11 @@ public final class DroppedItemInstancer {
     private static int scopeDepth;
     private static int itemModelDepth;
     private static final List<EntityItem> scopeEntities = new ObjectArrayList<>();
-    private static long part = RUN;
+    private static final IntArrayList scopeStarts = new IntArrayList();
     private static final ObjectArrayList<DiagnosticFrame> diagnosticFrames = new ObjectArrayList<>();
     private static int diagnosticDepth;
 
+    private static long packChecks;
     private static long instanced;
     private static long glintInstanced;
     private static long cached;
@@ -113,13 +118,21 @@ public final class DroppedItemInstancer {
         private EntityItem entity;
         private ItemStack stack;
         private IBakedModel model;
+        private ITessellatorData emitted;
         private BailReason bailReason;
         private long drawsAtStart;
+        private long drawnFrom;
+        private long expectedBefore;
     }
 
     private static final long[] bails = new long[BailReason.VALUES.length];
 
     private DroppedItemInstancer() {
+    }
+
+    /** Counts resource checks across the held and dropped routes, including rejected pack effects. */
+    public static long statPackChecks() {
+        return packChecks;
     }
 
     public static long statInstanced() {
@@ -170,6 +183,7 @@ public final class DroppedItemInstancer {
     public static void enterScope(EntityItem entity) {
         scopeDepth++;
         scopeEntities.add(entity);
+        scopeStarts.add(diagnosticDepth);
     }
 
     public static void enterScope() {
@@ -185,9 +199,9 @@ public final class DroppedItemInstancer {
     public static void exitScope() {
         if (scopeDepth > 0) {
             scopeDepth--;
-            scopeEntities.remove(scopeEntities.size() - 1);
+            scopeEntities.remove(scopeDepth);
+            discardItemFrames(scopeStarts.removeInt(scopeDepth));
         }
-        forgetItemDraws();
     }
 
     /**
@@ -196,7 +210,7 @@ public final class DroppedItemInstancer {
      * @return the reason, or {@code null} when the model itself is one the instancer accepts
      */
     public static BailReason check(ItemStack stack, IBakedModel model) {
-        if (scopeDepth == 0) {
+        if (!droppedItemDraw()) {
             return BailReason.SCOPE;
         }
         final BailReason reason = checkModelEligibility(stack, model);
@@ -205,23 +219,109 @@ public final class DroppedItemInstancer {
 
     /** Drops the per-draw state a renderer that threw in the middle of an item left behind. */
     public static void forgetItemDraws() {
-        part = RUN;
-        diagnosticDepth = 0;
-        final var diagnosticFramesSize = diagnosticFrames.size();
-        final Object[] diagnosticFramesArray = diagnosticFrames.elements();
-        for (int i = 0; i < diagnosticFramesSize; i++) {
-            final DiagnosticFrame frame = (DiagnosticFrame) diagnosticFramesArray[i];
-            clearDiagnosticFrame(frame);
+        discardItemFrames(0);
+    }
+
+    /** Marks the caller's draw so a cancelled or failed nested render cannot consume it. */
+    public static int itemFrameDepth() {
+        return diagnosticDepth;
+    }
+
+    /** Releases draws that skipped the normal return hook. */
+    public static void discardItemFrames(int start) {
+        while (diagnosticDepth > start) clearDiagnosticFrame(endDiagnosticFrame());
+    }
+
+    private static boolean droppedItemDraw() {
+        return scopeDepth != 0 && itemModelDepth == 0;
+    }
+
+    private static boolean preserveModelProbe(IBakedModel model) {
+        return ItemPackRendering.probesModel() && !FastLitItemDisplayListCache.isStableModel(model);
+    }
+
+    private static boolean requiresImmediate(ItemStack stack, IBakedModel model) {
+        packChecks++;
+        return ItemPackRendering.requiresImmediate(stack, model);
+    }
+
+    /** Returns the vanilla draw count only when this render belongs to batch eligibility tracking. */
+    public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
+        final DiagnosticFrame frame = beginDiagnosticFrame(stack, model);
+        if (!droppedItemDraw()) {
+            if (preserveModelProbe(model)) requiresImmediate(stack, model);
+            return bail(BailReason.SCOPE, RUN);
+        }
+        if (requiresImmediate(stack, model)) return bail(BailReason.RESOURCE_PACK, RUN);
+        frame.expectedBefore = BatchEligibility.expectedDraws();
+        frame.drawnFrom = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
+        if (frame.bailReason == BailReason.STABLE && scopeDepth == 1 && diagnosticDepth == 1) {
+            frame.stack = stack;
+            frame.model = model;
+        }
+        return frame.drawnFrom;
+    }
+
+    /** Limits late submission to the original lit item's completed draw, after all quad writers. */
+    public static void drawLitItem(Tessellator tessellator, ItemStack stack, IBakedModel model) {
+        if (!(tessellator.getBuffer() instanceof ITessellatorData data)
+            || TessellatorManager.shouldInterceptDraw(tessellator) || !beginLitDraw(data, stack, model)) {
+            tessellator.draw();
+            return;
+        }
+        try {
+            tessellator.draw();
+        } finally {
+            diagnosticFrames.get(0).emitted = null;
         }
     }
 
-    /** Returns {@link #SKIP} after queueing a dropped item or the draw count for its vanilla path. */
-    public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
-        beginDiagnosticFrame(stack, model);
-        if (scopeDepth == 0 || itemModelDepth != 0) {
-            return part = bail(BailReason.SCOPE, RUN);
+    private static boolean beginLitDraw(ITessellatorData data, ItemStack stack, IBakedModel model) {
+        if (diagnosticDepth != 1 || scopeDepth != 1 || itemModelDepth != 0) return false;
+        final DiagnosticFrame frame = diagnosticFrames.get(0);
+        if (frame.bailReason != BailReason.STABLE || frame.stack != stack || frame.model != model
+            || frame.emitted != null || ItemPackRendering.nestedPerspective()) return false;
+        frame.emitted = data;
+        return true;
+    }
+
+    /** The caller has already applied the model's centering, transforms and per-quad tints. */
+    public static boolean queueLitDraw(ITessellatorData data) {
+        if (diagnosticDepth != 1) return false;
+        final DiagnosticFrame frame = diagnosticFrames.get(0);
+        if (frame.emitted != data) return false;
+        frame.emitted = null;
+        final ModelPartBatcher batcher = ModelPartBatcher.INSTANCE;
+        if (!BatchEligibility.batchingAllowed() || !whiteCurrentColor() || !batcher.canBatchWorldEntityItem(data)
+            || GLStateManager.isRecordingDisplayList() || GLSMMatrices.getMatrixMode().getMode() != GL11.GL_MODELVIEW
+            || GLSMTextures.getActiveTextureUnit() != 0 || AngelicaConfig.itemRendererCacheSize() <= 0) return false;
+        final TesrMaterial material = EntityMaterials.itemFromCurrentState(true);
+        if (material == null || !batcher.matchesEntityPass(material)) return false;
+        final int count = data.getVertexCount();
+        if (!data.isDrawing() || data.getDrawMode() != GL11.GL_QUADS || count <= 0 || (count & 3) != 0) return false;
+        final TemplateBuffer template = emittedTemplate(frame.model, data.getBorrowedRawBuffer(), count);
+        if (template == null || !batcher.queueTemplate(template, material)) return false;
+        frame.drawnFrom = SKIP;
+        frame.bailReason = null;
+        instanced++;
+        BatchEligibility.onPartQueued();
+        return true;
+    }
+
+    /** Model identity selects a candidate only. Mutable models must reproduce every submitted vertex. */
+    static TemplateBuffer emittedTemplate(IBakedModel model, int[] vertices, int count) {
+        final int length = count * SharedVertexLayout.VERTEX_INTS;
+        ItemMesh mesh = MESHES.get(model, MODEL_SOURCE);
+        if (mesh == null) mesh = MESHES.insert(model, MODEL_SOURCE);
+        if (mesh.emitted == null) {
+            mesh.emitted = new TemplateBuffer(Arrays.copyOf(vertices, length), count, GL11.GL_QUADS);
+            captured++;
+        } else {
+            if (mesh.emitted.vertexCount != count
+                || !Arrays.equals(mesh.emitted.data, 0, length, vertices, 0, length)) return null;
+            cached++;
         }
-        return part = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
+        return mesh.emitted;
     }
 
     /** Only a queued instance replaces the original, possibly redirected, draw. */
@@ -238,25 +338,37 @@ public final class DroppedItemInstancer {
     private static void renderItemModel(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
                                         TransformType transform, Runnable original) {
         if (stack.getItem() instanceof CustomHeldItemRenderer
-            || renderer instanceof RenderItem itemRenderer && itemRenderer.getClass() != RenderItem.class
-            || ItemPackRendering.requiresImmediate(stack, model)) {
+            || renderer instanceof RenderItem itemRenderer && itemRenderer.getClass() != RenderItem.class) {
             EntityShadowReplay.rejectForeignDraw();
             original.run();
             return;
         }
         final boolean entityBatchActive = ModelPartBatcher.INSTANCE.entitiesActive();
-        final String bypassReason = bypassReason(transform, entityBatchActive);
+        String bypassReason = bypassReason(transform, entityBatchActive);
+        if ((bypassReason == null || preserveModelProbe(model)) && requiresImmediate(stack, model)) {
+            EntityShadowReplay.rejectForeignDraw();
+            original.run();
+            return;
+        }
+        // Pack callbacks can reenter rendering and change the current material.
+        if (bypassReason == null && transform != TransformType.THIRD_PERSON_LEFT_HAND
+            && transform != TransformType.THIRD_PERSON_RIGHT_HAND
+            && (!whiteCurrentColor() || !ModelPartBatcher.INSTANCE.canBatchWorldEntityItem())) {
+            bypassReason = "world_entity_item";
+        }
         if (bypassReason != null) {
             EntityShadowReplay.rejectForeignDraw();
             drawHeldItemImmediate(original, stack, model, transform, bypassReason, entityBatchActive);
             return;
         }
-        final long drawnFrom = queueItem(renderer, renderer.actinium$itemColors(), stack, model, EntityMaterials.ITEM_GLINT);
+        final ItemColors colors = renderer.actinium$itemColors();
+        final long expectedBefore = BatchEligibility.expectedDraws();
+        final long drawnFrom = queueItem(renderer, colors, stack, model, EntityMaterials.ITEM_GLINT);
         if (drawnFrom != SKIP) {
             try {
                 drawHeldItemImmediate(original, stack, model, transform, "instancing_fallback", entityBatchActive);
             } finally {
-                reportFallback(drawnFrom);
+                reportFallback(drawnFrom, expectedBefore);
             }
         }
     }
@@ -267,9 +379,7 @@ public final class DroppedItemInstancer {
         if (RenderingState.isRenderingGuiItem() || GuiGlStateBoundary.isEntityGuiSurface()
             || HandRenderer.INSTANCE.isActive()) return "view";
         return switch (transform) {
-            case THIRD_PERSON_LEFT_HAND, THIRD_PERSON_RIGHT_HAND -> null;
-            case GROUND, NONE, FIXED, HEAD -> whiteCurrentColor() && ModelPartBatcher.INSTANCE.canBatchWorldEntityItem()
-                ? null : "world_entity_item";
+            case THIRD_PERSON_LEFT_HAND, THIRD_PERSON_RIGHT_HAND, GROUND, NONE, FIXED, HEAD -> null;
             default -> "transform";
         };
     }
@@ -392,12 +502,10 @@ public final class DroppedItemInstancer {
      * mixes its own geometry with batched parts.
      */
     public static void endPart() {
-        final long drawnFrom = part;
-        part = RUN;
         final DiagnosticFrame diagnostic = endDiagnosticFrame();
-        final long draws = diagnostic == null ? 0L : GLSMDraws.drawCalls - diagnostic.drawsAtStart;
-        if (diagnostic != null
-            && diagnostic.entity != null && diagnostic.stack != null && diagnostic.model != null
+        if (diagnostic == null) return;
+        final long draws = GLSMDraws.drawCalls - diagnostic.drawsAtStart;
+        if (diagnostic.entity != null && diagnostic.stack != null && diagnostic.model != null
             && draws > 0) {
             RenderCaptures.event(CaptureEvidence.STATE, "dropped_item_fallback", () -> Map.of(
                 "entityId", diagnostic.entity.getEntityId(),
@@ -406,21 +514,23 @@ public final class DroppedItemInstancer {
                 "reason", diagnostic.bailReason == null ? "none" : diagnostic.bailReason.name(),
                 "immediateDraws", draws), CaptureStackSite.DETECTION);
         }
-        reportFallback(drawnFrom);
+        reportFallback(diagnostic.drawnFrom, diagnostic.expectedBefore);
         clearDiagnosticFrame(diagnostic);
     }
 
-    private static void beginDiagnosticFrame(ItemStack stack, IBakedModel model) {
+    private static DiagnosticFrame beginDiagnosticFrame(ItemStack stack, IBakedModel model) {
         if (diagnosticDepth == diagnosticFrames.size()) {
             diagnosticFrames.add(new DiagnosticFrame());
         }
         final DiagnosticFrame frame = diagnosticFrames.get(diagnosticDepth++);
-        if (!RenderCaptures.wants(CaptureEvidence.STATE)) return;
+        frame.drawnFrom = RUN;
+        if (!RenderCaptures.wants(CaptureEvidence.STATE)) return frame;
         frame.entity = scopeEntities.isEmpty() ? null : scopeEntities.get(scopeEntities.size() - 1);
         frame.stack = stack;
         frame.model = model;
         frame.bailReason = null;
         frame.drawsAtStart = GLSMDraws.drawCalls;
+        return frame;
     }
 
     private static DiagnosticFrame endDiagnosticFrame() {
@@ -428,17 +538,17 @@ public final class DroppedItemInstancer {
     }
 
     private static void clearDiagnosticFrame(DiagnosticFrame frame) {
-        if (frame == null) return;
         frame.entity = null;
         frame.stack = null;
         frame.model = null;
+        frame.emitted = null;
         frame.bailReason = null;
         frame.drawsAtStart = 0L;
     }
 
-    private static void reportFallback(long drawnFrom) {
+    private static void reportFallback(long drawnFrom, long expectedBefore) {
         if (drawnFrom >= 0L) {
-            BatchEligibility.onPartFallback(drawnFrom, GLSMDraws.drawCalls);
+            BatchEligibility.onPartFallback(drawnFrom, GLSMDraws.drawCalls, expectedBefore);
         }
     }
 
@@ -468,9 +578,9 @@ public final class DroppedItemInstancer {
 
     private static ItemMesh modelEntry(IBakedModel model) {
         final ItemMesh hit = MESHES.get(model, MODEL_SOURCE);
-        if (hit != null) return hit;
+        if (hit != null && hit.geometry != null) return hit;
         final ItemModelGeometry geometry = ItemModelGeometry.sample(model);
-        final ItemMesh owner = MESHES.insert(model, MODEL_SOURCE);
+        final ItemMesh owner = hit != null ? hit : MESHES.insert(model, MODEL_SOURCE);
         owner.geometry = geometry;
         return owner;
     }
@@ -565,7 +675,9 @@ public final class DroppedItemInstancer {
         /** The batch refused the geometry. */
         QUEUE,
         /** The batch refused the glint layers. */
-        GLINT;
+        GLINT,
+        /** CIT or a separate emissive layer needs the original render hooks. */
+        RESOURCE_PACK;
 
         public static final BailReason[] VALUES = values();
     }
@@ -582,9 +694,11 @@ public final class DroppedItemInstancer {
     private static final class ItemMesh {
         private ItemModelGeometry geometry;
         private TemplateBuffer base;
+        private TemplateBuffer emitted;
         private TemplateBuffer[] layers;
 
         private void retire() {
+            if (emitted != null) ModelPartBatcher.INSTANCE.retireGeometry(emitted);
             if (base != null) ModelPartBatcher.INSTANCE.retireGeometry(base);
             if (layers != null) {
                 for (TemplateBuffer layer : layers) {

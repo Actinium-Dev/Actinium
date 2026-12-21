@@ -75,6 +75,7 @@ import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.ResourceLocation;
@@ -651,17 +652,30 @@ public final class ModelPartBatcher {
         return !DrawState.liveLit(ctx, material) || activeSource.matchesPassLighting(ctx);
     }
 
+    /** A lit model with non-unit vertex normals requires the original path unless GL normalizes them. */
+    public boolean canBatchWorldEntityItem(ITessellatorData tess) {
+        if (!worldEntityItemState(true)) return false;
+        final GLContextState ctx = GLStateManager.ctx();
+        return !ctx.lightingState.isEnabled() || ctx.normalizeState.isEnabled() || EntityMaterials.hasUnitNormals(tess);
+    }
+
     /** Forge perspective callbacks can change the atlas binding or install a custom transform. */
     public boolean canBatchWorldEntityItem() {
+        return worldEntityItemState(false);
+    }
+
+    private boolean worldEntityItemState(boolean completedDraw) {
         if (!entityPassActive() || !EntityRenderCalls.insideWorldEntityModel() || !GLStateManager.isMainThread()
             || BatchStateGuard.isSuspended() || DeferredDrawBatcher.isActive() || activeGroups.glintCapture != null
             || lastBoundGlId <= 0 || lastBoundGlintSlot != ShaderGlint.NO_TINT
             || !TextureMap.LOCATION_BLOCKS_TEXTURE.equals(lastBoundLocation)) return false;
         final GLContextState ctx = GLStateManager.ctx();
         if (!ctx.textures.getTextureUnitStates(0).isEnabled() || DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId
-            || !ctx.blendMode.isEffectivelyEnabled() || ctx.scissorTest.isEnabled() || ctx.stencilTest.isEnabled()
+            || !ctx.blendMode.isEffectivelyEnabled() || ctx.scissorTest.isEnabled()
             || ctx.colorLogicOpState.isEnabled()
             || ctx.polygonState.getOffsetClamp() != 0 || !unitTexIdentity(ctx)) return false;
+        // A completed base draw can keep an enabled stencil test if both faces pass and preserve every value.
+        if (ctx.stencilTest.isEnabled() && (!completedDraw || !ItemGlint.canResetStencil())) return false;
         final boolean allowScale = shaderPipeline == null && (!ctx.lightingState.isEnabled()
             || ctx.normalizeState.isEnabled() || ctx.rescaleNormalState.isEnabled());
         return EntityMaterials.supportsTransform(ctx.modelViewMatrix, allowScale);
@@ -1722,6 +1736,9 @@ public final class ModelPartBatcher {
     }
 
     private TessellatorRoute routeEntityGeometry(ITessellatorData tess, VertexFormat format) {
+        if (format == DefaultVertexFormats.ITEM && shaderPipeline == null && DroppedItemInstancer.queueLitDraw(tess)) {
+            return TessellatorRoute.QUEUE;
+        }
         if (!EntityMaterials.supportsVertexFormat(format) || !tess.hasTexture() || DroppedItemInstancer.inItemScope()
             || BatchStateGuard.isSuspended() || DeferredDrawBatcher.isActive() || activeGroups.glintCapture != null) {
             return TessellatorRoute.DRAW_NOW;

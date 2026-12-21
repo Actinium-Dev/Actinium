@@ -167,7 +167,7 @@ public final class ParticleInstancer {
             && GLSMTextures.getActiveTextureUnit() == 0
             && (deferred != null || GLSMPrograms.getActiveProgram() == 0);
         final ParticleDescriptor descriptor = eligible
-            ? ParticleDescriptorRegistry.forClass(particle.getClass()) : ParticleDescriptorRegistry.CAPTURE;
+            ? ParticleDescriptorRegistry.forParticle(particle) : ParticleDescriptorRegistry.CAPTURE;
         if (descriptor != ParticleDescriptorRegistry.CAPTURE) {
             STATE.sample();
             SCRATCH.brightness = particle.getBrightnessForRender(partialTicks);
