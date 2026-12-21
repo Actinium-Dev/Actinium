@@ -53,7 +53,14 @@ public abstract class GLStateManagerIntegrationFixture {
         GLStateManager.applyInitConfig(GLSMInitConfig.builder().build());
     }
 
-    /** VAO setup and framebuffer blits can query Outlands Display. GL stays on the current SDL thread. */
+    /** Outlands queries the desktop mode on its event thread when a drawable first reads Display. */
+    public abstract static class WithDisplay extends GLStateManagerIntegrationFixture {
+        @BeforeAll
+        static void initializeDisplay() {
+            initializeDisplaySupport();
+        }
+    }
+
     protected static void initializeDisplaySupport() {
         CompletableFuture.runAsync(Display::getDesktopDisplayMode,
             task -> MainThreadExecutor.start("GL display test", task)).join();

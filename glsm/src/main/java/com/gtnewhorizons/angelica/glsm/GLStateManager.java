@@ -406,10 +406,19 @@ public class GLStateManager {
             GLContextState state = drawableContexts.get(drawable);
             if (state == null) {
                 state = newContext();
+                setDrawableSize(state, Display.getWidth(), Display.getHeight());
                 drawableContexts.put(drawable, state);
             }
             return state;
         }
+    }
+
+    private static void setDrawableSize(GLContextState state, int width, int height) {
+        // A new drawable can be initialized while another context owns the current attribute stack.
+        state.viewportState.beforeModify(state);
+        state.viewportState.setViewPort(0, 0, width, height);
+        state.scissorState.beforeModify(state);
+        state.scissorState.setScissor(0, 0, width, height);
     }
 
     public static boolean BYPASS_CACHE = Boolean.parseBoolean(System.getProperty("angelica.disableGlCache", "false"));
@@ -751,9 +760,7 @@ public class GLStateManager {
             .addFeature(GL11.GL_VIEWPORT);
 
         if (displayWidth > 0 && displayHeight > 0) {
-            // After Display.create(), viewport is (0, 0, width, height)
-            mod(ctx().viewportState).setViewPort(0, 0, displayWidth, displayHeight);
-            mod(ctx().scissorState).setScissor(0, 0, displayWidth, displayHeight);
+            setDrawableSize(ctx(), displayWidth, displayHeight);
         }
     }
 
@@ -1999,13 +2006,6 @@ public class GLStateManager {
         final boolean display = drawable == Display.getDrawable();
         final GLContextState target = display ? null : contextFor(drawable);
         if (target != null && RENDER_BACKEND.isSDLGPU()) {
-            if (!target.viewportInitialized) {
-                final int width = Display.getWidth();
-                final int height = Display.getHeight();
-                target.viewportState.setViewPort(0, 0, width, height);
-                target.scissorState.setScissor(0, 0, width, height);
-                target.viewportInitialized = true;
-            }
             initializeDrawableResources(target);
         }
         final GLContextState previous = tlWorkerContext.get();
@@ -2371,22 +2371,6 @@ public class GLStateManager {
         }
         final GLContextState target = contextFor(contextToken);
         target.bindClipDistanceContext(nativeHandle);
-        if (!target.viewportInitialized) {
-            if (RENDER_BACKEND.isSDLGPU()) {
-                final int width = Display.getWidth();
-                final int height = Display.getHeight();
-                target.viewportState.setViewPort(0, 0, width, height);
-                target.scissorState.setScissor(0, 0, width, height);
-            } else {
-                final IntBuffer rectangle = BufferUtils.createIntBuffer(4);
-                RENDER_BACKEND.getInteger(GL11.GL_VIEWPORT, rectangle);
-                target.viewportState.setViewPort(rectangle.get(0), rectangle.get(1), rectangle.get(2), rectangle.get(3));
-                rectangle.clear();
-                RENDER_BACKEND.getInteger(GL11.GL_SCISSOR_BOX, rectangle);
-                target.scissorState.setScissor(rectangle.get(0), rectangle.get(1), rectangle.get(2), rectangle.get(3));
-            }
-            target.viewportInitialized = true;
-        }
         initializeDrawableResources(target);
         if (drawableGLHolder == Thread.currentThread()) drawableGLHolder = null;
         tlBoundContextHandle.set(nativeHandle);

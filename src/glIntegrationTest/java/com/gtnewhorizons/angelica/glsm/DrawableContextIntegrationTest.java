@@ -1,11 +1,10 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.Drawable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -13,13 +12,13 @@ import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.system.MemoryUtil;
 
-import java.nio.IntBuffer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -32,13 +31,8 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_GetCurrentContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
+class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final Object DISPLAY_TOKEN = new Object();
-
-    @BeforeAll
-    static void initializeDisplay() {
-        initializeDisplaySupport();
-    }
 
     @BeforeEach
     void bindDisplay() {
@@ -96,26 +90,24 @@ class DrawableContextIntegrationTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void firstDrawableBindKeepsTheNativeWindowViewport() {
+    void firstDrawableBindUsesDisplaySizeForViewportAndScissor() {
         final long drawable = SDL_GL_CreateContext(window);
         assertNotEquals(MemoryUtil.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             assertTrue(SDL_GL_MakeCurrent(window, drawable));
             GL.createCapabilities();
-            final IntBuffer viewport = BufferUtils.createIntBuffer(4);
-            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-            assertEquals(WINDOW_WIDTH, viewport.get(2));
-            assertEquals(WINDOW_HEIGHT, viewport.get(3));
+            GL11C.glViewport(1, 2, 30, 40);
+            GL11C.glScissor(3, 4, 20, 50);
 
             GLStateManager.bindDrawableContext(drawableToken, drawable);
 
-            viewport.clear();
-            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-            assertEquals(0, viewport.get(0));
-            assertEquals(0, viewport.get(1));
-            assertEquals(WINDOW_WIDTH, viewport.get(2));
-            assertEquals(WINDOW_HEIGHT, viewport.get(3));
+            final int[] expected = {0, 0, Display.getWidth(), Display.getHeight()};
+            final int[] rectangle = new int[4];
+            GL11C.glGetIntegerv(GL11.GL_VIEWPORT, rectangle);
+            assertArrayEquals(expected, rectangle);
+            GL11C.glGetIntegerv(GL11.GL_SCISSOR_BOX, rectangle);
+            assertArrayEquals(expected, rectangle);
         } finally {
             releaseNativeContext();
             assertTrue(SDL_GL_DestroyContext(drawable));

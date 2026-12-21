@@ -22,7 +22,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture {
+class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final StateSet ALL = StateSet.forMask(GL11.GL_ALL_ATTRIB_BITS);
     private static final Object DISPLAY_TOKEN = new Object();
 

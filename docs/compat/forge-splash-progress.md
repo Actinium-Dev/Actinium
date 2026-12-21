@@ -63,3 +63,16 @@ Cleanroom 0.6.13-alpha 的启动字体只接受自身的 `locationFontTexture`�
 - `HdFontIntegrationTest` 在批处理开启、关闭两种模式下，覆盖启动字体原始纹理身份、字宽、空格和粗体，并保留普通 HD 字体回归。测试还直接执行批处理纹理绑定方法，确认非原始纹理对象触发启动字体的身份校验；临时恢复无条件替换纹理的旧实现时，两种模式均失败。
 - `./gradlew check --no-daemon` 与 `./gradlew build --no-daemon` 通过。
 - 用户替换构建产物后确认元素之诗整合包正常启动且兼容龙核。
+
+## LWJGL 2 首次绑定共享上下文时崩溃
+
+2026-12-21，Actinium `beta-0.2.1` 在 Minecraft 1.12.2、Forge 14.23.5.2864、Java 8u492、
+LWJGL 2.9.4 下启动时，`SplashProgress.start()` 首次绑定共享上下文。GLSM 用只能容纳 4 个整数的
+缓冲区查询 `GL_VIEWPORT`，LWJGL 2 的 `GL11.glGetInteger()` 要求至少保留 16 个元素，
+因此抛出 `IllegalArgumentException`。
+
+GLSM 采用 [Angelica 的初始化方式](https://github.com/GTNewHorizons/Angelica/blob/7b0aefdb2baf763e09f1fc99cb69c9af2646ddb0/glsm/src/main/java/com/gtnewhorizons/angelica/glsm/GLStateManager.java#L221-L240)，
+创建共享上下文时用 `Display` 的宽高初始化视口和裁剪框，后续绑定时恢复该上下文各自保存的状态。
+
+`./gradlew check --no-daemon` 和 29 项 GL 集成测试通过，覆盖首次绑定、上下文切换和属性栈恢复。
+原 Forge 环境待实测，需确认加载画面正常显示并能进入主菜单。
