@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.api.render.world.RenderSize;
+import com.dhj.actinium.render.world.WorldFramebufferGLTest.NativeTarget;
 import com.gtnewhorizons.angelica.glsm.DisplaySwap;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -13,12 +14,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL45C;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
 
 final class FramePresentationGLTest extends GLStateManagerIntegrationFixture {
     @BeforeAll
@@ -147,6 +153,58 @@ final class FramePresentationGLTest extends GLStateManagerIntegrationFixture {
                 GLSMTextures.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, 0);
                 GLSMTextures.glDeleteTextures(array);
             }
+        }
+    }
+
+    @Test
+    void verifiesTheActualBindingWhenTheDriverRejectsTextureTargetQueries() {
+        var caps = GL.getCapabilities();
+        assumeTrue(caps.OpenGL45 || caps.GL_ARB_direct_state_access);
+        RenderSize size = new RenderSize(8, 4);
+        try (var saved = new WorldFramebufferState(); var main = new NativeTarget(size); var images = new PresentationImages()) {
+            int array = GL45C.glCreateTextures(GL30.GL_TEXTURE_2D_ARRAY);
+            int ui = GL45C.glCreateTextures(GL11.GL_TEXTURE_2D);
+            int integer = GL45C.glCreateTextures(GL11.GL_TEXTURE_2D);
+            try {
+                GL45C.glTextureStorage3D(array, 1, GL11.GL_RGBA8, size.width(), size.height(), 1);
+                GL45C.glTextureStorage2D(ui, 1, GL11.GL_RGBA8, size.width(), size.height());
+                GL45C.glTextureStorage2D(integer, 1, GL30.GL_R8UI, size.width(), size.height());
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, main.framebufferTexture);
+                try (var dsa = mockStatic(GL45C.class)) {
+                    dsa.when(() -> GL45C.glGetTextureParameteri(anyInt(), eq(GL45C.GL_TEXTURE_TARGET)))
+                        .thenAnswer(call -> {
+                            // Reproduce the A310's GL_INVALID_ENUM with a real driver error flag.
+                            GL11C.glEnable(GL11.GL_TEXTURE_BINDING_2D);
+                            return 0;
+                        });
+                    dsa.when(() -> GL45C.glGetTextureLevelParameteri(anyInt(), anyInt(), anyInt())).thenCallRealMethod();
+                    assertEquals(GL11.GL_RGBA8, WorldTexture.require(ui, size, "Presentation source"));
+                    assertThrows(IllegalArgumentException.class, () -> WorldTexture.require(array, size, "Array"));
+                    assertEquals(GL30.GL_TEXTURE_2D_ARRAY, RENDER_BACKEND.getTextureParameteri(array, GL30.GL_TEXTURE_2D_ARRAY, GL45C.GL_TEXTURE_TARGET));
+                    assertThrows(IllegalArgumentException.class, () -> WorldTexture.require(ui, new RenderSize(4, 4), "UI"));
+                    assertThrows(IllegalArgumentException.class, () -> WorldTexture.requireRed(integer, size, "Mask"));
+                    dsa.verify(() -> GL45C.glGetTextureParameteri(anyInt(), eq(GL45C.GL_TEXTURE_TARGET)));
+                }
+                assertEquals(GL13.GL_TEXTURE1, GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
+                assertEquals(main.framebufferTexture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                assertEquals(main.framebufferTexture, GLStateManager.getTextures().getTextureUnitBindings(1).getBinding());
+                images.capture(main);
+                images.endCapture();
+                assertTrue(GL11.glIsTexture(images.hudlessTexture()));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+
+                GLStateManager.bindDisplayContext(new Object(), context);
+                try (var dsa = mockStatic(GL45C.class)) {
+                    dsa.when(() -> GL45C.glGetTextureParameteri(ui, GL45C.GL_TEXTURE_TARGET)).thenReturn(0);
+                    assertEquals(0, RENDER_BACKEND.getTextureParameteri(ui, GL11.GL_TEXTURE_2D, GL45C.GL_TEXTURE_TARGET));
+                }
+            } finally {
+                GL11.glDeleteTextures(integer);
+                GL11.glDeleteTextures(array);
+                GL11.glDeleteTextures(ui);
+            }
+            assertThrows(IllegalArgumentException.class, () -> WorldTexture.require(ui, size, "Deleted UI"));
         }
     }
 

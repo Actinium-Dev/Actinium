@@ -1725,11 +1725,13 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public int getTextureParameteri(int texture, int target, int pname) {
+        if (pname == GL45C.GL_TEXTURE_TARGET) return queryTextureTarget(texture, target, GL45C::glGetTextureParameteri);
         return GL45C.glGetTextureParameteri(texture, pname);
     }
 
     @Override
     public float getTextureParameterf(int texture, int target, int pname) {
+        if (pname == GL45C.GL_TEXTURE_TARGET) return getTextureParameteri(texture, target, pname);
         return GL45C.glGetTextureParameterf(texture, pname);
     }
 

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
@@ -1444,11 +1445,22 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public int getTextureParameteri(int texture, int target, int pname) {
+        if (pname == GL45.GL_TEXTURE_TARGET) return queryTextureTarget(texture, target, Lwjgl2GLRenderBackend::readTextureTarget);
         return ARBDirectStateAccess.glGetTextureParameteri(texture, pname);
+    }
+
+    // LWJGL 2's scalar getter reuses a buffer whose previous value survives a rejected query.
+    private static int readTextureTarget(int texture, int pname) {
+        try (var stack = MemoryStack.stackPush()) {
+            IntBuffer result = stack.callocInt(1);
+            ARBDirectStateAccess.glGetTextureParameter(texture, pname, result);
+            return result.get(0);
+        }
     }
 
     @Override
     public float getTextureParameterf(int texture, int target, int pname) {
+        if (pname == GL45.GL_TEXTURE_TARGET) return getTextureParameteri(texture, target, pname);
         return ARBDirectStateAccess.glGetTextureParameterf(texture, pname);
     }
 
