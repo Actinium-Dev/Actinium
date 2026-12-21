@@ -2,15 +2,27 @@ package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
+import org.mockito.MockMakers;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 final class BlendModeStorageTest {
     private FakeBlendStateAccess stateAccess;
@@ -248,6 +262,74 @@ final class BlendModeStorageTest {
         assertFalse(stateAccess.bufferEnabled.get(1));
         outer.restore();
         assertFalse(stateAccess.enabled);
+    }
+
+    @Test
+    void shadowTerrainUsesTheSelectedProgramBlendAndBoundColorAttachments() {
+        var properties = ShaderProperties.empty();
+        properties.getBlendModeOverrides().put("shadow", new BlendModeOverride(
+            new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE)));
+        properties.getBlendModeOverrides().put("shadow_water", new BlendModeOverride(
+            new BlendState(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO)));
+        properties.getBufferBlendOverrides().put("shadow", new ArrayList<>(List.of(
+            new BufferBlendInformation(1, null),
+            new BufferBlendInformation(2, null))));
+        var waterBlend = new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        properties.getBufferBlendOverrides().put("shadow_water", new ArrayList<>(List.of(
+            new BufferBlendInformation(0, waterBlend))));
+
+        var terrain = createShadowTerrainPipeline(properties, true);
+        for (IrisTerrainPass pass : List.of(IrisTerrainPass.SHADOW, IrisTerrainPass.SHADOW_CUTOUT)) {
+            applyTerrainBlend(terrain.getPassInfo(pass));
+            assertTrue(stateAccess.enabled);
+            assertBlend(stateAccess.blend, GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            assertEquals(Int2BooleanMaps.singleton(1, false), stateAccess.bufferEnabled);
+            BlendModeOverride.restore();
+        }
+
+        applyTerrainBlend(terrain.getPassInfo(IrisTerrainPass.SHADOW_TRANSLUCENT));
+        assertTrue(stateAccess.enabled);
+        assertBlend(stateAccess.blend, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        assertEquals(Int2BooleanMaps.singleton(0, true), stateAccess.bufferEnabled);
+        assertBlend(stateAccess.bufferBlend.get(0), GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        BlendModeOverride.restore();
+
+        var fallback = createShadowTerrainPipeline(properties, false);
+        applyTerrainBlend(fallback.getPassInfo(IrisTerrainPass.SHADOW_TRANSLUCENT));
+        assertBlend(stateAccess.blend, GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        assertEquals(Int2BooleanMaps.singleton(1, false), stateAccess.bufferEnabled);
+        BlendModeOverride.restore();
+    }
+
+    @Test
+    void shadowTerrainWithoutBlendDirectivesDisablesBlending() {
+        var terrain = createShadowTerrainPipeline(ShaderProperties.empty(), true);
+        for (IrisTerrainPass pass : List.of(IrisTerrainPass.SHADOW, IrisTerrainPass.SHADOW_CUTOUT, IrisTerrainPass.SHADOW_TRANSLUCENT)) {
+            applyTerrainBlend(terrain.getPassInfo(pass));
+            assertFalse(stateAccess.enabled);
+            assertTrue(stateAccess.bufferEnabled.isEmpty());
+            BlendModeOverride.restore();
+            assertTrue(stateAccess.enabled);
+        }
+    }
+
+    private static CeleritasTerrainPipeline createShadowTerrainPipeline(ShaderProperties properties, boolean hasShadowWater) {
+        var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
+            case "/shadow.vsh" -> "void main() {}";
+            case "/shadow.fsh" -> "/* DRAWBUFFERS:01 */\nvoid main() {}";
+            case "/shadow_water.vsh" -> hasShadowWater ? "void main() {}" : null;
+            case "/shadow_water.fsh" -> hasShadowWater ? "/* DRAWBUFFERS:01 */\nvoid main() {}" : null;
+            default -> null;
+        }, properties, pack);
+        return new CeleritasTerrainPipeline(null, null, null, null, null,
+            Optional.empty(), Optional.empty(), programs.getShadow(), programs.getShadowWater(),
+            null, null, null, null, null, IntSets.EMPTY_SET, IntSets.EMPTY_SET, null);
+    }
+
+    private static void applyTerrainBlend(CeleritasTerrainPipeline.PassInfo pass) {
+        pass.blendModeOverride().apply();
+        pass.bufferBlendOverrides().forEach(BufferBlendOverride::apply);
     }
 
     private static void assertBlend(BlendState state, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
