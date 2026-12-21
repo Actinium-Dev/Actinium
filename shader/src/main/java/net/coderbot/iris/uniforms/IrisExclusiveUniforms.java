@@ -109,8 +109,9 @@ public class IrisExclusiveUniforms {
 	}
 
 	private static float getThunderStrength() {
-		// Note: Ensure this is in the range of 0 to 1 - some custom servers send out of range values.
-		return Math.clamp(0.0F, 1.0F, Minecraft.getMinecraft().world.thunderingStrength);
+		WorldClient world = Minecraft.getMinecraft().world;
+		return world == null ? 0.0F : Math.clamp(0.0F, 1.0F,
+			world.getThunderStrength(CapturedRenderingState.INSTANCE.getTickDelta()));
 	}
 
 	private static float getCloudTime() {
