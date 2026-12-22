@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.TexturedQuadAccess;
+import com.dhj.actinium.mixinterface.features.tesr.EntityBatchEligibilityAccess;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
@@ -62,8 +63,11 @@ import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
 import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.client.renderer.color.ItemColors;
+import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
@@ -509,6 +513,35 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         BatchEligibility.onPartFallback(GLSMDraws.drawCalls, GLSMDraws.drawCalls);
         assertEquals(BatchEligibility.DENIED,
             BatchEligibility.end(BatchEligibility.DENIED, GLSMDraws.drawCalls));
+    }
+
+    @Test
+    void foreignDrawOnlyDisablesBatchingForItsOwnEntity() {
+        Bootstrap.register();
+        endScope();
+        BatchEligibility.reset();
+        var mixed = new TestEntity();
+        var clean = new TestEntity();
+        var renderer = new TestEntityRenderer(mixed);
+
+        TesrBrackets.renderEntity(renderer, mixed, 0, 0, 0, 0, 0);
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the clean entity can batch with the same renderer");
+
+        TesrBrackets.renderEntity(renderer, mixed, 0, 0, 0, 0, 0);
+        assertFalse(batcher.hasQueuedGeometry(), "the immediate draw submits the preceding batch");
+        assertPixel(0, 255, 0, 0);
+
+        mixed.setDead();
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the clean entity still batches after removal");
+
+        var replacement = new TestEntityRenderer(mixed);
+        TesrBrackets.renderEntity(replacement, clean, 0, 0, 0, 0, 0);
+        assertFalse(batcher.hasQueuedGeometry(), "a replacement renderer is observed immediately");
+        TesrBrackets.renderEntity(replacement, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the preceding batch does not invalidate the new observation");
     }
 
     @Test
@@ -1184,4 +1217,52 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static final class TestModel extends ModelBase {}
+
+    private static final class TestEntity extends EntityItem implements EntityBatchEligibilityAccess {
+        private Render<?> batchRenderer;
+        private byte batchState;
+
+        private TestEntity() {
+            super(null);
+        }
+
+        @Override
+        public byte actinium$batchState(Render<?> renderer) {
+            return batchRenderer == renderer ? batchState : BatchEligibility.UNKNOWN;
+        }
+
+        @Override
+        public void actinium$setBatchState(Render<?> renderer, byte state) {
+            batchRenderer = renderer;
+            batchState = state;
+        }
+    }
+
+    private final class TestEntityRenderer extends Render<Entity> {
+        private final Entity mixed;
+
+        private TestEntityRenderer(Entity mixed) {
+            super(null);
+            this.mixed = mixed;
+        }
+
+        @Override
+        public void doRender(Entity entity, double x, double y, double z, float yaw, float partialTicks) {
+            if (!ModelPartBatcher.partDraw(part, 1, QUAD, new Matrix4f())) {
+                assertFalse(batcher.hasQueuedGeometry(), "the previous entity is submitted before an immediate draw");
+                long before = GLSMDraws.drawCalls;
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+                BatchEligibility.onPartFallback(before, GLSMDraws.drawCalls);
+            }
+            if (entity == mixed) {
+                assertFalse(BatchEligibility.batchingAllowed());
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+            }
+        }
+
+        @Override
+        protected ResourceLocation getEntityTexture(Entity entity) {
+            return null;
+        }
+    }
 }
