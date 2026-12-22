@@ -32,6 +32,8 @@ public class IrisExclusiveUniforms {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
 		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
+		// OpenGL presents in sRGB and SDL GPU uses an sRGB-encoded SDR swapchain.
+		uniforms.uniform1i(UniformUpdateFrequency.ONCE, "currentColorSpace", () -> 0);
 		uniforms.uniform1f(UniformUpdateFrequency.ONCE, "glintAlpha", () -> 1.0f);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);
