@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -49,8 +51,10 @@ class RenderAheadManagerTest {
 
     private void frame(int limit, boolean shaderWorld) {
         waitsThisFrame = 0;
-        queue.startFrame(limit, shaderWorld);
-        queue.endFrame();
+        queue.endFrame(limit, shaderWorld);
+        assertEquals(0, waitsThisFrame, "Fence submission must not block the rendering work");
+        Runnable wait = queue.pendingWait();
+        if (wait != null) wait.run();
     }
 
     @Test
@@ -61,12 +65,17 @@ class RenderAheadManagerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"0,true,3", "1,true,2", "4,true,5", "1,false,2", "4,false,5"})
+    @CsvSource({"0,true,2", "1,true,1", "4,true,4", "1,false,1", "4,false,4"})
     void waitsForTheOldestFrameOnlyAfterTheAllowedOverlap(int limit, boolean shaderWorld, int initialFrames) {
         for (int i = 0; i < initialFrames; i++) frame(limit, shaderWorld);
         assertEquals(initialFrames, issued);
         assertTrue(waited.isEmpty());
-        frame(limit, shaderWorld);
+        queue.endFrame(limit, shaderWorld);
+        assertEquals(initialFrames + 1, issued);
+        assertTrue(waited.isEmpty());
+        Runnable wait = queue.pendingWait();
+        assertNotNull(wait);
+        wait.run();
         assertEquals(List.of(1L), waited);
         assertEquals(List.of(1L), deleted);
         frame(limit, shaderWorld);
@@ -76,7 +85,7 @@ class RenderAheadManagerTest {
 
     @Test
     void timeoutKeepsTheOldestFenceAndDoesNotGrowTheQueue() {
-        for (int i = 0; i < 3; i++) frame(0, true);
+        for (int i = 0; i < 2; i++) frame(0, true);
         status = GL32.GL_TIMEOUT_EXPIRED;
         frame(0, true);
         assertEquals(List.of(1L), waited);
@@ -86,6 +95,8 @@ class RenderAheadManagerTest {
         frame(0, true);
         assertEquals(List.of(1L, 1L), waited);
         assertEquals(List.of(1L), deleted);
+        assertEquals(3, issued);
+        frame(0, true);
         assertEquals(4, issued);
         queue.clear();
         assertEquals(List.of(1L, 2L, 3L, 4L), deleted);
@@ -93,19 +104,19 @@ class RenderAheadManagerTest {
 
     @Test
     void loweringTheLimitWaitsOnceForTheNewestExcessFrame() {
-        for (int i = 0; i < 5; i++) frame(4, true);
+        for (int i = 0; i < 4; i++) frame(4, true);
         frame(1, true);
         assertEquals(List.of(4L), waited);
         assertEquals(List.of(1L, 2L, 3L, 4L), deleted);
         frame(1, true);
         assertEquals(List.of(4L, 5L), waited);
         queue.clear();
-        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L), deleted);
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L), deleted);
     }
 
     @Test
     void failedWaitReleasesTheQueueAndSuspendsFurtherCallsUntilReset() {
-        for (int i = 0; i < 3; i++) frame(0, true);
+        for (int i = 0; i < 2; i++) frame(0, true);
         status = GL32.GL_WAIT_FAILED;
         frame(0, true);
         frame(0, true);
@@ -119,8 +130,13 @@ class RenderAheadManagerTest {
 
     @Test
     void turningShadersOffAndClosingAfterReentryReleaseEachFenceOnceWithoutWaiting() {
-        for (int i = 0; i < 3; i++) frame(0, true);
+        for (int i = 0; i < 2; i++) frame(0, true);
+        queue.endFrame(0, true);
+        Runnable interrupted = queue.pendingWait();
+        assertNotNull(interrupted, "An interrupted swap can leave a pending fence");
         frame(0, false);
+        interrupted.run();
+        assertNull(queue.pendingWait());
         assertEquals(List.of(1L, 2L, 3L), deleted);
         assertEquals(3, issued);
         frame(0, true);

@@ -139,6 +139,18 @@ final class PacerCore {
         pendingEndNanos = endNanos;
     }
 
+    /** Charge fence stalls to the GPU before scheduling and timing the next frame's CPU work. */
+    void beginFrame(Runnable renderAheadWait, Runnable pumpMessages) {
+        if (renderAheadWait != null) {
+            final long start = clock.getAsLong();
+            renderAheadWait.run();
+            onGpuWait(clock.getAsLong() - start);
+        }
+        beginFrame(clock.getAsLong());
+        pumpMessages.run();
+        markFrameStart(clock.getAsLong());
+    }
+
     long beginFrame(long now) {
         final boolean sample = pendingSample && (!haveGateEnd || pendingEndNanos > lastGateEndNanos);
         final long sampleEnd = sample ? pendingEndNanos : 0L;
