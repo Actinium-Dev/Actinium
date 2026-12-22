@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.TexturedQuadAccess;
+import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
 import com.dhj.actinium.render.model.ModelPoseBatch;
@@ -44,6 +45,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.mixins.interfaces.ModelBoxData;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -54,8 +56,17 @@ import net.minecraft.client.model.PositionTextureVertex;
 import net.minecraft.client.model.TexturedQuad;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BuiltInModel;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
+import net.minecraft.client.renderer.block.model.ItemOverrideList;
+import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
@@ -366,6 +377,43 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
             }
             assertEquals(1200, decisions.stream().map(record -> record.get("sequence")).distinct().count());
         }
+    }
+
+    @Test
+    void heldItemFallbackDrawsAfterQueuedModelPartsAndKeepsBatching() {
+        Bootstrap.register();
+        final ItemStack stack = new ItemStack(Items.STICK);
+        final BuiltInModel model = new BuiltInModel(ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
+        final ItemRenderCalls renderer = new ItemRenderCalls() {
+            @Override
+            public void actinium$renderQuads(BufferBuilder buffer, List<BakedQuad> quads, int color, ItemStack item) {
+                throw new AssertionError("A built-in model must draw through the original callback");
+            }
+
+            @Override
+            public ItemColors actinium$itemColors() {
+                return new ItemColors();
+            }
+        };
+        final AtomicBoolean drewItem = new AtomicBoolean();
+        drawAt(-0.6F);
+        assertPixel(-0.6F, 0, 0, 0);
+
+        DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, () -> {
+            assertFalse(drewItem.getAndSet(true));
+            assertPixel(-0.6F, 255, 0, 0);
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+        });
+
+        assertTrue(drewItem.get());
+        assertTrue(BatchEligibility.batchingAllowed());
+        GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
+        drawAt(0.6F);
+        assertPixel(0.6F, 0, 0, 0);
+        endScope();
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        batcher.flush();
+        assertPixel(0.6F, 0, 255, 0);
     }
 
     @Test

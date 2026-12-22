@@ -37,6 +37,9 @@ public final class FastLitItemDisplayListCache {
     private static final int MAX_ENTRIES = Integer.getInteger("actinium.fastLitItemDisplayListCacheSize", 256);
     private static final String BAKED_GUI_ITEM_MODEL = "net.minecraftforge.client.model.BakedItemModel$BakedGuiItemModel";
     private static final String VANILLA_MODEL_WRAPPER_BAKED = "net.minecraftforge.client.model.ModelLoader$VanillaModelWrapper$1";
+    private static final String FOAMY_DYNAMIC_ITEM_MODEL = "pl.asie.foamfix.client.FoamyItemLayerModel$DynamicItemModel";
+    private static final String FOAMY_STATIC_3D_ITEM_MODEL = "pl.asie.foamfix.client.FoamyItemLayerModel$Static3DItemModel";
+    private static final String FOAMY_DYNAMIC_3D_ITEM_MODEL = "pl.asie.foamfix.client.FoamyItemLayerModel$Dynamic3DItemModel";
     private static final int CACHEABLE_QUADS = 0;
     private static final int NON_ITEM_FORMAT = 1;
 
@@ -170,10 +173,15 @@ public final class FastLitItemDisplayListCache {
     /** Whether the model class guarantees the same quads on every frame, so a captured mesh stays valid. */
     public static boolean isStableModel(IBakedModel model) {
         Class<?> modelClass = model.getClass();
-        return modelClass == SimpleBakedModel.class
-            || modelClass == BakedItemModel.class
-            || BAKED_GUI_ITEM_MODEL.equals(model.getClass().getName())
-            || VANILLA_MODEL_WRAPPER_BAKED.equals(model.getClass().getName());
+        if (modelClass == SimpleBakedModel.class || modelClass == BakedItemModel.class) {
+            return true;
+        }
+        String modelClassName = modelClass.getName();
+        return BAKED_GUI_ITEM_MODEL.equals(modelClassName)
+            || VANILLA_MODEL_WRAPPER_BAKED.equals(modelClassName)
+            || FOAMY_DYNAMIC_ITEM_MODEL.equals(modelClassName)
+            || FOAMY_STATIC_3D_ITEM_MODEL.equals(modelClassName)
+            || FOAMY_DYNAMIC_3D_ITEM_MODEL.equals(modelClassName);
     }
 
     private static int getCacheability(List<BakedQuad> quads) {

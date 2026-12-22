@@ -145,10 +145,23 @@ class DroppedItemBailTest {
     }
 
     @Test
+    void forgeEmissiveSupportKeepsAnOrdinaryItemEligible() {
+        ForgeModContainer.allowEmissiveItems = true;
+
+        assertNull(DroppedItemInstancer.check(stack(), model()));
+    }
+
+    @Test
     void anEmissiveItemStaysVanilla() {
         ForgeModContainer.allowEmissiveItems = true;
 
-        assertEquals(DroppedItemInstancer.BailReason.EMISSIVE, DroppedItemInstancer.check(stack(), model()));
+        final BakedQuad ordinary = quad(DefaultVertexFormats.ITEM);
+        final BakedQuad unshaded = new BakedQuad(ordinary.getVertexData(), ordinary.getTintIndex(),
+            ordinary.getFace(), ordinary.getSprite(), false, ordinary.getFormat());
+        final IBakedModel model = new SimpleBakedModel(List.of(unshaded), faces(ordinary), false, true, null,
+            ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
+
+        assertEquals(DroppedItemInstancer.BailReason.EMISSIVE, DroppedItemInstancer.check(stack(), model));
     }
 
     @Test
@@ -200,7 +213,7 @@ class DroppedItemBailTest {
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
         final long drawsBefore = GLSMDraws.drawCalls;
 
-        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model),
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model, () -> {}),
             "the rejected item remains on the vanilla path with its expected draw count");
         assertEquals(0, quads.faces.getCalls(), "a closed batch rejects before querying directional quads");
         assertEquals(0, quads.iterations(), "a closed batch rejects before iterating quad lists");
@@ -241,7 +254,7 @@ class DroppedItemBailTest {
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
         final long drawsBefore = GLSMDraws.drawCalls;
 
-        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model()),
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model(), () -> {}),
             "a draw left to vanilla reports the count it starts from, so the batch can expect it");
         assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED),
             "a closed batch is the only thing left to refuse the item");
@@ -251,10 +264,10 @@ class DroppedItemBailTest {
     void aDrawThatNeverHappensReportsNoDrawCount() {
         DroppedItemInstancer.exitScope();
 
-        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model()),
+        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model(), () -> {}),
             "an item outside the dropped item scope is not this class's draw to account for");
         DroppedItemInstancer.enterScope();
-        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model()),
+        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model(), () -> {}),
             "an empty stack draws nothing");
     }
 
@@ -340,6 +353,12 @@ class DroppedItemBailTest {
         public Iterator<BakedQuad> iterator() {
             this.iterations++;
             return super.iterator();
+        }
+
+        @Override
+        public Object[] toArray() {
+            this.iterations++;
+            return super.toArray();
         }
 
         private int iterations() {
