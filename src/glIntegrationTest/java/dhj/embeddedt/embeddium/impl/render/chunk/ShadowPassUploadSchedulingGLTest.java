@@ -7,12 +7,14 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.map.ChunkTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.map.ChunkTrackerHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
+import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.VisibilityEncoding;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderComponent;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
@@ -234,6 +236,47 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
         assertFalse(manager.didShadowPassRunThisFrame(), "the terrain pass consumes the shadow pass of this frame");
     }
 
+    @Test
+    void sharedRendererPublishesFrustumModeChangesBeforeDrawing() {
+        this.renderer.setWorld(null);
+        this.renderer = new TestWorldRenderer() {
+            @Override
+            protected RecordingRenderSectionManager createRenderSectionManager(CommandList commandList) {
+                return new RecordingRenderSectionManager(commandList) {
+                    @Override
+                    protected AsyncOcclusionMode getAsyncOcclusionMode() {
+                        return AsyncOcclusionMode.EVERYTHING;
+                    }
+                };
+            }
+        };
+        this.renderer.setWorld(this.world);
+        RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
+        manager.buildTestGeometry = true;
+        manager.onSectionAdded(0, 4, 0);
+        manager.onSectionAdded(1, 4, 0);
+
+        Viewport bounded = new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> minX < 0,
+                new Vector3d(0.5, 70.0, 0.5));
+        Viewport unbounded = bounded.withTerrainFrustumCullingDisabled();
+        this.renderer.setupTerrain(unbounded, cameraState(64), 1, false, true);
+        assertEquals(2, manager.getVisibleChunkCount());
+
+        this.renderer.setupShadowTerrain(unbounded, SHADOW_VIEWPORT, cameraState(64), 2, false);
+        this.renderer.setupTerrain(bounded, cameraState(64), 2, false, false);
+        assertEquals(1, manager.getVisibleChunkCount(), "a child view draws the bounded list immediately");
+
+        this.renderer.setupShadowTerrain(unbounded, SHADOW_VIEWPORT, cameraState(64), 3, false);
+        assertEquals(1, manager.getVisibleChunkCount(), "the new list is still queued for publication");
+        this.renderer.setupTerrain(unbounded, cameraState(64), 3, false, false);
+        assertEquals(2, manager.getVisibleChunkCount(), "the main view publishes the search submitted by shadows");
+
+        int publishedFrame = manager.terrainLists().getLastUpdatedFrame();
+        manager.markGraphDirty();
+        this.renderer.setupTerrain(unbounded, cameraState(64), 4, false, false);
+        assertEquals(publishedFrame, manager.terrainLists().getLastUpdatedFrame(), "the same mode stays asynchronous");
+    }
+
     private static Viewport viewport() {
         return new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> true, new Vector3d(0.5, 70.0, 0.5));
     }
@@ -267,7 +310,7 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
         }
     }
 
-    private static final class TestWorldRenderer
+    private static class TestWorldRenderer
             extends SimpleWorldRenderer<TestWorld, RecordingRenderSectionManager, Object, Object, Object> {
         @Override
         public int getEffectiveRenderDistance() {
@@ -323,6 +366,7 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
         final List<String> events = new ArrayList<>();
 
         private boolean shadowPass;
+        private boolean buildTestGeometry;
 
         RecordingRenderSectionManager(CommandList commandList) {
             super(CONFIGURATION, () -> new ChunkBuildContext(CONFIGURATION), NoopChunkRenderer::new,
@@ -405,8 +449,13 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
             return new ChunkBuilderTask<>() {
                 @Override
                 public ChunkBuildOutput execute(ChunkBuildContext context, CancellationToken cancellationToken) {
-                    return new ChunkBuildOutput(render, RenderSection.EMPTY_DATA,
-                            Reference2ReferenceMaps.emptyMap(), frame);
+                    BuiltRenderSectionData data = RenderSection.EMPTY_DATA;
+                    if (buildTestGeometry) {
+                        data = new BuiltRenderSectionData();
+                        data.hasBlockGeometry = true;
+                        data.visibilityData = VisibilityEncoding.EVERYTHING;
+                    }
+                    return new ChunkBuildOutput(render, data, Reference2ReferenceMaps.emptyMap(), frame);
                 }
             };
         }

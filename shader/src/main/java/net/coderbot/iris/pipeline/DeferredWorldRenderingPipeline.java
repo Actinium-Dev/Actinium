@@ -915,6 +915,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     @Override
+    public boolean shouldDisableFrustumCulling() {
+        return !this.packDirectives.shouldUseFrustumCulling();
+    }
+
+    @Override
     public boolean shouldDisableDirectionalShading() {
         return !oldLighting;
     }

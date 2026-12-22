@@ -171,6 +171,11 @@ public final class SectionLattice {
     // read by ShadowOcclusionCuller on the same search thread.
     long[] visibleCells = new long[0];
     int visibleCount;
+    private long[] shadowReceiverVisitState;
+    private @Nullable ShadowReceiverSearch pendingShadowReceiverSearch;
+
+    private record ShadowReceiverSearch(float distance, boolean useOcclusionCulling, boolean allowFrustumClamping) {
+    }
 
     // The complete world height plus one sentinel cell at each vertical edge.
     private final int worldDimY;
@@ -592,10 +597,11 @@ public final class SectionLattice {
                                           boolean useOcclusionCulling,
                                           boolean allowFrustumClamping,
                                           int frame) {
-        // Only a lattice that serves a shadow pass has a consumer for the root set, and recording it costs a store
-        // per visible cell. Without shaders there is nobody to read it, so the search does not build it.
-        this.culler.findVisible(visitor, viewport, this.visitState, searchDistance, numRegions,
-                useOcclusionCulling, allowFrustumClamping, this.shadowCuller != null, frame);
+        boolean bypassFrustum = viewport.bypassesTerrainFrustumCulling();
+        this.pendingShadowReceiverSearch = bypassFrustum && this.shadowCuller != null
+                ? new ShadowReceiverSearch(searchDistance, useOcclusionCulling, allowFrustumClamping) : null;
+        this.culler.findVisible(visitor, viewport.terrainSearchViewport(), this.visitState, searchDistance, numRegions,
+                useOcclusionCulling, allowFrustumClamping && !bypassFrustum, this.shadowCuller != null && !bypassFrustum, frame);
 
         return this.snapshot(this.visitState, this.mainSnapshotBuffers);
     }
@@ -630,11 +636,25 @@ public final class SectionLattice {
                                                 int numRegions,
                                                 @Nullable Vector3fc lightVector,
                                                 int frame) {
+        return this.findShadowVisible(visitor, null, viewport, searchDistance, numRegions, lightVector, frame);
+    }
+
+    /** Uses the player's camera to collect receivers on demand for an active receiver-driven shadow search. */
+    public VisibilitySnapshot findShadowVisible(OcclusionCuller.Visitor visitor,
+                                                 @Nullable Viewport playerViewport,
+                                                 Viewport viewport,
+                                                 float searchDistance,
+                                                 int numRegions,
+                                                 @Nullable Vector3fc lightVector,
+                                                 int frame) {
         if (this.shadowCuller == null) {
             throw new IllegalStateException("Lattice was not created with shadow pass support");
         }
 
         if (lightVector != null) {
+            if (this.pendingShadowReceiverSearch != null) {
+                this.collectShadowReceivers(playerViewport, numRegions, frame);
+            }
             this.shadowCuller.findVisible(visitor, viewport, searchDistance, numRegions,
                     lightVector.x(), lightVector.y(), lightVector.z(), frame);
         } else {
@@ -643,6 +663,26 @@ public final class SectionLattice {
         }
 
         return this.snapshot(this.shadowVisitState, this.shadowSnapshotBuffers);
+    }
+
+    private void collectShadowReceivers(@Nullable Viewport playerViewport, int numRegions, int frame) {
+        if (playerViewport == null) {
+            throw new IllegalStateException("Receiver-driven shadow search requires the player viewport");
+        }
+        if (this.shadowReceiverVisitState == null || this.shadowReceiverVisitState.length != this.visitState.length) {
+            this.shadowReceiverVisitState = new long[this.visitState.length];
+        }
+
+        // Reset stamps because the main and shadow frame sequences can coincide in direct lattice searches.
+        for (int i = 0; i < this.visitState.length; i++) {
+            this.shadowReceiverVisitState[i] = this.visitState[i] == SENTINEL ? SENTINEL : INITIAL;
+        }
+
+        ShadowReceiverSearch search = this.pendingShadowReceiverSearch;
+        this.culler.findVisible((index, region, section, x, y, z, metadata, visible) -> {},
+                playerViewport, this.shadowReceiverVisitState, search.distance(), numRegions,
+                search.useOcclusionCulling(), search.allowFrustumClamping(), true, frame);
+        this.pendingShadowReceiverSearch = null;
     }
 
     /**

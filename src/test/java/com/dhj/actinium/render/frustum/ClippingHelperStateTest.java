@@ -50,6 +50,24 @@ class ClippingHelperStateTest {
     }
 
     @Test
+    void capturedViewportKeepsItsProjectionAndPlanesAfterCameraTurns() {
+        ClippingHelperState state = new ClippingHelperState();
+        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(70), 1, 0.05f, 128);
+        state.update(projection, new Matrix4f());
+        Viewport receivers = state.createViewport(0, 64, 0).withTerrainFrustumCullingDisabled();
+
+        Matrix4f nextProjection = new Matrix4f().perspective((float) Math.toRadians(90), 1, 0.05f, 128);
+        state.update(nextProjection, new Matrix4f().rotationY((float) Math.PI));
+        Viewport nextView = state.createViewport(0, 64, 0);
+
+        assertTrue(receivers.isBoxVisible(0, 64, -24, 1.0f));
+        assertFalse(receivers.isBoxVisible(0, 64, 24, 1.0f));
+        assertFalse(nextView.isBoxVisible(0, 64, -24, 1.0f));
+        assertTrue(nextView.isBoxVisible(0, 64, 24, 1.0f));
+        assertEquals(projection, receivers.getVpMatrix());
+    }
+
+    @Test
     void thirdPersonFarPlaneAppliesCameraRetreatOnceAndRefreshesWithMatrices() {
         ClippingHelperState state = new ClippingHelperState();
         Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(70), 1, 0.05f, 128);

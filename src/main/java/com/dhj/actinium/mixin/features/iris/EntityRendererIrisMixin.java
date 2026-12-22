@@ -396,7 +396,14 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/ICamera;setPosition(DDD)V", shift = At.Shift.AFTER)
     )
-    private void actinium$checkAfterFrustumPosition(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+    private void actinium$checkAfterFrustumPosition(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci,
+                                                   @Local ICamera camera) {
+        if (RenderWorldRecursionGuard.isMainView() && Iris.enabled) {
+            WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+            if (pipeline != null && pipeline.shouldDisableFrustumCulling()) {
+                RenderWorldRecursionGuard.bypassFrustumFor(camera);
+            }
+        }
         IrisGlDebug.recordWorldPassStage("culling-to-sky-fog");
     }
 
