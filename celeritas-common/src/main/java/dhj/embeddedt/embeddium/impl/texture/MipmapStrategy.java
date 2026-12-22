@@ -25,8 +25,12 @@ public enum MipmapStrategy {
 
     /** Selects foliage only for leaf sprites whose frames use binary alpha. */
     public static MipmapStrategy choose(String path, SpriteTransparencyLevel transparency) {
-        return transparency == SpriteTransparencyLevel.TRANSPARENT
-                && path.substring(path.lastIndexOf('/') + 1).contains("leaves") ? FOLIAGE : DEFAULT;
+        return transparency == SpriteTransparencyLevel.TRANSPARENT && isLeafSprite(path) ? FOLIAGE : DEFAULT;
+    }
+
+    /** Leaf names also identify translucent leaves that use the loader's regular blend. */
+    public static boolean isLeafSprite(String path) {
+        return path.indexOf("leaves", path.lastIndexOf('/') + 1) >= 0;
     }
 
     /** Assigns an RGB color to fully transparent pixels so filtering does not introduce black fringes. */
