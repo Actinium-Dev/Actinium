@@ -3,6 +3,7 @@ package com.dhj.actinium.render.terrain;
 import com.dhj.actinium.api.render.terrain.TerrainProjection;
 import dhj.embeddedt.embeddium.impl.render.chunk.*;
 import lombok.Getter;
+import net.coderbot.iris.Iris;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.tileentity.TileEntity;
@@ -158,13 +159,9 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean shouldUseOcclusionCulling(Viewport positionedViewport, boolean spectator) {
-        // Shadow casters can lie outside the terrain reachable from the player's view.
-        if (ShaderProviderHolder.isShadowPass()) {
-            return false;
-        }
-
         Minecraft client = Minecraft.getMinecraft();
-        if (!client.renderChunksMany) {
+        var pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
+        if (!client.renderChunksMany || pipeline != null && pipeline.shouldDisableOcclusionCulling()) {
             return false;
         }
 

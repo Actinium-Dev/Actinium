@@ -84,6 +84,11 @@ public interface WorldRenderingPipeline {
 	boolean shouldRenderSkyDisc();
 	boolean shouldRenderWeather();
 	boolean shouldRenderWeatherParticles();
+
+    /** Whether this pack needs sections behind occluders to remain in the main terrain list. */
+    default boolean shouldDisableOcclusionCulling() {
+        return false;
+    }
 	boolean shouldWriteRainAndSnowToDepthBuffer();
 	boolean shouldRenderParticlesBeforeDeferred();
 
