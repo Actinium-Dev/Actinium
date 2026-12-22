@@ -16,6 +16,7 @@ import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.features.FeatureFlags;
+import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.ViewportData;
@@ -139,6 +140,7 @@ public class ShadowCompositeRenderer {
 
             GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
 
+            pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
             pass.drawBuffers = drawBuffers;
             pass.stageReadsFromAlt = flipped;
             pass.framebuffer = framebuffer;
@@ -215,6 +217,7 @@ public class ShadowCompositeRenderer {
     }
 
     public void renderAll() {
+        BlendModeOverride.restore();
         GLStateManager.disableBlend();
 
         FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
@@ -262,12 +265,28 @@ public class ShadowCompositeRenderer {
                             (int) scaledWidth, (int) scaledHeight, customUniforms);
                     }
                     renderPass.framebuffer.bind();
-                    renderPass.program.use();
-                    ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-
-                    this.customUniforms.push(renderPass.program);
-
-                    quad.renderQuad();
+                    Throwable drawFailure = null;
+                    try {
+                        if (renderPass.blendModeOverride != null) {
+                            renderPass.blendModeOverride.apply();
+                        }
+                        renderPass.program.use();
+                        ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+                        this.customUniforms.push(renderPass.program);
+                        quad.renderQuad();
+                    } catch (RuntimeException | Error failure) {
+                        drawFailure = failure;
+                        throw failure;
+                    } finally {
+                        if (renderPass.blendModeOverride != null) {
+                            try {
+                                BlendModeOverride.restore();
+                            } catch (RuntimeException | Error cleanup) {
+                                if (drawFailure == null) throw cleanup;
+                                if (cleanup != drawFailure) drawFailure.addSuppressed(cleanup);
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -422,6 +441,7 @@ public class ShadowCompositeRenderer {
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         ViewportData viewportScale;
+        @Nullable BlendModeOverride blendModeOverride;
         ComputeProgram[] computes;
         @Nullable ComputeProgram preRasterCompute;
         @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
