@@ -285,21 +285,11 @@ public class ShadowRenderer {
 		final ImmutableList<PackShadowDirectives.DepthSamplingSettings> depthSamplingSettings =
 			shadowDirectives.getDepthSamplingSettings();
 
-		final ImmutableList<PackShadowDirectives.SamplingSettings> colorSamplingSettings =
-			shadowDirectives.getColorSamplingSettings();
-
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE4);
 
 		configureDepthSampler(targets.getDepthTexture().getTextureId(), depthSamplingSettings.get(0));
 
 		configureDepthSampler(targets.getDepthTextureNoTranslucents().getTextureId(), depthSamplingSettings.get(1));
-
-		for (int i = 0; i < Math.min(colorSamplingSettings.size(), targets.getNumColorTextures()); i++) {
-			if (targets.get(i) == null) continue;
-			int glTextureId = targets.get(i).getMainTexture();
-
-			configureSampler(glTextureId, colorSamplingSettings.get(i));
-		}
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
@@ -344,6 +334,7 @@ public class ShadowRenderer {
             MipmapPass mipmapPass = (MipmapPass) mipmapPassesArray[mipmapPassIndex];
 			setupMipmappingForTexture(mipmapPass.getTexture(), mipmapPass.getTargetFilteringMode());
 		}
+		targets.generateMainColorMipmaps();
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
