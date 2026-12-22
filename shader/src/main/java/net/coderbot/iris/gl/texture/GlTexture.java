@@ -1,9 +1,11 @@
 package net.coderbot.iris.gl.texture;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
+import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
+import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
@@ -11,22 +13,23 @@ import org.lwjgl.opengl.GL14;
 import java.nio.ByteBuffer;
 import java.util.function.IntSupplier;
 
-import org.lwjgl.BufferUtils;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-
 public class GlTexture extends GlObject implements TextureAccess {
+	private static final PixelStoreState RAW_UNPACK = PixelStoreState.DEFAULT.with(GL11.GL_UNPACK_ALIGNMENT, 1);
 	private final TextureType target;
 
 	public GlTexture(TextureType target, int sizeX, int sizeY, int sizeZ, int internalFormat, int format, int pixelType, byte[] pixels, TextureFilteringData filteringData) {
 		this.setHandle(GLSMTextures.glGenTextures());
 		bindTextureForSetup(target.getGlType(), handle());
 
-		TextureUploadHelper.resetTextureUploadState();
-
 		final ByteBuffer buffer = BufferUtils.createByteBuffer(pixels.length);
 		buffer.put(pixels);
 		buffer.flip();
-		target.apply(this.handle(), sizeX, sizeY, sizeZ, internalFormat, format, pixelType, buffer);
+		GLSMTextures.forcePixelUnpackState(RAW_UNPACK);
+		try {
+			target.apply(this.handle(), sizeX, sizeY, sizeZ, internalFormat, format, pixelType, buffer);
+		} finally {
+			GLSMTextures.restorePixelUnpackState(RAW_UNPACK);
+		}
 
 		final int texture = this.handle();
 

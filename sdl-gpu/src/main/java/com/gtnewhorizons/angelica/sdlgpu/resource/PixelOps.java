@@ -139,17 +139,7 @@ public final class PixelOps {
     }
 
     public static int glPixelSize(int format, int type) {
-        final int packed = GLTypes.packedTexelBytes(type);
-        if (packed != 0) return packed;
-        final int components = switch (format) {
-            case GL11.GL_RED, GL11.GL_GREEN, GL11.GL_BLUE, GL11.GL_ALPHA, GL11.GL_LUMINANCE,
-                 GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
-                 GL11.GL_DEPTH_COMPONENT, GL11.GL_STENCIL_INDEX -> 1;
-            case GL11.GL_LUMINANCE_ALPHA, GL30.GL_RG, GL30.GL_RG_INTEGER -> 2;
-            case GL11.GL_RGB, GL12.GL_BGR, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER -> 3;
-            default -> 4;
-        };
-        return components * GLTypes.sizeBytes(type);
+        return GLTypes.pixelBytes(format, type);
     }
 
     public static int alignedRowStride(int rowPixels, int pixelBytes, int alignment) {
@@ -316,8 +306,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src, int width, int height) {
         if (src == null) return null;
-        if (Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, null, null);
+        if (ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, null, null);
         if (dstSdlFormat == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) return prepareRgb10A2Upload(format, type, src, width, height);
         final boolean storageBgra = isBgraSdlFormat(dstSdlFormat);
         final ByteBuffer expanded = expandToRGBA(format, src, width, height);
@@ -331,8 +321,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src,
         int width, int height, ContextState.PixelStoreState ps) {
-        if (src != null && Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, ps, null);
+        if (src != null && ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, null);
         if (src == null || ps == null || ps.isDefault()) {
             return prepareUploadBuffer(format, type, dstSdlFormat, src, width, height);
         }
@@ -362,8 +352,8 @@ public final class PixelOps {
         int width, int height, ContextState.PixelStoreState ps, NumericBuffer inputView,
         IntFunction<NumericBuffer> destination) {
         if (src == null) return null;
-        if (Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, ps, destination);
+        if (ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, destination);
         final boolean unpack = ps != null && !ps.isDefault();
         final int channels;
         final boolean alphaOnly;

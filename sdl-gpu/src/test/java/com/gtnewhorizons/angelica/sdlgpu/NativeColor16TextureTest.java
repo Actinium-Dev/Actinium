@@ -1,9 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -20,6 +25,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDLInit;
@@ -28,6 +34,8 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -35,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 @Tag("sdl-gpu-device")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class NativeColor16TextureTest {
+    private static final PixelStoreState TIGHT_UNPACK = PixelStoreState.DEFAULT.with(GL11.GL_UNPACK_ALIGNMENT, 1);
     private SDLGPURenderBackend backend;
     private final List<Integer> textures = new ArrayList<>();
     private final List<Integer> programs = new ArrayList<>();
@@ -284,6 +293,128 @@ class NativeColor16TextureTest {
         } finally {
             backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
             backend.pixelStorei(GL12.GL_PACK_SKIP_IMAGES, 0);
+        }
+    }
+
+    @ParameterizedTest(name = "texture target {0}")
+    @ValueSource(ints = {GL11.GL_TEXTURE_1D, GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_3D, GL31.GL_TEXTURE_RECTANGLE})
+    void packedFloatClientUploadsPreserveRgb(int target) {
+        int[] r11 = {
+            0x3e0 | (0x380 << 11) | (0x1a0 << 22),
+            0x300 | (0x400 << 11) | (0x210 << 22),
+            0x3a0 | (0x340 << 11) | (0x220 << 22),
+            0x400 | (0x3d0 << 11) | (0x1b0 << 22)
+        };
+        float[][] r11Colors = {
+            {1.5f, 0.5f, 0.25f, 1f}, {0.125f, 2f, 3f, 1f},
+            {0.75f, 0.25f, 4f, 1f}, {2f, 1.25f, 0.375f, 1f}
+        };
+        int[] rgb9 = {
+            64 | (128 << 9) | (256 << 18) | (16 << 27),
+            384 | (96 << 9) | (192 << 18) | (16 << 27),
+            384 | (32 << 9) | (256 << 18) | (17 << 27),
+            256 | (384 << 9) | (64 << 18) | (15 << 27)
+        };
+        float[][] rgb9Colors = {
+            {0.25f, 0.5f, 1f, 1f}, {1.5f, 0.375f, 0.75f, 1f},
+            {3f, 0.25f, 2f, 1f}, {0.5f, 0.75f, 0.125f, 1f}
+        };
+        assertAll(
+            () -> assertPackedFloatUpload(target, GL30.GL_R11F_G11F_B10F, GL30.GL_UNSIGNED_INT_10F_11F_11F_REV, r11, r11Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_RGBA16F, GL30.GL_UNSIGNED_INT_10F_11F_11F_REV, r11, r11Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_RGB32F, GL30.GL_UNSIGNED_INT_10F_11F_11F_REV, r11, r11Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_RGB9_E5, GL30.GL_UNSIGNED_INT_5_9_9_9_REV, rgb9, rgb9Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_R11F_G11F_B10F, GL30.GL_UNSIGNED_INT_5_9_9_9_REV, rgb9, rgb9Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_RGBA16F, GL30.GL_UNSIGNED_INT_5_9_9_9_REV, rgb9, rgb9Colors),
+            () -> assertPackedFloatUpload(target, GL30.GL_RGBA32F, GL30.GL_UNSIGNED_INT_5_9_9_9_REV, rgb9, rgb9Colors)
+        );
+    }
+
+    private void assertPackedFloatUpload(int target, int internalFormat, int type, int[] words, float[][] expected) {
+        int height = target == GL11.GL_TEXTURE_1D ? 1 : 2;
+        int depth = target == GL12.GL_TEXTURE_3D ? 2 : 1;
+        int texels = height * depth;
+        ByteBuffer input = BufferUtils.createByteBuffer(texels * Integer.BYTES);
+        for (int i = 0; i < texels; i++) input.putInt(words[i]);
+        input.flip();
+        int texture = GLSMTextures.glGenTextures();
+        GLSMTextures.forcePixelUnpackState(TIGHT_UNPACK);
+        try {
+            switch (target) {
+                case GL11.GL_TEXTURE_1D -> RenderSystem.texImage1D(texture, target, 0, internalFormat, 1, 0, GL11.GL_RGB, type, input);
+                case GL11.GL_TEXTURE_2D, GL31.GL_TEXTURE_RECTANGLE ->
+                    RenderSystem.texImage2D(texture, target, 0, internalFormat, 1, height, 0, GL11.GL_RGB, type, input);
+                case GL12.GL_TEXTURE_3D ->
+                    RenderSystem.texImage3D(texture, target, 0, internalFormat, 1, height, depth, 0, GL11.GL_RGB, type, input);
+                default -> throw new IllegalArgumentException("Unexpected texture target " + target);
+            }
+            assertFloatTexturePixels(target, texels, expected, "internal format 0x" + Integer.toHexString(internalFormat)
+                + ", upload type 0x" + Integer.toHexString(type));
+        } finally {
+            GLSMTextures.restorePixelUnpackState(TIGHT_UNPACK);
+            GLSMTextures.glBindTexture(target, 0);
+            GLSMTextures.glDeleteTextures(texture);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL30.GL_RGB16F, GL30.GL_R11F_G11F_B10F})
+    void tightlyPackedRgbHalfFloatClientUploadPreservesBothRows(int internalFormat) {
+        float[][] colors = {
+            {0.25f, 0.5f, 1f, 1f}, {0.5f, 1f, 2f, 1f}, {1f, 2f, 4f, 1f},
+            {4f, 2f, 1f, 1f}, {2f, 1f, 0.5f, 1f}, {1f, 0.5f, 0.25f, 1f}
+        };
+        ByteBuffer input = BufferUtils.createByteBuffer(colors.length * 3 * Short.BYTES);
+        for (float[] color : colors) {
+            for (int channel = 0; channel < 3; channel++) input.putShort(Float.floatToFloat16(color[channel]));
+        }
+        input.flip();
+        int texture = GLSMTextures.glGenTextures();
+        GLSMTextures.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 8);
+        GLSMTextures.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 1);
+        try {
+            GLSMTextures.forcePixelUnpackState(TIGHT_UNPACK);
+            try {
+                RenderSystem.texImage2D(texture, GL11.GL_TEXTURE_2D, 0, internalFormat, 3, 2, 0, GL11.GL_RGB, GL30.GL_HALF_FLOAT, input);
+            } finally {
+                GLSMTextures.restorePixelUnpackState(TIGHT_UNPACK);
+            }
+            assertEquals(8, backend.getInteger(GL11.GL_UNPACK_ALIGNMENT));
+            assertEquals(1, backend.getInteger(GL11.GL_UNPACK_SKIP_ROWS));
+            assertFloatTexturePixels(GL11.GL_TEXTURE_2D, colors.length, colors, "tightly packed RGB half-floats");
+        } finally {
+            GLSMTextures.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+            GLSMTextures.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GLSMTextures.glDeleteTextures(texture);
+        }
+    }
+
+    @Test
+    void rgb9e5QuantizesFloatInputTogetherAndDiscardsAlpha() {
+        int texture = GLSMTextures.glGenTextures();
+        ByteBuffer input = BufferUtils.createByteBuffer(4 * Float.BYTES);
+        input.putFloat(-1f).putFloat(0.01f).putFloat(2f).putFloat(0.25f).flip();
+        try {
+            RenderSystem.texImage2D(texture, GL11.GL_TEXTURE_2D, 0, GL30.GL_RGB9_E5, 1, 1, 0, GL11.GL_RGBA, GL11.GL_FLOAT, input);
+            assertFloatTexturePixels(GL11.GL_TEXTURE_2D, 1, new float[][] {{0f, 0.0078125f, 2f, 1f}}, "RGB9_E5");
+
+            RenderSystem.texImage2D(texture, GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA32F, 1, 1, 0, GL11.GL_RGBA, GL11.GL_FLOAT, input);
+            assertFloatTexturePixels(GL11.GL_TEXTURE_2D, 1, new float[][] {{-1f, 0.01f, 2f, 0.25f}}, "RGBA32F");
+        } finally {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GLSMTextures.glDeleteTextures(texture);
+        }
+    }
+
+    private void assertFloatTexturePixels(int target, int texels, float[][] expected, String description) {
+        ByteBuffer output = BufferUtils.createByteBuffer(texels * 4 * Float.BYTES);
+        GLSMTextures.glGetTexImage(target, 0, GL11.GL_RGBA, GL11.GL_FLOAT, output);
+        var channels = output.asFloatBuffer();
+        float[] actual = new float[4];
+        for (int i = 0; i < texels; i++) {
+            channels.get(i * actual.length, actual);
+            assertArrayEquals(expected[i], actual, description + ", texel " + i);
         }
     }
 

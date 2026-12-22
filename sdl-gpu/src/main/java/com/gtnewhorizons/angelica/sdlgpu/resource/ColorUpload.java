@@ -12,21 +12,24 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.function.IntFunction;
 
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 
-/** Encodes client color components in the physical 16-bit texture layout. */
-final class Color16Upload {
+/** Encodes client color components into the SDL texture layout. */
+final class ColorUpload {
     private static final ByteOrder NATIVE = ByteOrder.nativeOrder();
     private static final ByteOrder SWAPPED = NATIVE == ByteOrder.LITTLE_ENDIAN ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN;
 
-    private Color16Upload() {}
+    private ColorUpload() {}
 
     static boolean supports(int storage) {
-        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+            || storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT || storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
     }
 
-    static ByteBuffer convert(int format, int type, int storage, boolean opaque, ByteBuffer source,
+    static ByteBuffer convert(int format, int type, int storage, int internalFormat, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store, IntFunction<NumericBuffer> workspace) {
         PixelPack.validate(format, type);
         final int[] channels = switch (format) {
@@ -44,7 +47,11 @@ final class Color16Upload {
             default -> throw new IllegalArgumentException("Invalid color upload format 0x" + Integer.toHexString(format));
         };
         final boolean half = storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-        final int count = half ? 4 : 2;
+        final boolean r11 = storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+        final boolean float32 = storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+        final boolean rgb9 = internalFormat == GL30.GL_RGB9_E5;
+        final boolean opaque = rgb9 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
+        final int outputTexelBytes = PixelOps.sdlFormatTexelBytes(storage);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
         final int alignment = store == null ? 4 : store.unpackAlignment;
         final int rowLength = store != null && store.unpackRowLength > 0 ? store.unpackRowLength : width;
@@ -54,13 +61,17 @@ final class Color16Upload {
         final long rowOffset = store == null ? 0L : (long) store.unpackSkipRows * stride + (long) store.unpackSkipPixels * pixelBytes;
         final long imageOffset = volume && store != null ? Math.multiplyExact((long) store.unpackSkipImages, sliceBytes) : 0L;
         final long base = Math.addExact(source.position() + rowOffset, imageOffset);
-        final int bytes = Math.multiplyExact(Math.multiplyExact(width, height), Math.multiplyExact(depth, count * 2));
+        final int bytes = Math.multiplyExact(Math.multiplyExact(width, height), Math.multiplyExact(depth, outputTexelBytes));
         if (bytes > 0 && Math.addExact(base, Math.addExact(Math.multiplyExact(depth - 1L, sliceBytes),
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
-        final boolean sameComponents = half ? !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT
-            : format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+        final boolean sameComponents = switch (storage) {
+            case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT;
+            case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> format == GL11.GL_RGB && type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
+            case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_FLOAT;
+            default -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+        };
         if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
             && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
         final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
@@ -70,11 +81,32 @@ final class Color16Upload {
         for (int z = 0; z < depth; z++) {
             for (int y = 0; y < height; y++) {
                 int pixel = Math.toIntExact(base + z * sliceBytes + (long) y * stride);
-                for (int x = 0; x < width; x++, pixel += pixelBytes) {
-                    for (int c = 0; c < count; c++) {
-                        final int index = opaque && c == 3 ? ONE : channels[c];
-                        output.putShort(destination, encode(input, pixel, type, index, half));
-                        destination += Short.BYTES;
+                for (int x = 0; x < width; x++, pixel += pixelBytes, destination += outputTexelBytes) {
+                    if (r11) {
+                        int texel = type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV ? input.getInt(pixel) : PixelPack.floatToR11G11B10(
+                            (float) component(input, pixel, type, channels[0]),
+                            (float) component(input, pixel, type, channels[1]),
+                            (float) component(input, pixel, type, channels[2]));
+                        output.putInt(destination, texel);
+                    } else if (rgb9) {
+                        int texel = type == GL30.GL_UNSIGNED_INT_5_9_9_9_REV ? input.getInt(pixel) : PixelPack.floatToRgb9e5(
+                            (float) component(input, pixel, type, channels[0]),
+                            (float) component(input, pixel, type, channels[1]),
+                            (float) component(input, pixel, type, channels[2]));
+                        for (int c = 0; c < 3; c++) {
+                            output.putShort(destination + c * Short.BYTES, (short) PixelPack.floatToHalf(PixelPack.rgb9e5Component(texel, c)));
+                        }
+                        output.putShort(destination + 3 * Short.BYTES, (short) PixelPack.floatToHalf(1f));
+                    } else if (float32) {
+                        for (int c = 0; c < 4; c++) {
+                            final int index = opaque && c == 3 ? ONE : channels[c];
+                            output.putFloat(destination + c * Float.BYTES, (float) component(input, pixel, type, index));
+                        }
+                    } else {
+                        for (int c = 0; c < outputTexelBytes / Short.BYTES; c++) {
+                            final int index = opaque && c == 3 ? ONE : channels[c];
+                            output.putShort(destination + c * Short.BYTES, encode(input, pixel, type, index, half));
+                        }
                     }
                 }
             }
@@ -95,7 +127,13 @@ final class Color16Upload {
         if (half && type == GL30.GL_HALF_FLOAT || !half && type == GL11.GL_UNSIGNED_SHORT)
             return src.getShort(pixel + index * 2);
 
-        final double value = switch (type) {
+        final double value = component(src, pixel, type, index);
+        return (short) (half ? PixelPack.floatToHalf((float) value) : Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0));
+    }
+
+    private static double component(ByteBuffer src, int pixel, int type, int index) {
+        if (index < 0) return index == ONE ? 1.0 : 0.0;
+        return switch (type) {
             case GL11.GL_BYTE -> Math.max(-1.0, src.get(pixel + index) / 127.0);
             case GL11.GL_UNSIGNED_BYTE -> Byte.toUnsignedInt(src.get(pixel + index)) / 255.0;
             case GL11.GL_SHORT -> Math.max(-1.0, src.getShort(pixel + index * 2) / 32767.0);
@@ -108,10 +146,7 @@ final class Color16Upload {
                 final int bits = src.getInt(pixel);
                 yield index == 2 ? PixelPack.uf10ToFloat(bits >>> 22) : PixelPack.uf11ToFloat((bits >>> (11 * index)) & 2047);
             }
-            case GL30.GL_UNSIGNED_INT_5_9_9_9_REV -> {
-                final int bits = src.getInt(pixel);
-                yield Math.scalb((double) ((bits >>> (9 * index)) & 511), (bits >>> 27) - 24);
-            }
+            case GL30.GL_UNSIGNED_INT_5_9_9_9_REV -> PixelPack.rgb9e5Component(src.getInt(pixel), index);
             default -> {
                 final int word = switch (GLTypes.packedTexelBytes(type)) {
                     case 1 -> Byte.toUnsignedInt(src.get(pixel));
@@ -123,6 +158,5 @@ final class Color16Upload {
                 yield ((word >>> PixelPack.packedShift(type, index)) & mask) / (double) mask;
             }
         };
-        return (short) (half ? PixelPack.floatToHalf((float) value) : Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0));
     }
 }

@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.stream.JsonReader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -19,7 +20,10 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
@@ -491,15 +495,12 @@ public class ShaderPack {
 		if (definition instanceof TextureDefinition.RawDefinition rawDef) {
 			return readRawTexture(root, rawDef);
 		} else {
-			// PNG definition - use the path-based method
 			return readTexture(root, definition.getName());
 		}
 	}
 
-	/**
-	 * Reads a raw texture from a RawDefinition.
-	 */
-	private CustomTextureData readRawTexture(Path root, TextureDefinition.RawDefinition rawDef) throws IOException {
+	static CustomTextureData readRawTexture(Path root, TextureDefinition.RawDefinition rawDef) throws IOException {
+		int required = rawTextureSize(rawDef);
 		String path = rawDef.getName();
 
 		if (path.startsWith("/")) {
@@ -531,6 +532,9 @@ public class ShaderPack {
 		}
 
 		byte[] content = Files.readAllBytes(root.resolve(path));
+		if (content.length < required) {
+			throw new IOException("Custom texture " + rawDef.getName() + " has " + content.length + " bytes, but its size and format need " + required);
+		}
 		TextureFilteringData filteringData = new TextureFilteringData(blur, clamp);
 
 		return switch (rawDef.getTarget()) {
@@ -547,6 +551,28 @@ public class ShaderPack {
 					rawDef.getInternalFormat(), rawDef.getFormat(), rawDef.getPixelType(),
 					rawDef.getSizeX(), rawDef.getSizeY());
 		};
+	}
+
+	private static int rawTextureSize(TextureDefinition.RawDefinition definition) throws IOException {
+		int width = definition.getSizeX();
+		int height = definition.getTarget() == TextureType.TEXTURE_1D ? 1 : definition.getSizeY();
+		int depth = definition.getTarget() == TextureType.TEXTURE_3D ? definition.getSizeZ() : 1;
+		if (width <= 0 || height <= 0 || depth <= 0) {
+			throw new IOException("Custom texture " + definition.getName() + " has invalid dimensions: " + width + "x" + height + "x" + depth);
+		}
+
+		PixelType type = definition.getPixelType();
+		PixelFormat format = definition.getFormat();
+		if ((type == PixelType.UNSIGNED_INT_10F_11F_11F_REV || type == PixelType.UNSIGNED_INT_5_9_9_9_REV) && format != PixelFormat.RGB) {
+			throw new IOException("Custom texture " + definition.getName() + " requires RGB for " + type);
+		}
+
+		long pixelsPerSlice = (long) width * height;
+		long bytesAcrossSlices = (long) depth * GLTypes.pixelBytes(format.getGlFormat(), type.getGlFormat());
+		if (pixelsPerSlice > Integer.MAX_VALUE / bytesAcrossSlices) {
+			throw new IOException("Custom texture " + definition.getName() + " exceeds the supported byte count");
+		}
+		return (int) (pixelsPerSlice * bytesAcrossSlices);
 	}
 
 	/**
@@ -602,7 +628,7 @@ public class ShaderPack {
 		return customTextureData;
 	}
 
-	private JsonObject loadMcMeta(Path mcMetaPath) throws IOException, JsonParseException {
+	private static JsonObject loadMcMeta(Path mcMetaPath) throws IOException, JsonParseException {
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(mcMetaPath), StandardCharsets.UTF_8))) {
 			JsonReader jsonReader = new JsonReader(reader);
 			return GSON.getAdapter(JsonObject.class).read(jsonReader);
