@@ -9,7 +9,9 @@ import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.compat.dh.DHCompat;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
@@ -73,6 +75,7 @@ public final class CommonUniforms {
             HardcodedCustomUniforms.addHardcodedCustomUniforms(uniforms, updateNotifier);
         }
 
+        addTextureFilteringUniforms(uniforms);
         CommonUniforms.generalCommonUniforms(uniforms, updateNotifier, directives);
     }
 
@@ -174,6 +177,21 @@ public final class CommonUniforms {
 			.uniform1f(PER_FRAME, "dhNearPlane", DHCompat::getNearPlane)
 			.uniform1i(PER_FRAME, "dhRenderDistance", DHCompat::getRenderDistance);
 	}
+
+    // Iris exposes the global terrain quality policy to every program, including fullscreen passes.
+    static void addTextureFilteringUniforms(UniformHolder uniforms) {
+        uniforms.uniform1i(PER_FRAME, "anisotropicFiltering", CommonUniforms::getAnisotropicFiltering);
+        // Active shader packs use native terrain sampling without the built-in RGSS variant.
+        uniforms.uniform1i(PER_FRAME, "textureFilteringMode", () -> getAnisotropicFiltering() > 0 ? 2 : 0);
+    }
+
+    private static int getAnisotropicFiltering() {
+        if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+            int anisotropy = provider.getTerrainQualityAnisotropy();
+            return anisotropy > 1 ? anisotropy : 0;
+        }
+        return 0;
+    }
 
     private static boolean isOnGround() {
         return client.player != null && client.player.onGround;
