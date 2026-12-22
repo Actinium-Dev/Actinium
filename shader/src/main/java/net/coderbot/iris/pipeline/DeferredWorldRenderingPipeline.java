@@ -2750,12 +2750,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         setPhase(WorldRenderingPhase.SKY);
 
-        // Render our horizon box before actual sky rendering to avoid being broken by mods that do weird things
-        // while rendering the sky.
-        //
-        // A lot of dimension mods touch sky rendering, FabricSkyboxes injects at HEAD and cancels, etc.
-
-        if (true/*skyType == DimensionSpecialEffects.SkyType.NORMAL*/) {
+        // Draw the horizon before dimension and mod sky renderers run.
+        if (shouldRenderSkyDisc) {
             GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
             GLSMDepthStencilAlpha.glDepthMask(false);
 
