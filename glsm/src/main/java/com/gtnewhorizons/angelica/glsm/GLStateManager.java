@@ -3839,6 +3839,8 @@ public class GLStateManager {
         final StateSet set = glCtx.attribSets[poppedDepth - 1];
         if ((set.restore & StateSet.R_TEXTURE) != 0) DeferredTextureBinding.consume();
         glCtx.exitCapture.popAttrib(set);
+        final boolean inspectFog = GLSMHooks.FOG_STATE_CHANGE.hasListeners();
+        boolean fogChanged = false;
         final boolean inspectAlpha = GLSMHooks.ALPHA_STATE_CHANGE.hasListeners()
             && ((glCtx.alphaState.cowDepths().claimedAt(poppedDepth) && set.contains(glCtx.alphaState.stackId()))
             || (glCtx.alphaTest.cowDepths().claimedAt(poppedDepth) && set.contains(glCtx.alphaTest.stackId())));
@@ -3889,7 +3891,12 @@ public class GLStateManager {
                         && textureState == glCtx.textures.getTextureUnitStates(textureState.getUnitIndex());
                     final boolean enabledBeforeRestore = trackTextureUnit && ((TextureUnitBooleanStateStack) cow).isEnabled();
                     final int slot = glCtx.depthsById[id].pop();
-                    if (slot >= 0) CowDispatch.restoreSlot(kind, cow, slot);
+                    if (slot >= 0) {
+                        if (inspectFog && (cow == glCtx.fogState || cow == glCtx.fogMode)) {
+                            fogChanged |= CowDispatch.slotChanged(kind, cow, slot);
+                        }
+                        CowDispatch.restoreSlot(kind, cow, slot);
+                    }
                     if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                         if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();
                         restoredTextureUnits.add(((TextureUnitBooleanStateStack) cow).getUnitIndex());
@@ -3935,6 +3942,9 @@ public class GLStateManager {
             }
         }
         DisplayListManager.liveStatePopped(poppedDepth);
+        if (fogChanged) {
+            GLSMHooks.FOG_STATE_CHANGE.post(GLSMHooks.fogStateChangeEvent);
+        }
     }
 
     /**
