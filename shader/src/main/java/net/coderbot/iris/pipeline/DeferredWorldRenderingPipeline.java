@@ -38,6 +38,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -95,6 +96,7 @@ import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ComputeSource;
+import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
@@ -105,6 +107,7 @@ import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
+import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
@@ -119,6 +122,7 @@ import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -279,6 +283,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private ChunkVoxelizationLayout voxelizationLayout;
     private GlUniformMatrix3f voxelizationNormalMatrix;
 
+    private final IdMap idMap;
+    private final BlockMaterialMapping.BlockIdMaps blockIdMaps;
+
     public DeferredWorldRenderingPipeline(ProgramSet programs) {
         Objects.requireNonNull(programs);
         this.adaptiveShadowBoundsStats = AdaptiveShadowBoundsStats.create(programs.getPack().getBufferObjects());
@@ -375,10 +382,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
             realtimeSettings::registerUniforms);
 
-        final BlockMaterialMapping.BlockIdMaps blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
-            programs.getPack().getIdMap().getBlockProperties(),
-            programs.getPack().getIdMap().getTagEntries(),
-            programs.getPack().getIdMap().hasLegacySection());
+        this.idMap = programs.getPack().getIdMap();
+        this.blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
+            idMap.getBlockProperties(), idMap.getTagEntries(), idMap.hasLegacySection());
         BlockRenderingSettings.INSTANCE.setBlockMetaMatches(blockIdMaps.blockMetaMap());
         BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
         BlockRenderingSettings.INSTANCE.setBlockTypeIds(BlockMaterialMapping.createBlockTypeMap(programs.getPack().getIdMap().getBlockRenderTypeMap()));
@@ -1714,6 +1720,27 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             isRenderingFullScreenPass,
             isPostChain,
             matched != null && matched.getProgram() != null ? matched.getProgram().getProgramId() : -1);
+    }
+
+    /** Looks up the material of a particle using the pack that built this pipeline. */
+    public Object2IntMap<NamespacedId> getParticleIdMap() {
+        return idMap.getParticleIdMap();
+    }
+
+    /** Looks up the source block for the second lane of a particle material. */
+    public int getParticleBlockId(IBlockState state) {
+        final var block = state.getBlock();
+        final var metas = blockIdMaps.blockMetaMap().get(block);
+        return metas == null ? -1 : BlockMaterialMapping.resolveId(metas, block.getMetaFromState(state));
+    }
+
+    /** The ordinary particle vertex format supplies both texture coordinates and lightmap. */
+    public boolean readsParticleMaterial() {
+        if (!isRenderingWorld || isRenderingFullScreenPass || isPostChain || (!isMainBound && !isRenderingShadow)) return false;
+        final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
+        final Pass pass = table.match(condition, inputsFor(condition, InputAvailability.of(true, true)));
+        final Program program = pass == null ? null : pass.getProgram();
+        return program != null && program.readsCurrentEntityAttribute();
     }
 
     public boolean supportsInstancing(Instancing kind) {

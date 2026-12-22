@@ -13,6 +13,7 @@ public final class Program extends GlResource {
 	private final ProgramUniforms uniforms;
 	private final ProgramSamplers samplers;
 	private final ProgramImages images;
+	private final boolean readsCurrentEntityAttribute;
 
 	@Nullable
 	private final RetainedPrograms.Sources sources;
@@ -25,6 +26,8 @@ public final class Program extends GlResource {
 		this.uniforms = uniforms;
 		this.samplers = samplers;
 		this.images = images;
+		this.readsCurrentEntityAttribute = RenderSystem.getAttribLocation(program, "mc_Entity") >= 0
+			|| RenderSystem.getAttribLocation(program, "iris_CurrentEntityAttribute") >= 0;
 
 		DepthColorStorage.registerOwnedProgram(program);
 	}
@@ -78,6 +81,11 @@ public final class Program extends GlResource {
 	@Deprecated
 	public int getProgramId() {
 		return getGlId();
+	}
+
+	/** Whether the linked program receives the per-draw material attribute. */
+	public boolean readsCurrentEntityAttribute() {
+		return readsCurrentEntityAttribute;
 	}
 
 	public int getActiveImages() {

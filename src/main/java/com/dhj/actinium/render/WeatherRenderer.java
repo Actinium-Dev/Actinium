@@ -22,6 +22,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.WeatherQuadMesh;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import com.gtnewhorizons.angelica.rendering.particles.ParticleIds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.GlStateManager;
@@ -238,6 +239,7 @@ public final class WeatherRenderer {
         mc.getTextureManager().bindTexture(texture);
         if (pipeline != null) {
             pipeline.bindInstancedVariant(Instancing.WEATHER);
+            ParticleIds.bindWeather(pipeline, texture);
         } else {
             GLSMPrograms.setFfpInstancing(Instancing.WEATHER);
         }

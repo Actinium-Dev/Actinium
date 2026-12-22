@@ -113,8 +113,14 @@ class AttributeTransformer {
 			transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
 			transformer.rename("gl_MultiTexCoord1", "iris_MultiTexCoord1");
 
+			if (!instancedVertex || weatherVertex) {
+				patchIntegerEntityInput(transformer);
+			}
+
 			if (instancedVertex) {
-				foldConstantAttribute(transformer, "mc_Entity", "-1.0", "vec2(-1.0, -1.0)", "vec3(-1.0, -1.0, 0.0)", "vec4(-1.0, -1.0, 0.0, 1.0)");
+				if (!particleVertex && !weatherVertex) {
+					foldConstantAttribute(transformer, "mc_Entity", "-1.0", "vec2(-1.0, -1.0)", "vec3(-1.0, -1.0, 0.0)", "vec4(-1.0, -1.0, 0.0, 1.0)");
+				}
 
 				final StringBuilder init = new StringBuilder(256).append("{ ");
 				if (sharedCubeVertex) {
@@ -126,6 +132,7 @@ class AttributeTransformer {
 					init.append(" iris_Color = iris_InstColor;");
 					init.append(" iris_MultiTexCoord0 = ").append(InstancedGlslHelpers.particleUv("iris_InstUv", "iris_ParticleCorner")).append(';');
 					init.append(" iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0);");
+					replaceEntityInput(transformer, "vec4(round(iris_InstParticleIds * 65535.0) - 1.0, 0.0, 1.0)");
 					assignMidTexCoord(transformer, init, "vec4((iris_InstUv.x + iris_InstUv.z) * 0.5, (iris_InstUv.y + iris_InstUv.w) * 0.5, 0.0, 1.0)");
 				} else if (projectedShadowVertex) {
 					init.append(ProjectedShadowGlsl.prologue("iris_", "iris_ShadowCorner",
@@ -161,6 +168,35 @@ class AttributeTransformer {
 				transformer.prependMain(init.toString());
 			}
 		}
+	}
+
+	private static void patchIntegerEntityInput(Transformer transformer) {
+		final int type = transformer.findType("mc_Entity");
+		if (type != GLSLLexer.INT && type != GLSLLexer.IVEC2 && type != GLSLLexer.IVEC3 && type != GLSLLexer.IVEC4) return;
+		transformer.injectVariable("layout(location = " + ProgramCreator.MC_ENTITY + ") in vec4 iris_CurrentEntityAttribute;");
+		replaceEntityInput(transformer, "iris_CurrentEntityAttribute");
+	}
+
+	private static void replaceEntityInput(Transformer transformer, String value) {
+		final int type = transformer.findType("mc_Entity");
+		if (type == 0) return;
+		final String token = switch (type) {
+			case GLSLLexer.FLOAT -> "float";
+			case GLSLLexer.INT -> "int";
+			case GLSLLexer.IVEC2 -> "ivec2";
+			case GLSLLexer.IVEC3 -> "ivec3";
+			case GLSLLexer.IVEC4 -> "ivec4";
+			default -> vecName(type);
+		};
+		if (token == null) throw new IllegalStateException("Unsupported mc_Entity type token " + type);
+		final String component = switch (type) {
+			case GLSLLexer.FLOAT, GLSLLexer.INT -> ".x";
+			case GLSLLexer.IVEC2 -> ".xy";
+			case GLSLLexer.IVEC3 -> ".xyz";
+			default -> swizzle(type);
+		};
+		transformer.replaceExpression("mc_Entity", token + "((" + value + ')' + component + ')');
+		transformer.removeVariable("mc_Entity");
 	}
 
 	private static void appendTemplateAtlasTexCoords(Transformer transformer, StringBuilder init) {

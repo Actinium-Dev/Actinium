@@ -42,6 +42,29 @@ class IdMapTest {
     }
 
     @Test
+    void preprocessesParticleIdsAndKeepsUnlistedNamesUnmapped() throws IOException {
+        final IdMap missingFile = new IdMap(tempDir, createOptions(), LEGACY_ENVIRONMENT);
+        Files.writeString(tempDir.resolve("particle.properties"), """
+            #ifdef ACTINIUM_TEST_DEFINE
+            particle.0 = minecraft:flame firework
+            particle.31 = minecraft:block \
+                minecraft:falling_dust
+            #endif
+            particle.65534 = minecraft:weather_snow
+            """);
+        final IdMap withParticles = new IdMap(tempDir, createOptions(), LEGACY_ENVIRONMENT);
+        assertAll(
+            () -> assertEquals(0, withParticles.getParticleIdMap().getInt(new NamespacedId("flame"))),
+            () -> assertEquals(0, withParticles.getParticleIdMap().getInt(new NamespacedId("firework"))),
+            () -> assertEquals(31, withParticles.getParticleIdMap().getInt(new NamespacedId("falling_dust"))),
+            () -> assertEquals(65534, withParticles.getParticleIdMap().getInt(new NamespacedId("weather_snow"))),
+            () -> assertEquals(-1, withParticles.getParticleIdMap().getInt(new NamespacedId("cloud"))),
+            () -> assertEquals(-1, missingFile.getParticleIdMap().getInt(new NamespacedId("flame"))),
+            () -> assertFalse(withParticles.equals(missingFile))
+        );
+    }
+
+    @Test
     void modernMcVersionConditionalWithoutFallbackDoesNotEnableLegacySection() {
         String properties = """
                 #if defined SHADER_GRASS_SETTING && MC_VERSION == 12001 && defined SHADER_GRASS_UNSUPPORTED_FIX

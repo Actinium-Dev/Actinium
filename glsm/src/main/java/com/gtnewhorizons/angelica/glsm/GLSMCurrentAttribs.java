@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
@@ -93,15 +94,47 @@ public final class GLSMCurrentAttribs {
 
     public static void glVertexAttrib2f(int index, float v0, float v1) {
         RENDER_BACKEND.vertexAttrib2f(index, v0, v1);
+        cacheEntityAttrib(index, v0, v1, 0.0f, 1.0f);
     }
 
     public static void glVertexAttrib2s(int index, short v0, short v1) {
-        RENDER_BACKEND.vertexAttrib2f(index, v0, v1);
+        glVertexAttrib2f(index, v0, v1);
     }
 
     public static void glVertexAttrib4f(int index, float v0, float v1, float v2, float v3) {
         beforeUncapturedStateChange();
         RENDER_BACKEND.vertexAttrib4f(index, v0, v1, v2, v3);
+        cacheEntityAttrib(index, v0, v1, v2, v3);
+    }
+
+    static void cacheEntityAttrib(int index, float x, float y, float z, float w) {
+        if (index == InstancedAttribs.LOC_ENTITY) ctx().currentEntityAttrib.set(x, y, z, w);
+    }
+
+    /** Compares the four current entity attribute lanes tracked for this context. */
+    public static boolean entityAttribEquals(float x, float y, float z, float w) {
+        final var value = ctx().currentEntityAttrib;
+        return value.x == x && value.y == y && value.z == z && value.w == w;
+    }
+
+    /** Saves the current entity attribute for a nested draw. */
+    public static void pushEntityAttrib() {
+        final GLContextState context = ctx();
+        final var value = context.currentEntityAttrib;
+        context.entityAttribStack.push(value.x);
+        context.entityAttribStack.push(value.y);
+        context.entityAttribStack.push(value.z);
+        context.entityAttribStack.push(value.w);
+    }
+
+    /** Restores all four lanes after a nested draw. */
+    public static void popEntityAttrib() {
+        final var stack = ctx().entityAttribStack;
+        final float w = stack.popFloat();
+        final float z = stack.popFloat();
+        final float y = stack.popFloat();
+        final float x = stack.popFloat();
+        glVertexAttrib4f(InstancedAttribs.LOC_ENTITY, x, y, z, w);
     }
 
     public static void glMultiTexCoord2f(int target, float s, float t) {
@@ -360,8 +393,9 @@ public final class GLSMCurrentAttribs {
         }
 
     public static void glVertexAttrib3f(int index, float v0, float v1, float v2) {
-            RENDER_BACKEND.vertexAttrib3f(index, v0, v1, v2);
-        }
+        RENDER_BACKEND.vertexAttrib3f(index, v0, v1, v2);
+        cacheEntityAttrib(index, v0, v1, v2, 1.0f);
+    }
 
     public static void glMultiTexCoord2d(int target, double s, double t) {
             glMultiTexCoord2f(target, (float) s, (float) t);
