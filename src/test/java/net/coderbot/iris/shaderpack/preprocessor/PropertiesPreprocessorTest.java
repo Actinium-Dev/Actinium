@@ -9,10 +9,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,6 +34,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PropertiesPreprocessorTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void propertyConditionsCanEvaluateValuelessEnvironmentFlags() throws IOException {
+        String source = """
+            #if PACK_FLAG && PACK_LEVEL == 4
+            key = selected
+            #else
+            key = fallback
+            #endif
+            """;
+        List<StringPair> defines = List.of(new StringPair("PACK_FLAG", ""), new StringPair("PACK_LEVEL", "4"));
+        Path entry = tempDir.resolve("entry.glsl");
+        Files.writeString(entry, "void main() {}\n");
+        var graph = new IncludeGraph(tempDir, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl")));
+        var options = new ShaderPackOptions(graph, Map.of());
+
+        for (String result : List.of(PropertiesPreprocessor.preprocessSource(source, defines),
+            PropertiesPreprocessor.preprocessSource(source, options, defines))) {
+            Properties properties = new Properties();
+            properties.load(new StringReader(result));
+            assertEquals("selected", properties.getProperty("key"));
+        }
+    }
 
     @Test
     void zeroPrefixedDecimalInEnvironmentDefineValueIsNotFatal() {

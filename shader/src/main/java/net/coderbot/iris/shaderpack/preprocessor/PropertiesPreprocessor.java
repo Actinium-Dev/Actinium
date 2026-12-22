@@ -51,7 +51,7 @@ public class PropertiesPreprocessor {
 		}
 		stringValues.forEach((name, value) -> macros.add(new StringPair(name, value)));
 
-		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key("properties", source, macros);
+		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key("properties-v2", source, macros);
 		final String cached = PreprocessedSourceCache.get(cacheKey);
 		if (cached != null) {
 			return cached;
@@ -64,13 +64,7 @@ public class PropertiesPreprocessor {
 				pp.addMacro(value);
 			}
 
-			for (StringPair envDefine : environmentDefines) {
-				try {
-					pp.addMacro(envDefine.getKey(), envDefine.getValue());
-				} catch (LexerException e) {
-					Iris.logger.warn("Skipping environment define {}={}: {}", envDefine.getKey(), envDefine.getValue(), e.getMessage());
-				}
-			}
+			addEnvironmentDefines(pp, environmentDefines);
 
 			stringValues.forEach((name, value) -> {
 				try {
@@ -97,16 +91,22 @@ public class PropertiesPreprocessor {
 		}
 
 		final Preprocessor preprocessor = new Preprocessor();
+		addEnvironmentDefines(preprocessor, environmentDefines);
+		return process(preprocessor, source);
+	}
 
+	private static void addEnvironmentDefines(Preprocessor preprocessor, Iterable<StringPair> environmentDefines) {
 		for (StringPair envDefine : environmentDefines) {
 			try {
-				preprocessor.addMacro(envDefine.getKey(), envDefine.getValue());
+				if (envDefine.getValue().isEmpty()) {
+					preprocessor.addMacro(envDefine.getKey());
+				} else {
+					preprocessor.addMacro(envDefine.getKey(), envDefine.getValue());
+				}
 			} catch (LexerException e) {
 				Iris.logger.warn("Skipping environment define {}={}: {}", envDefine.getKey(), envDefine.getValue(), e.getMessage());
 			}
 		}
-
-		return process(preprocessor, source);
 	}
 
 	private static String process(Preprocessor preprocessor, String source) {
