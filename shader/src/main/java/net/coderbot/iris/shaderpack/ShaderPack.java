@@ -38,6 +38,8 @@ import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.uniforms.VanillaBiomeList;
+import net.coderbot.iris.uniforms.VanillaBiomeList.MacroUsage;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.jetbrains.annotations.Nullable;
 
@@ -233,6 +235,8 @@ public class ShaderPack {
 		}
 
 		final String shaderPropertiesSource = readProperties(root, "shaders.properties");
+		final boolean hasLegacySection = IdMap.detectLegacySection(root);
+		final boolean legacyBiomeMacros = !hasLegacySection && usesLegacyBiomeMacros(graph, shaderPropertiesSource);
 		final Properties realtimeProperties = loadPreprocessedPropertiesFile(root, RealtimeSettings.FILE_NAME, environmentDefines);
 		final Map<String, String> propertiesSources = new Object2ObjectLinkedOpenHashMap<>();
 		if (shaderPropertiesSource != null) {
@@ -340,11 +344,8 @@ public class ShaderPack {
 
 		this.base = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), preprocessInParallel(AbsolutePackPath.fromAbsolutePath("/")), shaderProperties, this);
 
-		// Reading block.properties for the legacy-section verdict happens on the client thread; the map itself
-		// preprocesses three more files, so it is built on a worker and awaited once the pack is otherwise ready.
-		final boolean hasLegacySection = IdMap.detectLegacySection(root);
 		final CompletableFuture<IdMap> idMapFuture = AngelicaWorkers.submit(
-			() -> new IdMap(root, hasLegacySection, shaderPackOptions, environmentDefines));
+			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, environmentDefines));
 
 		customNoiseTexture = shaderProperties.getNoiseTexturePath().map(path -> {
 			try {
@@ -386,6 +387,27 @@ public class ShaderPack {
 
 		this.idMap = await(idMapFuture);
 		this.languageMap = await(languageMapFuture);
+	}
+
+	static boolean usesLegacyBiomeMacros(IncludeGraph graph, @Nullable String shaderPropertiesSource) {
+		boolean foundLegacyVariant = false;
+		if (shaderPropertiesSource != null && shaderPropertiesSource.contains("BIOME_")) {
+			MacroUsage usage = VanillaBiomeList.scanMacroUsage(() -> PropertiesPreprocessor.cleanLines(shaderPropertiesSource).lines()
+				.filter(line -> !line.startsWith("!"))
+				.iterator());
+			if (usage == MacroUsage.MODERN) {
+				return false;
+			}
+			foundLegacyVariant = usage == MacroUsage.LEGACY_VARIANT;
+		}
+		for (var node : graph.getNodes().values()) {
+			MacroUsage usage = VanillaBiomeList.scanMacroUsage(node.getLines());
+			if (usage == MacroUsage.MODERN) {
+				return false;
+			}
+			foundLegacyVariant |= usage == MacroUsage.LEGACY_VARIANT;
+		}
+		return foundLegacyVariant;
 	}
 
 	public OptionMenuContainer getMenuContainer() {
