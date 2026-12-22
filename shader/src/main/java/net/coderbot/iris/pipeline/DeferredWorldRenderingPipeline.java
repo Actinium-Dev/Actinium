@@ -434,7 +434,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         if (!bufferObjectInfos.isEmpty() && RenderSystem.supportsSSBO()) {
             Int2ObjectArrayMap<ShaderStorageInfo> ssboOverrides = new Int2ObjectArrayMap<>();
             ssboOverrides.putAll(bufferObjectInfos);
-            this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, main.framebufferWidth, main.framebufferHeight);
+            this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, programs.getPack().getShaderStorageDirectory(),
+                main.framebufferWidth, main.framebufferHeight);
         } else {
             this.ssboHolder = null;
         }

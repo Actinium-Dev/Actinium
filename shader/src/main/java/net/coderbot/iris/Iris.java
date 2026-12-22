@@ -628,6 +628,7 @@ public class Iris {
             final String packState = describeSettings(name, shaderPackRoot, toProperties(changedConfigs), environmentDefines, false);
             final PreparedPack prepared = takePreparedPack(name, packState);
             currentPack = prepared != null ? prepared.pack() : new ShaderPack(shaderPackPath, changedConfigs, environmentDefines);
+            if (prepared != null) currentPack.useShaderStorageDirectory(shaderPackPath);
             currentPackState = packState;
             final var options = currentPack.getShaderPackOptions();
             final var realtime = options.getRealtimeSettings();
@@ -682,12 +683,10 @@ public class Iris {
         preparedPack = null;
         final PreparedPack prepared = reference != null ? reference.get() : null;
         if (prepared == null) return null;
-        if (!prepared.settings().equals(packState)) {
-            if (prepared.fileSystem() != null && prepared.fileSystem() != zipFileSystem) {
-                closeQuietly(prepared.fileSystem());
-            }
-            return null;
+        if (prepared.fileSystem() != null && prepared.fileSystem() != zipFileSystem) {
+            closeQuietly(prepared.fileSystem());
         }
+        if (!prepared.settings().equals(packState)) return null;
         logger.info("Reusing shaderpack \"{}\" read earlier, nothing it was read from has changed", name);
         return prepared;
     }

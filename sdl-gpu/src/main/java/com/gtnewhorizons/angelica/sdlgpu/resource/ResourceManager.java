@@ -2070,10 +2070,15 @@ public final class ResourceManager {
      * packs allocate as storage buffers.
      */
     public void fillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
+        tryFillBuffer(copyPass, pattern, gpuBuffer, offset, size);
+    }
+
+    /** Returns false if no staging buffer could be allocated. */
+    public boolean tryFillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
         final int chunk = pattern.remaining();
-        if (chunk <= 0 || size <= 0) return;
+        if (chunk <= 0 || size <= 0) return true;
         final long xfer = acquireTransferBuffer(chunk);
-        if (xfer == 0) return;
+        if (xfer == 0) return false;
         try {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, true, getTransferBufferMapSize(chunk));
             if (mapped == null || mapped.capacity() < chunk) {
@@ -2094,6 +2099,7 @@ public final class ResourceManager {
                 }
             }
             frameManager.recordUploadCommands(size, uploads);
+            return true;
         } finally {
             returnTransferBuffer(xfer, chunk);
         }

@@ -4,10 +4,17 @@ import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +36,35 @@ class ShaderStorageBufferGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             scaled.destroy();
             fixed.destroy();
+        }
+    }
+
+    @Test
+    void uploadsTheExactFileBytesAndZeroFillsTheTail(@TempDir Path shaders) throws IOException {
+        assumeTrue(GL.getCapabilities().OpenGL44);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        byte[] seed = {1, (byte) 0xfa, 0, (byte) 0x90, 4};
+        Files.write(shaders.resolve("seed.bin"), seed);
+        for (int size : new int[]{seed.length, seed.length + 14}) {
+            assertFileContents(shaders, new ShaderStorageInfo(size, false, 1, 1, "seed.bin"), seed);
+        }
+    }
+
+    private static void assertFileContents(Path shaders, ShaderStorageInfo info, byte[] seed) throws IOException {
+        final int size = info.size();
+        var buffer = new ShaderStorageBuffer(0, info);
+        try {
+            buffer.allocateFromFile(size, shaders);
+            assertEquals(size, GLSMBuffers.glGetBufferParameteri(GL43.GL_SHADER_STORAGE_BUFFER, GL15.GL_BUFFER_SIZE));
+            var readback = BufferUtils.createByteBuffer(size);
+            GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, readback);
+            byte[] contents = new byte[size];
+            readback.get(contents);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertArrayEquals(Arrays.copyOf(seed, size), contents);
+        } finally {
+            buffer.destroy();
         }
     }
 

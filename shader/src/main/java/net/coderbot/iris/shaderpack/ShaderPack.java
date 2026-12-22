@@ -108,6 +108,7 @@ public class ShaderPack {
 	private final CustomTextureData customNoiseTexture;
 	@Getter private final Object2ObjectMap<String, ImageInformation> customImages;
 	@Getter private final Int2ObjectMap<ShaderStorageInfo> bufferObjects;
+	@Getter private @Nullable Path shaderStorageDirectory;
 	@Getter private final ShaderPackOptions shaderPackOptions;
 	private final ProfileSet profiles;
 	private OptionMenuContainer menuContainer;
@@ -121,9 +122,7 @@ public class ShaderPack {
 	/**
 	 * Reads a shader pack from the disk.
 	 *
-	 * @param root The path to the "shaders" directory within the shader pack. The created ShaderPack will not retain
-	 *             this path in any form; once the constructor exits, all disk I/O needed to load this shader pack will
-	 *             have completed, and there is no need to hold on to the path for that reason.
+	 * @param root The pack's "shaders" directory. File-backed shader storage uses this directory when a pipeline allocates its buffers.
 	 * @throws IOException if there are any IO errors during shader pack loading.
 	 */
 	public ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines) throws IOException, IllegalStateException {
@@ -383,6 +382,12 @@ public class ShaderPack {
 		SamplerToStorageImageRewriter.setActiveCandidates(SamplerToStorageImageRewriter.buildCandidates(this.customImages.values()));
 		RwImageStoreExtractor.setActiveCustomImages(this.customImages);
 		this.bufferObjects = shaderProperties.getBufferObjects();
+		for (ShaderStorageInfo info : bufferObjects.values()) {
+			if (info.initializerPath() != null) {
+				shaderStorageDirectory = root;
+				break;
+			}
+		}
 
 		this.idMap = await(idMapFuture);
 		this.languageMap = await(languageMapFuture);
@@ -487,6 +492,10 @@ public class ShaderPack {
 	/**
 	 * Reads a texture from a TextureDefinition. Handles both PNG and raw texture types.
 	 */
+	public void useShaderStorageDirectory(Path directory) {
+		if (shaderStorageDirectory != null) shaderStorageDirectory = directory;
+	}
+
 	public CustomTextureData readTexture(Path root, TextureDefinition definition) throws IOException {
 		if (definition instanceof TextureDefinition.RawDefinition rawDef) {
 			return readRawTexture(root, rawDef);

@@ -18,6 +18,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShaderPropertiesTest {
@@ -42,6 +43,43 @@ class ShaderPropertiesTest {
             bufferObject.13=32
             """);
         assertEquals(Set.of(0, 7, 8, 9, 12), properties.getBufferObjects().keySet());
+    }
+
+    @Test
+    void parsesOnlyCompleteStorageDeclarations() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=20 data/seed.bin
+            bufferObject.1=4 true 0.5 0.25
+            bufferObject.2=16
+            bufferObject.3=16 true
+            bufferObject.4=16 true 1 1 extra
+            bufferObject.5=16 true NaN 1
+            bufferObject.6=16 true 1 0
+            bufferObject.7=16 data/seed.bin extra
+            bufferObject.8=2147483648 data/seed.bin
+            bufferObject.9=0 data/disabled.bin
+            bufferObject.10=16 true Infinity 1
+            """).getBufferObjects();
+        assertEquals(Set.of(0, 1, 2), buffers.keySet());
+        assertEquals("data/seed.bin", buffers.get(0).initializerPath());
+        assertFalse(buffers.get(0).relative());
+        assertTrue(buffers.get(1).relative());
+        assertEquals(0.25f, buffers.get(1).scaleY());
+    }
+
+    @Test
+    void acceptsLegacyFalseDeclarationsAsFilelessFixedBuffers() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=24 false
+            bufferObject.1=48 false 0.5 0.25
+            """).getBufferObjects();
+        assertEquals(Set.of(0, 1), buffers.keySet());
+        assertFalse(buffers.get(0).relative());
+        assertFalse(buffers.get(1).relative());
+        assertNull(buffers.get(0).initializerPath());
+        assertNull(buffers.get(1).initializerPath());
+        assertEquals(24, buffers.get(0).size());
+        assertEquals(48, buffers.get(1).size());
     }
 
     @Test

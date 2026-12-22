@@ -28,6 +28,7 @@ import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VoxelizationDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.SDLDrawable;
+import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FenceTracker;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -108,6 +109,7 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
+import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLGPU;
 import org.lwjgl.sdl.SDLTimer;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
@@ -115,6 +117,8 @@ import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
 
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -133,6 +137,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitivesIndirect;
@@ -4362,6 +4369,53 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (refuseImmutable(glId, "glBufferStorage on immutable storage")) return;
         respecifyStore(cs, target, glId, size, GL15.GL_DYNAMIC_DRAW);
         recordImmutableStorage(glId, flags);
+    }
+
+    @Override
+    public void initializeShaderStorage(long size, long length, DataInputStream input) throws IOException {
+        final ContextState cs = s();
+        final int target = GL43.GL_SHADER_STORAGE_BUFFER;
+        final int glId = cs.getBoundBuffer(target);
+        final long handle = resourceManager.getBufferHandle(glId);
+
+        // Shader reload can create storage between SDL frames.
+        final boolean inFrame = frameManager.isFrameActive();
+        long command = inFrame ? 0 : SDL_AcquireGPUCommandBuffer(device.getDevice());
+        if (!inFrame && command == 0) throw new IllegalStateException("Acquire SSBO upload command: " + SDLError.SDL_GetError());
+        try {
+            final long pass = inFrame ? frameManager.ensureCopyPass() : SDL_BeginGPUCopyPass(command);
+            if (pass == 0) throw new IllegalStateException("Begin SSBO upload: " + SDLError.SDL_GetError());
+            try {
+                final long filled = uploadShaderStoragePrefix(size, length, input,
+                    (bytes, offset) -> fillInitializedStorage(pass, bytes, handle, offset, bytes.remaining()));
+                if (filled < size) {
+                    final ByteBuffer zeros = MemoryUtilities.memCalloc((int) Math.min(size - filled, FILL_CHUNK_BYTES));
+                    try {
+                        fillInitializedStorage(pass, zeros, handle, filled, size - filled);
+                    } finally {
+                        MemoryUtilities.memFree(zeros);
+                    }
+                }
+            } finally {
+                if (!inFrame) SDL_EndGPUCopyPass(pass);
+            }
+            if (inFrame) {
+                cs.frameUses.add(handle);
+            } else {
+                final long toSubmit = command;
+                command = 0;
+                if (!Submits.submit(toSubmit)) throw new IllegalStateException("Submit SSBO upload: " + SDLError.SDL_GetError());
+            }
+            onBufferContentsWritten(glId);
+        } finally {
+            if (command != 0) SDL_CancelGPUCommandBuffer(command);
+        }
+    }
+
+    private void fillInitializedStorage(long pass, ByteBuffer bytes, long handle, long offset, long size) {
+        if (!resourceManager.tryFillBuffer(pass, bytes, handle, offset, size)) {
+            throw new IllegalStateException("Unable to stage shader storage data at offset " + offset);
+        }
     }
 
     private void recordImmutableStorage(int glId, int flags) {
