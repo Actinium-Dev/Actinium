@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.biome.Biome;
@@ -16,6 +17,7 @@ import net.minecraftforge.common.BiomeDictionary;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_TICK;
@@ -25,41 +27,41 @@ public class BiomeUniforms {
     private static final Logger LOGGER = LogManager.getLogger("BiomeUniforms");
     private static final Minecraft client = Minecraft.getMinecraft();
 
-    // Cache to avoid multiple biome lookups per tick
     private static Biome cachedBiome = null;
+    private static WeakReference<WorldClient> cachedWorld = new WeakReference<>(null);
     private static long cachedWorldTime = -1;
-    private static int cachedPlayerX = Integer.MIN_VALUE;
-    private static int cachedPlayerZ = Integer.MIN_VALUE;
+    private static BlockPos cachedPlayerPos = BlockPos.ORIGIN;
 
-    /**
-     * Adds biome-related uniforms that change based on the player's current biome.
-     */
-    public static void addBiomeUniforms(UniformHolder uniforms) {
-        uniforms.uniform1i(PER_TICK, "biome", BiomeUniforms::getBiomeId)
+    public static void addBiomeUniforms(UniformHolder uniforms, boolean useLegacyIds) {
+        uniforms.uniform1i(PER_TICK, "biome", () -> getBiomeId(getCachedBiome(), useLegacyIds))
                 .uniform1i(PER_TICK, "biome_category", BiomeUniforms::getBiomeCategory)
                 .uniform1i(PER_TICK, "biome_precipitation", BiomeUniforms::getBiomePrecipitation)
                 .uniform1f(PER_TICK, "rainfall", BiomeUniforms::getBiomeRainfall)
-                .uniform1f(PER_TICK, "temperature", () -> BiomeUniforms.getBiomeTemperature());
+                .uniform1f(PER_TICK, "temperature", () -> (double) getBiomeTemperature());
     }
 
-    /**
-     * Gets the current biome, with caching to avoid repeated lookups within the same tick.
-     * Returns null if player or world is not available.
-     */
     private static Biome getCachedBiome() {
-        if (client.player == null || client.world == null) {
+        final var player = client.player;
+        final WorldClient world = client.world;
+        if (player == null || world == null) {
             return null;
         }
 
-        final long worldTime = client.world.getTotalWorldTime();
-        final int playerX = MathHelper.floor(client.player.posX);
-        final int playerZ = MathHelper.floor(client.player.posZ);
+        return getCachedBiome(world, MathHelper.floor(player.posX), MathHelper.floor(player.posY), MathHelper.floor(player.posZ));
+    }
 
-        if (cachedBiome == null || cachedWorldTime != worldTime || cachedPlayerX != playerX || cachedPlayerZ != playerZ) {
-            cachedBiome = client.world.getBiome(new BlockPos(playerX, 0, playerZ));
+    static Biome getCachedBiome(WorldClient world, int playerX, int playerY, int playerZ) {
+        final long worldTime = world.getTotalWorldTime();
+        final boolean changedWorld = cachedWorld.get() != world;
+        if (changedWorld || cachedBiome == null || cachedWorldTime != worldTime
+            || cachedPlayerPos.getX() != playerX || cachedPlayerPos.getY() != playerY || cachedPlayerPos.getZ() != playerZ) {
+            final BlockPos pos = new BlockPos(playerX, playerY, playerZ);
+            cachedBiome = world.getBiome(pos);
+            if (changedWorld) {
+                cachedWorld = new WeakReference<>(world);
+            }
             cachedWorldTime = worldTime;
-            cachedPlayerX = playerX;
-            cachedPlayerZ = playerZ;
+            cachedPlayerPos = pos;
         }
 
         return cachedBiome;
@@ -76,20 +78,12 @@ public class BiomeUniforms {
 
         final float temp = biome.getTemperature(pos);
 
-        return temp > 0.15F ? 1 : 2;
+        return temp >= 0.15F ? 1 : 2;
     }
 
     public static int getBiomePrecipitation() {
         final Biome biome = getCachedBiome();
-        if (biome == null) {
-            return 0;
-        }
-
-        final BlockPos pos = new BlockPos(
-                MathHelper.floor(client.player.posX),
-                MathHelper.floor(client.player.posY),
-                MathHelper.floor(client.player.posZ));
-        return getBiomePrecipitation(biome, pos);
+        return getBiomePrecipitation(biome, cachedPlayerPos);
     }
 
     public static float getBiomeRainfall() {
@@ -105,12 +99,15 @@ public class BiomeUniforms {
         return getBiomeTemperature(getCachedBiome());
     }
 
-    /**
-     * Biome ids in 1.7.10 are not unique, instead of this the biome category should be used
-     */
     public static int getBiomeId() {
-        final Biome biome = getCachedBiome();
-        return biome != null ? Biome.getIdForBiome(biome) : 0;
+        return getBiomeId(getCachedBiome(), true);
+    }
+
+    static int getBiomeId(Biome biome, boolean useLegacyIds) {
+        if (biome == null) {
+            return 0;
+        }
+        return Biome.getIdForBiome(useLegacyIds ? biome : VanillaBiomeList.getMergedBiome(biome));
     }
 
     private static final Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> VANILLA_CLASS_MAP = createVanillaClassMap();

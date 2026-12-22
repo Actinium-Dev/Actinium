@@ -55,6 +55,7 @@ public class IdMap {
     private Map<NamespacedId, BlockRenderType> blockRenderTypeMap;
 
     private final boolean hasLegacySection;
+    private final boolean legacyBiomeMacros;
 
     private static final Pattern LEGACY_DIRECTIVE_PATTERN = Pattern.compile(
             "(?m)^\\s*#\\s*(?:if|elif|ifdef|ifndef)\\b[^\\n]*\\bMC_VERSION\\b[^\\n]*\\b11202\\b");
@@ -80,7 +81,13 @@ public class IdMap {
      * scanned twice.
      */
     IdMap(Path shaderPath, boolean hasLegacySection, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
+        this(shaderPath, hasLegacySection, false, shaderPackOptions, environmentDefines);
+    }
+
+    IdMap(Path shaderPath, boolean hasLegacySection, boolean legacyBiomeMacros, ShaderPackOptions shaderPackOptions,
+          Iterable<StringPair> environmentDefines) {
         this.hasLegacySection = hasLegacySection;
+        this.legacyBiomeMacros = legacyBiomeMacros;
 
         Iterable<StringPair> resolvedDefines = environmentDefines;
         if (!this.hasLegacySection) {
@@ -124,6 +131,10 @@ public class IdMap {
 
     public boolean hasLegacySection() {
         return hasLegacySection;
+    }
+
+    public boolean usesLegacyBiomeIds() {
+        return hasLegacySection || legacyBiomeMacros;
     }
 
     @Nullable

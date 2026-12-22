@@ -148,7 +148,8 @@ public class PropertiesPreprocessor {
 		return cleanLines(source, true);
 	}
 
-	static String cleanLines(String source) {
+	/** Normalizes property lines and retains directives accepted by the preprocessor. */
+	public static String cleanLines(String source) {
 		return cleanLines(source, false);
 	}
 

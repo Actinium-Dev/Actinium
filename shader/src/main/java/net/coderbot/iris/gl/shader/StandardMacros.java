@@ -15,7 +15,6 @@ import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
-import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fml.common.Loader;
 import org.lwjgl.LWJGLUtil;
 import org.lwjgl.opengl.GL11;
@@ -33,13 +32,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class StandardMacros {
-    // Keep the order so packs see stable negative IDs for biomes absent from the legacy catalog.
-    private static final List<String> ABSENT_BIOMES = List.of(
-        "NETHER_WASTES", "SOUL_SAND_VALLEY", "CRIMSON_FOREST", "WARPED_FOREST", "BASALT_DELTAS",
-        "LUSH_CAVES", "PALE_GARDEN", "MANGROVE_SWAMP", "BAMBOO_JUNGLE", "MEADOW", "CHERRY_GROVE",
-        "GROVE", "SNOWY_SLOPES", "FROZEN_PEAKS", "JAGGED_PEAKS", "STONY_PEAKS", "WARM_OCEAN",
-        "LUKEWARM_OCEAN", "DEEP_LUKEWARM_OCEAN", "COLD_OCEAN", "DEEP_COLD_OCEAN", "DEEP_FROZEN_OCEAN",
-        "DRIPSTONE_CAVES", "DEEP_DARK");
 	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
 
 	private static void define(List<StringPair> defines, String key) {
@@ -386,26 +378,8 @@ public class StandardMacros {
 		return defines;
 	}
 
-	/**
-	 * Returns vanilla biome ID defines for use in shaders.
-	 * Generates #define BIOME_<BIOME_NAME> <biomeID> for all vanilla biomes.
-	 *
-	 * @return Map of vanilla biome defines and their IDs
-	 */
 	public static Map<String, String> getVanillaBiomeDefines() {
-        final Map<String, String> defines = new Object2ObjectOpenHashMap<>();
-
-		for (VanillaBiomeList.BiomeEntry entry : VanillaBiomeList.getVanillaBiomes()) {
-			if (entry.biome != null) {
-				defines.put("BIOME_" + entry.name, String.valueOf(Biome.getIdForBiome(entry.biome)));
-			}
-		}
-
-        for (int index = 0; index < ABSENT_BIOMES.size(); index++) {
-            defines.put("BIOME_" + ABSENT_BIOMES.get(index), Integer.toString(-1000 - index));
-        }
-
-		return defines;
+		return VanillaBiomeList.getDefines();
 	}
 
 }
