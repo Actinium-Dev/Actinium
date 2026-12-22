@@ -17,6 +17,7 @@ import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fml.common.Loader;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.LWJGLUtil;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -105,6 +106,7 @@ public class StandardMacros {
         ObjectArrayList<StringPair> standardDefines = new ObjectArrayList<>();
 
 		define(standardDefines, "MC_VERSION", getMcVersion());
+		define(standardDefines, "MC_MIPMAP_LEVEL", Integer.toString(Minecraft.getMinecraft().gameSettings.mipmapLevels));
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
 		define(standardDefines, "MC_GLSL_VERSION", getGlVersion(GL20.GL_SHADING_LANGUAGE_VERSION));
 		define(standardDefines, getOsString());
@@ -324,6 +326,8 @@ public class StandardMacros {
 			return "MC_GL_RENDERER_QUADRO";
 		} else if (renderer.startsWith("mesa")) {
 			return "MC_GL_RENDERER_MESA";
+		} else if (renderer.startsWith("apple")) {
+			return "MC_GL_RENDERER_APPLE";
 		}
 		return "MC_GL_RENDERER_OTHER";
 	}
