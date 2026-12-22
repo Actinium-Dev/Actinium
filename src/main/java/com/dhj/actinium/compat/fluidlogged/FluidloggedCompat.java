@@ -3,11 +3,13 @@ package com.dhj.actinium.compat.fluidlogged;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
 import git.jbredwards.fluidlogged_api.api.block.IFluidloggable;
 import git.jbredwards.fluidlogged_api.api.util.FluidState;
+import git.jbredwards.fluidlogged_api.api.util.FluidloggedUtils;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.BlockRendererDispatcher;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.ForgeHooksClient;
 import org.jetbrains.annotations.Nullable;
 import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
@@ -19,6 +21,11 @@ public class FluidloggedCompat {
 
     public static FluidState getEmptyFluidState() {
         return FluidState.EMPTY;
+    }
+
+    /** Resolves the live fluid state used by Fluidlogged API's viewpoint query. */
+    public static IBlockState getFluidOrReal(IBlockAccess access, BlockPos pos) {
+        return FluidloggedUtils.getFluidOrReal(access, pos);
     }
 
     /** Resolves the captured fluid for covered-surface checks without querying the live world. */

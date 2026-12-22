@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -39,6 +40,7 @@ import net.coderbot.iris.shaderpack.CloudSetting;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
@@ -161,6 +163,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
 
         CapturedRenderingState.INSTANCE.setGbufferProjection(RenderingState.INSTANCE.getProjectionMatrix());
         CapturedRenderingState.INSTANCE.setTickDelta(partialTicks);
+        CommonUniforms.captureCameraMaterial(this.mc.world, FluidloggedCompat.IS_LOADED ? FluidloggedCompat::getFluidOrReal : null);
         SystemTimeUniforms.COUNTER.beginFrame();
         SystemTimeUniforms.TIMER.beginFrame(System.nanoTime());
 
