@@ -1127,6 +1127,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     @Override
+    public boolean shouldDisableOcclusionCulling() {
+        return !packDirectives.shouldUseOcclusionCulling();
+    }
+
+    @Override
     public boolean shouldRenderParticlesBeforeDeferred() {
         return shouldRenderParticlesBeforeDeferred;
     }
