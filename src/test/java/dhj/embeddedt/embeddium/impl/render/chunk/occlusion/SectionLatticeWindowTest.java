@@ -2,14 +2,21 @@ package dhj.embeddedt.embeddium.impl.render.chunk.occlusion;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListPool;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.VisibleChunkCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.TestRegions;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import dhj.embeddedt.embeddium.impl.render.viewport.frustum.SimpleFrustum;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import org.joml.FrustumIntersection;
+import org.joml.Matrix4f;
 import org.joml.Vector3d;
+import org.joml.Vector3f;
 import org.joml.Vector3i;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -183,6 +190,74 @@ class SectionLatticeWindowTest {
     }
 
     @Test
+    void disablingFrustumKeepsOffscreenDrawsAndPreservesReceiverDrivenShadows() {
+        SectionLattice lattice = new SectionLattice(0, 4, true, false);
+        RenderRegion region = TestRegions.create(0, 0, 0, 0);
+        RenderSection receiver = createSection(region, 0, 0, 0);
+        RenderSection offscreen = createSection(region, 1, 0, 0);
+        RenderSection withinDistance = createSection(region, 2, 0, 0);
+        RenderSection beyondDistance = createSection(region, 3, 0, 0);
+        RenderSection caster = createSection(region, 0, 1, 0);
+        RenderSection outsideShadowProjection = createSection(region, 0, 2, 0);
+        for (RenderSection section : Set.of(receiver, offscreen, withinDistance, beyondDistance, caster, outsideShadowProjection)) {
+            region.addSection(section);
+            lattice.attach(section);
+        }
+
+        int[] cameraFrustumTests = {0};
+        Vector3d position = new Vector3d(8, 8, 8);
+        Viewport camera = new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> {
+            cameraFrustumTests[0]++;
+            return minX < 4.0F && minY < 4.0F;
+        }, position);
+        Viewport unculled = camera.withTerrainFrustumCullingDisabled();
+        SimpleFrustum shadowFrustum = new SimpleFrustum(new FrustumIntersection(
+                new Matrix4f().ortho(-10, 48, -10, 20, -32, 32)));
+        Viewport shadow = new Viewport(shadowFrustum, position);
+        Vector3f light = new Vector3f(-1, 2, 0).normalize();
+        lattice.ensureWindowCovers(SEARCH_DISTANCE, camera.getChunkCoord(), shadow.getChunkCoord());
+
+        RenderListPool mainLists = new RenderListPool();
+        RenderListPool shadowLists = new RenderListPool();
+        VisibleChunkCollector main = new VisibleChunkCollector(lattice, mainLists.beginSearch(1), 1, 0, camera.getBlockCoord());
+        lattice.findVisible(main, unculled, SEARCH_DISTANCE, 1, true, true, 1);
+        assertEquals(Set.of(receiver, offscreen, withinDistance, caster, outsideShadowProjection),
+                drawnSections(main.createRenderLists()));
+        assertEquals(0, cameraFrustumTests[0]);
+
+        VisibleChunkCollector distanceOnly = new VisibleChunkCollector(lattice, shadowLists.beginSearch(1), 2, 0, shadow.getBlockCoord());
+        lattice.findShadowVisible(distanceOnly, unculled, shadow, SEARCH_DISTANCE, 1, null, 2);
+        assertEquals(Set.of(receiver, offscreen, withinDistance, caster), drawnSections(distanceOnly.createRenderLists()));
+        assertEquals(0, cameraFrustumTests[0]);
+
+        VisibleChunkCollector advanced = new VisibleChunkCollector(lattice, shadowLists.beginSearch(1), 3, 0, shadow.getBlockCoord());
+        lattice.findShadowVisible(advanced, unculled, shadow, SEARCH_DISTANCE, 1, light, 3);
+        assertEquals(Set.of(receiver, caster), drawnSections(advanced.createRenderLists()));
+        assertTrue(cameraFrustumTests[0] > 0);
+
+        VisibleChunkCollector restored = new VisibleChunkCollector(lattice, mainLists.beginSearch(1), 4, 0, camera.getBlockCoord());
+        lattice.findVisible(restored, camera, SEARCH_DISTANCE, 1, true, true, 4);
+        assertEquals(Set.of(receiver), drawnSections(restored.createRenderLists()));
+        VisibleChunkCollector restoredShadow = new VisibleChunkCollector(lattice, shadowLists.beginSearch(1), 5, 0, shadow.getBlockCoord());
+        lattice.findShadowVisible(restoredShadow, camera, shadow, SEARCH_DISTANCE, 1, light, 5);
+        assertEquals(Set.of(receiver, caster), drawnSections(restoredShadow.createRenderLists()));
+    }
+
+    private static Set<RenderSection> drawnSections(SortedRenderLists lists) {
+        Set<RenderSection> drawn = new HashSet<>();
+        for (var iterator = lists.iterator(false); iterator.hasNext(); ) {
+            var list = iterator.next();
+            var sections = list.sectionsWithGeometryIterator();
+            if (sections != null) {
+                while (sections.hasNext()) {
+                    drawn.add(list.getRegion().getSection(sections.nextByteAsInt()));
+                }
+            }
+        }
+        return drawn;
+    }
+
+    @Test
     void tallWorldSearchesNearTheCameraWithoutAllocatingItsWholeHeight() {
         SectionLattice lattice = assertDoesNotThrow(() -> new SectionLattice(TALL_MIN, TALL_MAX, true, false));
         RenderRegion region = TestRegions.create(0, 0, 0, 0);
@@ -220,6 +295,7 @@ class SectionLatticeWindowTest {
         RenderSection section = new RenderSection(region, x, y, z);
         BuiltRenderSectionData data = new BuiltRenderSectionData();
         data.visibilityData = VisibilityEncoding.EVERYTHING;
+        data.hasBlockGeometry = true;
         section.setInfo(data);
         return section;
     }

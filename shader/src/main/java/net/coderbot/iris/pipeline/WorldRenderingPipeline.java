@@ -73,6 +73,11 @@ public interface WorldRenderingPipeline {
 	FrameUpdateNotifier getFrameUpdateNotifier();
 	DHCompat getDHCompat();
 
+	/** Returns whether the shader pack requires geometry outside the main view frustum. */
+	default boolean shouldDisableFrustumCulling() {
+		return false;
+	}
+
 	boolean shouldDisableVanillaEntityShadows();
 	boolean shouldDisableDirectionalShading();
 	CloudSetting getCloudSetting();

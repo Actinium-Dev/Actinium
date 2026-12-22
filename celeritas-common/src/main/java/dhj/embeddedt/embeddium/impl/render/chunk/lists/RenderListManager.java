@@ -56,6 +56,8 @@ public class RenderListManager {
     private int lastUpdatedFrame;
 
     private int pendingLastUpdatedFrame;
+    private boolean submittedTerrainFrustumBypass;
+    private boolean publishedTerrainFrustumBypass;
 
     @NotNull
     private SectionLattice.VisibilitySnapshot visibilitySnapshot = SectionLattice.VisibilitySnapshot.EMPTY;
@@ -104,6 +106,16 @@ public class RenderListManager {
         this.rebuildLists = ChunkRebuildLists.empty();
     }
 
+    /** Checks the frustum mode of the latest terrain search, including one still in flight. */
+    public boolean hasSubmittedTerrainMode(Viewport viewport) {
+        return this.submittedTerrainFrustumBypass == viewport.bypassesTerrainFrustumCulling();
+    }
+
+    /** Checks the frustum mode of the terrain lists available for drawing. */
+    public boolean hasPublishedTerrainMode(Viewport viewport) {
+        return this.publishedTerrainFrustumBypass == viewport.bypassesTerrainFrustumCulling();
+    }
+
     /**
      * Start a terrain search after the shared window and its render regions have been prepared.
      */
@@ -129,15 +141,18 @@ public class RenderListManager {
      * duration: this manager must not prepare it here, because the terrain search for this frame has already been
      * submitted and may still be running. All viewports share the result of {@link #prepareSearchWindow}.
      *
+     * @param receiverViewport snapshot of the bounded player view for receiver searches after a terrain frustum bypass
      * @param lightVector unit vector toward the shadow light, or {@code null} to run the frustum-only scan instead
      */
-    public void startShadowGraphUpdate(Viewport shadowViewport, int frame, int regionIdsLength, float searchDistance, @Nullable Vector3fc lightVector, int targetQueueSize) {
+    public void startShadowGraphUpdate(@Nullable Viewport receiverViewport, Viewport shadowViewport, int frame, int regionIdsLength,
+                                       float searchDistance, @Nullable Vector3fc lightVector, int targetQueueSize) {
         if (!this.shadow) {
             throw new IllegalStateException("startShadowGraphUpdate is for the shadow pass; use startGraphUpdate");
         }
 
         this.submitSearch(frame, regionIdsLength, targetQueueSize, shadowViewport, visitor ->
-                this.lattice.findShadowVisible(visitor, shadowViewport, searchDistance, regionIdsLength, lightVector, frame));
+                this.lattice.findShadowVisible(visitor, receiverViewport, shadowViewport,
+                        searchDistance, regionIdsLength, lightVector, frame));
     }
 
     /**
@@ -192,6 +207,7 @@ public class RenderListManager {
         };
 
         this.pendingLastUpdatedFrame = frame;
+        this.submittedTerrainFrustumBypass = viewport.bypassesTerrainFrustumCulling();
         this.currentOcclusionFuture = this.graph.submit(occlusionTask, this.async);
 
         if (!this.async) {
@@ -214,6 +230,7 @@ public class RenderListManager {
             this.pendingVisibilitySnapshot = null;
 
             this.currentOcclusionFuture = null;
+            this.publishedTerrainFrustumBypass = this.submittedTerrainFrustumBypass;
             this.lastUpdatedFrame = this.pendingLastUpdatedFrame;
 
             this.debugStatistics = null;

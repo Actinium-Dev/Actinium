@@ -101,6 +101,7 @@ class MixinLateTest {
             Set.of(
                 "mixins.actinium.gibbed.json",
                 "mixins.actinium.ichunutil.json",
+                "mixins.actinium.betterportals.json",
                 "mixins.actinium.lumenized.json",
                 "mixins.actinium.replaymod.json",
                 "mixins.actinium.revoui.json",
