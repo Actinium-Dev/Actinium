@@ -161,6 +161,7 @@ public final class CommonUniforms {
 			// just a dummy value for shaders where entityColor isn't supplied through a vertex attribute (and thus is
 			// not available) - suppresses warnings. See AttributeShaderTransformer for the actual entityColor code.
             .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
+            .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
 			.uniform2i(PER_FRAME, "eyeBrightness", CommonUniforms::getEyeBrightness)
 			.uniform2i(PER_FRAME, "eyeBrightnessSmooth", () -> {
 				final Vector2f smoothed = eyeBrightnessSmooth.get();
@@ -226,7 +227,7 @@ public final class CommonUniforms {
 	}
 
 	private static float getPlayerMood() {
-        // TODO: What should this be?
+        // Minecraft 1.12.2 lacks the modern ambient mood accumulator.
         return 0.0F;
 	}
 
