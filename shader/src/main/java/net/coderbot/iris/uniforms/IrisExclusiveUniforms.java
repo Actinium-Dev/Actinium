@@ -8,6 +8,7 @@ import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.world.DimensionType;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.effect.EntityLightningBolt;
 import net.minecraft.entity.item.EntityBoat;
@@ -33,6 +34,7 @@ public class IrisExclusiveUniforms {
 		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
 		uniforms.uniform1f(UniformUpdateFrequency.ONCE, "glintAlpha", () -> 1.0f);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "heavyFog", IrisExclusiveUniforms::isHeavyFog);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHealth", IrisExclusiveUniforms::getCurrentHealth);
@@ -106,6 +108,14 @@ public class IrisExclusiveUniforms {
 		if (inside != null) return inside;
 		return state.getMaterial() == Material.WATER
 			&& y <= pos.getY() + state.getBlock().getBlockLiquidHeight(entity.world, pos, state, Material.WATER);
+	}
+
+	private static boolean isHeavyFog() {
+		final Minecraft client = Minecraft.getMinecraft();
+		return client.world != null
+			&& client.world.provider.getDimension() == DimensionType.THE_END.getId()
+			&& client.world.provider.getDimensionType() == DimensionType.THE_END
+			&& client.ingameGUI.getBossOverlay().shouldCreateFog();
 	}
 
 	private static float getThunderStrength() {
