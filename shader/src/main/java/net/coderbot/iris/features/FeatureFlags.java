@@ -20,6 +20,7 @@ public enum FeatureFlags {
 	TESSELLATION_SHADERS(() -> !BackendManager.RENDER_BACKEND.isSDLGPU(), RenderSystem::supportsTesselation),
 	REVERSED_CULLING(() -> true, () -> true),
 	CAN_DISABLE_WEATHER(() -> true, () -> true),
+	FADE_VARIABLE(() -> true, () -> true),
 	UNKNOWN(() -> false, () -> false);
 
     /**
