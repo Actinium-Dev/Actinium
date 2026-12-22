@@ -547,6 +547,17 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 `build` 和 `RenderTargetsTranslucentDepthGLTest` 已通过。OpenGL 回归测试验证两种玻璃均写入
 `depthtex0`，以及 `depthtex1` 保留天空深度。Outlands Relauncher 实例中的光影视觉回归与 Ender IO 储罐场景待实机确认。
 
+### 区块构建的兼容缓冲
+
+2026-12-23，基于 Actinium `5ba13c0`、Minecraft 1.12.2。区块构建线程按需创建的原版兼容层
+从每层 512 KiB 调整为 64 KiB。小网格按当前容量扩容，增量的取整单位上限沿用原版的 2 MiB。
+普通 `BufferBuilder` 保持原扩容方式。两种缓冲都由原版复制数据并重建视图，扩容后更新原生地址。
+
+此前基于 `7294439` 的组合包在 Windows、Cleanroom 0.6.13-alpha、Java 25、RTX 5090、视距 12
+下复核了两段共 89,600 字节的顶点写入。兼容层扩至 128 KiB，同初始容量的普通缓冲扩至 2,112 KiB，
+逐项读回均正确。关闭光影和 BSL v10.0 的整包回归覆盖单台及 24 台机器的构建、显示和产出。
+`ChunkBufferGrowthTest` 在独立进程加载生产 Mixin，检查两段写入、跨多个增量的大块写入及扩容后的位置属性。
+
 ## 模组与环境
 
 `performance.deferred_block_ids` 是 C09 引入的本地判据，默认空列表表示所有方块保持构建线程路径；
