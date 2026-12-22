@@ -114,8 +114,9 @@ void main() {
 #elif defined(ACTINIUM_SOLID_MINIFICATION) || defined(ACTINIUM_TRANSLUCENT_MINIFICATION)
     // Start the existing mip blend before a repeating pattern reaches one texel per pixel.
     // Magnification still uses the original nearest texel, without an extra texture lookup.
+    // Solid fluids share this draw with blocks. A zero bias keeps their native mip selection.
     vec4 diffuseColor = v_MaterialUseMip > 0.5
-            ? texture(u_BlockTex, v_TexCoord, 0.625)
+            ? texture(u_BlockTex, v_TexCoord, v_MaterialUseMip > 1.5 ? 0.0 : 0.625)
             : textureLod(u_BlockTex, v_TexCoord, 0.0);
 #elif defined(ACTINIUM_GLASS_COVERAGE)
     vec4 diffuseColor = v_MaterialUseMip > 0.5 ? texture(u_BlockTex, v_TexCoord)

@@ -86,12 +86,7 @@ void main() {
 #ifdef USE_FRAGMENT_DISCARD
     v_MaterialAlphaCutoff = _material_alpha_cutoff(_material_params);
 #endif
-    v_MaterialUseMip = _material_use_mip(_material_params) ? 1.0 : 0.0;
-#ifdef ACTINIUM_BLOOM_LEVELS
-    if ((_material_params & 8u) != 0u) {
-        v_MaterialUseMip = 2.0;
-    }
-#endif
+    v_MaterialUseMip = _material_mip_mode(_material_params);
 #ifdef ACTINIUM_GLASS_COVERAGE
     // Reserve negative values for unmipped glass. Vary the sample phase across overlapping sheets
     // without a frame counter, another interpolator or a dependence on the order of mesh uploads.

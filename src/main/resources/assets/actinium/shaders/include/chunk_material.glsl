@@ -12,3 +12,11 @@ float _material_alpha_cutoff(uint material) {
 bool _material_use_mip(uint material) {
     return ((material >> MATERIAL_USE_MIP_OFFSET) & 1u) != 0u;
 }
+
+// Bit 3 identifies a mipped variant local to each pass: emissive coverage or native fluid LOD.
+float _material_mip_mode(uint material) {
+#if defined(ACTINIUM_BLOOM_LEVELS) || defined(ACTINIUM_SOLID_MINIFICATION)
+    if ((material & 8u) != 0u) return 2.0;
+#endif
+    return _material_use_mip(material) ? 1.0 : 0.0;
+}

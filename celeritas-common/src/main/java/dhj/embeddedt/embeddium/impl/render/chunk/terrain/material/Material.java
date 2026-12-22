@@ -37,6 +37,11 @@ public final class Material {
         return new Material(pass, AlphaCutoffParameter.HALF, true, MaterialParameters.CUTOUT_COVERAGE);
     }
 
+    /** Lava shares the solid batch and its depth policy, but keeps the atlas's original mip selection. */
+    public static Material solidFluid(TerrainRenderPass pass) {
+        return new Material(pass, AlphaCutoffParameter.ZERO, true, MaterialParameters.SOLID_FLUID);
+    }
+
     private Material(TerrainRenderPass pass, AlphaCutoffParameter alphaCutoff, boolean mipped, int flags) {
         if (alphaCutoff != AlphaCutoffParameter.ZERO && !pass.supportsFragmentDiscard()) {
             throw new IllegalArgumentException("Pass does not support fragment discard");

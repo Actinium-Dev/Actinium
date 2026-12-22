@@ -171,6 +171,22 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
         return sum / 32;
     }
 
+    private static void uploadWindowAtlas() {
+        var texels = BufferUtils.createIntBuffer(32 * 16);
+        for (int i = 0; i < 32 * 16; i++) {
+            int x = i % 32;
+            // Red mullion, transparent blue glass and an unrelated opaque green neighbor.
+            texels.put(x >= 16 ? 0x00ff00ff : x == 7 ? 0xff0000ff : 0x0000ff00);
+        }
+        GLStateManager.forcePixelUnpackState(PixelStoreState.DEFAULT);
+        try {
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 32, 16, 0,
+                    GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, texels.flip());
+        } finally {
+            GLStateManager.restorePixelUnpackState(PixelStoreState.DEFAULT);
+        }
+    }
+
     @Test
     void bloomEdgesPreserveEnergyAtSubpixelPositionsWithoutLeakingNeighborColors() {
         var pass = TerrainRenderPass.builder().name("bloom")
@@ -194,18 +210,7 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
             GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
             GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
             GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
-            var texels = BufferUtils.createIntBuffer(32 * 16);
-            for (int i = 0; i < 32 * 16; i++) {
-                int x = i % 32;
-                texels.put(x >= 16 ? 0x00ff00ff : x == 7 ? 0xff0000ff : 0x0000ff00);
-            }
-            GLStateManager.forcePixelUnpackState(PixelStoreState.DEFAULT);
-            try {
-                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 32, 16, 0,
-                        GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, texels.flip());
-            } finally {
-                GLStateManager.restorePixelUnpackState(PixelStoreState.DEFAULT);
-            }
+            uploadWindowAtlas();
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 4);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_LINEAR);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
@@ -270,19 +275,7 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
             GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-            var texels = BufferUtils.createIntBuffer(32 * 16);
-            for (int i = 0; i < 32 * 16; i++) {
-                int x = i % 32;
-                // Red mullion, transparent blue glass and an unrelated opaque green neighbor.
-                texels.put(x >= 16 ? 0x00ff00ff : x == 7 ? 0xff0000ff : 0x0000ff00);
-            }
-            GLStateManager.forcePixelUnpackState(PixelStoreState.DEFAULT);
-            try {
-                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 32, 16, 0,
-                        GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_8_8_8_8, texels.flip());
-            } finally {
-                GLStateManager.restorePixelUnpackState(PixelStoreState.DEFAULT);
-            }
+            uploadWindowAtlas();
             program.bind();
             GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "u_BlockTex"), 0);
             int probe = GL20.glGetUniformLocation(program.handle(), "probe");

@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.render.terrain.compile.CutoutGlass;
+import com.dhj.actinium.render.terrain.compile.VintageTranslucentMaterials;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.texture.TextureMapExtension;
 import com.google.common.collect.ImmutableListMultimap;
@@ -206,6 +207,14 @@ public class VintageRenderPassConfigurationBuilder {
         return pass == Pass.OVERLAY || !settings.culls(pass) ? new BetterGlassPipeline(textures, pass, settings) : textures;
     }
 
+    static TerrainRenderPass customPass(TerrainRenderPass.TerrainRenderPassBuilder builder, String layerName) {
+        // Lumenized and GTCEu share the main depth attachment with their bloom framebuffer.
+        // Keep testing against solid terrain without occluding the subsequent translucent pass.
+        return builder.name(layerName.toLowerCase(Locale.ROOT)).fragmentDiscard(true)
+                .useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT)
+                .writesDepth(!layerName.equals("BLOOM")).build();
+    }
+
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType) {
         // Single-level atlases must never select mipmapped materials.
         boolean mipEnabled = Minecraft.getMinecraft().gameSettings.mipmapLevels > 0;
@@ -320,6 +329,9 @@ public class VintageRenderPassConfigurationBuilder {
         renderTypeToMaterialMap.put(BlockRenderLayer.TRANSLUCENT, translucentMaterial);
 
         var namedMaterials = new Object2ObjectOpenHashMap<String, Material>();
+        if (filterSurfaces) {
+            namedMaterials.put(VintageTranslucentMaterials.SOLID_FLUID, Material.solidFluid(solidPass));
+        }
         for (BlockRenderLayer layer : SOURCE_LAYERS) {
             if (!renderTypeToMaterialMap.containsKey(layer)) {
                 ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
@@ -328,8 +340,7 @@ public class VintageRenderPassConfigurationBuilder {
                 if (bloom) {
                     builder.extraDefines(Map.of("ACTINIUM_BLOOM_LEVELS", Integer.toString(Math.min(4, atlasLevels))));
                 }
-                TerrainRenderPass pass = builder.name(layer.name().toLowerCase(Locale.ROOT)).fragmentDiscard(true)
-                        .useReverseOrder(false).semantic(TerrainRenderPass.Semantic.CUTOUT).writesDepth(true).build();
+                TerrainRenderPass pass = customPass(builder, layer.name());
                 if (bloom) {
                     namedMaterials.put(CutoutGlass.BLOOM_KEY, Material.coverageBloom(pass));
                 }
