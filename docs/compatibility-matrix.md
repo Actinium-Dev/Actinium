@@ -560,6 +560,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | 组件               | 状态   | 接入方式                               | 备注               |
 |------------------|------|------------------------------------|------------------|
 | Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | `0.6.13-alpha` 搭配 Actinium Debugger 和 ModularUI `3.3.0` 时，ModernConfig 的默认目录解析会在反混淆注册前加载 Forge `Loader`，造成 `MissingModsException.createGui()` 的 `VerifyError`。启动配置现从 `Launch.minecraftHome` 定位实例目录。分发包探针确认异常类可通过校验，并能从指定实例读取 JSON5；完整客户端回归待确认。 |
+| Avaritiaddons | 自动化回归 | 连接纹理的粒子贴图查询 | 1.12.2-1.9 的无限箱模型可返回空贴图，保留原版破坏粒子的纹理坐标。见[模型与复验步骤](compat/resource-pack-features.md#缺少粒子贴图的方块模型)。 |
 | 交错客户端顶点数组 | 已验证（OpenGL） | GLSM 流式 VBO | MMCE 2.3.3 的位置、UV、颜色与法线指向同一份顶点数据。逐属性上传会重复复制，现对步长、范围和对齐兼容的视图共享一次上传。关闭光影，同屏 24 台机器的 6 次绘制保持 392,544 个顶点，非空上传从 24 次降至 6 次。BSL 10.0 重载后模型继续提交。 |
 | Modular Machinery CE | 已验证（基因构造器） | 条件 Mixin（成型模型批次与透明组状态） | GreedyCraft2-T 使用 MMCE 2.3.2、GeckoLib 3.0.31 与 Complementary Shaders v4.7.2，实机确认机器本体和玻璃罩恢复显示。见 [兼容说明](compat/modular-machinery-ce.md) |
 | Modular Machinery CE 光影发光部件 | 已验证（天气发电机） | 条件 Mixin（主画面发光几何与阴影阶段入队） | MMCE 2.3.3、Lumenized 1.0.3 与 BSL v10.0 下，工作中的晶体和线圈随主批次绘制，阴影阶段不再重复入队。见 [兼容说明](compat/modular-machinery-ce.md) |

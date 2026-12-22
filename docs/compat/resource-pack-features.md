@@ -105,6 +105,16 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
 
+### 缺少粒子贴图的方块模型
+
+Avaritiaddons 1.12.2-1.9 的无限箱使用 `builtin/entity` 模型，没有声明粒子贴图。
+在 Cleanroom 0.6.13-alpha 中，创造模式破坏箱子时，`BlockModelShapes.getTexture` 从模型得到空值。
+连接纹理规则直接读取贴图名会导致事件 2001 抛出空指针异常。Xaero 地图查询方块颜色也会经过这个入口。
+
+模型没有粒子贴图时，连接纹理规则保留空值，让 `ParticleDigging` 沿用自身的纹理坐标。
+[模型回归测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)在同一组规则下检查空值、匹配贴图和未匹配贴图。
+实机可在创造模式放置并破坏无限箱，再检查普通方块和连接纹理方块的破坏粒子。
+
 ## 实测清单
 
 容器规则的 `large`、`trapped`、`christmas`、`ender` 接受大小写不敏感的 `true` 和 `false`。无效值会记录警告并跳过对应条件。例如 `large=yes` 与 `trapped=true` 并用时，大小陷阱箱都显示指定纹理，普通箱子保留原纹理。[箱子纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
