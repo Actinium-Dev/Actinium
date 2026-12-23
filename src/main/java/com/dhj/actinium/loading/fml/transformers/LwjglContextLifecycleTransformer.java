@@ -34,7 +34,6 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
     private static final String GLFW_WINDOW_FIELD = "glfwWindow";
     private static final String SDL_CONTEXT_FIELD = "sdlContext";
 
-    private static final String ATTRIBUTES_DESCRIPTOR = "Lorg/lwjgl/opengl/ContextAttribs;";
     private static final String DRAWABLE_DESCRIPTOR = "Lorg/lwjgl/opengl/DrawableGL;";
     private static final String CONTEXT_DESCRIPTOR = "Lorg/lwjgl/opengl/ContextGL;";
 
@@ -156,7 +155,6 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         injectBeforeReturns(DISPLAY, releaseContext, Opcodes.RETURN, LwjglContextLifecycleTransformer::releaseContext);
         if (classNode.fields.stream().anyMatch(field -> "sdlGlContext".equals(field.name))) {
             requireField(classNode, "hasGLContext", "Z", true);
-            requireField(classNode, "attachmentContextAttribs", ATTRIBUTES_DESCRIPTOR, true);
             routeEsDisplayContext(classNode.name, makeCurrent);
             routeEsDisplayContext(classNode.name, releaseContext);
         }
@@ -175,10 +173,7 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         route.add(new JumpInsnNode(Opcodes.IFEQ, original));
         route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "hasGLContext", "Z"));
         route.add(new JumpInsnNode(Opcodes.IFEQ, original));
-        route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "attachmentContextAttribs", ATTRIBUTES_DESCRIPTOR));
-        route.add(new JumpInsnNode(Opcodes.IFNULL, original));
-        route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "attachmentContextAttribs", ATTRIBUTES_DESCRIPTOR));
-        route.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "org/lwjgl/opengl/ContextAttribs", "isProfileES", "()Z", false));
+        route.add(new MethodInsnNode(Opcodes.INVOKESTATIC, DISPLAY_BINDING, "isEsDisplay", "()Z", false));
         route.add(new JumpInsnNode(Opcodes.IFEQ, original));
         route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "drawable", DRAWABLE_DESCRIPTOR));
         route.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "org/lwjgl/opengl/DrawableGL", method.name, "()V", false));

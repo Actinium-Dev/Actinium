@@ -69,6 +69,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.Display;
+import org.lwjgl.opengl.DisplayEvents;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
@@ -120,8 +121,18 @@ class GlesIntegrationTest {
         WindowBackends.useSdl();
         ForgeEarlyConfig.windowStartIconified = true;
         Display.setDisplayMode(new DisplayMode(SIZE, SIZE));
+        if (CoreProfileDisplayCreator.launcherControlsGlContext()) {
+            // Simulate an Android launcher replacing the requested desktop profile with GLES.
+            DisplayEvents.addPreWindowCreateListener(window -> {
+                assertTrue(SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_FLAGS, 0));
+                assertTrue(SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_PROFILE_MASK, SDLVideo.SDL_GL_CONTEXT_PROFILE_ES));
+                assertTrue(SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION, 3));
+                assertTrue(SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION, 2));
+            });
+        }
         CoreProfileDisplayCreator.create(new PixelFormat().withStencilBits(8));
         assertTrue(Display.isCurrent());
+        assertTrue(GLContext.getCapabilities().OpenGL31);
         assertSame(GLStateManager.primaryContext(), GLStateManager.ctx());
         assertEquals(SDLVideo.SDL_GL_GetCurrentContext(), GLStateManager.getBoundContextHandle());
         String version = GL11C.glGetString(GL11C.GL_VERSION);

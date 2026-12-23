@@ -1,6 +1,7 @@
 package com.dhj.actinium.startup;
 
 import com.dhj.actinium.compat.ForgeEarlyConfigCompat;
+import com.dhj.actinium.compat.lwjgl.DisplayContextBinding;
 import com.dhj.actinium.debug.ActiniumStartupDebugConfig;
 import com.dhj.actinium.debug.CoreProfileContextAttributes;
 import com.dhj.actinium.debug.OpenGlVersion;
@@ -37,7 +38,8 @@ public final class CoreProfileDisplayCreator {
     public static void create(PixelFormat format) throws LWJGLException {
         ClientRenderThread.bind(Thread.currentThread());
         if (SdlGpuBootstrap.createDisplay(format)) return;
-        final int requested = launcherControlsGlContext() ? GLVersionChoice.AUTO.version() : requestedGlVersion();
+        final boolean launcherControlled = launcherControlsGlContext();
+        final int requested = launcherControlled ? GLVersionChoice.AUTO.version() : requestedGlVersion();
         final boolean lwjglDebug = ActiniumStartupDebugConfig.enableLwjglDebug();
         if (requested == GLVersionChoice.GLES32.version()) {
             createEsDisplay(format, lwjglDebug);
@@ -47,7 +49,7 @@ public final class CoreProfileDisplayCreator {
         ForgeEarlyConfigCompat.Snapshot original = ForgeEarlyConfigCompat.snapshot();
         Throwable creationFailure = null;
         try {
-            createWithFallback(format, lwjglDebug, requested);
+            createWithFallback(format, lwjglDebug, requested, launcherControlled);
         } catch (Throwable failure) {
             creationFailure = failure;
             throw failure;
@@ -73,16 +75,30 @@ public final class CoreProfileDisplayCreator {
         if (!supportsEsProfileRequest()) {
             throw new LWJGLException("OpenGL ES 3.2 requires an Outlands SDL display");
         }
+        final String version;
         try {
             ContextAttribs attributes = new ContextAttribs(ES_MAJOR, ES_MINOR).withProfileES(true).withDebug(debug);
             createDisplay(format, attributes);
-            String version = GL11.glGetString(GL11.GL_VERSION);
+            version = GL11.glGetString(GL11.GL_VERSION);
+        } catch (LWJGLException | RuntimeException failure) {
+            throw esDisplayFailure(failure);
+        }
+        finishEsDisplay(version, debug);
+    }
+
+    private static void finishEsDisplay(String version, boolean debug) throws LWJGLException {
+        try {
             configureEsCapabilities(version, GLContext.getCapabilities());
             LOGGER.info("Created OpenGL ES context (debug={}): {} ({})", debug, version, GL11.glGetString(GL11.GL_RENDERER));
-        } catch (LWJGLException | RuntimeException failure) {
-            destroyDisplayAfterFailure();
-            throw new LWJGLException("Could not create OpenGL ES 3.2 context: " + failure.getMessage(), failure);
+            DisplayContextBinding.markEsDisplay();
+        } catch (RuntimeException failure) {
+            throw esDisplayFailure(failure);
         }
+    }
+
+    private static LWJGLException esDisplayFailure(Exception failure) {
+        destroyDisplayAfterFailure();
+        return new LWJGLException("Could not create OpenGL ES 3.2 context: " + failure.getMessage(), failure);
     }
 
     static void configureEsCapabilities(String version, ContextCapabilities caps) {
@@ -101,7 +117,8 @@ public final class CoreProfileDisplayCreator {
         caps.OpenGL31 = true;
     }
 
-    private static void createWithFallback(PixelFormat format, boolean lwjglDebug, int requested) throws LWJGLException {
+    private static void createWithFallback(PixelFormat format, boolean lwjglDebug, int requested, boolean launcherControlled)
+        throws LWJGLException {
         int maxProbe = initialProbeVersion(requested, glVersionCeiling());
         final int maxMajor = maxProbe / 10;
         final int maxMinor = maxProbe % 10;
@@ -137,6 +154,10 @@ public final class CoreProfileDisplayCreator {
                 OpenGlVersion actualVersion;
                 try {
                     actualVersionString = GL11.glGetString(GL11.GL_VERSION);
+                    if (launcherControlled && OpenGlVersion.isEs(actualVersionString)) {
+                        finishEsDisplay(actualVersionString, lwjglDebug);
+                        return;
+                    }
                     actualVersion = OpenGlVersion.parse(actualVersionString);
                     actualVersionPacked = actualVersion.major() * 10 + actualVersion.minor();
                     if (!actualVersion.isAtLeast(REQUIRED_MAJOR, REQUIRED_MINOR)) {
@@ -146,7 +167,7 @@ public final class CoreProfileDisplayCreator {
                         );
                     }
                 } catch (RuntimeException e) {
-                    boolean coreProfile = (GL11.glGetInteger(GL32.GL_CONTEXT_PROFILE_MASK)
+                    boolean coreProfile = !OpenGlVersion.isEs(actualVersionString) && (GL11.glGetInteger(GL32.GL_CONTEXT_PROFILE_MASK)
                         & GL32.GL_CONTEXT_CORE_PROFILE_BIT) != 0;
                     String renderer = GL11.glGetString(GL11.GL_RENDERER);
                     lastRejection = describeRejection(major, minor, actualVersionString, coreProfile, renderer);

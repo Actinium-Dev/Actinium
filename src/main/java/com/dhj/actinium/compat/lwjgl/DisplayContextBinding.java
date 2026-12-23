@@ -16,7 +16,18 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
  * Binds LWJGL native context lifetime events to GLSM's per-drawable state.
  */
 public final class DisplayContextBinding {
+    private static volatile boolean esDisplay;
+
     private DisplayContextBinding() {
+    }
+
+    /** Records the validated API for thread switches that may start without a current context. */
+    public static void markEsDisplay() {
+        esDisplay = true;
+    }
+
+    public static boolean isEsDisplay() {
+        return esDisplay;
     }
 
     // LWJGL probes the desktop-only GL_CONTEXT_PROFILE_MASK when it creates a 3.2 function table.
@@ -105,6 +116,7 @@ public final class DisplayContextBinding {
     }
 
     public static void retireDestroyedDisplayContext(Object contextToken) {
+        esDisplay = false;
         if (contextToken != null) {
             GpuTimings.retireContext(contextToken);
             GLStateManager.retireDisplayContext(contextToken);
