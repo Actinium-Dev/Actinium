@@ -1,7 +1,10 @@
 package com.dhj.actinium.render.terrain.compile;
 
+import com.dhj.actinium.compat.littletiles.LittleTilesCompat;
 import com.dhj.actinium.test.launch.ChunkBufferGrowthTweaker;
 import com.dhj.actinium.test.launch.MixinProbeRunner;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
+import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.util.BlockRenderLayer;
@@ -13,11 +16,14 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ChunkBufferGrowthTest {
     @Test
@@ -27,6 +33,7 @@ public class ChunkBufferGrowthTest {
     }
 
     public static void main(String[] args) throws Exception {
+        verifyCachedLayerReuse();
         ChunkBufferBuilder layer = new ChunkBufferBuilder(null, BlockRenderLayer.SOLID);
         int initial = layer.getByteBuffer().capacity();
         assertEquals(64 * 1024, initial);
@@ -57,6 +64,74 @@ public class ChunkBufferGrowthTest {
         assertEquals(initialBytes + 2 * 1024 * 1024, dense.getByteBuffer().capacity());
         assertEquals((fullQuads + 1) * 4 * blockBytes, dense.getByteBuffer().remaining());
         Files.writeString(Path.of("chunk-growth.ok"), "passed");
+    }
+
+    private static void verifyCachedLayerReuse() {
+        ChunkBufferBuilder layer = new ChunkBufferBuilder(null, BlockRenderLayer.SOLID);
+        BufferBuilderExtension extension = (BufferBuilderExtension) layer;
+        ByteBuffer old = layer.getByteBuffer();
+        int bytes = 800 * 4 * DefaultVertexFormats.BLOCK.getSize();
+        byte[] vertices = new byte[bytes];
+        for (int i = 0; i < bytes; i++) vertices[i] = (byte) (i * 31 + 7);
+        ByteBuffer source = ByteBuffer.allocateDirect(bytes + 32);
+        source.put(vertices).position(13);
+        var contexts = new ArrayList<VanillaQuadContext>();
+        for (int i = 0; i < 800; i++) {
+            contexts.add(new VanillaQuadContext(1, 2, 3, i, (short) 0, (byte) 0));
+        }
+
+        layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+        extension.actinium$setActiveQuadContext(contexts.getFirst());
+        assertThrows(IllegalStateException.class,
+                () -> LittleTilesCompat.appendCachedQuads(layer, source, bytes - 1, contexts));
+        assertEquals(0, layer.getVertexCount());
+        LittleTilesCompat.appendCachedQuads(layer, source, bytes, contexts);
+        assertNotSame(old, layer.getByteBuffer());
+        assertEquals(13, source.position());
+        assertEquals(bytes + 32, source.limit());
+        layer.finishDrawing();
+        assertEquals(3200, layer.getVertexCount());
+        assertEquals(contexts, extension.actinium$consumeQuadContexts());
+        ByteBuffer data = layer.getByteBuffer();
+        assertEquals(bytes, data.remaining());
+        byte[] copy = new byte[bytes];
+        data.duplicate().get(copy);
+        assertArrayEquals(vertices, copy);
+
+        // Retain the old allocation while the same worker starts the next section on this layer.
+        byte[] original = new byte[old.capacity()];
+        old.duplicate().clear().get(original);
+        layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+        layer.pos(17.5, -2.0, 9.25).color(1, 2, 3, 4).tex(0.25, 0.75).lightmap(32, 96).endVertex();
+        layer.finishDrawing();
+        assertSame(data, layer.getByteBuffer());
+        assertEquals(1, layer.getVertexCount());
+        assertEquals(17.5f, data.getFloat(0));
+        assertEquals(-2.0f, data.getFloat(4));
+        assertEquals(9.25f, data.getFloat(8));
+        assertEquals(1, data.get(12));
+        assertEquals(4, data.get(15));
+        assertEquals(0.25f, data.getFloat(16));
+        assertEquals(0.75f, data.getFloat(20));
+        assertEquals(96, data.getShort(24));
+        assertEquals(32, data.getShort(26));
+        byte[] after = new byte[old.capacity()];
+        old.duplicate().clear().get(after);
+        assertArrayEquals(original, after);
+
+        // More than one tile can append to a layer already holding vanilla geometry.
+        layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+        layer.addVertexData(new int[4 * DefaultVertexFormats.BLOCK.getIntegerSize()]);
+        extension.actinium$appendQuadContexts(contexts.subList(0, 1));
+        int quadBytes = 4 * DefaultVertexFormats.BLOCK.getSize();
+        LittleTilesCompat.appendCachedQuads(layer, source, quadBytes, contexts.subList(1, 2));
+        LittleTilesCompat.appendCachedQuads(layer, source, quadBytes, contexts.subList(2, 3));
+        layer.finishDrawing();
+        assertEquals(12, layer.getVertexCount());
+        assertEquals(contexts.subList(0, 3), extension.actinium$consumeQuadContexts());
+        assertEquals(0, data.getInt(0));
+        assertEquals(vertices[0], data.get(quadBytes));
+        assertEquals(vertices[0], data.get(2 * quadBytes));
     }
 
     private static void verifyGrowth(BufferBuilder buffer, int expectedCapacity) {
