@@ -5,14 +5,19 @@ import kroppeb.stareval.function.FunctionReturn;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
+import net.minecraft.block.material.Material;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityBoat;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.launchwrapper.Launch;
+import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
@@ -26,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -39,7 +45,7 @@ class WaterUniformsTest {
     }
 
     @Test
-    void surfaceExpressionTracksWadingDivingAndBoatStatus() {
+    void surfaceExpressionTracksWadingDivingAndHullContact() {
         Rider rider = new Rider();
         CustomUniforms.Builder builder = new CustomUniforms.Builder();
         builder.addVariable("bool", "onWaterSurface", "vehicleInWater || feetInWater", true);
@@ -60,20 +66,119 @@ class WaterUniformsTest {
         rider.setPosition(2.5, 61.5, 0.5);
         assertTrue(onSurface(uniforms));
 
-        EntityBoat boat = new EntityBoat(null);
+        EntityBoat boat = new EntityBoat(null, 0.5, 62.75, 0.5);
+        boat.world = rider.world;
         rider.mount = boat;
-        boat.status = EntityBoat.Status.IN_WATER;
+        rider.setPosition(0.5, 62.75, 0.5);
         assertTrue(onSurface(uniforms));
-        boat.status = EntityBoat.Status.UNDER_FLOWING_WATER;
+        assertTrue(read(uniforms, "vehicleInWater").booleanReturn);
+        assertFalse(read(uniforms, "feetInWater").booleanReturn);
+
+        boat.setPosition(0.5, 62.2, 0.5);
+        assertTrue(onSurface(uniforms));
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+        assertTrue(read(uniforms, "feetInWater").booleanReturn);
+
+        rider.setPosition(0.5, 62.75 - rider.getEyeHeight(), 0.5);
         assertFalse(onSurface(uniforms));
-        boat.status = EntityBoat.Status.ON_LAND;
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+        assertFalse(read(uniforms, "feetInWater").booleanReturn);
+
+        boat.setPosition(0.5, 62.95, 0.5);
+        rider.setPosition(0.5, 62.95, 0.5);
         assertFalse(onSurface(uniforms));
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+    }
+
+    @Test
+    void fluidHookDistinguishesTheHullFromTheSpaceAboveItInTheSameBlock() {
+        double surface = 62.65;
+        Block fluid = new Block(Material.WATER) {
+            @Override
+            public Boolean isAABBInsideMaterial(World world, BlockPos pos, AxisAlignedBB box, Material material) {
+                return material == Material.WATER ? box.shrink(0.001).minY < surface : null;
+            }
+
+            @Override
+            public Boolean isEntityInsideMaterial(IBlockAccess world, BlockPos pos, IBlockState state,
+                                                  Entity entity, double y, Material material, boolean testingHead) {
+                return material == Material.WATER && (testingHead ? y : entity.getEntityBoundingBox().minY) < surface;
+            }
+        };
+        Rider rider = new Rider();
+        doAnswer(call -> {
+            BlockPos pos = call.getArgument(0);
+            return pos.getY() == 62 ? fluid.getDefaultState() : Blocks.AIR.getDefaultState();
+        }).when(rider.world).getBlockState(any());
+        EntityBoat boat = new EntityBoat(null, 0.5, 62.25, 0.5);
+        boat.world = rider.world;
+        rider.mount = boat;
+        rider.setPosition(0.5, 62.15, 0.5);
+
+        CustomUniforms uniforms = new CustomUniforms.Builder().build(
+            holder -> IrisExclusiveUniforms.addWaterUniforms(holder, () -> rider));
+        uniforms.update();
+        assertTrue(read(uniforms, "vehicleInWater").booleanReturn);
+        assertFalse(read(uniforms, "feetInWater").booleanReturn);
+
+        boat.setPosition(0.5, 62.0, 0.5);
+        rider.setPosition(0.5, 61.9, 0.5);
+        uniforms.update();
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+        assertTrue(read(uniforms, "feetInWater").booleanReturn);
+
+        boat.setPosition(0.5, 62.7, 0.5);
+        uniforms.update();
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+    }
+
+    @Test
+    void storedFluidSuppliesBothBoxSamplesInsideTheHost() {
+        double surface = 62.65;
+        Block fluid = new Block(Material.WATER) {
+            @Override
+            public Boolean isAABBInsideMaterial(World world, BlockPos pos, AxisAlignedBB box, Material material) {
+                return material == Material.WATER ? box.shrink(0.001).minY < surface : null;
+            }
+        };
+        BlockPos hostPos = new BlockPos(0, 62, 0);
+        Rider rider = new Rider();
+        doAnswer(call -> {
+            BlockPos pos = call.getArgument(0);
+            return hostPos.equals(pos) ? Blocks.WALL_SIGN.getDefaultState() : Blocks.AIR.getDefaultState();
+        }).when(rider.world).getBlockState(any());
+        EntityBoat boat = new EntityBoat(null, 0.5, 62.25, 0.5);
+        boat.world = rider.world;
+        rider.mount = boat;
+        CustomUniforms uniforms = new CustomUniforms.Builder().build(
+            holder -> IrisExclusiveUniforms.addWaterUniforms(holder, () -> rider));
+
+        uniforms.update();
+        assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+
+        IrisExclusiveUniforms.setBoatFluidLookup(
+            (world, pos) -> hostPos.equals(pos) ? fluid.getDefaultState() : world.getBlockState(pos));
+        try {
+            uniforms.update();
+            assertTrue(read(uniforms, "vehicleInWater").booleanReturn);
+
+            boat.setPosition(0.5, 62.0, 0.5);
+            uniforms.update();
+            assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+
+            boat.setPosition(0.5, 62.7, 0.5);
+            uniforms.update();
+            assertFalse(read(uniforms, "vehicleInWater").booleanReturn);
+        } finally {
+            IrisExclusiveUniforms.setBoatFluidLookup(null);
+        }
     }
 
     @Test
     void wakeFollowsInterpolatedBoatAndClearsOnDismount() {
         Rider rider = new Rider();
         EntityBoat boat = new EntityBoat(null, 20_000_002, 64, -6);
+        boat.world = rider.world;
         boat.lastTickPosX = 20_000_000;
         boat.lastTickPosY = 62;
         boat.lastTickPosZ = -10;

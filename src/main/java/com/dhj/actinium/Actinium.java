@@ -7,6 +7,7 @@ import com.dhj.actinium.command.ShaderSettingsCommand;
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
+import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.compat.glsm.VanillaTextureMirrorCompat;
 import com.dhj.actinium.compat.kirino.KirinoCompat;
 import com.dhj.actinium.compat.neofontrender.NeoFontRenderCompat;
@@ -69,6 +70,7 @@ import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.InstancingSupportProvider;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.uniforms.CloudAnimationCycle;
+import net.coderbot.iris.uniforms.IrisExclusiveUniforms;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiMainMenu;
 import net.minecraft.client.resources.IReloadableResourceManager;
@@ -153,6 +155,9 @@ public class Actinium {
             }
         });
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
+        if (Mods.FLUIDLOGGED_API) {
+            IrisExclusiveUniforms.setBoatFluidLookup(FluidloggedCompat::getFluidOrReal);
+        }
         DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
 

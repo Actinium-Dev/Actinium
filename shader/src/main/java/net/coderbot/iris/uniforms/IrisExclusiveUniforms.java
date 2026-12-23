@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
+import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -16,18 +17,28 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Math;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.Vector4f;
 
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 public class IrisExclusiveUniforms {
 	private static final Vector3d relativeEyePositionCache = new Vector3d();
 	private static final Vector4f lightningBoltPositionCache = new Vector4f();
 	private static final Vector4f ZERO_VECTOR_4f = new Vector4f(0, 0, 0, 0);
+
+	private static BiFunction<World, BlockPos, IBlockState> boatFluidLookup = World::getBlockState;
+
+	/** Registers the host's fluid lookup for boat box samples. Null restores the vanilla lookup. */
+	public static void setBoatFluidLookup(@Nullable BiFunction<World, BlockPos, IBlockState> lookup) {
+		boatFluidLookup = lookup == null ? World::getBlockState : lookup;
+	}
 
 	public static void addIrisExclusiveUniforms(UniformHolder uniforms) {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
@@ -56,7 +67,7 @@ public class IrisExclusiveUniforms {
 			Entity rider = player.get();
 			return rider == null ? null : rider.getRidingEntity();
 		};
-		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "feetInWater", () -> isInShallowWater(player.get()));
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "feetInWater", () -> isFeetInWater(player.get()));
 		// Vanilla 1.12.2 has no swimming pose.
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "inSwimmingAnimation", () -> false);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRiding", () -> vehicle.get() != null);
@@ -82,32 +93,54 @@ public class IrisExclusiveUniforms {
 		});
 	}
 
-	private static boolean isInShallowWater(Entity entity) {
-		if (entity == null || entity.getRidingEntity() instanceof EntityBoat) return false;
-		if (entity instanceof EntityBoat boat) return boat.status == EntityBoat.Status.IN_WATER;
+	private static boolean isFeetInWater(Entity rider) {
+		if (rider == null) return false;
+		if (rider.getRidingEntity() instanceof EntityBoat boat && !isHullUnderWater(boat)) return false;
+		return isInShallowWater(rider);
+	}
 
-		// Legacy movement raises the water test by 0.4 blocks, missing the first contact with the surface.
-		AxisAlignedBB box = entity.getEntityBoundingBox().shrink(0.001);
+	private static boolean isInShallowWater(Entity entity) {
+		if (entity == null || entity.world == null) return false;
+
+		// Movement tests can miss the first contact with the surface.
+		if (!touchesWater(entity, entity.getEntityBoundingBox().shrink(0.001))) return false;
+		if (entity instanceof EntityBoat boat) return !isHullUnderWater(boat);
+
+		double eyeY = entity.posY + entity.getEyeHeight();
+		return !isWaterAt(entity, new BlockPos(entity.posX, eyeY, entity.posZ), eyeY, null);
+	}
+
+	private static boolean isHullUnderWater(EntityBoat boat) {
+		AxisAlignedBB hull = boat.getEntityBoundingBox();
+		// Boat status is computed before movement. Sample just above the current hull.
+		double aboveHull = hull.maxY + 0.001;
+		// Fluidlogged API contracts the supplied box by 0.001 on both sides.
+		return touchesWater(boat, new AxisAlignedBB(hull.minX, aboveHull, hull.minZ, hull.maxX, aboveHull + 0.003, hull.maxZ));
+	}
+
+	private static boolean touchesWater(Entity entity, AxisAlignedBB box) {
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		for (int y = MathHelper.floor(box.minY); y < box.maxY; y++) {
 			for (int x = MathHelper.floor(box.minX); x < box.maxX; x++) {
 				for (int z = MathHelper.floor(box.minZ); z < box.maxZ; z++) {
-					if (isWaterAt(entity, pos.setPos(x, y, z), Math.max(box.minY, y), false)) {
-						double eyeY = entity.posY + entity.getEyeHeight();
-						return !isWaterAt(entity, pos.setPos(entity.posX, eyeY, entity.posZ), eyeY, true);
-					}
+					if (isWaterAt(entity, pos.setPos(x, y, z), Math.max(box.minY, y), box)) return true;
 				}
 			}
 		}
 		return false;
 	}
 
-	private static boolean isWaterAt(Entity entity, BlockPos pos, double y, boolean eyes) {
-		IBlockState state = entity.world.getBlockState(pos);
-		Boolean inside = state.getBlock().isEntityInsideMaterial(entity.world, pos, state, entity, y, Material.WATER, eyes);
+	private static boolean isWaterAt(Entity entity, BlockPos pos, double y, @Nullable AxisAlignedBB area) {
+		World world = entity.world;
+		boolean boatSample = area != null && entity instanceof EntityBoat;
+		IBlockState state = boatSample ? boatFluidLookup.apply(world, pos) : world.getBlockState(pos);
+		Block block = state.getBlock();
+		Boolean inside = boatSample
+			? block.isAABBInsideMaterial(world, pos, area, Material.WATER)
+			: block.isEntityInsideMaterial(world, pos, state, entity, y, Material.WATER, area == null);
 		if (inside != null) return inside;
 		return state.getMaterial() == Material.WATER
-			&& y <= pos.getY() + state.getBlock().getBlockLiquidHeight(entity.world, pos, state, Material.WATER);
+			&& y <= pos.getY() + block.getBlockLiquidHeight(world, pos, state, Material.WATER);
 	}
 
 	private static boolean isHeavyFog() {
