@@ -57,13 +57,17 @@ public class VintageRenderPassConfigurationBuilder {
             private boolean maskSamplerCaptured;
 
             @Override
+            public int atlasAnisotropy() {
+                return anisotropy > 1 && Iris.getCurrentPack().map(ShaderPack::breaksAnisotropy).orElse(false)
+                        ? 1 : anisotropy;
+            }
+
+            @Override
             public void setup() {
                 boolean builtIn = !ShaderProviderHolder.isActive();
                 int previousActiveUnit = GLStateManager.getActiveTextureUnit();
                 try {
-                    boolean packDisablesAnisotropy = mipped && BackendManager.RENDER_BACKEND.isAnisotropicSupported()
-                            && Iris.getCurrentPack().map(ShaderPack::breaksAnisotropy).orElse(false);
-                    setAtlasFiltering(builtIn && linear, packDisablesAnisotropy ? 1 : anisotropy, false);
+                    setAtlasFiltering(builtIn && linear, atlasAnisotropy(), false);
                     if (!builtIn || filtered == null) {
                         return;
                     }
