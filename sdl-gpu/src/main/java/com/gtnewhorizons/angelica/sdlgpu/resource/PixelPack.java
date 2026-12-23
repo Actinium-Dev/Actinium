@@ -307,6 +307,10 @@ public final class PixelPack {
         return floatToPackedUfloat(val, 5, 64512.0f);
     }
 
+    static int floatToR11G11B10(float red, float green, float blue) {
+        return floatToUf11(red) | (floatToUf11(green) << 11) | (floatToUf10(blue) << 22);
+    }
+
     private static int floatToPackedUfloat(float val, int mantBits, float maxFinite) {
         final int bits = Float.floatToRawIntBits(val);
         final boolean negative = bits < 0;
@@ -333,7 +337,7 @@ public final class PixelPack {
         return mant;
     }
 
-    private static int floatToRgb9e5(float r, float g, float b) {
+    static int floatToRgb9e5(float r, float g, float b) {
         final int rc = rgb9e5ClampRange(r);
         final int gc = rgb9e5ClampRange(g);
         final int bc = rgb9e5ClampRange(b);
@@ -349,6 +353,10 @@ public final class PixelPack {
         gm = (gm & 1) + (gm >> 1);
         bm = (bm & 1) + (bm >> 1);
         return (expShared << 27) | (bm << 18) | (gm << 9) | rm;
+    }
+
+    static float rgb9e5Component(int texel, int channel) {
+        return Math.scalb((float) ((texel >>> (9 * channel)) & 511), (texel >>> 27) - 24);
     }
 
     private static int rgb9e5ClampRange(float x) {
@@ -406,9 +414,9 @@ public final class PixelPack {
 
     private static int packedTexel(long t, int fmt, int kind, int swizzle, int n, int type, boolean direct, boolean clamp, boolean dstInteger) {
         if (type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV) {
-            return floatToUf11(channelFloat(t, fmt, kind, swizzle & 15, clamp))
-                | (floatToUf11(channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp)) << 11)
-                | (floatToUf10(channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp)) << 22);
+            return floatToR11G11B10(channelFloat(t, fmt, kind, swizzle & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp));
         }
         if (type == GL30.GL_UNSIGNED_INT_5_9_9_9_REV) {
             return floatToRgb9e5(channelFloat(t, fmt, kind, swizzle & 15, clamp),
