@@ -50,6 +50,9 @@ class AttributeTransformer {
 		CoreTransformHelper.injectMatrixUniforms(transformer, instancedVertex ? parameters.instancing : Instancing.NONE);
 
 		if (parameters.type == ShaderType.VERTEX) {
+			if (CoreTransformHelper.takeChunkFadeInput(transformer)) {
+				transformer.injectVariable("const float mc_chunkFade = -1.0;");
+			}
 			if (projectedShadowVertex) {
 				transformer.injectVariable("bool iris_projectedShadowValid;");
 				transformer.appendMain("if (!iris_projectedShadowValid) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);");

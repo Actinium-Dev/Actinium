@@ -318,10 +318,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Optional<ProgramSource> shadowTranslucentSource = first(programs.getShadowWater(), shadowSource);
 
         // Celeritas terrain transform futures
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTerrainFuture = terrainSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTranslucentFuture = translucentSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowFuture = shadowSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowTranslucentFuture = shadowTranslucentSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasTerrainFuture = terrainSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasTranslucentFuture = translucentSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowFuture = shadowSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowTranslucentFuture = shadowTranslucentSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
 
         this.cloudSetting = programs.getPackDirectives().getCloudSetting();
         this.shouldRenderUnderwaterOverlay = programs.getPackDirectives().underwaterOverlay();
@@ -2998,8 +2998,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			|| referencesMvBuiltins(source.getFragmentSource().orElse(null));
 	}
 
-	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source) {
-		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), source.getFragmentSource().orElse(null)));
+	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source, boolean chunkFade) {
+		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), source.getFragmentSource().orElse(null), chunkFade));
 	}
 
 	@SafeVarargs
