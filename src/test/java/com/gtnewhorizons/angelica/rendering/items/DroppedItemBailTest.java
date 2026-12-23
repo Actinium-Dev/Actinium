@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.items;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.state.IBlockState;
@@ -15,12 +16,14 @@ import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
+import net.minecraftforge.client.model.PerspectiveMapWrapper;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.common.ForgeModContainer;
 import org.junit.jupiter.api.AfterEach;
@@ -175,6 +178,31 @@ class DroppedItemBailTest {
     @Test
     void aModelOutsideTheStableSetStaysVanilla() {
         assertEquals(DroppedItemInstancer.BailReason.STABLE, DroppedItemInstancer.check(stack(), new TestModel()));
+    }
+
+    @Test
+    void aPerspectiveWrappedBlockItemRemainsEligible() {
+        final ItemStack stone = new ItemStack(Blocks.STONE);
+        final IBakedModel wrapped = new PerspectiveMapWrapper(model(), ImmutableMap.of());
+
+        assertNull(DroppedItemInstancer.check(stone, wrapped));
+        assertNull(DroppedItemInstancer.check(stone, new PerspectiveMapWrapper(wrapped, ImmutableMap.of())));
+    }
+
+    @Test
+    void wrappingAnUnknownModelDoesNotMakeItStable() {
+        final IBakedModel wrapped = new PerspectiveMapWrapper(new TestModel(), ImmutableMap.of());
+        final IBakedModel nested = new PerspectiveMapWrapper(wrapped, ImmutableMap.of());
+
+        assertEquals(DroppedItemInstancer.BailReason.STABLE, DroppedItemInstancer.check(stack(), nested));
+    }
+
+    @Test
+    void anUnknownPerspectiveWrapperSubclassStaysVanilla() {
+        final IBakedModel subclass = new PerspectiveMapWrapper(model(), ImmutableMap.of()) {};
+        final IBakedModel wrapped = new PerspectiveMapWrapper(subclass, ImmutableMap.of());
+
+        assertEquals(DroppedItemInstancer.BailReason.STABLE, DroppedItemInstancer.check(stack(), wrapped));
     }
 
     @Test

@@ -26,6 +26,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.client.model.BakedItemModel;
+import net.minecraftforge.client.model.PerspectiveMapWrapper;
 import org.lwjgl.opengl.GL11;
 
 import java.util.Arrays;
@@ -173,6 +174,11 @@ public final class FastLitItemDisplayListCache {
     /** Whether the model class guarantees the same quads on every frame, so a captured mesh stays valid. */
     public static boolean isStableModel(IBakedModel model) {
         Class<?> modelClass = model.getClass();
+        // Subclasses can override getQuads instead of delegating to the parent.
+        while (modelClass == PerspectiveMapWrapper.class) {
+            model = ((PerspectiveMapWrapper) model).parent;
+            modelClass = model.getClass();
+        }
         if (modelClass == SimpleBakedModel.class || modelClass == BakedItemModel.class) {
             return true;
         }
