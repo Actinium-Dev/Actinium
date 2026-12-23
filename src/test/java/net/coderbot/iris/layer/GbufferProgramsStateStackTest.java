@@ -44,6 +44,29 @@ class GbufferProgramsStateStackTest {
     }
 
     @Test
+    void interruptedLayersCannotRestoreStaleOverridesIntoAnotherPipeline() {
+        for (SpecialCondition condition : List.of(SpecialCondition.ENTITY_EYES, SpecialCondition.GLINT)) {
+            GbufferPrograms.beginEntityLoop();
+            PassOverride.of(SpecialCondition.BEACON_BEAM, false, WorldRenderingPhase.ENTITIES).apply(pipeline);
+            PassOverride.of(condition, true, WorldRenderingPhase.HAND_SOLID).apply(pipeline);
+            assertSame(condition, GbufferPrograms.getSpecialCondition());
+            GbufferPrograms.abortFrame();
+            assertFalse(GbufferPrograms.isEntityLoopActive());
+            assertNull(GbufferPrograms.getSpecialCondition());
+            assertNull(GbufferPrograms.getOverridePhase());
+            assertNull(GbufferPrograms.getDeclaredTranslucency());
+            FakePipeline next = new FakePipeline();
+            assertThrows(IllegalStateException.class, () -> GbufferPrograms.popOverridePhase(next));
+            assertThrows(IllegalStateException.class, () -> GbufferPrograms.teardownSpecialRenderCondition(next));
+            assertThrows(IllegalStateException.class, () -> PassOverride.NONE.clear(next));
+            PassOverride fresh = PassOverride.of(condition, false, WorldRenderingPhase.ENTITIES);
+            fresh.apply(next);
+            fresh.clear(next);
+            assertSame(PassOverride.NONE, PassOverride.capture());
+        }
+    }
+
+    @Test
     void failedPassEntryRestoresOnlyTheScopesItOpened() {
         final PassOverride outer = PassOverride.of(SpecialCondition.GLINT, true, WorldRenderingPhase.ENTITIES);
         final PassOverride particles = PassOverride.of(null, false, WorldRenderingPhase.PARTICLES);

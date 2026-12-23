@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.SPV;
 import org.lwjgl.util.shaderc.SPVBinary;
 import org.lwjgl.util.shaderc.SPVMessageConsumer;
@@ -118,7 +118,7 @@ public final class IntegerSampledImages {
              var consumer = SPVMessageConsumer.create((level, source, position, message) -> {
                  if (message != 0L) {
                      if (!errors.isEmpty()) errors.append('\n');
-                     errors.append(MemoryUtil.memUTF8(message));
+                     errors.append(MemoryUtilities.memUTF8(message));
                  }
              })) {
             SPVOptimizer.spvOptimizerSetMessageConsumer(optimizer, consumer);
@@ -133,7 +133,7 @@ public final class IntegerSampledImages {
             var binary = SPVBinary.create(result.get(0));
             try {
                 IntBuffer words = binary.code();
-                ByteBuffer copy = MemoryUtil.memAlloc(words.remaining() * Integer.BYTES);
+                ByteBuffer copy = MemoryUtilities.memAlloc(words.remaining() * Integer.BYTES);
                 IntBuffer output = copy.asIntBuffer();
                 copyWithResourceTypesFirst(words, output);
                 moveImages(output, mask, resourceSet, firstStorageBinding);

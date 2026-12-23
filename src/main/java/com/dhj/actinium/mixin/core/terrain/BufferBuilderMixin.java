@@ -3,11 +3,13 @@ package com.dhj.actinium.mixin.core.terrain;
 import com.dhj.actinium.mixinterface.features.iris.ParticleVertexRange;
 import com.dhj.actinium.render.ProjectiveTexCoordBuffer;
 import com.dhj.actinium.render.ProjectiveTexCoordWriter;
+import com.dhj.actinium.render.terrain.compile.ChunkBufferBuilder;
 import com.dhj.actinium.render.vertex.DirectBufferAddress;
 import com.dhj.actinium.render.vertex.FastVertexLayout;
 import com.dhj.actinium.render.vertex.VertexWriter;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -100,6 +102,16 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Inject(method = "growBuffer", at = @At("TAIL"))
     private void actinium$growBuffer(int increaseAmount, CallbackInfo ci) {
         this.actinium$refreshBufferAddress();
+    }
+
+    // Vanilla owns copying and cursor restoration. If a transformer replaces the
+    // 2 MiB quantum, keep its policy and the existing address refresh at TAIL.
+    @ModifyExpressionValue(method = "growBuffer(I)V", at = @At(value = "CONSTANT", args = "intValue=2097152"),
+        require = 0, allow = 1)
+    private int actinium$chunkGrowthIncrement(int original) {
+        return (Object) this instanceof ChunkBufferBuilder
+            ? ChunkBufferBuilder.growthIncrement(this.byteBuffer.capacity(), original)
+            : original;
     }
 
     @Unique

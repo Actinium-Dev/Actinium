@@ -6,6 +6,7 @@ import com.dhj.actinium.compat.componentmodelhider.ComponentModelHiderCompat;
 import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightCompat;
 import com.dhj.actinium.compat.librarianlib.LibrarianLibGlowCompat;
 import com.dhj.actinium.mixin.vintage.core.terrain.AccessorBlockColors;
+import com.dhj.actinium.render.terrain.compile.CutoutGlass;
 import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
 import com.dhj.actinium.render.terrain.compile.VintageTranslucentMaterials;
 import com.dhj.actinium.render.terrain.compile.light.BlockQuadLightOverride;
@@ -430,13 +431,18 @@ public class VintageBlockRenderer {
             var quadMaterial = isCurrentFluid() || material == config.defaultFluidMaterial() || !material.pass.allowsBlockFaceCulling()
                     ? material
                     : BakedQuadGroupAnalyzer.chooseOptimalMaterial(this.currentQuadRenderingFlags, material, config, BakedQuadView.of(quad));
+            TextureAtlasSprite sprite = (TextureAtlasSprite)quadView.celeritas$getSprite();
+            if (CutoutGlass.eligibleBlock(this.currentRenderLayer, this.currentState)
+                    && !isCurrentFluid() && (this.packQuad == null || this.packQuad.renderPass() == null)) {
+                quadMaterial = CutoutGlass.select(config, quadMaterial, sprite);
+            } else if (this.currentRenderLayer != null && this.currentRenderLayer.name().equals("BLOOM")) {
+                quadMaterial = CutoutGlass.selectBloom(config, quadMaterial, sprite);
+            }
             ChunkModelBuilder buffer = (quadMaterial == material) ? defaultBuffer : buffers.get(quadMaterial);
             this.prepareEncoder(buffer, pos);
 
             this.writeGeometry(localX, localY, localZ, buffer, offset, quadMaterial,
                     quadView, colors, light, orientation, packedLightOverride);
-
-            TextureAtlasSprite sprite = (TextureAtlasSprite)quadView.celeritas$getSprite();
 
             if (sprite.hasAnimationMetadata() && buffer.getSectionContextBundle() instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {
                 //noinspection unchecked

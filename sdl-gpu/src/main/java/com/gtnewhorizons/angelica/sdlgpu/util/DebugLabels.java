@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.util;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.lwjgl.opengl.KHRDebug;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -33,7 +33,7 @@ public final class DebugLabels {
             programLabels.put(name, label.toString());
             if (programLabelEncoded != null) {
                 final ByteBuffer prev = programLabelEncoded.remove(name);
-                if (prev != null) MemoryUtil.memFree(prev);
+                if (prev != null) MemoryUtilities.memFree(prev);
             }
         }
     }
@@ -56,7 +56,7 @@ public final class DebugLabels {
     public void onProgramDeleted(int program) {
         if (programLabelEncoded == null) return;
         final ByteBuffer enc = programLabelEncoded.remove(program);
-        if (enc != null) MemoryUtil.memFree(enc);
+        if (enc != null) MemoryUtilities.memFree(enc);
     }
 
     public void debugMessageInsert(CharSequence message) {
@@ -76,7 +76,7 @@ public final class DebugLabels {
         }
         if (newProgram != 0) {
             final ByteBuffer encoded = encodedProgramLabel(newProgram);
-            nSDL_PushGPUDebugGroup(cb, MemoryUtil.memAddress(encoded));
+            nSDL_PushGPUDebugGroup(cb, MemoryUtilities.memAddress(encoded));
             st.autoPushedProgram = newProgram;
         }
     }
@@ -98,7 +98,7 @@ public final class DebugLabels {
         if (cached != null) return cached;
         final String label = programLabels == null ? null : programLabels.get(program);
         final String groupName = label != null ? label : ("program " + program);
-        cached = MemoryUtil.memUTF8(groupName, true);
+        cached = MemoryUtilities.memUTF8(groupName, true);
         programLabelEncoded.put(program, cached);
         return cached;
     }

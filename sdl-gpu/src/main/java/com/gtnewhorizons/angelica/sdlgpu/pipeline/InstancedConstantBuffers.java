@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -61,8 +61,8 @@ final class InstancedConstantBuffers {
         if (entry.buffer == 0) return 0;
 
         if (staging == null || staging.capacity() < bytes) {
-            if (staging != null) MemoryUtil.memFree(staging);
-            staging = MemoryUtil.memAlloc(bytes);
+            if (staging != null) MemoryUtilities.memFree(staging);
+            staging = MemoryUtilities.memAlloc(bytes);
         }
         staging.clear();
         for (int i = 0; i < capacity; i++) {

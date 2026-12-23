@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import org.lwjgl.Version;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.SharedLibrary;
 
 import java.io.DataOutputStream;
@@ -26,7 +26,7 @@ public final class ShaderCacheIO {
     }
 
     public static ByteBuffer toNative(byte[] data) {
-        final ByteBuffer buf = MemoryUtil.memAlloc(data.length);
+        final ByteBuffer buf = MemoryUtilities.memAlloc(data.length);
         buf.put(data).flip();
         return buf;
     }

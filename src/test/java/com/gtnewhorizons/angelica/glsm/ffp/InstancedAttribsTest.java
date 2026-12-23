@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -19,7 +19,7 @@ class InstancedAttribsTest {
             0.0F, 0.0F, 1.0F, 0.0F,
             3.0F, 4.0F, 5.0F, 1.0F
         };
-        InstancedAttribs.writeHead(MemoryUtil.memAddress(data), matrix, 0, 0x11223344, 0x55667788,
+        InstancedAttribs.writeHead(MemoryUtilities.memAddress(data), matrix, 0, 0x11223344, 0x55667788,
             InstancedAttribs.packEntityInfo(12, 34, 56));
 
         assertEquals(1.0F, data.getFloat(InstancedAttribs.OFFSET_ROWS));
@@ -36,7 +36,7 @@ class InstancedAttribsTest {
     @Test
     void writesBothLightmapChannelsAsFloats() {
         final ByteBuffer data = BufferUtils.createByteBuffer(InstancedAttribs.STRIDE);
-        InstancedAttribs.writeLightmap(MemoryUtil.memAddress(data) + InstancedAttribs.OFFSET_LIGHTMAP,
+        InstancedAttribs.writeLightmap(MemoryUtilities.memAddress(data) + InstancedAttribs.OFFSET_LIGHTMAP,
             0x00F000A0);
 
         assertEquals(0x00A0, data.getFloat(InstancedAttribs.OFFSET_LIGHTMAP));

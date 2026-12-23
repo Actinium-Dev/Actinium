@@ -2,6 +2,10 @@ package net.coderbot.iris.gbuffer_overrides.matching;
 
 public class InputAvailability {
 	public static final int NUM_VALUES = 8;
+	private static final InputAvailability[] COLORED = {
+		new InputAvailability(false, false), new InputAvailability(true, false),
+		new InputAvailability(false, true), new InputAvailability(true, true)
+	};
 
 	public final boolean texture;
 	public final boolean lightmap;
@@ -19,11 +23,11 @@ public class InputAvailability {
 
 	/** Availability of the shared colour input plus these two attributes. */
 	public static InputAvailability of(boolean texture, boolean lightmap) {
-		return new InputAvailability(texture, lightmap);
+		return COLORED[(texture ? 1 : 0) | (lightmap ? 2 : 0)];
 	}
 
 	public static InputAvailability unpack(int packed) {
-		return new InputAvailability((packed & 1) == 1, (packed & 2) == 2, true);
+		return COLORED[packed & 3];
 	}
 
 	public int pack() {

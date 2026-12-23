@@ -42,6 +42,29 @@ class IdMapTest {
     }
 
     @Test
+    void preprocessesParticleIdsAndKeepsUnlistedNamesUnmapped() throws IOException {
+        final IdMap missingFile = new IdMap(tempDir, createOptions(), LEGACY_ENVIRONMENT);
+        Files.writeString(tempDir.resolve("particle.properties"), """
+            #ifdef ACTINIUM_TEST_DEFINE
+            particle.0 = minecraft:flame firework
+            particle.31 = minecraft:block \
+                minecraft:falling_dust
+            #endif
+            particle.65534 = minecraft:weather_snow
+            """);
+        final IdMap withParticles = new IdMap(tempDir, createOptions(), LEGACY_ENVIRONMENT);
+        assertAll(
+            () -> assertEquals(0, withParticles.getParticleIdMap().getInt(new NamespacedId("flame"))),
+            () -> assertEquals(0, withParticles.getParticleIdMap().getInt(new NamespacedId("firework"))),
+            () -> assertEquals(31, withParticles.getParticleIdMap().getInt(new NamespacedId("falling_dust"))),
+            () -> assertEquals(65534, withParticles.getParticleIdMap().getInt(new NamespacedId("weather_snow"))),
+            () -> assertEquals(-1, withParticles.getParticleIdMap().getInt(new NamespacedId("cloud"))),
+            () -> assertEquals(-1, missingFile.getParticleIdMap().getInt(new NamespacedId("flame"))),
+            () -> assertFalse(withParticles.equals(missingFile))
+        );
+    }
+
+    @Test
     void modernMcVersionConditionalWithoutFallbackDoesNotEnableLegacySection() {
         String properties = """
                 #if defined SHADER_GRASS_SETTING && MC_VERSION == 12001 && defined SHADER_GRASS_UNSUPPORTED_FIX
@@ -64,6 +87,77 @@ class IdMapTest {
                 """;
 
         assertTrue(IdMap.hasLegacySection(properties));
+    }
+
+    @Test
+    void legacyVariantInIncludeKeepsRawBiomeIdsAndModernBlockMapping() throws IOException {
+        writePackFile("block.properties", """
+                #if MC_VERSION == 260101
+                block.1=minecraft:short_grass
+                #endif
+                """);
+        writePackFile("entry.glsl", """
+                #include "biomes.glsl"
+                void main() {}
+                """);
+        writePackFile("biomes.glsl", """
+                // BIOME_SNOWY_PLAINS
+                bool snowyMountains() { return biome == BIOME_ICE_MOUNTAINS; }
+                """);
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl")));
+        boolean legacySection = IdMap.detectLegacySection(tempDir);
+        boolean legacyBiomeMacros = ShaderPack.usesLegacyBiomeMacros(graph, null);
+        IdMap idMap = new IdMap(tempDir, legacySection, legacyBiomeMacros, new ShaderPackOptions(graph, Map.of()), LEGACY_ENVIRONMENT);
+
+        assertTrue(idMap.usesLegacyBiomeIds());
+        assertFalse(idMap.hasLegacySection());
+        assertEquals(Map.of(1, List.of(BlockEntry.parse("minecraft:short_grass"))), idMap.getBlockProperties());
+    }
+
+    @Test
+    void modernBiomeMacroTakesPriorityOverLegacyVariant() throws IOException {
+        writePackFile("entry.glsl", """
+                #include "biomes.glsl"
+                bool snowyMountains() { return biome == BIOME_ICE_MOUNTAINS; }
+                void main() {}
+                """);
+        writePackFile("biomes.glsl", "bool snowyPlains() { return biome == BIOME_SNOWY_PLAINS; }");
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl")));
+
+        assertFalse(ShaderPack.usesLegacyBiomeMacros(graph, null));
+    }
+
+    @Test
+    void ignoresCommentedMacrosAndPresenceChecks() throws IOException {
+        writePackFile("entry.glsl", """
+                // BIOME_ICE_MOUNTAINS
+                /* Legacy reference
+                   BIOME_ICE_MOUNTAINS */
+                #ifdef BIOME_ICE_MOUNTAINS
+                #endif
+                #if defined(BIOME_ICE_MOUNTAINS)
+                #endif
+                #if defined(/* legacy variant */ BIOME_ICE_MOUNTAINS)
+                #endif
+                const int BIOME_ICE_MOUNTAINS_OTHER = BIOME_PLAINS;
+                void main() {}
+                """);
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl")));
+
+        assertFalse(ShaderPack.usesLegacyBiomeMacros(graph, "# BIOME_ICE_MOUNTAINS"));
+        assertTrue(ShaderPack.usesLegacyBiomeMacros(graph, "variable.bool.snowy = biome == BIOME_ICE_MOUNTAINS"));
+    }
+
+    @Test
+    void detectsLegacyVariantUsedByAPropertiesDefine() throws IOException {
+        writePackFile("entry.glsl", "void main() {}");
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl")));
+
+        assertTrue(ShaderPack.usesLegacyBiomeMacros(graph, """
+                # Modern example: BIOME_SNOWY_PLAINS
+                    #define SNOWY_MOUNTAIN_ID BIOME_ICE_MOUNTAINS
+                variable.bool.snowy = biome == SNOWY_MOUNTAIN_ID
+                """));
     }
 
     @Test

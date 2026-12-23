@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
@@ -23,7 +24,6 @@ import org.lwjgl.sdl.SDL_GPUVertexAttribute;
 import org.lwjgl.sdl.SDL_GPUVertexBufferDescription;
 import org.lwjgl.sdl.SDL_GPUViewport;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -97,7 +97,7 @@ class NativeShadowInstancingTest {
                     if (program.pipeline != 0L) SDL_ReleaseGPUGraphicsPipeline(device.getDevice(), program.pipeline);
                     if (program.vertex != 0L) SDL_ReleaseGPUShader(device.getDevice(), program.vertex);
                     if (program.fragment != 0L) SDL_ReleaseGPUShader(device.getDevice(), program.fragment);
-                    if (program.uniforms != null) MemoryUtil.memFree(program.uniforms);
+                    if (program.uniforms != null) MemoryUtilities.memFree(program.uniforms);
                 }
                 if (shaders != null) shaders.shutdown();
                 if (resources != null) resources.shutdown();
@@ -112,9 +112,9 @@ class NativeShadowInstancingTest {
     void shadowInstancesMatchCpuExpandedGeometryWithBothInstanceOffsets() {
         final DrawProgram shadow = program(Instancing.SHADOW);
         final DrawProgram expanded = program(Instancing.NONE);
-        final ByteBuffer corners = MemoryUtil.memAlloc(8 * Float.BYTES);
-        final ByteBuffer instances = MemoryUtil.memCalloc(3 * ShadowInstancedAttribs.STRIDE);
-        final ByteBuffer vertices = MemoryUtil.memAlloc(RECEIVERS.length * 6 * VERTEX_STRIDE);
+        final ByteBuffer corners = MemoryUtilities.memAlloc(8 * Float.BYTES);
+        final ByteBuffer instances = MemoryUtilities.memCalloc(3 * ShadowInstancedAttribs.STRIDE);
+        final ByteBuffer vertices = MemoryUtilities.memAlloc(RECEIVERS.length * 6 * VERTEX_STRIDE);
         try {
             corners.putFloat(0).putFloat(0).putFloat(0).putFloat(1)
                 .putFloat(1).putFloat(0).putFloat(1).putFloat(1).flip();
@@ -139,9 +139,9 @@ class NativeShadowInstancingTest {
                 ShadowInstancedAttribs.STRIDE, 0, 4, RECEIVERS.length),
                 "the instance buffer byte offset selects the same receiver records");
         } finally {
-            MemoryUtil.memFree(corners);
-            MemoryUtil.memFree(instances);
-            MemoryUtil.memFree(vertices);
+            MemoryUtilities.memFree(corners);
+            MemoryUtilities.memFree(instances);
+            MemoryUtilities.memFree(vertices);
         }
     }
 
@@ -178,7 +178,7 @@ class NativeShadowInstancingTest {
                 linked.fragmentResources.numStorageBuffers(), linked.fragmentResources.numStorageTextures());
             assertNotEquals(0L, result.vertex, SDLError::SDL_GetError);
             assertNotEquals(0L, result.fragment, SDLError::SDL_GetError);
-            result.uniforms = MemoryUtil.memCalloc(linked.vertexUboSize);
+            result.uniforms = MemoryUtilities.memCalloc(linked.vertexUboSize);
             final ShaderManager.UniformMemberInfo matrix = ShaderManager.getMemberInfo(linked,
                 shaders.getUniformLocation(id, "u_MVPMatrix"), true);
             assertNotNull(matrix, "the generated vertex program must use its model-view-projection matrix");
@@ -282,14 +282,14 @@ class NativeShadowInstancingTest {
             SDL_EndGPURenderPass(render);
         }
         frames.endFrame();
-        final ByteBuffer pixels = MemoryUtil.memAlloc(SIZE * SIZE * 4);
+        final ByteBuffer pixels = MemoryUtilities.memAlloc(SIZE * SIZE * 4);
         try {
             TextureTransfers.download(device, resources, 1, 0, 0, SIZE, SIZE, 1, pixels);
             final byte[] result = new byte[pixels.remaining()];
             pixels.get(result);
             return result;
         } finally {
-            MemoryUtil.memFree(pixels);
+            MemoryUtilities.memFree(pixels);
         }
     }
 

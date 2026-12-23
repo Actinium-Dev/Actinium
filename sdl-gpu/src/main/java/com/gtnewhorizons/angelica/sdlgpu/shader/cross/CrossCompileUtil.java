@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.cross;
 
-import org.lwjgl.system.MemoryUtil;
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -114,7 +114,7 @@ public final class CrossCompileUtil {
         final long n = pNumDecorations.get(0);
         if (n <= 0) return false;
         final long ptr = pDecorations.get(0);
-        final IntBuffer decs = MemoryUtil.memIntBuffer(ptr, (int) n);
+        final IntBuffer decs = MemoryUtilities.memIntBuffer(ptr, (int) n);
         for (int i = 0; i < n; i++) {
             if (decs.get(i) == Spv.SpvDecorationNonWritable) return true;
         }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -14,7 +15,6 @@ import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spvc;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
@@ -26,8 +26,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memFree;
 
 /** Translates desktop GLSL to ESSL 3.20 after all desktop compatibility passes have run. */
 public final class SpirvShaderTranslator {
@@ -170,8 +170,11 @@ public final class SpirvShaderTranslator {
                 check(ctx, Spvc.spvc_compiler_options_set_bool(options, Spvc.SPVC_COMPILER_OPTION_GLSL_ES_DEFAULT_FLOAT_PRECISION_HIGHP, true));
                 check(ctx, Spvc.spvc_compiler_install_compiler_options(compiler, options));
                 restoreLayout(ctx, compiler, glShaderType, layout, stack);
+                handle.put(0, 0L);
                 check(ctx, Spvc.spvc_compiler_compile(compiler, handle));
-                return MemoryUtil.memUTF8(handle.get(0));
+                final long source = handle.get(0);
+                if (source == 0L) throw new IllegalStateException("SPIRV-Cross returned no ESSL source");
+                return MemoryUtilities.memUTF8(source);
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }

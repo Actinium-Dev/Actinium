@@ -24,9 +24,9 @@ public abstract class MixinShadowRendererEntities {
     }
 
     @WrapOperation(method = "renderEntities", at = @At(value = "INVOKE", remap = false,
-        target = "Lnet/coderbot/iris/pipeline/ShadowRenderer;teardownEntityShadowState()V"))
-    private void actinium$endShadowEntities(ShadowRenderer renderer, Operation<Void> original) {
-        TesrBrackets.endShadowEntities(() -> original.call(renderer));
+        target = "Lnet/coderbot/iris/pipeline/ShadowRenderer;finishEntityShadowPass(Ljava/lang/Throwable;)V"))
+    private void actinium$endShadowEntities(ShadowRenderer renderer, Throwable failure, Operation<Void> original) {
+        TesrBrackets.endShadowEntities(failure, () -> original.call(renderer, failure));
     }
 
     @Redirect(

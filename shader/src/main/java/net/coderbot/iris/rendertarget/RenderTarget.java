@@ -23,6 +23,7 @@ public class RenderTarget {
 	private final PixelFormat format;
 	private final PixelFormat glesImageSampleFormat;
 	private final PixelType type;
+	private final boolean linearFiltering;
 	@Getter
     private int width;
 	@Getter
@@ -41,6 +42,7 @@ public class RenderTarget {
 		this.format = builder.format;
 		this.glesImageSampleFormat = builder.glesImageSampleFormat;
 		this.type = builder.type;
+		this.linearFiltering = !builder.nearestFiltering && internalFormat.allowsLinearFiltering();
 
 		createTextures(builder.width, builder.height);
 	}
@@ -49,10 +51,9 @@ public class RenderTarget {
 		try (MemoryStack stack = stackPush()) {
 			IntBuffer textures = stack.mallocInt(2);
 			GLSMTextures.glGenTextures(textures);
-			boolean allowsLinear = internalFormat.allowsLinearFiltering();
 			try {
-				setupTexture(textures.get(0), width, height, allowsLinear);
-				setupTexture(textures.get(1), width, height, allowsLinear);
+				setupTexture(textures.get(0), width, height);
+				setupTexture(textures.get(1), width, height);
 			} catch (RuntimeException | Error failure) {
 				GLSMTextures.glDeleteTextures(textures);
 				throw failure;
@@ -66,7 +67,7 @@ public class RenderTarget {
 		}
 	}
 
-	private void setupTexture(int texture, int width, int height, boolean allowsLinear) {
+	private void setupTexture(int texture, int width, int height) {
 		if (RenderSystem.isGLES()) {
 			int levels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
 			RenderSystem.textureStorage2D(texture, GL11.GL_TEXTURE_2D, levels, internalFormat.getGlFormat(), width, height);
@@ -77,8 +78,8 @@ public class RenderTarget {
 			resizeTexture(texture, width, height);
 		}
 
-		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, allowsLinear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
-		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, allowsLinear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, linearFiltering ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, linearFiltering ? GL11.GL_LINEAR : GL11.GL_NEAREST);
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
 	}
@@ -146,6 +147,7 @@ public class RenderTarget {
 		private PixelFormat format = PixelFormat.RGBA;
 		private PixelFormat glesImageSampleFormat;
 		private PixelType type = PixelType.UNSIGNED_BYTE;
+		private boolean nearestFiltering;
 
 		private Builder() {}
 
@@ -186,6 +188,11 @@ public class RenderTarget {
 		public Builder setPixelType(PixelType pixelType) {
 			this.type = pixelType;
 
+			return this;
+		}
+
+		public Builder setNearestFiltering(boolean nearestFiltering) {
+			this.nearestFiltering = nearestFiltering;
 			return this;
 		}
 

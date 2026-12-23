@@ -36,7 +36,8 @@ public class GLStateManagerFogService implements FogService {
 
     @Override
     public float getFogCutoff() {
-        return getFogEnd();
+        // Packs can use their own lava fog and still need the original terrain visibility range.
+        return GLStateManager.getFogState().getBaseEnd();
     }
 
     @Override

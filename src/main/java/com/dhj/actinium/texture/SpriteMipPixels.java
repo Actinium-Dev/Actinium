@@ -14,12 +14,17 @@ public final class SpriteMipPixels {
 
     /** Describes the shared render pass classification and mipmap strategy for a sprite's frames. */
     public record Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy,
-                              MipmapGeneration generation, boolean item) {
+                              MipmapGeneration generation, boolean item, boolean translucentBlock) {
+        public Preparation(SpriteTransparencyLevel transparency, MipmapStrategy strategy,
+                           MipmapGeneration generation, boolean item) {
+            this(transparency, strategy, generation, item, false);
+        }
+
         /** A null result delegates this frame to the loader's mipmap generator. */
         public int @Nullable [][] generate(int[][] frame, int width, int levels) {
             return switch (generation) {
                 case VANILLA -> null;
-                case CELERITAS -> strategy.generate(frame, width, levels);
+                case CELERITAS -> strategy.generate(frame, width, levels, translucentBlock);
                 case MODERN -> strategy.generateModern(frame, width, levels,
                         transparency == SpriteTransparencyLevel.TRANSPARENT, item);
             };
@@ -44,7 +49,11 @@ public final class SpriteMipPixels {
                 return selected;
             });
         }
-        return new Preparation(transparency, strategy, generation, item);
+        // Keep the broad legacy prefix for hole filling, but restrict four-texel blending to block directories.
+        boolean translucentBlock = block && transparency == SpriteTransparencyLevel.TRANSLUCENT
+                && (iconName.startsWith("block/", start) || iconName.startsWith("blocks/", start))
+                && !MipmapStrategy.isLeafSprite(iconName);
+        return new Preparation(transparency, strategy, generation, item, translucentBlock);
     }
 
     /**

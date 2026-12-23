@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
 import com.gtnewhorizons.angelica.glsm.stacks.RetainedState;
@@ -12,7 +13,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,7 +22,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture {
+class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final StateSet ALL = StateSet.forMask(GL11.GL_ALL_ATTRIB_BITS);
     private static final Object DISPLAY_TOKEN = new Object();
 
@@ -213,7 +213,7 @@ class RetainedStateIntegrationTest extends GLStateManagerIntegrationFixture {
         GLStateManager.popStateTo(depth);
 
         final long drawable = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, drawable);
+        assertNotEquals(MemoryUtilities.NULL, drawable);
         final Object drawableToken = new Object();
         try {
             activateContext(drawableToken, drawable, false);

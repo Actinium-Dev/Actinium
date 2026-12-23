@@ -5,10 +5,16 @@ import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
 import org.joml.Matrix4fc;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Owns completed instance records while their existing groups collect draw ranges. */
 final class PackedInstanceRecords {
@@ -28,18 +34,18 @@ final class PackedInstanceRecords {
 
     void addTemplate(int part, Matrix4fc pose, int light, int color, int overlay, long info, EntityTextureAtlas.Slot slot) {
         final long ptr = reserve(part, slot == null ? InstancedAttribs.STRIDE : TemplateAtlasInstancedAttribs.STRIDE);
-        MemoryUtil.memPutFloat(ptr, pose.m00());
-        MemoryUtil.memPutFloat(ptr + 4, pose.m10());
-        MemoryUtil.memPutFloat(ptr + 8, pose.m20());
-        MemoryUtil.memPutFloat(ptr + 12, pose.m30());
-        MemoryUtil.memPutFloat(ptr + 16, pose.m01());
-        MemoryUtil.memPutFloat(ptr + 20, pose.m11());
-        MemoryUtil.memPutFloat(ptr + 24, pose.m21());
-        MemoryUtil.memPutFloat(ptr + 28, pose.m31());
-        MemoryUtil.memPutFloat(ptr + 32, pose.m02());
-        MemoryUtil.memPutFloat(ptr + 36, pose.m12());
-        MemoryUtil.memPutFloat(ptr + 40, pose.m22());
-        MemoryUtil.memPutFloat(ptr + 44, pose.m32());
+        memPutFloat(ptr, pose.m00());
+        memPutFloat(ptr + 4, pose.m10());
+        memPutFloat(ptr + 8, pose.m20());
+        memPutFloat(ptr + 12, pose.m30());
+        memPutFloat(ptr + 16, pose.m01());
+        memPutFloat(ptr + 20, pose.m11());
+        memPutFloat(ptr + 24, pose.m21());
+        memPutFloat(ptr + 28, pose.m31());
+        memPutFloat(ptr + 32, pose.m02());
+        memPutFloat(ptr + 36, pose.m12());
+        memPutFloat(ptr + 40, pose.m22());
+        memPutFloat(ptr + 44, pose.m32());
         InstancedAttribs.writeTail(ptr, color, overlay, info);
         InstancedAttribs.writeLightmap(ptr + InstancedAttribs.OFFSET_LIGHTMAP, light);
         if (slot != null) TemplateAtlasInstancedAttribs.writeRect(ptr, slot.u, slot.v, slot.w, slot.h);
@@ -63,8 +69,8 @@ final class PackedInstanceRecords {
         final int required = Math.addExact(bytes, length);
         if (data == null || required > data.capacity()) {
             final int capacity = Math.max(required, data == null ? 4096 : Math.multiplyExact(data.capacity(), 2));
-            data = data == null ? MemoryUtil.memAlloc(capacity) : MemoryUtil.memRealloc(data, capacity);
-            address = MemoryUtil.memAddress(data);
+            data = data == null ? memAlloc(capacity) : memRealloc(data, capacity);
+            address = memAddress(data);
         }
         offsets[part] = bytes;
         lengths[part] = length;
@@ -101,13 +107,13 @@ final class PackedInstanceRecords {
     }
 
     void copyTemplateHead(long destination, int part) {
-        MemoryUtil.memCopy(address + offsets[part], destination, InstancedAttribs.STRIDE);
+        memCopy(address + offsets[part], destination, InstancedAttribs.STRIDE);
     }
 
     int copyTo(long dest, int first, int end) {
         final int offset = offsets[first];
         final int length = offsets[end - 1] + lengths[end - 1] - offset;
-        MemoryUtil.memCopy(address + offset, dest, length);
+        memCopy(address + offset, dest, length);
         return length;
     }
 
@@ -120,7 +126,7 @@ final class PackedInstanceRecords {
     }
 
     void delete() {
-        MemoryUtil.memFree(data);
+        memFree(data);
         data = null;
         address = 0;
         bytes = 0;

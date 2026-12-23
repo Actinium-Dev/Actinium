@@ -1,47 +1,80 @@
 package dhj.embeddedt.embeddium.impl.render.frame;
 
 import com.mitchej123.lwjgl.GL32;
-import com.mitchej123.lwjgl.GL32;
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
-
+import com.mitchej123.lwjgl.LWJGLService;
+import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import org.apache.logging.log4j.LogManager;
 
+/** Render-thread pacing markers. Buffer reuse is synchronized separately by the streaming allocators. */
 public class RenderAheadManager {
-    private final LongArrayFIFOQueue fences = new LongArrayFIFOQueue();
+    // A swap without backpressure can otherwise accumulate seconds of shader work before the next readback.
+    private static final int SHADER_RENDER_AHEAD = 2;
+    private static final long WAIT_NANOS = 50_000_000L;
 
-    public void startFrame(int renderAheadLimit) {
-        while (this.fences.size() > renderAheadLimit) {
-            var fence = this.fences.dequeueLong();
-            // We do a ClientWaitSync here instead of a WaitSync to not allow the CPU to get too far ahead of the GPU.
-            // This is also needed to make sure that our persistently-mapped staging buffers function correctly, rather
-            // than being overwritten by data meant for future frames before the current one has finished rendering on
-            // the GPU.
-            //
-            // Because we use GL_SYNC_FLUSH_COMMANDS_BIT, a flush will be inserted at some point in the command stream
-            // (the stream of commands the GPU and/or driver (aka. the "server") is processing).
-            // In OpenGL 4.4 contexts and below, the flush will be inserted *right before* the call to ClientWaitSync.
-            // In OpenGL 4.5 contexts and above, the flush will be inserted *right after* the call to FenceSync (the
-            // creation of the fence).
-            // The flush, when the server reaches it in the command stream and processes it, tells the server that it
-            // must *finish execution* of all the commands that have already been processed in the command stream,
-            // and only after everything before the flush is done is it allowed to start processing and executing
-            // commands after the flush.
-            // Because we are also waiting on the client for the FenceSync to finish, the flush is effectively treated
-            // like a Finish command, where we know that once ClientWaitSync returns, it's likely that everything
-            // before it has been completed by the GPU.
-            LWJGL.glClientWaitSync(fence, GL32.GL_SYNC_FLUSH_COMMANDS_BIT, Long.MAX_VALUE);
-            LWJGL.glDeleteSync(fence);
-        }
+    private final LongArrayFIFOQueue fences = new LongArrayFIFOQueue();
+    private final Runnable waitForOldest = this::awaitOldest;
+    private LWJGLService gl;
+    private int limit;
+    private boolean failed;
+
+    public RenderAheadManager() {
+        // Minecraft is constructed before LWJGL can query the current context.
     }
 
-    public void endFrame() {
-        var fence = LWJGL.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    RenderAheadManager(LWJGLService gl) {
+        this.gl = gl;
+    }
 
-        if (fence == 0) {
-            throw new RuntimeException("Failed to create fence object");
+    /** Record the first and subsequent frames using the mode sampled immediately before presentation. */
+    public void endFrame(int configuredLimit, boolean shaderWorld) {
+        final int previousLimit = limit;
+        limit = configuredLimit > 0 ? configuredLimit : shaderWorld ? SHADER_RENDER_AHEAD : 0;
+        if (limit == 0) {
+            clear();
+            return;
         }
+        // Skip a marker after an unfinished wait. A newly lowered limit still needs this frame's fence.
+        if (failed || fences.size() > previousLimit) return;
+        if (gl == null) gl = LWJGLServiceProvider.LWJGL;
 
-        this.fences.enqueue(fence);
+        long fence = gl.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence == 0) {
+            disable("glFenceSync", 0);
+            return;
+        }
+        fences.enqueue(fence);
+    }
+
+    /** The pacer runs this callback once after the swap, before starting the next CPU sample. */
+    public Runnable pendingWait() {
+        return fences.size() > limit ? waitForOldest : null;
+    }
+
+    private void awaitOldest() {
+        if (fences.size() <= limit) return;
+        // After a limit reduction the newest excess marker covers every older one in this context.
+        while (fences.size() - 1 > limit) gl.glDeleteSync(fences.dequeueLong());
+        int status = gl.glClientWaitSync(fences.firstLong(), GL32.GL_SYNC_FLUSH_COMMANDS_BIT, WAIT_NANOS);
+        if (status == GL32.GL_TIMEOUT_EXPIRED) return;
+        if (status != GL32.GL_ALREADY_SIGNALED && status != GL32.GL_CONDITION_SATISFIED) {
+            disable("glClientWaitSync", status);
+            return;
+        }
+        gl.glDeleteSync(fences.dequeueLong());
+    }
+
+    private void disable(String operation, int status) {
+        LogManager.getLogger("Actinium").warn("{} failed (0x{}), suspending render-ahead pacing", operation,
+                Integer.toHexString(status));
+        clear();
+        failed = true;
+    }
+
+    /** Release only our own sync objects while the rendering context is still current. */
+    public void clear() {
+        limit = 0;
+        failed = false;
+        while (!fences.isEmpty()) gl.glDeleteSync(fences.dequeueLong());
     }
 }
-

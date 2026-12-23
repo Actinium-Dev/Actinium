@@ -62,6 +62,7 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void initializeGlsm() {
+        initializeDisplaySupport();
         installDefaultGlsmConfig();
         GLStateManager.markSplashComplete("RetainedTesrGroupsGLTest");
         GLStateManager.bindDisplayContext(new Object(), context);

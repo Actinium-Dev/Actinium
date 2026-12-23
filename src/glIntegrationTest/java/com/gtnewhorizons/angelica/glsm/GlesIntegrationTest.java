@@ -97,6 +97,7 @@ import java.util.Set;
 import java.util.concurrent.FutureTask;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -268,6 +269,17 @@ class GlesIntegrationTest {
             assertTrue(GL11C.glGetString(GL11C.GL_VERSION).startsWith("OpenGL ES 3.2"));
             assertTrue(GL11C.glIsTexture(colorAttachment));
             assertEquals(0, GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING));
+            try (var stack = MemoryStack.stackPush()) {
+                var width = stack.mallocInt(1);
+                var height = stack.mallocInt(1);
+                assertTrue(SDLVideo.SDL_GetWindowSizeInPixels(SDLVideo.SDL_GL_GetCurrentWindow(), width, height));
+                int[] bounds = {0, 0, width.get(0), height.get(0)};
+                int[] actual = new int[4];
+                GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, actual);
+                assertArrayEquals(bounds, actual, "shared drawable viewport");
+                GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, actual);
+                assertArrayEquals(bounds, actual, "shared drawable scissor");
+            }
             assertNoDriverError();
             var splash = new FutureTask<Void>(() -> {
                 display.makeCurrent();

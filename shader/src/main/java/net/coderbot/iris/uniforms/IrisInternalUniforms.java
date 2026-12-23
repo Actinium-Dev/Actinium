@@ -62,9 +62,10 @@ public class IrisInternalUniforms {
         });
 
         uniforms
-            .uniform1f(PER_FRAME, "iris_FogStart", () -> GLStateManager.getFogState().getStart())
-            .uniform1f(PER_FRAME, "iris_FogEnd", () -> GLStateManager.getFogState().getEnd())
-            .uniform1f(PER_FRAME, "iris_FogDensity", () -> Math.max(0.0F, GLStateManager.getFogState().getDensity()));
+            .uniform1f("iris_FogStart", () -> GLStateManager.getFogState().getStart(), StateUpdateNotifiers.fogStartNotifier)
+            .uniform1f("iris_FogEnd", () -> GLStateManager.getFogState().getEnd(), StateUpdateNotifiers.fogEndNotifier);
+
+        uniforms.uniform1f(PER_FRAME, "iris_FogDensity", () -> Math.max(0.0F, GLStateManager.getFogState().getDensity()));
 
         uniforms
             .uniform1f("iris_currentAlphaTest", IrisInternalUniforms::getEffectiveAlphaRef, StateUpdateNotifiers.alphaTestNotifier)

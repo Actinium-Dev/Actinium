@@ -1,7 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
@@ -15,12 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PersistentMappingDirtyRangeTest {
 
     private static PersistentMapping mapping(int capacity) {
-        final ByteBuffer staging = MemoryUtil.memCalloc(capacity);
+        final ByteBuffer staging = MemoryUtilities.memCalloc(capacity);
         return new PersistentMapping(staging, 0L, capacity, 0);
     }
 
     private static void free(PersistentMapping pm) {
-        MemoryUtil.memFree(pm.staging);
+        MemoryUtilities.memFree(pm.staging);
     }
 
     @Test

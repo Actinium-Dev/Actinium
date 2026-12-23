@@ -2,17 +2,36 @@ package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
+import org.mockito.MockMakers;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 final class BlendModeStorageTest {
     private FakeBlendStateAccess stateAccess;
@@ -183,6 +202,136 @@ final class BlendModeStorageTest {
         assertFalse(stateAccess.bufferEnabled.get(2));
     }
 
+    @Test
+    void failedGlowEntryRestoresThePassAndKeepsTheOriginalError() {
+        BlendModeOverride.OFF.apply();
+        BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO));
+        var scope = new BlendModeStorage.TemporaryBlend();
+        var request = new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+        var primary = new IllegalStateException("apply");
+        var secondary = new IllegalStateException("restore");
+        stateAccess.failures.add(primary);
+        stateAccess.failures.add(secondary);
+        assertSame(primary, assertThrows(IllegalStateException.class, () -> scope.apply(request)));
+        assertEquals(1, primary.getSuppressed().length);
+        assertSame(secondary, primary.getSuppressed()[0]);
+        assertFalse(stateAccess.enabled);
+        assertTrue(BlendModeStorage.isBlendLocked());
+        assertEquals(GL11.GL_SRC_ALPHA, stateAccess.blend.getSrcRgb());
+        assertEquals(GL11.GL_ZERO, stateAccess.bufferBlend.get(1).getSrcRgb());
+        scope.apply(request);
+        scope.restore();
+        assertFalse(stateAccess.enabled);
+    }
+
+    @Test
+    void failedPassExitStillReleasesTheVanillaLayersAndInvalidatesGlow() {
+        BlendModeOverride.OFF.apply();
+        var scope = new BlendModeStorage.TemporaryBlend();
+        scope.apply(new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE));
+        BlendModeStorage.deferBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
+        var failure = new IllegalStateException("pass exit");
+        stateAccess.failures.add(failure);
+        assertSame(failure, assertThrows(IllegalStateException.class, BlendModeStorage::restoreBlend));
+        assertFalse(BlendModeStorage.isBlendLocked());
+        assertFalse(BlendModeStorage.isOverrideHeld());
+        assertFalse(BlendModeStorage.isHasDeferredChanges());
+        BlendModeOverride.OFF.apply();
+        scope.restore();
+        assertFalse(stateAccess.enabled);
+        BlendModeOverride.restore();
+        assertTrue(stateAccess.enabled);
+        assertEquals(GL11.GL_SRC_COLOR, stateAccess.blend.getSrcRgb());
+    }
+
+    @Test
+    void failedNestedExitLeavesTheOuterBlendAndIndexedOverridesActive() {
+        BlendModeOverride.OFF.apply();
+        BlendModeStorage.overrideBufferBlend(1, null);
+        var outer = new BlendModeStorage.TemporaryBlend();
+        var inner = new BlendModeStorage.TemporaryBlend();
+        outer.apply(new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE));
+        inner.apply(new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO));
+        var failure = new IllegalStateException("inner exit");
+        stateAccess.failures.add(failure);
+        assertSame(failure, assertThrows(IllegalStateException.class, inner::restore));
+        assertTrue(BlendModeStorage.isBlendLocked());
+        assertTrue(stateAccess.enabled);
+        assertEquals(GL11.GL_ONE, stateAccess.blend.getSrcRgb());
+        assertTrue(stateAccess.bufferEnabled.containsKey(1));
+        assertFalse(stateAccess.bufferEnabled.get(1));
+        outer.restore();
+        assertFalse(stateAccess.enabled);
+    }
+
+    @Test
+    void shadowTerrainUsesTheSelectedProgramBlendAndBoundColorAttachments() {
+        var properties = ShaderProperties.empty();
+        properties.getBlendModeOverrides().put("shadow", new BlendModeOverride(
+            new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE)));
+        properties.getBlendModeOverrides().put("shadow_water", new BlendModeOverride(
+            new BlendState(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO)));
+        properties.getBufferBlendOverrides().put("shadow", new ArrayList<>(List.of(
+            new BufferBlendInformation(1, null),
+            new BufferBlendInformation(2, null))));
+        var waterBlend = new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        properties.getBufferBlendOverrides().put("shadow_water", new ArrayList<>(List.of(
+            new BufferBlendInformation(0, waterBlend))));
+
+        var terrain = createShadowTerrainPipeline(properties, true);
+        for (IrisTerrainPass pass : List.of(IrisTerrainPass.SHADOW, IrisTerrainPass.SHADOW_CUTOUT)) {
+            applyTerrainBlend(terrain.getPassInfo(pass));
+            assertTrue(stateAccess.enabled);
+            assertBlend(stateAccess.blend, GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            assertEquals(Int2BooleanMaps.singleton(1, false), stateAccess.bufferEnabled);
+            BlendModeOverride.restore();
+        }
+
+        applyTerrainBlend(terrain.getPassInfo(IrisTerrainPass.SHADOW_TRANSLUCENT));
+        assertTrue(stateAccess.enabled);
+        assertBlend(stateAccess.blend, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        assertEquals(Int2BooleanMaps.singleton(0, true), stateAccess.bufferEnabled);
+        assertBlend(stateAccess.bufferBlend.get(0), GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        BlendModeOverride.restore();
+
+        var fallback = createShadowTerrainPipeline(properties, false);
+        applyTerrainBlend(fallback.getPassInfo(IrisTerrainPass.SHADOW_TRANSLUCENT));
+        assertBlend(stateAccess.blend, GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+        assertEquals(Int2BooleanMaps.singleton(1, false), stateAccess.bufferEnabled);
+        BlendModeOverride.restore();
+    }
+
+    @Test
+    void shadowTerrainWithoutBlendDirectivesDisablesBlending() {
+        var terrain = createShadowTerrainPipeline(ShaderProperties.empty(), true);
+        for (IrisTerrainPass pass : List.of(IrisTerrainPass.SHADOW, IrisTerrainPass.SHADOW_CUTOUT, IrisTerrainPass.SHADOW_TRANSLUCENT)) {
+            applyTerrainBlend(terrain.getPassInfo(pass));
+            assertFalse(stateAccess.enabled);
+            assertTrue(stateAccess.bufferEnabled.isEmpty());
+            BlendModeOverride.restore();
+            assertTrue(stateAccess.enabled);
+        }
+    }
+
+    private static CeleritasTerrainPipeline createShadowTerrainPipeline(ShaderProperties properties, boolean hasShadowWater) {
+        var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
+            case "/shadow.vsh" -> "void main() {}";
+            case "/shadow.fsh" -> "/* DRAWBUFFERS:01 */\nvoid main() {}";
+            case "/shadow_water.vsh" -> hasShadowWater ? "void main() {}" : null;
+            case "/shadow_water.fsh" -> hasShadowWater ? "/* DRAWBUFFERS:01 */\nvoid main() {}" : null;
+            default -> null;
+        }, properties, pack);
+        return new CeleritasTerrainPipeline(null, null, null, null, null,
+            Optional.empty(), Optional.empty(), programs.getShadow(), programs.getShadowWater(),
+            null, null, null, null, null, IntSets.EMPTY_SET, IntSets.EMPTY_SET, null);
+    }
+
+    private static void applyTerrainBlend(CeleritasTerrainPipeline.PassInfo pass) {
+        pass.blendModeOverride().apply();
+        pass.bufferBlendOverrides().forEach(BufferBlendOverride::apply);
+    }
+
     private static void assertBlend(BlendState state, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
         assertEquals(srcRgb, state.getSrcRgb());
         assertEquals(dstRgb, state.getDstRgb());
@@ -192,6 +341,7 @@ final class BlendModeStorageTest {
 
     private static final class FakeBlendStateAccess implements BlendModeStorage.BlendStateAccess {
         private boolean enabled;
+        private final Queue<RuntimeException> failures = new ArrayDeque<>();
         private final BlendState blend = new BlendState();
         private final Int2BooleanMap bufferEnabled = new Int2BooleanOpenHashMap();
         private final Int2ObjectMap<BlendState> bufferBlend = new Int2ObjectOpenHashMap<>();
@@ -216,6 +366,7 @@ final class BlendModeStorageTest {
         public void setBlendFunction(BlendState state) {
             blend.set(state);
             bufferBlend.clear();
+            if (!failures.isEmpty()) throw failures.remove();
         }
 
         @Override

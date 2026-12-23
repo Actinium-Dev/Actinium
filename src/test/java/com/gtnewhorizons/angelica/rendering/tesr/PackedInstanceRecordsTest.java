@@ -8,10 +8,12 @@ import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColu
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -24,8 +26,8 @@ class PackedInstanceRecordsTest {
         final InstanceColumns columns = new InstanceColumns();
         final TemplateBuffer first = template();
         final TemplateBuffer second = template();
-        final ByteBuffer expected = MemoryUtil.memAlloc(4 * InstancedAttribs.STRIDE);
-        final ByteBuffer actual = MemoryUtil.memAlloc(expected.capacity());
+        final ByteBuffer expected = memAlloc(4 * InstancedAttribs.STRIDE);
+        final ByteBuffer actual = memAlloc(expected.capacity());
         try {
             for (int i = 0; i < 4; i++) {
                 final Matrix4f pose = pose(i);
@@ -37,8 +39,8 @@ class PackedInstanceRecordsTest {
             final int[] order = {0, 2, 1, 3};
             for (int i = 0; i < order.length; i++) {
                 final long offset = (long) i * InstancedAttribs.STRIDE;
-                columns.writeTemplate(MemoryUtil.memAddress(expected) + offset, order[i], false, 0);
-                packed.writeTemplate(MemoryUtil.memAddress(actual) + offset, order[i], false, 0);
+                columns.writeTemplate(memAddress(expected) + offset, order[i], false, 0);
+                packed.writeTemplate(memAddress(actual) + offset, order[i], false, 0);
             }
             assertEquals(expected, actual);
             assertEquals(0, packed.lights.size());
@@ -46,8 +48,8 @@ class PackedInstanceRecordsTest {
             assertSame(first, packed.templates.get(2));
         } finally {
             packed.packed.delete();
-            MemoryUtil.memFree(actual);
-            MemoryUtil.memFree(expected);
+            memFree(actual);
+            memFree(expected);
         }
     }
 
@@ -56,9 +58,9 @@ class PackedInstanceRecordsTest {
         final InstanceColumns packed = new InstanceColumns();
         final InstanceColumns columns = new InstanceColumns();
         final EntityTextureAtlas.Slot slot = new EntityTextureAtlas.Slot(null, 511, 255, 256, 128);
-        final ByteBuffer actual = MemoryUtil.memAlloc(2 * TemplateAtlasInstancedAttribs.STRIDE);
-        final ByteBuffer expected = MemoryUtil.memAlloc(actual.capacity());
-        final ByteBuffer head = MemoryUtil.memAlloc(InstancedAttribs.STRIDE + 16);
+        final ByteBuffer actual = memAlloc(2 * TemplateAtlasInstancedAttribs.STRIDE);
+        final ByteBuffer expected = memAlloc(actual.capacity());
+        final ByteBuffer head = memAlloc(InstancedAttribs.STRIDE + 16);
         try {
             final TemplateBuffer template = template();
             for (int i = 0; i < 2; i++) {
@@ -67,19 +69,19 @@ class PackedInstanceRecordsTest {
                 columns.addTemplate(template, pose(i), light(i), color(i), overlay(i), info(i), region);
             }
             for (int i = 0; i < 2; i++) {
-                packed.writeTemplateAtlas(MemoryUtil.memAddress(actual) + (long) i * TemplateAtlasInstancedAttribs.STRIDE, i, false, 0);
-                columns.writeTemplateAtlas(MemoryUtil.memAddress(expected) + (long) i * TemplateAtlasInstancedAttribs.STRIDE, i, false, 0);
+                packed.writeTemplateAtlas(memAddress(actual) + (long) i * TemplateAtlasInstancedAttribs.STRIDE, i, false, 0);
+                columns.writeTemplateAtlas(memAddress(expected) + (long) i * TemplateAtlasInstancedAttribs.STRIDE, i, false, 0);
             }
             assertEquals(expected, actual);
             for (int i = 0; i < head.capacity(); i++) head.put(i, (byte) 0x5A);
-            packed.writeTemplate(MemoryUtil.memAddress(head), 0, false, 0);
+            packed.writeTemplate(memAddress(head), 0, false, 0);
             for (int i = 0; i < InstancedAttribs.STRIDE; i++) assertEquals(expected.get(i), head.get(i));
             for (int i = InstancedAttribs.STRIDE; i < head.capacity(); i++) assertEquals((byte) 0x5A, head.get(i));
         } finally {
             packed.packed.delete();
-            MemoryUtil.memFree(actual);
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(head);
+            memFree(actual);
+            memFree(expected);
+            memFree(head);
         }
     }
 
@@ -88,8 +90,8 @@ class PackedInstanceRecordsTest {
         final InstanceColumns packed = new InstanceColumns();
         final InstanceColumns columns = new InstanceColumns();
         final EntityTextureAtlas.Slot slot = new EntityTextureAtlas.Slot(null, 83, 51, 64, 32);
-        final ByteBuffer expected = MemoryUtil.memAlloc(10 * CubeInstancedAttribs.STRIDE);
-        final ByteBuffer actual = MemoryUtil.memAlloc(expected.capacity());
+        final ByteBuffer expected = memAlloc(10 * CubeInstancedAttribs.STRIDE);
+        final ByteBuffer actual = memAlloc(expected.capacity());
         try {
             for (int i = 0; i < 4; i++) {
                 final CubeParams[] cubes = cubes(i + 1);
@@ -104,14 +106,14 @@ class PackedInstanceRecordsTest {
                 columns.addCubes(null, cubes, scale, pose, light(i), color(i), overlay(i), info(i), region);
                 pose.zero();
             }
-            long expectedPtr = MemoryUtil.memAddress(expected);
-            long actualPtr = MemoryUtil.memAddress(actual);
+            long expectedPtr = memAddress(expected);
+            long actualPtr = memAddress(actual);
             for (int[] range : new int[][] {{3, 4}, {0, 2}, {2, 3}}) {
                 expectedPtr = columns.writeCubeRange(expectedPtr, range[0], range[1], false, 0);
                 actualPtr = packed.writeCubeRange(actualPtr, range[0], range[1], false, 0);
             }
-            assertEquals(expected.capacity(), expectedPtr - MemoryUtil.memAddress(expected));
-            assertEquals(actual.capacity(), actualPtr - MemoryUtil.memAddress(actual));
+            assertEquals(expected.capacity(), expectedPtr - memAddress(expected));
+            assertEquals(actual.capacity(), actualPtr - memAddress(actual));
             assertEquals(expected, actual);
             assertTrue(packed.packed.contains(0));
             assertFalse(packed.packed.contains(2));
@@ -120,8 +122,8 @@ class PackedInstanceRecordsTest {
             assertSame(slot, packed.atlasSlot(2));
         } finally {
             packed.packed.delete();
-            MemoryUtil.memFree(actual);
-            MemoryUtil.memFree(expected);
+            memFree(actual);
+            memFree(expected);
         }
     }
 
@@ -130,8 +132,8 @@ class PackedInstanceRecordsTest {
         final InstanceColumns destination = new InstanceColumns();
         final InstanceColumns source = new InstanceColumns();
         final InstanceColumns expected = new InstanceColumns();
-        final ByteBuffer actualBytes = MemoryUtil.memAlloc(4 * InstancedAttribs.STRIDE);
-        final ByteBuffer expectedBytes = MemoryUtil.memAlloc(actualBytes.capacity());
+        final ByteBuffer actualBytes = memAlloc(4 * InstancedAttribs.STRIDE);
+        final ByteBuffer expectedBytes = memAlloc(actualBytes.capacity());
         try {
             final TemplateBuffer template = template();
             destination.addPackedTemplate(template, pose(0), light(0), color(0), overlay(0), info(0));
@@ -145,8 +147,8 @@ class PackedInstanceRecordsTest {
             expected.appendReplayRange(source, 1, 2, new Matrix4f().translation(0.5F, -0.25F, 1), null);
             expected.add(template, pose(4), light(4), color(4), overlay(4), info(4));
             for (int i = 0; i < 4; i++) {
-                destination.writeTemplate(MemoryUtil.memAddress(actualBytes) + (long) i * InstancedAttribs.STRIDE, i, false, 0);
-                expected.writeTemplate(MemoryUtil.memAddress(expectedBytes) + (long) i * InstancedAttribs.STRIDE, i, false, 0);
+                destination.writeTemplate(memAddress(actualBytes) + (long) i * InstancedAttribs.STRIDE, i, false, 0);
+                expected.writeTemplate(memAddress(expectedBytes) + (long) i * InstancedAttribs.STRIDE, i, false, 0);
                 assertSame(template, destination.templates.get(i));
             }
             assertEquals(expectedBytes, actualBytes);
@@ -155,8 +157,8 @@ class PackedInstanceRecordsTest {
             assertTrue(destination.packed.contains(3));
         } finally {
             destination.packed.delete();
-            MemoryUtil.memFree(actualBytes);
-            MemoryUtil.memFree(expectedBytes);
+            memFree(actualBytes);
+            memFree(expectedBytes);
         }
     }
 
@@ -164,8 +166,8 @@ class PackedInstanceRecordsTest {
     void growthAndFrameReuseReplacePackedAndColumnEntriesWithoutStaleMarkers() {
         final InstanceColumns actual = new InstanceColumns();
         final InstanceColumns expected = new InstanceColumns();
-        final ByteBuffer actualBytes = MemoryUtil.memAlloc(InstancedAttribs.STRIDE);
-        final ByteBuffer expectedBytes = MemoryUtil.memAlloc(InstancedAttribs.STRIDE);
+        final ByteBuffer actualBytes = memAlloc(InstancedAttribs.STRIDE);
+        final ByteBuffer expectedBytes = memAlloc(InstancedAttribs.STRIDE);
         try {
             final TemplateBuffer template = template();
             for (int i = 0; i < 180; i++) actual.addPackedTemplate(template, pose(i), light(i), color(i), overlay(i), info(i));
@@ -175,8 +177,8 @@ class PackedInstanceRecordsTest {
             actual.add(template, pose(7), light(7), color(7), overlay(7), info(7));
             actual.addPackedTemplate(template, pose(8), light(8), color(8), overlay(8), info(8));
             expected.add(template, pose(8), light(8), color(8), overlay(8), info(8));
-            actual.writeTemplate(MemoryUtil.memAddress(actualBytes), 1, false, 0);
-            expected.writeTemplate(MemoryUtil.memAddress(expectedBytes), 0, false, 0);
+            actual.writeTemplate(memAddress(actualBytes), 1, false, 0);
+            expected.writeTemplate(memAddress(expectedBytes), 0, false, 0);
             assertEquals(expectedBytes, actualBytes);
             assertFalse(actual.packed.contains(0));
             assertTrue(actual.packed.contains(1));
@@ -187,8 +189,8 @@ class PackedInstanceRecordsTest {
             assertTrue(actual.packed.contains(0));
         } finally {
             actual.packed.delete();
-            MemoryUtil.memFree(actualBytes);
-            MemoryUtil.memFree(expectedBytes);
+            memFree(actualBytes);
+            memFree(expectedBytes);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.dhj.actinium.test.shadow;
 
+import com.dhj.actinium.render.terrain.TileEntityBatchDrawGuard;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -114,6 +115,7 @@ public final class ShadowFastTesrProbe {
         switch (scenario) {
             case "dispatch-scope" -> dispatchScope();
             case "main-batch" -> mainBatch();
+            case "interrupted-main-batch" -> interruptedMainBatch();
             case "ordinary-shadow" -> ordinaryShadow();
             case "already-building" -> reproducesAlreadyBuilding();
             case "mixed-model" -> mixedModel();
@@ -176,6 +178,19 @@ public final class ShadowFastTesrProbe {
         dispatcher.drawBatch(0);
         assertEquals(List.of(TextureMap.LOCATION_BLOCKS_TEXTURE), textures);
         assertUpload(0, tile.buffer, DefaultVertexFormats.BLOCK, 4, 3, 0);
+    }
+
+    private static void interruptedMainBatch() {
+        var tile = tile(true, buffer -> quad(buffer, 3));
+        dispatcher.preDrawBatch();
+        render(tile);
+        assertEquals(4, tile.buffer.getVertexCount());
+        TileEntityBatchDrawGuard.discard(dispatcher);
+        assertFalse(dispatcher.drawingBatch);
+        assertFalse(extension(tile.buffer).actinium$isDrawing());
+        assertEquals(0, tile.buffer.getVertexCount());
+        assertTrue(uploads.isEmpty());
+        mainBatch();
     }
 
     private static void ordinaryShadow() {

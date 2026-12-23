@@ -38,6 +38,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -74,6 +75,7 @@ import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
+import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.TextureType;
@@ -94,6 +96,7 @@ import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ComputeSource;
+import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
@@ -104,6 +107,7 @@ import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
+import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
@@ -118,6 +122,7 @@ import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -150,6 +155,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -245,8 +251,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private WorldRenderingPhase phase = WorldRenderingPhase.NONE;
 	private boolean isBeforeTranslucent;
 	private boolean isRenderingShadow = false;
+	private final Consumer<Pass> bindPass = this::beginPassNow;
 	private InputAvailability inputs = new InputAvailability(false, false);
-	private SpecialCondition special = null;
+	private final PassConditions conditions = new PassConditions();
 	private final DeferredProgramMatch programMatch = DeferredProgramMatch.forDisplayLists(
 		this,
 		DeferredWorldRenderingPipeline::selectionOwnedElsewhere,
@@ -275,6 +282,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private GlUniformMatrix4f voxelizationModelView;
     private ChunkVoxelizationLayout voxelizationLayout;
     private GlUniformMatrix3f voxelizationNormalMatrix;
+
+    private final IdMap idMap;
+    private final BlockMaterialMapping.BlockIdMaps blockIdMaps;
 
     public DeferredWorldRenderingPipeline(ProgramSet programs) {
         Objects.requireNonNull(programs);
@@ -315,10 +325,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Optional<ProgramSource> shadowTranslucentSource = first(programs.getShadowWater(), shadowSource);
 
         // Celeritas terrain transform futures
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTerrainFuture = terrainSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTranslucentFuture = translucentSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowFuture = shadowSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowTranslucentFuture = shadowTranslucentSource.map(DeferredWorldRenderingPipeline::submitCeleritasTerrainTransform).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasTerrainFuture = terrainSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasTranslucentFuture = translucentSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowFuture = shadowSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
+        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowTranslucentFuture = shadowTranslucentSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
 
         this.cloudSetting = programs.getPackDirectives().getCloudSetting();
         this.shouldRenderUnderwaterOverlay = programs.getPackDirectives().underwaterOverlay();
@@ -372,10 +382,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
             realtimeSettings::registerUniforms);
 
-        final BlockMaterialMapping.BlockIdMaps blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
-            programs.getPack().getIdMap().getBlockProperties(),
-            programs.getPack().getIdMap().getTagEntries(),
-            programs.getPack().getIdMap().hasLegacySection());
+        this.idMap = programs.getPack().getIdMap();
+        this.blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
+            idMap.getBlockProperties(), idMap.getTagEntries(), idMap.hasLegacySection());
         BlockRenderingSettings.INSTANCE.setBlockMetaMatches(blockIdMaps.blockMetaMap());
         BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
         BlockRenderingSettings.INSTANCE.setBlockTypeIds(BlockMaterialMapping.createBlockTypeMap(programs.getPack().getIdMap().getBlockRenderTypeMap()));
@@ -431,7 +440,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         if (!bufferObjectInfos.isEmpty() && RenderSystem.supportsSSBO()) {
             Int2ObjectArrayMap<ShaderStorageInfo> ssboOverrides = new Int2ObjectArrayMap<>();
             ssboOverrides.putAll(bufferObjectInfos);
-            this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, main.framebufferWidth, main.framebufferHeight);
+            this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, programs.getPack().getShaderStorageDirectory(),
+                main.framebufferWidth, main.framebufferHeight);
         } else {
             this.ssboHolder = null;
         }
@@ -898,6 +908,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     @Override
+    public boolean shouldDisableFrustumCulling() {
+        return !this.packDirectives.shouldUseFrustumCulling();
+    }
+
+    @Override
     public boolean shouldDisableDirectionalShading() {
         return !oldLighting;
     }
@@ -1003,6 +1018,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void restoreActivePass() {
+		customUniforms.invalidateProgramUploads();
 		drivingProgram = true;
 		try {
 			if (programMatch.isPending()) {
@@ -1106,6 +1122,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     @Override
     public boolean shouldWriteRainAndSnowToDepthBuffer() {
         return shouldWriteRainAndSnowToDepthBuffer;
+    }
+
+    @Override
+    public boolean shouldDisableOcclusionCulling() {
+        return !packDirectives.shouldUseOcclusionCulling();
     }
 
     @Override
@@ -1291,8 +1312,34 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         };
     }
 
-    private RenderCondition getCondition(WorldRenderingPhase phase) {
-        if (isRenderingShadow) {
+    /** Per-pipeline declarations can outlive the layer that supplied them if its RETURN hook is skipped. */
+    static final class PassConditions {
+        private SpecialCondition special;
+        private Boolean declaredTranslucent;
+
+        void setSpecialCondition(SpecialCondition condition) {
+            if (special != condition) ModelDrawInputs.invalidateCurrent();
+            special = condition;
+        }
+
+        void setDeclaredTranslucency(Boolean translucent) {
+            if (!Objects.equals(declaredTranslucent, translucent)) ModelDrawInputs.invalidateCurrent();
+            declaredTranslucent = translucent;
+        }
+
+        void clear() {
+            special = null;
+            declaredTranslucent = null;
+        }
+
+        RenderCondition select(WorldRenderingPhase phase, boolean shadow) {
+            return getCondition(phase, shadow, special, declaredTranslucent);
+        }
+    }
+
+    private static RenderCondition getCondition(WorldRenderingPhase phase, boolean shadow,
+                                                SpecialCondition special, Boolean declaredTranslucent) {
+        if (shadow) {
             return shadowCondition(phase, special);
         }
 
@@ -1312,16 +1359,16 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             case PARTICLES:
                 // The run declares its translucency, so gbuffers_particles_translucent is selected by
                 // the sprite the run is drawing rather than by the live blend state.
-                return isTranslucentDraw() ? RenderCondition.PARTICLES_TRANSLUCENT : RenderCondition.PARTICLES;
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent) ? RenderCondition.PARTICLES_TRANSLUCENT : RenderCondition.PARTICLES;
             case SKY, SUNSET, CUSTOM_SKY, SUN, MOON, STARS, VOID:
                 return RenderCondition.SKY;
             case TERRAIN_SOLID, TERRAIN_CUTOUT, TERRAIN_CUTOUT_MIPPED:
                 return RenderCondition.TERRAIN_OPAQUE;
             case ENTITIES:
-                return isTranslucentDraw()
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent)
                     ? RenderCondition.ENTITIES_TRANSLUCENT : RenderCondition.ENTITIES;
             case BLOCK_ENTITIES:
-                return isTranslucentDraw()
+                return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent)
                     ? RenderCondition.BLOCK_ENTITIES_TRANSLUCENT : RenderCondition.BLOCK_ENTITIES;
             case DESTROY:
                 return RenderCondition.DESTROY;
@@ -1431,23 +1478,26 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
      */
     public void onModProgramOverride() {
         if (linkingVariant) return;
+        customUniforms.invalidateProgramUploads();
         if (current != null) {
             modProgramOverrode = true;
             overriddenPass = current;
             programBeforeModOverride = current.liveProgram != null ? current.liveProgram.getProgramId() : getActivePassProgramId();
         }
-        IrisGlDebug.logModProgramOverride(
-            "on-mod-program-override",
-            getPhase().name(),
-            inputs.toString(),
-            isRenderingShadow,
-            isMainBound,
-            isRenderingWorld,
-            isRenderingFullScreenPass,
-            isPostChain,
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
-            getActivePassProgramId()
-        );
+        if (IrisGlDebug.shouldCaptureGlState()) {
+            IrisGlDebug.logModProgramOverride(
+                "on-mod-program-override",
+                getPhase().name(),
+                inputs.toString(),
+                isRenderingShadow,
+                isMainBound,
+                isRenderingWorld,
+                isRenderingFullScreenPass,
+                isPostChain,
+                GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),
+                getActivePassProgramId()
+            );
+        }
         if (current != null) {
             ModelDrawInputs.invalidateCurrent();
         }
@@ -1551,7 +1601,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return;
         }
 
-        if (declaredTranslucent != null) {
+        if (conditions.declaredTranslucent != null) {
             return;
         }
 
@@ -1647,7 +1697,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return;
         }
 
-        final RenderCondition condition = getCondition(getPhase());
+        final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
         final Pass matched = table.match(condition, inputsFor(condition, inputs));
         beginPass(matched);
         IrisGlDebug.logPipelineMatch(
@@ -1660,6 +1710,27 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             isRenderingFullScreenPass,
             isPostChain,
             matched != null && matched.getProgram() != null ? matched.getProgram().getProgramId() : -1);
+    }
+
+    /** Looks up the material of a particle using the pack that built this pipeline. */
+    public Object2IntMap<NamespacedId> getParticleIdMap() {
+        return idMap.getParticleIdMap();
+    }
+
+    /** Looks up the source block for the second lane of a particle material. */
+    public int getParticleBlockId(IBlockState state) {
+        final var block = state.getBlock();
+        final var metas = blockIdMaps.blockMetaMap().get(block);
+        return metas == null ? -1 : BlockMaterialMapping.resolveId(metas, block.getMetaFromState(state));
+    }
+
+    /** The ordinary particle vertex format supplies both texture coordinates and lightmap. */
+    public boolean readsParticleMaterial() {
+        if (!isRenderingWorld || isRenderingFullScreenPass || isPostChain || (!isMainBound && !isRenderingShadow)) return false;
+        final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
+        final Pass pass = table.match(condition, inputsFor(condition, InputAvailability.of(true, true)));
+        final Program program = pass == null ? null : pass.getProgram();
+        return program != null && program.readsCurrentEntityAttribute();
     }
 
     public boolean supportsInstancing(Instancing kind) {
@@ -1681,7 +1752,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     public void beginPass(Pass pass) {
-        programMatch.runUnrecorded(() -> beginPassNow(pass));
+        programMatch.runUnrecorded(bindPass, pass);
     }
 
 	/**
@@ -2186,6 +2257,75 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return flippedAfterTranslucent;
 	}
 
+	/**
+	 * A failed world pass skips final composition. The crash GUI can draw immediately, before
+	 * another frame calls checkWorld(). Stop matching world programs before releasing the pass
+	 * or its blend and texture callbacks can select a gbuffer again.
+	 */
+	@Override
+	public void abortLevelRendering() {
+		WorldRenderingPipeline.super.abortLevelRendering();
+		if (!isRenderingWorld && !isRenderingFullScreenPass) {
+			conditions.clear();
+			return;
+		}
+		abortActivePass(conditions, this::releaseWorldPass, () -> MinecraftFramebufferHelper.restoreMainFramebuffer(true));
+	}
+
+	static void abortActivePass(PassConditions conditions, Runnable releaseWorld, Runnable bindMain) {
+		// Unbinding a texture or restoring the viewport must not repeat a failed batch flush.
+		BatchStateGuard.suspend();
+		try {
+			conditions.clear();
+			try {
+				releaseWorld.run();
+			} finally {
+				try {
+					resetInterruptedPass();
+				} finally {
+					bindMain.run();
+				}
+			}
+		} finally {
+			BatchStateGuard.resume();
+		}
+	}
+
+	private void releaseWorldPass() {
+		ModelDrawInputs.invalidateCurrent();
+		isRenderingWorld = false;
+		isRenderingShadow = false;
+		isRenderingFullScreenPass = false;
+		isPostChain = false;
+		phase = WorldRenderingPhase.NONE;
+		overridePhase = null;
+		programMatch.clear();
+		try {
+			beginPass(null);
+		} finally {
+			current = null;
+		}
+	}
+
+	// A fullscreen pass can own uniforms and overrides without a current gbuffer pass.
+	// The crash screen must be able to write color and depth before the next world starts.
+	static void resetInterruptedPass() {
+		DepthColorStorage.unlockDepthColor();
+		BlendModeOverride.restore();
+		AlphaTestOverride.restore();
+		GLSMDepthStencilAlpha.glDepthMask(true);
+		GLSMBlend.glColorMask(true, true, true, true);
+		Program.unbind();
+		try {
+			for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
+				GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
+				GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+			}
+		} finally {
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+		}
+	}
+
 	@Override
 	public void finalizeLevelRendering() {
         IrisGlDebug.check("level:finalize:start");
@@ -2257,14 +2397,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             try {
                 GpuTimings.end(finalizeToken);
             } finally {
-                try {
-                    RenderProfiling.endCpu(finalizeCpuToken);
-                } finally {
-                    if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
-                    isRenderingFullScreenPass = false;
-                }
+                RenderProfiling.endCpu(finalizeCpuToken);
             }
         }
+        // Only successful composition releases ownership here. On failure the outer
+        // renderWorldPass guard still needs to restore the main framebuffer and viewport.
+        if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
+        isRenderingFullScreenPass = false;
         IrisGlDebug.check("level:finalized");
     }
 
@@ -2309,17 +2448,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			ModelDrawInputs.invalidateCurrent();
 		}
 		this.phase = phase;
-		IrisGlDebug.logPhaseChange(
-			"set-phase",
-			previousPhase.name(),
-			phase.name(),
-			isRenderingShadow,
-			isMainBound,
-			isRenderingWorld,
-			isRenderingFullScreenPass,
-			isPostChain,
-			inputs.toString()
-		);
+		if (IrisGlDebug.shouldCaptureGlState()) {
+			IrisGlDebug.logPhaseChange(
+				"set-phase",
+				previousPhase.name(),
+				phase.name(),
+				isRenderingShadow,
+				isMainBound,
+				isRenderingWorld,
+				isRenderingFullScreenPass,
+				isPostChain,
+				inputs.toString()
+			);
+		}
 		programMatch.request();
 		GbufferPrograms.runPhaseChangeNotifier();
 	}
@@ -2330,41 +2471,30 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			ModelDrawInputs.invalidateCurrent();
 		}
 		this.inputs = availability;
-		IrisGlDebug.logPipelineInputs(
-			"set-inputs",
-			getPhase().name(),
-			availability.toString(),
-			isRenderingShadow,
-			isMainBound,
-			isRenderingFullScreenPass,
-			isPostChain
-		);
+		if (IrisGlDebug.shouldCaptureGlState()) {
+			IrisGlDebug.logPipelineInputs(
+				"set-inputs",
+				getPhase().name(),
+				availability.toString(),
+				isRenderingShadow,
+				isMainBound,
+				isRenderingFullScreenPass,
+				isPostChain
+			);
+		}
 		programMatch.request();
 	}
 
 	@Override
 	public void setSpecialCondition(SpecialCondition special) {
-		if (this.special != special) {
-			ModelDrawInputs.invalidateCurrent();
-		}
-		this.special = special;
+		conditions.setSpecialCondition(special);
 		programMatch.request();
 	}
 
 	@Override
 	public void setDeclaredTranslucency(@Nullable Boolean translucent) {
-		if (!Objects.equals(this.declaredTranslucent, translucent)) {
-			ModelDrawInputs.invalidateCurrent();
-		}
-		this.declaredTranslucent = translucent;
+		conditions.setDeclaredTranslucency(translucent);
 		programMatch.request();
-	}
-
-	@Nullable
-	private Boolean declaredTranslucent;
-
-	private boolean isTranslucentDraw() {
-		return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent);
 	}
 
 	@Override
@@ -2647,12 +2777,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         setPhase(WorldRenderingPhase.SKY);
 
-        // Render our horizon box before actual sky rendering to avoid being broken by mods that do weird things
-        // while rendering the sky.
-        //
-        // A lot of dimension mods touch sky rendering, FabricSkyboxes injects at HEAD and cancels, etc.
-
-        if (true/*skyType == DimensionSpecialEffects.SkyType.NORMAL*/) {
+        // Draw the horizon before dimension and mod sky renderers run.
+        if (shouldRenderSkyDisc) {
             GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
             GLSMDepthStencilAlpha.glDepthMask(false);
 
@@ -2776,7 +2902,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             } else {
                 Program.unbind();
             }
-            customUniforms.push(selected == null || selected == program ? this : selected);
+            Object key = selected == null || selected == program ? this : selected;
+            if (selected != null && !BackendManager.RENDER_BACKEND.isSDLGPU() && !GLStateManager.isForeignDraw()
+                && GLSMPrograms.getActiveProgram() == selected.getProgramId()) {
+                customUniforms.pushForProgram(key);
+            } else {
+                customUniforms.push(key);
+            }
         }
 
         public void stopUsing() {
@@ -2883,8 +3015,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			|| referencesMvBuiltins(source.getFragmentSource().orElse(null));
 	}
 
-	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source) {
-		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source));
+	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source, boolean chunkFade) {
+		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source, chunkFade));
 	}
 
 	@SafeVarargs

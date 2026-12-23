@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
@@ -21,7 +22,6 @@ import com.mitchej123.lwjgl.DebugExtension;
 import com.mitchej123.lwjgl.GLExtension;
 import com.mitchej123.lwjgl.LWJGLService;
 import com.mitchej123.lwjgl.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
@@ -240,7 +240,7 @@ public final class SDLGPULWJGLService implements LWJGLService {
 
     @Override public int setupDebugCallback(DebugMessageHandler handler) {
         BackendManager.RENDER_BACKEND.debugMessageCallback((source, type, id, severity, length, message, userParam) ->
-            handler.handle(source, type, id, severity, MemoryUtil.memUTF8(message, length), DebugExtension.KHR_DEBUG), 0L);
+            handler.handle(source, type, id, severity, MemoryUtilities.memUTF8(message, length), DebugExtension.KHR_DEBUG), 0L);
         return 1;
     }
     @Override public void disableDebugCallback() { BackendManager.RENDER_BACKEND.debugMessageCallback(null, 0L); }
@@ -314,23 +314,23 @@ public final class SDLGPULWJGLService implements LWJGLService {
         return STACK.get();
     }
 
-    @Override public long nmemAlloc(long size) { return MemoryUtil.nmemAlloc(size); }
-    @Override public long nmemCalloc(long count, long size) { return MemoryUtil.nmemCalloc(count, size); }
-    @Override public long nmemAlignedAlloc(long alignment, long size) { return MemoryUtil.nmemAlignedAlloc(alignment, size); }
-    @Override public long nmemRealloc(long ptr, long size) { return MemoryUtil.nmemRealloc(ptr, size); }
-    @Override public void nmemFree(long ptr) { MemoryUtil.nmemFree(ptr); }
-    @Override public void nmemAlignedFree(long ptr) { MemoryUtil.nmemAlignedFree(ptr); }
+    @Override public long nmemAlloc(long size) { return MemoryUtilities.nmemAlloc(size); }
+    @Override public long nmemCalloc(long count, long size) { return MemoryUtilities.nmemCalloc(count, size); }
+    @Override public long nmemAlignedAlloc(long alignment, long size) { return MemoryUtilities.nmemAlignedAlloc(alignment, size); }
+    @Override public long nmemRealloc(long ptr, long size) { return MemoryUtilities.nmemRealloc(ptr, size); }
+    @Override public void nmemFree(long ptr) { MemoryUtilities.nmemFree(ptr); }
+    @Override public void nmemAlignedFree(long ptr) { MemoryUtilities.nmemAlignedFree(ptr); }
 
-    @Override public ByteBuffer memAlloc(int size) { return MemoryUtil.memAlloc(size); }
-    @Override public ByteBuffer memCalloc(int size) { return MemoryUtil.memCalloc(size); }
-    @Override public ByteBuffer memRealloc(ByteBuffer buffer, int size) { return MemoryUtil.memRealloc(buffer, size); }
-    @Override public void memFree(Buffer buffer) { MemoryUtil.memFree(buffer); }
-    @Override public ByteBuffer memByteBuffer(long address, int capacity) { return MemoryUtil.memByteBuffer(address, capacity); }
-    @Override public long memAddress(Buffer buffer) { return MemoryUtil.memAddress(buffer); }
-    @Override public long memAddress(Buffer buffer, int position) { return MemoryUtil.memAddress((ByteBuffer) buffer, position); }
+    @Override public ByteBuffer memAlloc(int size) { return MemoryUtilities.memAlloc(size); }
+    @Override public ByteBuffer memCalloc(int size) { return MemoryUtilities.memCalloc(size); }
+    @Override public ByteBuffer memRealloc(ByteBuffer buffer, int size) { return MemoryUtilities.memRealloc(buffer, size); }
+    @Override public void memFree(Buffer buffer) { MemoryUtilities.memFree(buffer); }
+    @Override public ByteBuffer memByteBuffer(long address, int capacity) { return MemoryUtilities.memByteBuffer(address, capacity); }
+    @Override public long memAddress(Buffer buffer) { return MemoryUtilities.memAddress(buffer); }
+    @Override public long memAddress(Buffer buffer, int position) { return MemoryUtilities.memAddress(buffer, position); }
 
-    @Override public void memSet(long address, int value, long bytes) { MemoryUtil.memSet(address, value, bytes); }
-    @Override public void memCopy(long src, long dst, long bytes) { MemoryUtil.memCopy(src, dst, bytes); }
+    @Override public void memSet(long address, int value, long bytes) { MemoryUtilities.memSet(address, value, bytes); }
+    @Override public void memCopy(long src, long dst, long bytes) { MemoryUtilities.memCopy(src, dst, bytes); }
 
     @Override public void memPutByte(long address, byte value) { MemoryAccess.putByte(address, value); }
     @Override public void memPutShort(long address, short value) { MemoryAccess.putShort(address, value); }

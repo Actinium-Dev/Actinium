@@ -19,7 +19,9 @@ import java.util.function.BooleanSupplier;
 /** Runs MMCE's controller model batch at the end of the main block entity pass. */
 public final class MmceControllerRenderCompat {
     private static Runnable finishPass;
-    private static boolean drawingShaderBatch;
+    // The same draw method also runs outside the world batch for MMCE's own bloom pass.
+    private enum Batch { NONE, MAIN, SHADER }
+    private static Batch batch = Batch.NONE;
 
     private MmceControllerRenderCompat() {}
 
@@ -48,12 +50,9 @@ public final class MmceControllerRenderCompat {
         }
         try {
             TileEntityGlStateGuard.push();
-            boolean previousDrawingShaderBatch = drawingShaderBatch;
             try {
-                drawingShaderBatch = iris && IrisApiV0Impl.INSTANCE.isShaderPackInUse();
-                finish.run();
+                drawBatch(finish, iris && IrisApiV0Impl.INSTANCE.isShaderPackInUse());
             } finally {
-                drawingShaderBatch = previousDrawingShaderBatch;
                 TileEntityGlStateGuard.pop();
             }
         } finally {
@@ -63,19 +62,30 @@ public final class MmceControllerRenderCompat {
         }
     }
 
+    static void drawBatch(Runnable finish, boolean shaders) {
+        Batch previous = batch;
+        try {
+            batch = shaders ? Batch.SHADER : Batch.MAIN;
+            finish.run();
+        } finally {
+            batch = previous;
+        }
+    }
+
     /** Supplies alpha state for MMCE groups that only disable depth writes in their own renderer. */
     public static BiConsumer<Enum<?>, Map<?, ?>> withShaderTranslucency(BiConsumer<Enum<?>, Map<?, ?>> drawGroup) {
-        if (!drawingShaderBatch) {
+        if (batch == Batch.NONE) {
             return drawGroup;
         }
 
+        boolean shaders = batch == Batch.SHADER;
         return (type, buffers) -> {
             if (!type.name().equals("TRANSPARENT") && !type.name().equals("BLOOM_TRANSPARENT")) {
                 drawGroup.accept(type, buffers);
                 return;
             }
 
-            Boolean previousTranslucency = GbufferPrograms.beginTranslucencyDeclaration(true);
+            Boolean previousTranslucency = shaders ? GbufferPrograms.beginTranslucencyDeclaration(true) : null;
             try {
                 GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT);
                 try {
@@ -89,7 +99,7 @@ public final class MmceControllerRenderCompat {
                     GLSMAttribStack.glPopAttrib();
                 }
             } finally {
-                GbufferPrograms.endTranslucencyDeclaration(previousTranslucency);
+                if (shaders) GbufferPrograms.endTranslucencyDeclaration(previousTranslucency);
             }
         };
     }

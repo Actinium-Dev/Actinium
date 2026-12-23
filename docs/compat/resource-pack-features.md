@@ -105,6 +105,16 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
 
+### 缺少粒子贴图的方块模型
+
+Avaritiaddons 1.12.2-1.9 的无限箱使用 `builtin/entity` 模型，没有声明粒子贴图。
+在 Cleanroom 0.6.13-alpha 中，创造模式破坏箱子时，`BlockModelShapes.getTexture` 从模型得到空值。
+连接纹理规则直接读取贴图名会导致事件 2001 抛出空指针异常。Xaero 地图查询方块颜色也会经过这个入口。
+
+模型没有粒子贴图时，连接纹理规则保留空值，让 `ParticleDigging` 沿用自身的纹理坐标。
+[模型回归测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)在同一组规则下检查空值、匹配贴图和未匹配贴图。
+实机可在创造模式放置并破坏无限箱，再检查普通方块和连接纹理方块的破坏粒子。
+
 ## 实测清单
 
 容器规则的 `large`、`trapped`、`christmas`、`ender` 接受大小写不敏感的 `true` 和 `false`。无效值会记录警告并跳过对应条件。例如 `large=yes` 与 `trapped=true` 并用时，大小陷阱箱都显示指定纹理，普通箱子保留原纹理。[箱子纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
@@ -128,6 +138,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 `tiles` 和 `matchTiles` 中的 `~/` 与 `/` 指向规则所属命名空间下的 `mcpatcher/` 或 `optifine/` 目录。旧版 G5 规则也接受 `/~/`。例如，`assets/example/mcpatcher/ctm/walls/rule.properties` 中的 `tiles=~/ctm/shared/brick.png` 使用 `assets/example/mcpatcher/ctm/shared/brick.png`，后续规则可用同一路径匹配该贴图。[路径重定向与多次匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 地形 CTM 首次替换单张贴图后，后续 `matchTiles` 规则最多再替换三次。例如五条规则依次输出 `a`、`b`、`c`、`d`、`e` 时，最终显示 `d`。两条规则循环引用时同样在第四轮结束。[规则链与循环引用测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java) · [Continuity 上游实现](https://github.com/PepperCode1/Continuity/blob/e283f6e5ba2972d943be28809d80061974f0a6c4/src/main/java/me/pepperbell/continuity/client/model/CtmBakedModel.java)
+
+区块构建时，多条 CTM 规则会检查同一个面，过去每次检查都从贴图名构造 `ResourceLocation`。现在每个构建线程按贴图对象缓存解析结果，CTM 和标准叠层共用该缓存。弱引用键允许旧图集的贴图在资源重载后被回收。回归测试检查同一线程跨规则和多轮匹配时每张贴图只读取一次名称，并验证方块条件和命名空间仍能区分匹配结果。[贴图匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainPackRulesTest.java)
 
 `mcpatcher/ctm` 的 `ctm_compact` 在首轮拆分基础面片后，每个子面片按自己的贴图独立匹配后续三轮规则。资源包可以分别替换边缘和连接处的贴图。旧版紧凑规则只在首轮参与匹配。[紧凑面片规则链测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 

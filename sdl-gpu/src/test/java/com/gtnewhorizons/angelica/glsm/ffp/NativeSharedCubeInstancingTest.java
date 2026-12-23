@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeDescriptors;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
@@ -22,7 +23,6 @@ import org.lwjgl.sdl.SDL_GPUVertexAttribute;
 import org.lwjgl.sdl.SDL_GPUVertexBufferDescription;
 import org.lwjgl.sdl.SDL_GPUViewport;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -60,11 +60,11 @@ class NativeSharedCubeInstancingTest {
         ShaderManager shaders = null;
         final DrawProgram[] programs = new DrawProgram[2];
         final GpuCubeDescriptors descriptions = new GpuCubeDescriptors();
-        final ByteBuffer quadVertices = MemoryUtil.memAlloc(UnitCubeMesh.VERTEX_COUNT * UnitCubeMesh.VERTEX_STRIDE);
-        final ByteBuffer triangles = MemoryUtil.memAlloc(36 * UnitCubeMesh.VERTEX_STRIDE);
-        final ByteBuffer parts = MemoryUtil.memCalloc(2 * GpuCubeLayout.PART_STRIDE);
-        final ByteBuffer references = MemoryUtil.memCalloc(3 * GpuCubeLayout.REFERENCE_STRIDE);
-        final ByteBuffer composed = MemoryUtil.memCalloc(2 * CubeInstancedAttribs.STRIDE);
+        final ByteBuffer quadVertices = MemoryUtilities.memAlloc(UnitCubeMesh.VERTEX_COUNT * UnitCubeMesh.VERTEX_STRIDE);
+        final ByteBuffer triangles = MemoryUtilities.memAlloc(36 * UnitCubeMesh.VERTEX_STRIDE);
+        final ByteBuffer parts = MemoryUtilities.memCalloc(2 * GpuCubeLayout.PART_STRIDE);
+        final ByteBuffer references = MemoryUtilities.memCalloc(3 * GpuCubeLayout.REFERENCE_STRIDE);
+        final ByteBuffer composed = MemoryUtilities.memCalloc(2 * CubeInstancedAttribs.STRIDE);
         try {
             assertTrue(device.createDevice(), SDLError::SDL_GetError);
             frames = new FrameManager(device);
@@ -72,7 +72,7 @@ class NativeSharedCubeInstancingTest {
             frames.setResourceManager(resources);
             shaders = new ShaderManager(device);
             assertNotEquals(0L, resources.createTexture(1, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8, SIZE, SIZE, 1, 1));
-            UnitCubeMesh.write(MemoryUtil.memAddress(quadVertices));
+            UnitCubeMesh.write(MemoryUtilities.memAddress(quadVertices));
             for (int face = 0; face < 6; face++) {
                 for (int corner : new int[] {0, 1, 2, 2, 3, 0}) {
                     final int source = (face * 4 + corner) * UnitCubeMesh.VERTEX_STRIDE;
@@ -88,12 +88,12 @@ class NativeSharedCubeInstancingTest {
             final float[] matrix = pose.get(new float[16]);
             final int color = 0xFF80C0FF;
             final int overlay = 0x40C02010;
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(parts) + GpuCubeLayout.PART_STRIDE, matrix, 0,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(parts) + GpuCubeLayout.PART_STRIDE, matrix, 0,
                 0x00F000D0, color, overlay, InstancedAttribs.packEntityInfo(17, -1, 321), 1.0f);
             final int first = descriptions.register(cubes, null, 0.125f, 0.25f, 0.75f, 0.5f);
             for (int i = 0; i < cubes.length; i++) {
                 references.putInt((i + 1) * 8, 1).putInt((i + 1) * 8 + 4, first + i);
-                final long output = MemoryUtil.memAddress(composed) + (long) i * CubeInstancedAttribs.STRIDE;
+                final long output = MemoryUtilities.memAddress(composed) + (long) i * CubeInstancedAttribs.STRIDE;
                 cubes[i].writeRows(output, pose, 1.0f);
                 InstancedAttribs.writeTail(output, color, overlay, InstancedAttribs.packEntityInfo(17, -1, 321));
                 InstancedAttribs.writeLightmap(output + CubeInstancedAttribs.OFFSET_LIGHTMAP_SCALE, 0x00F000D0);
@@ -124,7 +124,7 @@ class NativeSharedCubeInstancingTest {
                     SDL_ReleaseGPUGraphicsPipeline(device.getDevice(), program.pipeline);
                     SDL_ReleaseGPUShader(device.getDevice(), program.vertex);
                     SDL_ReleaseGPUShader(device.getDevice(), program.fragment);
-                    MemoryUtil.memFree(program.uniforms);
+                    MemoryUtilities.memFree(program.uniforms);
                 }
                 if (shaders != null) shaders.shutdown();
                 if (frames != null) frames.releaseAllRegisteredFrames();
@@ -132,11 +132,11 @@ class NativeSharedCubeInstancingTest {
                 device.shutdown();
             }
             descriptions.destroy();
-            MemoryUtil.memFree(quadVertices);
-            MemoryUtil.memFree(triangles);
-            MemoryUtil.memFree(parts);
-            MemoryUtil.memFree(references);
-            MemoryUtil.memFree(composed);
+            MemoryUtilities.memFree(quadVertices);
+            MemoryUtilities.memFree(triangles);
+            MemoryUtilities.memFree(parts);
+            MemoryUtilities.memFree(references);
+            MemoryUtilities.memFree(composed);
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
     }
@@ -174,7 +174,7 @@ class NativeSharedCubeInstancingTest {
                 linked.fragmentResources.numStorageBuffers(), linked.fragmentResources.numStorageTextures());
             assertNotEquals(0L, vs, SDLError::SDL_GetError);
             assertNotEquals(0L, fs, SDLError::SDL_GetError);
-            final ByteBuffer uniforms = MemoryUtil.memCalloc(linked.vertexUboSize);
+            final ByteBuffer uniforms = MemoryUtilities.memCalloc(linked.vertexUboSize);
             final ShaderManager.UniformMemberInfo projection = ShaderManager.getMemberInfo(linked,
                 shaders.getUniformLocation(id, "u_ProjectionMatrix"), true);
             assertNotNull(projection);
@@ -252,14 +252,14 @@ class NativeSharedCubeInstancingTest {
             SDL_EndGPURenderPass(render);
         }
         frames.endFrame();
-        final ByteBuffer pixels = MemoryUtil.memAlloc(SIZE * SIZE * 4);
+        final ByteBuffer pixels = MemoryUtilities.memAlloc(SIZE * SIZE * 4);
         try {
             TextureTransfers.download(device, resources, 1, 0, 0, SIZE, SIZE, 1, pixels);
             final byte[] output = new byte[pixels.remaining()];
             pixels.get(output);
             return output;
         } finally {
-            MemoryUtil.memFree(pixels);
+            MemoryUtilities.memFree(pixels);
         }
     }
 

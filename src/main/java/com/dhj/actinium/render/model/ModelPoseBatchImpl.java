@@ -4,21 +4,24 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuModelPoseLayout;
 import net.minecraft.client.model.ModelRenderer;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetFloat;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetInt;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memRealloc;
 
 /** Stores local snapshots without allocating a matrix per submitted part. */
 final class ModelPoseBatchImpl implements ModelPoseBatch {
-    private ByteBuffer roots = MemoryUtil.memAlloc(256 * GpuModelPoseLayout.ROOT_STRIDE);
-    private ByteBuffer nodes = MemoryUtil.memAlloc(1024 * GpuModelPoseLayout.NODE_STRIDE);
-    private ByteBuffer order = MemoryUtil.memAlloc(1024 * Integer.BYTES);
-    private ByteBuffer resolved = MemoryUtil.memAlloc(1024 * GpuModelPoseLayout.MATRIX_STRIDE);
+    private ByteBuffer roots = memAlloc(256 * GpuModelPoseLayout.ROOT_STRIDE);
+    private ByteBuffer nodes = memAlloc(1024 * GpuModelPoseLayout.NODE_STRIDE);
+    private ByteBuffer order = memAlloc(1024 * Integer.BYTES);
+    private ByteBuffer resolved = memAlloc(1024 * GpuModelPoseLayout.MATRIX_STRIDE);
     private int[] parents = new int[1024];
     private int[] rootIndices = new int[1024];
     private int[] depths = new int[1024];
@@ -41,7 +44,7 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
     public int addRoot(Matrix4fc pose) {
         final int required = Math.multiplyExact(rootCount + 1, GpuModelPoseLayout.ROOT_STRIDE);
         if (required > roots.capacity()) roots = grow(roots, required);
-        GpuModelPoseLayout.writeRoot(MemoryUtil.memAddress0(roots) + (long) rootCount * GpuModelPoseLayout.ROOT_STRIDE, pose);
+        GpuModelPoseLayout.writeRoot(memAddress0(roots) + (long) rootCount * GpuModelPoseLayout.ROOT_STRIDE, pose);
         version++;
         return rootCount++;
     }
@@ -93,7 +96,7 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
         }
         depthCount = Math.max(depthCount, depth + 1);
         depthSizes[depth]++;
-        final long address = MemoryUtil.memAddress0(nodes) + (long) node * GpuModelPoseLayout.NODE_STRIDE;
+        final long address = memAddress0(nodes) + (long) node * GpuModelPoseLayout.NODE_STRIDE;
         GpuModelPoseLayout.writeNode(address, offsetX, offsetY, offsetZ, pivotX, pivotY, pivotZ,
             radians(radiansX), radians(radiansY), radians(radiansZ), parent, root, single);
         orderDirty = true;
@@ -116,8 +119,8 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
         else readMatrix(roots, rootIndices[node], destination);
         for (int index = unresolved - 1; index >= 0; index--) {
             final int current = chain[index];
-            applyLocal(destination, MemoryUtil.memAddress0(nodes) + (long) current * GpuModelPoseLayout.NODE_STRIDE);
-            GpuModelPoseLayout.writeRoot(MemoryUtil.memAddress0(resolved)
+            applyLocal(destination, memAddress0(nodes) + (long) current * GpuModelPoseLayout.NODE_STRIDE);
+            GpuModelPoseLayout.writeRoot(memAddress0(resolved)
                 + (long) current * GpuModelPoseLayout.MATRIX_STRIDE, destination);
             resolvedNodes[current] = true;
         }
@@ -144,7 +147,7 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
     }
 
     private static void readMatrix(ByteBuffer buffer, int index, Matrix4f destination) {
-        final long address = MemoryUtil.memAddress0(buffer) + (long) index * GpuModelPoseLayout.ROOT_STRIDE;
+        final long address = memAddress0(buffer) + (long) index * GpuModelPoseLayout.ROOT_STRIDE;
         destination.set(memGetFloat(address), memGetFloat(address + 4), memGetFloat(address + 8), memGetFloat(address + 12),
             memGetFloat(address + 16), memGetFloat(address + 20), memGetFloat(address + 24), memGetFloat(address + 28),
             memGetFloat(address + 32), memGetFloat(address + 36), memGetFloat(address + 40), memGetFloat(address + 44),
@@ -163,7 +166,7 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
     }
 
     private static ByteBuffer grow(ByteBuffer buffer, int required) {
-        return MemoryUtil.memRealloc(buffer, Math.max(required, Math.multiplyExact(buffer.capacity(), 2)));
+        return memRealloc(buffer, Math.max(required, Math.multiplyExact(buffer.capacity(), 2)));
     }
 
     private void prepareOrder() {
@@ -174,7 +177,7 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
             depthCursors[depth] = first;
             first += depthSizes[depth];
         }
-        final long address = MemoryUtil.memAddress0(order);
+        final long address = memAddress0(order);
         for (int node = 0; node < nodeCount; node++) {
             memPutInt(address + (long) depthCursors[depths[node]]++ * Integer.BYTES, node);
         }
@@ -237,10 +240,10 @@ final class ModelPoseBatchImpl implements ModelPoseBatch {
     public void delete() {
         generation++;
         version++;
-        MemoryUtil.memFree(roots);
-        MemoryUtil.memFree(nodes);
-        MemoryUtil.memFree(order);
-        MemoryUtil.memFree(resolved);
+        memFree(roots);
+        memFree(nodes);
+        memFree(order);
+        memFree(resolved);
         roots = nodes = order = resolved = null;
         rootContext = null;
     }

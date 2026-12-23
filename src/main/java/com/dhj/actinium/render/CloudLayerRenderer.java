@@ -159,9 +159,11 @@ final class CloudLayerRenderer {
 
     private void uploadFogUniforms(CloudUniforms uniforms, float fogStart, float fogEnd) {
         final boolean fogEnabled = GLSMFog.getFogMode().isEnabled();
-        uniforms.setFogEnabled(fogEnabled);
-        if (!fogEnabled) return;
         final FogState fog = GLSMFog.getFogState();
+        uniforms.setFogEnabled(fogEnabled);
+        uniforms.setFogCutoff(fogEnabled && fog.getFogMode() == GL11.GL_LINEAR && fog.shouldPreserveCloudRange()
+            ? fogEnd : 0.0f);
+        if (!fogEnabled) return;
         final Vector3d color = fog.getFogColor();
         uniforms.setFogColor((float) color.x, (float) color.y, (float) color.z);
         switch (fog.getFogMode()) {
@@ -332,6 +334,7 @@ final class CloudLayerRenderer {
             final float cloudExtentBlocks = renderRadiusChunks * CELLS_PER_CHUNK * cellWidthBlocks;
             final boolean stretchFog = GLSMFog.getFogMode().isEnabled()
                 && GLSMFog.getFogState().getFogMode() == GL11.GL_LINEAR
+                && !GLSMFog.getFogState().shouldPreserveCloudRange()
                 && origFogEnd > 0.0f
                 && origFogEnd < cloudExtentBlocks;
             final float fogStart = stretchFog ? origFogStart * (cloudExtentBlocks / origFogEnd) : origFogStart;

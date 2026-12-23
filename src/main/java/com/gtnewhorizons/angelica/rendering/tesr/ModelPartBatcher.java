@@ -486,6 +486,21 @@ public final class ModelPartBatcher {
         return shadow && mode == Mode.BLOCK_ENTITIES && hasQueuedGeometry();
     }
 
+    private static void releaseEntityDrawFlush() {
+        if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
+    }
+
+    void discardInterruptedPass() {
+        releaseEntityDrawFlush();
+        active = false;
+        pendingEntityEffect = null;
+        entityTranslucentsHeld = false;
+        shaderPipeline = null;
+        invalidateModelSubmission();
+        entitySource.discard();
+        bufferSource.discard();
+    }
+
     void discardShadowSegment() {
         if (!active || !shadow || mode != Mode.BLOCK_ENTITIES) return;
         try {
@@ -896,7 +911,7 @@ public final class ModelPartBatcher {
             BatchStateGuard.resume();
             DeferredTextureBinding.consume();
         }
-        if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
+        releaseEntityDrawFlush();
     }
 
     private EntityRenderCommands.DrawInputs glintInputs(ResourceLocation texture, TesrMaterial material, int glintSlot, boolean lit) {
@@ -1824,7 +1839,7 @@ public final class ModelPartBatcher {
     }
 
     public void clear() {
-        if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
+        releaseEntityDrawFlush();
         invalidateModelSubmission();
         if (AngelicaConfig.entityShadowReplayEnabled()) EntityShadowReplay.clear();
         pendingEntityEffect = null;

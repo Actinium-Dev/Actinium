@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
@@ -12,7 +13,6 @@ import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -48,7 +48,7 @@ public final class TextureTransfers {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes.remaining());
             if (mapped == null) throw failure("map texture upload buffer");
             try {
-                MemoryUtil.memCopy(bytes, mapped);
+                MemoryUtilities.memCopy(bytes, mapped);
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
             }
@@ -86,7 +86,7 @@ public final class TextureTransfers {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes.remaining());
             if (mapped == null) throw failure("map texture clear buffer");
             try {
-                MemoryUtil.memCopy(bytes, mapped);
+                MemoryUtilities.memCopy(bytes, mapped);
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
             }
@@ -147,7 +147,7 @@ public final class TextureTransfers {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, output.remaining());
             if (mapped == null) throw failure("map texture readback buffer");
             try {
-                MemoryUtil.memCopy(mapped, output);
+                MemoryUtilities.memCopy(mapped, output);
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
             }
@@ -166,7 +166,7 @@ public final class TextureTransfers {
             final ByteBuffer stripe = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes);
             if (stripe == null) throw failure("map RGB16F initialization buffer");
             try {
-                MemoryUtil.memSet(stripe, 0);
+                MemoryUtilities.memSet(stripe, 0);
                 for (int i = 6; i < bytes; i += 8) stripe.putShort(i, (short) 0x3c00);
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);

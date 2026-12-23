@@ -41,7 +41,7 @@ import java.util.Properties;
 import java.util.regex.Pattern;
 
 /**
- * Parses OptiFine-style item/entity/block ID maps with modern shader-pack fallback.
+ * Parses item, entity, block and particle IDs from shader packs.
  */
 public class IdMap {
     private final Object2IntMap<NamespacedId> itemIdMap;
@@ -50,11 +50,14 @@ public class IdMap {
     private final Object2IntMap<NamespacedId> entityIdMap;
     private final Int2ObjectMap<List<BlockEntry>> entityNbtEntries;
 
+    private final Object2IntMap<NamespacedId> particleIdMap;
+
     private Int2ObjectMap<List<BlockEntry>> blockPropertiesMap;
     private Int2ObjectMap<List<TagEntry>> blockTagMap;
     private Map<NamespacedId, BlockRenderType> blockRenderTypeMap;
 
     private final boolean hasLegacySection;
+    private final boolean legacyBiomeMacros;
 
     private static final Pattern LEGACY_DIRECTIVE_PATTERN = Pattern.compile(
             "(?m)^\\s*#\\s*(?:if|elif|ifdef|ifndef)\\b[^\\n]*\\bMC_VERSION\\b[^\\n]*\\b11202\\b");
@@ -80,7 +83,13 @@ public class IdMap {
      * scanned twice.
      */
     IdMap(Path shaderPath, boolean hasLegacySection, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
+        this(shaderPath, hasLegacySection, false, shaderPackOptions, environmentDefines);
+    }
+
+    IdMap(Path shaderPath, boolean hasLegacySection, boolean legacyBiomeMacros, ShaderPackOptions shaderPackOptions,
+          Iterable<StringPair> environmentDefines) {
         this.hasLegacySection = hasLegacySection;
+        this.legacyBiomeMacros = legacyBiomeMacros;
 
         Iterable<StringPair> resolvedDefines = environmentDefines;
         if (!this.hasLegacySection) {
@@ -108,6 +117,10 @@ public class IdMap {
         entityIdMap = augmentEntityIdMap(parsedEntities.simpleMap(), parsedEntities.nbtEntries());
         entityNbtEntries = parsedEntities.nbtEntries();
 
+        Properties particleProperties = loadProperties(shaderPath, "particle.properties", shaderPackOptions, resolvedDefines);
+        particleIdMap = parseIdMap(particleProperties == null ? new Properties() : particleProperties,
+            "particle.", "particle.properties").simpleMap();
+
         if (blockPropertiesMap == null) {
             blockPropertiesMap = new Int2ObjectLinkedOpenHashMap<>();
             LegacyIdMap.addLegacyValues(blockPropertiesMap);
@@ -124,6 +137,10 @@ public class IdMap {
 
     public boolean hasLegacySection() {
         return hasLegacySection;
+    }
+
+    public boolean usesLegacyBiomeIds() {
+        return hasLegacySection || legacyBiomeMacros;
     }
 
     @Nullable
@@ -416,6 +433,10 @@ public class IdMap {
         return blockRenderTypeMap;
     }
 
+    public Object2IntMap<NamespacedId> getParticleIdMap() {
+        return particleIdMap;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -429,6 +450,7 @@ public class IdMap {
         IdMap idMap = (IdMap) o;
         return Objects.equals(itemIdMap, idMap.itemIdMap)
                 && Objects.equals(entityIdMap, idMap.entityIdMap)
+                && Objects.equals(particleIdMap, idMap.particleIdMap)
                 && Objects.equals(blockPropertiesMap, idMap.blockPropertiesMap)
                 && Objects.equals(blockTagMap, idMap.blockTagMap)
                 && Objects.equals(blockRenderTypeMap, idMap.blockRenderTypeMap);
@@ -436,6 +458,6 @@ public class IdMap {
 
     @Override
     public int hashCode() {
-        return Objects.hash(itemIdMap, entityIdMap, blockPropertiesMap, blockTagMap, blockRenderTypeMap);
+        return Objects.hash(itemIdMap, entityIdMap, particleIdMap, blockPropertiesMap, blockTagMap, blockRenderTypeMap);
     }
 }

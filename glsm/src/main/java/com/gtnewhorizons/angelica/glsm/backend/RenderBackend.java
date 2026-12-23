@@ -29,6 +29,8 @@ import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL46;
 import org.lwjgl.opengl.NVXGPUMemoryInfo;
 
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -38,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.ObjLongConsumer;
 import java.util.function.Predicate;
 
 /**
@@ -412,6 +415,9 @@ public abstract class RenderBackend {
 
     /** Invalidates pacing samples before the window system recreates the swapchain. */
     public void onPreSwapchainInvalidatingChange(Object change) { bumpDisplayGeneration(); }
+
+    /** Identifies a context from binding through destruction. Vanilla LWJGL 2 exposes only the drawable. */
+    public Object contextIdentity(Object token) { return token; }
 
     /** Returns whether this backend acquired a logical context without the drawable's native GL call. */
     public boolean handleMakeCurrent(Object drawable) { return false; }
@@ -925,6 +931,43 @@ public abstract class RenderBackend {
     public abstract boolean unmapBuffer(int target);
     public abstract void bufferStorage(int target, ByteBuffer data, int flags);
     public abstract void bufferStorage(int target, long size, int flags);
+
+    /** Writes the file and zero-filled tail to the bound shader storage buffer. The caller owns the input. */
+    public void initializeShaderStorage(long size, long length, DataInputStream input) throws IOException {
+        final int target = GL43.GL_SHADER_STORAGE_BUFFER;
+        final long filled = uploadShaderStoragePrefix(size, length, input, (bytes, offset) -> bufferSubData(target, offset, bytes));
+        if (filled < size) {
+            final ByteBuffer zero = BufferUtils.createByteBuffer(Integer.BYTES);
+            clearBufferSubData(target, GL30.GL_R8, filled, size - filled, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, zero);
+        }
+    }
+
+    /** Keeps copy offsets aligned and bounds staging independently of file size. */
+    protected static long uploadShaderStoragePrefix(long size, long length, DataInputStream input,
+                                                    ObjLongConsumer<ByteBuffer> upload) throws IOException {
+        final long paddedLength = Math.min(size, (length + 3L) & ~3L);
+        if (length > 0) {
+            final int chunkSize = (int) Math.min(paddedLength, 1024 * 1024);
+            final byte[] bytes = new byte[chunkSize];
+            final ByteBuffer direct = MemoryUtilities.memAlloc(chunkSize);
+            try {
+                for (long offset = 0; offset < length; offset += chunkSize) {
+                    final int read = (int) Math.min(chunkSize, length - offset);
+                    final int write = (int) Math.min(chunkSize, paddedLength - offset);
+                    input.readFully(bytes, 0, read);
+                    direct.clear();
+                    direct.put(bytes, 0, read);
+                    while (direct.position() < write) direct.put((byte) 0);
+                    direct.flip();
+                    upload.accept(direct, offset);
+                }
+            } finally {
+                MemoryUtilities.memFree(direct);
+            }
+        }
+        if (input.read() != -1) throw new IOException("Initializer size changed while reading");
+        return paddedLength;
+    }
     public abstract void getBufferSubData(int target, long offset, ByteBuffer data);
     public abstract void getBufferSubData(int target, long offset, ShortBuffer data);
     public abstract void getBufferSubData(int target, long offset, IntBuffer data);

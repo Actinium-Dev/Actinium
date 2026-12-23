@@ -6,6 +6,9 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import org.lwjgl.opengl.GL43;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.Collections;
 
 public class ShaderStorageBufferHolder {
@@ -14,14 +17,14 @@ public class ShaderStorageBufferHolder {
 	private ShaderStorageBuffer[] buffers;
 	private boolean destroyed;
 
-	public ShaderStorageBufferHolder(Int2ObjectArrayMap<ShaderStorageInfo> overrides, int width, int height) {
+	public ShaderStorageBufferHolder(Int2ObjectArrayMap<ShaderStorageInfo> overrides, Path shaders, int width, int height) {
 		destroyed = false;
 		cachedWidth = width;
 		cachedHeight = height;
 		checkBindings(overrides, SamplerLimits.get().getMaxShaderStorageUnits());
 		buffers = new ShaderStorageBuffer[Collections.max(overrides.keySet()) + 1];
 		try {
-			allocateBuffers(overrides, width, height);
+			allocateBuffers(overrides, shaders, width, height);
 		} catch (RuntimeException e) {
 			destroyBuffers();
 			throw e;
@@ -30,13 +33,21 @@ public class ShaderStorageBufferHolder {
 		}
 	}
 
-	private void allocateBuffers(Int2ObjectArrayMap<ShaderStorageInfo> overrides, int width, int height) {
+	private void allocateBuffers(Int2ObjectArrayMap<ShaderStorageInfo> overrides, Path shaders, int width, int height) {
 		overrides.forEach((index, bufferInfo) -> {
 			long bytes = bufferInfo.allocationBytes(width, height);
 			checkAvailableMemory(bytes, RenderSystem.getVRAM());
 
 			buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
-			buffers[index].allocate(bytes);
+			if (bufferInfo.initializerPath() == null) {
+				buffers[index].allocate(bytes);
+			} else {
+				try {
+					buffers[index].allocateFromFile(bytes, shaders);
+				} catch (IOException e) {
+					throw new UncheckedIOException("Cannot initialize bufferObject." + index + " from " + bufferInfo.initializerPath(), e);
+				}
+			}
 		});
 	}
 

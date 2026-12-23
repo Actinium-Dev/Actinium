@@ -18,6 +18,7 @@ final class CloudUniforms {
     final GlUniformFloat4v fogParams;
     final GlUniformFloat4v fogColor;
     final GlUniformInt fogEnabled;
+    final GlUniformFloat fogCutoff;
     final GlUniformInt textureUnit;
     final GlUniformFloat cellHeight;
     final GlUniformFloat4v scroll;
@@ -25,6 +26,7 @@ final class CloudUniforms {
     private float lastScrollX = Float.NaN, lastScrollZ = Float.NaN;
     private float lastTextureScaleX = Float.NaN, lastTextureScaleZ = Float.NaN;
     private int lastFogEnabled = -1;
+    private float lastFogCutoff = Float.NaN;
     private float lastFogR = Float.NaN, lastFogG = Float.NaN, lastFogB = Float.NaN;
     private float lastColorR = Float.NaN, lastColorG = Float.NaN, lastColorB = Float.NaN, lastColorA = Float.NaN;
     private float lastFogParamX = Float.NaN, lastFogParamY = Float.NaN, lastFogParamZ = Float.NaN, lastFogParamW = Float.NaN;
@@ -37,6 +39,7 @@ final class CloudUniforms {
         fogParams = context.bindUniform("u_FogParams", GlUniformFloat4v::new);
         fogColor = context.bindUniform("u_FogColor", GlUniformFloat4v::new);
         fogEnabled = context.bindUniform("u_FogEnabled", GlUniformInt::new);
+        fogCutoff = context.bindUniform("u_FogCutoff", GlUniformFloat::new);
         textureUnit = context.bindUniformIfPresent("u_Tex", GlUniformInt::new);
         cellHeight = context.bindUniformIfPresent("u_CellHeight", GlUniformFloat::new);
         scroll = context.bindUniformIfPresent("u_Scroll", GlUniformFloat4v::new);
@@ -67,6 +70,12 @@ final class CloudUniforms {
             lastFogEnabled = enabledValue;
             fogEnabled.setInt(enabledValue);
         }
+    }
+
+    void setFogCutoff(float distance) {
+        if (distance == lastFogCutoff) return;
+        lastFogCutoff = distance;
+        fogCutoff.setFloat(distance);
     }
 
     void setFogColor(float r, float g, float b) {

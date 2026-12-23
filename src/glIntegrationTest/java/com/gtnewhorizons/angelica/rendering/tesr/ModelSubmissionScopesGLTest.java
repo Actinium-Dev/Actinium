@@ -3,9 +3,13 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.mixinterface.features.iris.ModelBoxAccess;
 import com.dhj.actinium.mixinterface.features.iris.ModelPartAccess;
 import com.dhj.actinium.mixinterface.features.iris.TexturedQuadAccess;
+import com.dhj.actinium.mixinterface.features.tesr.EntityBatchEligibilityAccess;
+import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.model.ModelPartPose;
 import com.dhj.actinium.render.model.ModelPartRenderer;
 import com.dhj.actinium.render.model.ModelPoseBatch;
+import com.dhj.actinium.resourcepack.cem.CemRenderContext;
+import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -18,6 +22,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderSubject;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.tesr.ModelPartMeshBuilder;
@@ -40,6 +45,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.mixins.interfaces.ModelBoxData;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
+import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -49,9 +56,25 @@ import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.client.model.PositionTextureVertex;
 import net.minecraft.client.model.TexturedQuad;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BuiltInModel;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
+import net.minecraft.client.renderer.block.model.ItemOverrideList;
+import net.minecraft.client.renderer.color.ItemColors;
+import net.minecraft.client.renderer.entity.Render;
+import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.item.EntityItem;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,6 +89,7 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,13 +97,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     private final ModelPartBatcher batcher = ModelPartBatcher.INSTANCE;
     private ModelRenderer part;
     private boolean previousBatching;
+    private boolean previousEntityAtlas;
     private int scopes;
     private int hierarchyTexture;
 
@@ -126,6 +153,7 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         GLSMDepthStencilAlpha.glDepthMask(false);
         GLSMCurrentAttribs.glColor4f(1, 0, 0, 1);
         GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 0, 0);
+        previousEntityAtlas = ActiniumRuntime.options().performance.enableEntityTextureAtlas;
         previousBatching = ActiniumRuntime.options().performance.enableEntityBatching;
         ActiniumRuntime.options().performance.enableEntityBatching = true;
         batcher.clear();
@@ -141,6 +169,12 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         BatchEligibility.reset();
         batcher.clear();
         TesrBatchRenderer.INSTANCE.clearRetained();
+        if (hierarchyTexture != 0) {
+            GLSMTextures.glDeleteTextures(hierarchyTexture);
+            hierarchyTexture = 0;
+            GLSMTextures.disableTexture();
+        }
+        ActiniumRuntime.options().performance.enableEntityTextureAtlas = previousEntityAtlas;
         ActiniumRuntime.options().performance.enableEntityBatching = previousBatching;
         GLSMDepthStencilAlpha.glDepthMask(true);
         GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
@@ -350,6 +384,125 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void heldItemFallbackDrawsAfterQueuedModelPartsAndKeepsBatching() {
+        Bootstrap.register();
+        final ItemStack stack = new ItemStack(Items.STICK);
+        final BuiltInModel model = new BuiltInModel(ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
+        final ItemRenderCalls renderer = new ItemRenderCalls() {
+            @Override
+            public void actinium$renderQuads(BufferBuilder buffer, List<BakedQuad> quads, int color, ItemStack item) {
+                throw new AssertionError("A built-in model must draw through the original callback");
+            }
+
+            @Override
+            public ItemColors actinium$itemColors() {
+                return new ItemColors();
+            }
+        };
+        final AtomicBoolean drewItem = new AtomicBoolean();
+        drawAt(-0.6F);
+        assertPixel(-0.6F, 0, 0, 0);
+
+        DroppedItemInstancer.renderHeldItem(renderer, stack, model, TransformType.THIRD_PERSON_RIGHT_HAND, () -> {
+            assertFalse(drewItem.getAndSet(true));
+            assertPixel(-0.6F, 255, 0, 0);
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+        });
+
+        assertTrue(drewItem.get());
+        assertTrue(BatchEligibility.batchingAllowed());
+        GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
+        drawAt(0.6F);
+        assertPixel(0.6F, 0, 0, 0);
+        endScope();
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        batcher.flush();
+        assertPixel(0.6F, 0, 255, 0);
+    }
+
+    @Test
+    void isolatedImmediatePartFlushesInOrderAndKeepsForeignDrawsVisible() {
+        endScope();
+        BatchEligibility.reset();
+        batcher.clear();
+        batcher.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
+        assertFalse(batcher.entitiesActive());
+        assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        beginScope();
+        drawAt(-0.6F);
+        assertTrue(batcher.hasQueuedGeometry());
+        long before = GLSMDraws.drawCalls;
+        BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, before);
+        try {
+            BatchStateGuard.beforeChange();
+            assertFalse(batcher.hasQueuedGeometry());
+            assertPixel(-0.6F, 255, 0, 0);
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+            GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+            BatchEligibility.onPartFallback(before, GLSMDraws.drawCalls);
+        } finally {
+            BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
+        }
+        assertTrue(BatchEligibility.batchingAllowed());
+        GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
+        drawAt(0.6F);
+        endScope();
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        batcher.flush();
+        assertPixel(0.6F, 0, 255, 0);
+
+        long start = GLSMDraws.drawCalls;
+        for (int foreign = 0; foreign <= 1; foreign++) {
+            assertFalse(BatchEligibility.begin(BatchEligibility.UNKNOWN, start));
+            BatchEligibility.onPartFallback(start, start + 1);
+            BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, start + 1);
+            BatchEligibility.onPartFallback(start + 1, start + 3);
+            BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, start + 3);
+            assertEquals(foreign == 0 ? BatchEligibility.SAFE : BatchEligibility.DENIED,
+                BatchEligibility.end(BatchEligibility.UNKNOWN, start + 3 + foreign));
+        }
+    }
+
+    @Test
+    void tileMaterialScopeExcludesNestedEntitiesAndRestoresTheCaller() {
+        assertFalse(ResourcePackEntities.renderingTile());
+        try (var tile = ResourcePackEntities.enter(new TileEntity() {}, -1)) {
+            assertTrue(ResourcePackEntities.renderingTile());
+            try (var entity = ResourcePackEntities.enter(null, false)) {
+                assertFalse(ResourcePackEntities.renderingTile());
+            }
+            assertTrue(ResourcePackEntities.renderingTile());
+        }
+        assertFalse(ResourcePackEntities.renderingTile());
+    }
+
+    @Test
+    void nestedRenderFailureRestoresEyesAndMaterialBeforeTheNextTile() {
+        var failure = new IllegalStateException("nested render");
+        for (int i = 0; i < 2; i++) {
+            try (var tile = ResourcePackEntities.enter(new TileEntity() {}, 0)) {
+                assertFalse(ResourcePackEntities.allowsModelTexture());
+                CemRenderContext.eyes(() -> {
+                    assertSame(failure, assertThrows(IllegalStateException.class, () -> {
+                        try (var material = ResourcePackEntities.enter(null, false);
+                             var animation = new CemRenderContext(null, 0.5F)) {
+                            assertTrue(ResourcePackEntities.allowsModelTexture());
+                            assertFalse(CemRenderContext.eyes());
+                            throw failure;
+                        }
+                    }));
+                    assertTrue(CemRenderContext.eyes());
+                    assertTrue(ResourcePackEntities.renderingTile());
+                    assertFalse(ResourcePackEntities.allowsModelTexture());
+                });
+            }
+            assertFalse(CemRenderContext.eyes());
+            assertFalse(ResourcePackEntities.renderingTile());
+            assertTrue(ResourcePackEntities.allowsModelTexture());
+        }
+    }
+
+    @Test
     void stateChangeStillChecksForeignDrawsAndDeniedRenderersStayImmediate() {
         drawAt(0);
         BatchEligibility.onUncapturedState();
@@ -360,6 +513,263 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         BatchEligibility.onPartFallback(GLSMDraws.drawCalls, GLSMDraws.drawCalls);
         assertEquals(BatchEligibility.DENIED,
             BatchEligibility.end(BatchEligibility.DENIED, GLSMDraws.drawCalls));
+    }
+
+    @Test
+    void foreignDrawOnlyDisablesBatchingForItsOwnEntity() {
+        Bootstrap.register();
+        endScope();
+        BatchEligibility.reset();
+        var mixed = new TestEntity();
+        var clean = new TestEntity();
+        var renderer = new TestEntityRenderer(mixed);
+
+        TesrBrackets.renderEntity(renderer, mixed, 0, 0, 0, 0, 0);
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the clean entity can batch with the same renderer");
+
+        TesrBrackets.renderEntity(renderer, mixed, 0, 0, 0, 0, 0);
+        assertFalse(batcher.hasQueuedGeometry(), "the immediate draw submits the preceding batch");
+        assertPixel(0, 255, 0, 0);
+
+        mixed.setDead();
+        TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the clean entity still batches after removal");
+
+        var replacement = new TestEntityRenderer(mixed);
+        TesrBrackets.renderEntity(replacement, clean, 0, 0, 0, 0, 0);
+        assertFalse(batcher.hasQueuedGeometry(), "a replacement renderer is observed immediately");
+        TesrBrackets.renderEntity(replacement, clean, 0, 0, 0, 0, 0);
+        assertTrue(batcher.hasQueuedGeometry(), "the preceding batch does not invalidate the new observation");
+    }
+
+    @Test
+    void failedEntityLoopDoesNotSubmitThePreviousModel() {
+        prepareOpaquePass();
+        RuntimeException failure = new IllegalStateException("second entity");
+        long draws = GLSMDraws.drawCalls;
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+            TesrBrackets.renderEntities(() -> queueThenFail(failure))));
+        assertFalse(GbufferPrograms.isEntityLoopActive());
+        assertEquals(0, failure.getSuppressed().length);
+        assertDiscardedAndNextFrameDraws(draws);
+    }
+
+    @Test
+    void failedShadowEntityLoopDiscardsModelsBeforeRestoringState() {
+        var failure = new IllegalStateException("second shadow entity");
+        checkInterruptedShadowEntities(failure, null);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    @Test
+    void failedShadowEntityRestoreKeepsTheDispatchError() {
+        var failure = new IllegalStateException("shadow entity");
+        var cleanup = new IllegalStateException("shadow restore");
+        checkInterruptedShadowEntities(failure, cleanup);
+        assertEquals(1, failure.getSuppressed().length);
+        assertSame(cleanup, failure.getSuppressed()[0]);
+    }
+
+    @Test
+    void repeatedShadowEntityErrorDoesNotSuppressItself() {
+        var failure = new IllegalStateException("repeated shadow error");
+        checkInterruptedShadowEntities(failure, failure);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    private void checkInterruptedShadowEntities(RuntimeException failure, RuntimeException cleanup) {
+        prepareOpaquePass();
+        long draws = GLSMDraws.drawCalls;
+        var camera = new Vector3d(RenderingState.INSTANCE.getCameraPosition());
+        var modelView = new Matrix4f(GLSMMatrices.getModelViewMatrix());
+        int depth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix());
+        var safelyDiscarded = new AtomicBoolean();
+        GLSMMatrices.glPushMatrix();
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0, 0.1F, 0));
+        RenderingState.INSTANCE.setCameraPosition(12, 34, 56);
+        assertSame(failure, assertThrows(RuntimeException.class, () -> {
+            try {
+                TesrBrackets.beginShadowEntities();
+                queueThenFail(failure);
+            } catch (Throwable thrown) {
+                TesrBrackets.endShadowEntities(thrown, () -> {
+                    safelyDiscarded.set(BatchStateGuard.isSuspended() && !batcher.hasQueuedGeometry()
+                        && BatchStateGuard.drawFlush == null);
+                    BatchStateGuard.beforeChange();
+                    RenderingState.INSTANCE.setCameraPosition(camera.x, camera.y, camera.z);
+                    GLSMMatrices.glPopMatrix();
+                    if (cleanup != null) throw cleanup;
+                });
+                throw thrown;
+            }
+        }));
+        assertTrue(safelyDiscarded.get());
+        assertEquals(camera, RenderingState.INSTANCE.getCameraPosition());
+        assertEquals(modelView, new Matrix4f(GLSMMatrices.getModelViewMatrix()));
+        assertEquals(depth, GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix()));
+        // Reopen the same source before switching to the main view, which uses a different queue.
+        TesrBrackets.beginShadowEntities();
+        assertFalse(batcher.hasQueuedGeometry());
+        TesrBrackets.endShadowEntities(null, () -> {});
+        assertDiscardedAndNextFrameDraws(draws);
+    }
+
+    @Test
+    void completedShadowEntitiesSubmitBeforeRestoringState() {
+        queueDrawableShadowModel();
+        long draws = GLSMDraws.drawCalls;
+        var restored = new AtomicBoolean();
+        TesrBrackets.endShadowEntities(null, () -> {
+            assertTrue(GLSMDraws.drawCalls > draws);
+            assertFalse(batcher.hasQueuedGeometry());
+            assertFalse(BatchStateGuard.isSuspended());
+            assertFalse(restored.getAndSet(true));
+        });
+        assertTrue(restored.get());
+        assertPixel(-0.6F, 255, 0, 0);
+    }
+
+    @Test
+    void shadowSubmissionErrorSurvivesASecondFailureDuringRestore() {
+        queueDrawableShadowModel();
+        var submit = new IllegalStateException("shadow submission");
+        var restore = new IllegalStateException("shadow restore");
+        var previous = GLSMHooks.drawCallObserver;
+        try {
+            GLSMHooks.drawCallObserver = flags -> { throw submit; };
+            assertSame(submit, assertThrows(IllegalStateException.class, () ->
+                TesrBrackets.endShadowEntities(null, () -> { throw restore; })));
+        } finally {
+            GLSMHooks.drawCallObserver = previous;
+        }
+        assertEquals(1, submit.getSuppressed().length);
+        assertSame(restore, submit.getSuppressed()[0]);
+        assertFalse(BatchStateGuard.isSuspended());
+        assertNull(BatchStateGuard.drawFlush);
+        assertFalse(batcher.hasQueuedGeometry());
+    }
+
+    private void queueDrawableShadowModel() {
+        // The standalone fixture has no texture manager. Depth writes keep its untextured
+        // overlay eligible for the shadow pass instead of treating it as a decal.
+        endScope();
+        BatchEligibility.reset();
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        TesrBrackets.beginShadowEntities();
+        queueTestModel();
+    }
+
+    @Test
+    void abortKeepsADrawHookInstalledByAnotherRenderer() {
+        prepareOpaquePass();
+        TesrBrackets.beginShadowEntities();
+        Runnable otherHook = () -> {};
+        BatchStateGuard.drawFlush = otherHook;
+        try {
+            TesrBrackets.endShadowEntities(new IllegalStateException("dispatch"), () -> {});
+            assertSame(otherHook, BatchStateGuard.drawFlush);
+        } finally {
+            BatchStateGuard.drawFlush = null;
+        }
+    }
+
+    @Test
+    void failedShadowBlockEntityPassDropsQueuedModels() {
+        prepareOpaquePass();
+        var failure = new IllegalStateException("shadow block entity");
+        long draws = GLSMDraws.drawCalls;
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+            TesrBrackets.shadowBlockEntities(new Matrix4f(), 0, 0, 0, () -> queueThenFail(failure))));
+        assertFalse(PendingTesrDraws.canDefer());
+        assertEquals(0, failure.getSuppressed().length);
+        assertDiscardedAndNextFrameDraws(draws);
+    }
+
+    @Test
+    void failedBlockEntityDispatchDiscardsTheForgeBatchAndPreservesTheFirstError() {
+        prepareOpaquePass();
+        var dispatcher = TileEntityRendererDispatcher.instance;
+        Tessellator previous = dispatcher.batchBuffer;
+        int depth = GLSMAttribStack.getAttribDepth();
+        var cleanup = new IllegalStateException("discard");
+        var interruptDiscard = new AtomicBoolean();
+        var failure = new IllegalStateException("second block entity");
+        long draws = GLSMDraws.drawCalls;
+        try {
+            dispatcher.batchBuffer = new Tessellator(64) {
+                @Override public BufferBuilder getBuffer() {
+                    if (interruptDiscard.get()) throw cleanup;
+                    return super.getBuffer();
+                }
+            };
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                TesrBrackets.renderBlockEntities(0, () -> {
+                    assertTrue(dispatcher.drawingBatch);
+                    assertTrue(PendingTesrDraws.canDefer());
+                    interruptDiscard.set(true);
+                    queueThenFail(failure);
+                    return 2;
+                })));
+            assertEquals(1, failure.getSuppressed().length);
+            assertSame(cleanup, failure.getSuppressed()[0]);
+            assertFalse(dispatcher.drawingBatch);
+            assertFalse(PendingTesrDraws.canDefer());
+            assertEquals(depth, GLSMAttribStack.getAttribDepth());
+        } finally {
+            dispatcher.drawingBatch = false;
+            dispatcher.batchBuffer = previous;
+        }
+        assertDiscardedAndNextFrameDraws(draws);
+    }
+
+    private void prepareOpaquePass() {
+        endScope();
+        BatchEligibility.reset();
+        // Use the fixture's GL texture directly. There is no client texture manager in this worker.
+        ActiniumRuntime.options().performance.enableEntityTextureAtlas = false;
+        createHierarchyTexture();
+        clearModelTarget();
+    }
+
+    private void queueThenFail(RuntimeException failure) {
+        queueTestModel();
+        throw failure;
+    }
+
+    private void queueTestModel() {
+        assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+        beginScope();
+        drawAt(-0.6F);
+        endScope();
+        BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        assertTrue(batcher.hasQueuedGeometry());
+    }
+
+    private void assertDiscardedAndNextFrameDraws(long draws) {
+        assertFalse(batcher.hasQueuedGeometry());
+        assertFalse(TesrBatchRenderer.INSTANCE.hasPendingGeometry());
+        assertFalse(BatchEligibility.insideRenderer());
+        assertFalse(BatchStateGuard.isSuspended());
+        BatchStateGuard.beforeChange();
+        BatchStateGuard.beforeDraw();
+        assertEquals(draws, GLSMDraws.drawCalls);
+        // Switch back to the fixture's untextured overlay for the next successful frame.
+        GLSMTextures.disableTexture();
+        GLSMBlend.enableBlend();
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_EQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(false);
+        TesrBrackets.renderEntities(() -> {
+            assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
+            beginScope();
+            GLSMCurrentAttribs.glColor4f(0, 1, 0, 1);
+            drawAt(0.6F);
+            endScope();
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        });
+        assertPixel(-0.6F, 0, 0, 0);
+        assertPixel(0.6F, 0, 255, 0);
     }
 
     @Test
@@ -807,4 +1217,52 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static final class TestModel extends ModelBase {}
+
+    private static final class TestEntity extends EntityItem implements EntityBatchEligibilityAccess {
+        private Render<?> batchRenderer;
+        private byte batchState;
+
+        private TestEntity() {
+            super(null);
+        }
+
+        @Override
+        public byte actinium$batchState(Render<?> renderer) {
+            return batchRenderer == renderer ? batchState : BatchEligibility.UNKNOWN;
+        }
+
+        @Override
+        public void actinium$setBatchState(Render<?> renderer, byte state) {
+            batchRenderer = renderer;
+            batchState = state;
+        }
+    }
+
+    private final class TestEntityRenderer extends Render<Entity> {
+        private final Entity mixed;
+
+        private TestEntityRenderer(Entity mixed) {
+            super(null);
+            this.mixed = mixed;
+        }
+
+        @Override
+        public void doRender(Entity entity, double x, double y, double z, float yaw, float partialTicks) {
+            if (!ModelPartBatcher.partDraw(part, 1, QUAD, new Matrix4f())) {
+                assertFalse(batcher.hasQueuedGeometry(), "the previous entity is submitted before an immediate draw");
+                long before = GLSMDraws.drawCalls;
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+                BatchEligibility.onPartFallback(before, GLSMDraws.drawCalls);
+            }
+            if (entity == mixed) {
+                assertFalse(BatchEligibility.batchingAllowed());
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+            }
+        }
+
+        @Override
+        protected ResourceLocation getEntityTexture(Entity entity) {
+            return null;
+        }
+    }
 }

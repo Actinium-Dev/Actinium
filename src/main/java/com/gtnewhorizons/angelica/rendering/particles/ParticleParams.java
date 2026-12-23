@@ -9,6 +9,7 @@ package com.gtnewhorizons.angelica.rendering.particles;
  * particle actually wrote.</p>
  */
 public final class ParticleParams {
+    int packedIds;
 
     public float centerX;
     public float centerY;

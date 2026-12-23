@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
@@ -45,7 +46,6 @@ import org.lwjgl.sdl.SDL_GPUTextureRegion;
 import org.lwjgl.sdl.SDL_GPUTextureTransferInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -148,8 +148,8 @@ import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_UploadToGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.nSDL_MapGPUTransferBuffer;
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memAlloc;
-import static org.lwjgl.system.MemoryUtil.memFree;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /**
  * GPU resource lifecycle: buffers, textures, samplers, FBO state, transfer pool.
@@ -1890,9 +1890,9 @@ public final class ResourceManager {
                 + " mapped.capacity=" + mapped.capacity());
         }
         if (data.isDirect() && mapped.isDirect()) {
-            final long src = MemoryUtil.memAddress(data);
-            final long dst = MemoryUtil.memAddress(mapped);
-            MemoryUtil.memCopy(src, dst, size);
+            final long src = MemoryUtilities.memAddress(data);
+            final long dst = MemoryUtilities.memAddress(mapped);
+            MemoryUtilities.memCopy(src, dst, size);
             mapped.position(mapped.position() + size);
         } else {
             mapped.put(data.duplicate());
@@ -2041,7 +2041,7 @@ public final class ResourceManager {
             throw new IllegalStateException("uploadRangeToBuffer: bad mapping size=" + size + " mapSize=" + mapSize + " mapped=" + (mapped == null ? "null" : "cap=" + mapped.capacity()));
         }
         if (src.isDirect()) {
-            MemoryUtil.memCopy(MemoryUtil.memAddress0(src) + srcOff, MemoryUtil.memAddress0(mapped), size);
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress0(src) + srcOff, MemoryUtilities.memAddress0(mapped), size);
         } else {
             mapped.put(0, src, (int) srcOff, (int) size);
         }
@@ -2070,10 +2070,15 @@ public final class ResourceManager {
      * packs allocate as storage buffers.
      */
     public void fillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
+        tryFillBuffer(copyPass, pattern, gpuBuffer, offset, size);
+    }
+
+    /** Returns false if no staging buffer could be allocated. */
+    public boolean tryFillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
         final int chunk = pattern.remaining();
-        if (chunk <= 0 || size <= 0) return;
+        if (chunk <= 0 || size <= 0) return true;
         final long xfer = acquireTransferBuffer(chunk);
-        if (xfer == 0) return;
+        if (xfer == 0) return false;
         try {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, true, getTransferBufferMapSize(chunk));
             if (mapped == null || mapped.capacity() < chunk) {
@@ -2094,6 +2099,7 @@ public final class ResourceManager {
                 }
             }
             frameManager.recordUploadCommands(size, uploads);
+            return true;
         } finally {
             returnTransferBuffer(xfer, chunk);
         }
@@ -2110,7 +2116,7 @@ public final class ResourceManager {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
                 return false;
             }
-            MemoryUtil.memSet(MemoryUtil.memAddress(mapped), 0, sliceBytes);
+            MemoryUtilities.memSet(MemoryUtilities.memAddress(mapped), 0, sliceBytes);
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
 
             flushBatchedUploads(copyPass);
@@ -2416,7 +2422,7 @@ public final class ResourceManager {
 
             final long mappedPtr = nSDL_MapGPUTransferBuffer(device.getDevice(), xfer, false);
             if (mappedPtr != 0) {
-                final ByteBuffer mapped = MemoryUtil.memByteBuffer(mappedPtr, size);
+                final ByteBuffer mapped = MemoryUtilities.memByteBuffer(mappedPtr, size);
                 output.put(mapped);
             }
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
@@ -2468,7 +2474,7 @@ public final class ResourceManager {
 
             final long mappedPtr = nSDL_MapGPUTransferBuffer(device.getDevice(), xfer, false);
             if (mappedPtr != 0) {
-                final ByteBuffer mapped = MemoryUtil.memByteBuffer(mappedPtr, size);
+                final ByteBuffer mapped = MemoryUtilities.memByteBuffer(mappedPtr, size);
                 output.put(mapped);
             }
             SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
@@ -2682,7 +2688,7 @@ public final class ResourceManager {
         final long xfer = createTransferBuffer(bytes);
         if (xfer == 0) return;
         final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, false, bytes);
-        if (mapped != null) MemoryUtil.memSet(mapped, 0);
+        if (mapped != null) MemoryUtilities.memSet(mapped, 0);
         SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
 
         final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
@@ -2919,9 +2925,9 @@ public final class ResourceManager {
             case GL11.GL_RGB, GL11.GL_RGB8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; // RGB -> RGBA promotion
             case GL11.GL_ALPHA, GL11.GL_LUMINANCE, GL11.GL_LUMINANCE_ALPHA -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; // expanded to RGBA at upload
             case GL21.GL_SRGB8_ALPHA8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-            case GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+            case GL30.GL_RGB32F, GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
             case GL11.GL_RGBA16 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
-            case GL30.GL_RGB16F, GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            case GL30.GL_RGB16F, GL30.GL_RGBA16F, GL30.GL_RGB9_E5 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
             case GL30.GL_RG16 -> SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
             case GL30.GL_R8 -> SDL_GPU_TEXTUREFORMAT_R8_UNORM;
             case GL30.GL_RG8 -> SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;

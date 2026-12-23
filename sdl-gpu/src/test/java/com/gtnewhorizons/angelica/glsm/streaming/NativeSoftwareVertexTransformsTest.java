@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.numeric.ScalarVertexKernelImpl;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -18,7 +19,6 @@ import org.lwjgl.sdl.SDL_GPUStorageBufferReadWriteBinding;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -91,7 +91,7 @@ class NativeSoftwareVertexTransformsTest {
         final int dynamicVertices = borrowed.length / 8;
         final int totalVertices = (staticVertices + dynamicVertices) * poses.length;
         final int size = totalVertices * SoftwareVertexBatch.OUTPUT_STRIDE;
-        final ByteBuffer expected = MemoryUtil.memAlloc(size).order(ByteOrder.nativeOrder());
+        final ByteBuffer expected = MemoryUtilities.memAlloc(size).order(ByteOrder.nativeOrder());
         ByteBuffer actual = null;
         try {
             assertTrue(device.createDevice(), SDLError::SDL_GetError);
@@ -158,8 +158,8 @@ class NativeSoftwareVertexTransformsTest {
                 device.shutdown();
             }
             batch.destroy();
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
     }
@@ -294,8 +294,8 @@ class NativeSoftwareVertexTransformsTest {
                 final ByteBuffer mapped = SDL_MapGPUTransferBuffer(handle, transfer, false, size);
                 assertNotNull(mapped, SDLError::SDL_GetError);
                 try {
-                    final ByteBuffer result = MemoryUtil.memAlloc(size);
-                    MemoryUtil.memCopy(mapped, result);
+                    final ByteBuffer result = MemoryUtilities.memAlloc(size);
+                    MemoryUtilities.memCopy(mapped, result);
                     return result;
                 } finally {
                     SDL_UnmapGPUTransferBuffer(handle, transfer);

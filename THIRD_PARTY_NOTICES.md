@@ -22,6 +22,7 @@
 | fastutil | `celeritas-common/src/main/java/dhj/embeddedt/embeddium/impl/util/sorting/`、`gradle/scripts/dependencies.gradle`（打包依赖） | Apache-2.0（排序代码另含 CERN 许可，见 `MergeSort.java` 文件头） |
 | GLSL Transformation Library | `gradle/scripts/dependencies.gradle`（打包依赖） | LGPL-3.0 |
 | JOML | `gradle/scripts/dependencies.gradle`（打包依赖） | MIT |
+| NightConfig Core / TOML | `gradle/scripts/dependencies.gradle`（主配置读写，打包至 `com.dhj.actinium.shadow.nightconfig`） | LGPL-3.0 |
 | JCPP | `gradle/scripts/dependencies.gradle`（打包依赖） | Apache-2.0 |
 | ANTLR 4 Runtime | `gradle/scripts/dependencies.gradle`（打包依赖） | BSD-3-Clause |
 | JvmDowngrader Java API | `gradle/scripts/dependencies.gradle`（打包依赖） | LGPL-2.1 或商业许可 |

@@ -1,10 +1,10 @@
 package com.mitchej123.lwjgl.lwjgl2;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.lwjgl.BufferUtils;
 import com.mitchej123.lwjgl.DebugMessageHandler;
 import com.mitchej123.lwjgl.LWJGLService;
 import com.mitchej123.lwjgl.lwjgl2.memory.MemoryStack;
-import com.mitchej123.lwjgl.lwjgl2.memory.MemoryUtilities;
 import com.mitchej123.lwjgl.lwjgl2.memory.Pointer;
 import com.mitchej123.lwjgl.GLExtension;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -397,12 +397,13 @@ public record LWJGL2Service(
 
     @Override
     public void glShaderSourceSafe(int shader, CharSequence source) {
-        // AMD driver workaround: pass null for string length to force null-terminator reliance.
-        // Some AMD drivers don't receive or interpret the length correctly, resulting in an
-        // access violation when the driver tries to read past the string memory.
-        // In LWJGL2, we use the normal method which should be null-terminated aware.
+        // AMD drivers require a NUL-terminated shader source.
         ByteBuffer sourceBuffer = MemoryUtilities.memUTF8(source, true);
-        GL20.glShaderSource(shader, sourceBuffer);
+        try {
+            GL20.glShaderSource(shader, sourceBuffer);
+        } finally {
+            MemoryUtilities.memFree(sourceBuffer);
+        }
     }
 
     @Override
@@ -706,9 +707,12 @@ public record LWJGL2Service(
     @Override
     public void glGenTextures(int[] textures) {
         IntBuffer buf = MemoryUtilities.memAllocInt(textures.length);
-        GL11.glGenTextures(buf);
-        buf.get(textures);
-        MemoryUtilities.memFree(buf);
+        try {
+            GL11.glGenTextures(buf);
+            buf.get(textures);
+        } finally {
+            MemoryUtilities.memFree(buf);
+        }
     }
 
     @Override
@@ -718,9 +722,12 @@ public record LWJGL2Service(
 
     @Override
     public void glDeleteTextures(int[] textures) {
-        IntBuffer buf = (IntBuffer) MemoryUtilities.memAllocInt(textures.length).put(textures).flip();
-        GL11.glDeleteTextures(buf);
-        MemoryUtilities.memFree(buf);
+        IntBuffer buf = MemoryUtilities.memAllocInt(textures.length);
+        try {
+            GL11.glDeleteTextures(buf.put(textures).flip());
+        } finally {
+            MemoryUtilities.memFree(buf);
+        }
     }
 
     @Override
@@ -807,9 +814,12 @@ public record LWJGL2Service(
 
     @Override
     public void glDrawBuffers(int[] buffers) {
-        IntBuffer buf = MemoryUtilities.memAllocInt(buffers.length).put(buffers).flip();
-        GL20.glDrawBuffers(buf);
-        MemoryUtilities.memFree(buf);
+        IntBuffer buf = MemoryUtilities.memAllocInt(buffers.length);
+        try {
+            GL20.glDrawBuffers(buf.put(buffers).flip());
+        } finally {
+            MemoryUtilities.memFree(buf);
+        }
     }
 
     @Override
@@ -895,10 +905,14 @@ public record LWJGL2Service(
 
     @Override
     public void glGetIntegerv(int pname, int[] params) {
-        IntBuffer buf = MemoryUtilities.memAllocInt(params.length);
-        GL11.glGetInteger(pname, buf);
-        buf.get(params);
-        MemoryUtilities.memFree(buf);
+        // LWJGL 2 checks for 16 remaining elements even for smaller state queries.
+        IntBuffer buf = MemoryUtilities.memAllocInt(Math.max(16, params.length));
+        try {
+            GL11.glGetInteger(pname, buf);
+            buf.get(params);
+        } finally {
+            MemoryUtilities.memFree(buf);
+        }
     }
 
     @Override
@@ -937,20 +951,7 @@ public record LWJGL2Service(
 
     @Override
     public long nmemAlignedAlloc(long alignment, long size) {
-        // Ported from FalsePattern's lwjgl2-celeritas LegacyMemoryAdapter
-        int required = 8;
-        alignment = Math.max(alignment, 8);
-        long prefixLength = Math.max(alignment, required) + required;
-        long capacity = size + prefixLength;
-        long addr = MemoryUtilities.nmemAlloc(capacity);
-        if (addr == 0) return 0;
-        long shiftBy = alignment - (addr % alignment);
-        if (shiftBy < required) {
-            shiftBy += alignment;
-        }
-        long finalAddr = addr + shiftBy;
-        MemoryUtilities.memPutLong(finalAddr - 8, addr);
-        return finalAddr;
+        return MemoryUtilities.nmemAlignedAlloc(alignment, size);
     }
 
     @Override
@@ -965,9 +966,7 @@ public record LWJGL2Service(
 
     @Override
     public void nmemAlignedFree(long ptr) {
-        if (ptr == 0) return;
-        long realAddr = MemoryUtilities.memGetLong(ptr - 8);
-        MemoryUtilities.nmemFree(realAddr);
+        MemoryUtilities.nmemAlignedFree(ptr);
     }
 
     @Override
@@ -1005,7 +1004,7 @@ public record LWJGL2Service(
         if (buffer == null) {
             return position;
         }
-        return MemoryUtilities.memAddress0(buffer) + position;
+        return MemoryUtilities.memAddress(buffer, position);
     }
 
     @Override

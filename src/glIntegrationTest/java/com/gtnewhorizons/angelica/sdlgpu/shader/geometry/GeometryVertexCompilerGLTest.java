@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.RecordLayout;
@@ -15,7 +16,6 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.shaderc.Shaderc;
 
 import java.nio.ByteBuffer;
@@ -210,7 +210,7 @@ class GeometryVertexCompilerGLTest extends GLStateManagerIntegrationFixture {
     private static void compileSpirv(String generated) {
         var result = SpirvCompiler.compile(generated, Shaderc.shaderc_compute_shader, "geometry vertex", SpirvCompiler.Options.vulkanForced460Core(), false);
         assertNotNull(result.spirv(), result::error);
-        MemoryUtil.memFree(result.spirv());
+        MemoryUtilities.memFree(result.spirv());
     }
 
     private static void allocate(int binding, int buffer, int size) {

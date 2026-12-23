@@ -47,6 +47,7 @@ public final class DynamicLightsOptionPage {
 
         OptionGroup sources = OptionGroup.createBuilder()
                 .setId(id("sources"))
+                .setName(TextComponent.translatable("options.actinium.group.sources"))
                 .add(option("mode", Mode.class, storage)
                         .setControl(option -> new CyclingControl<>(option, Mode.class,
                             Arrays.stream(Mode.VALUES).map(DynamicLightsOptionPage::modeName).toArray(TextComponent[]::new)))
@@ -59,14 +60,15 @@ public final class DynamicLightsOptionPage {
                         .setControl(option -> new ExternalButtonControl(option, parent -> DynamicLightEntityScreen.open(parent, storage)))
                         .setBinding((settings, value) -> { }, settings -> null)
                         .build())
-                .add(toggle("blockentities", storage, (settings, value) -> settings.blockEntitiesLightSource = value, settings -> settings.blockEntitiesLightSource))
-                .add(toggle("underwater", storage, (settings, value) -> settings.waterSensitiveCheck = value, settings -> settings.waterSensitiveCheck))
                 .add(explosive("tnt", storage, (settings, value) -> settings.tntLightingMode = value, settings -> settings.tntLightingMode))
                 .add(explosive("creeper", storage, (settings, value) -> settings.creeperLightingMode = value, settings -> settings.creeperLightingMode))
+                .add(toggle("blockentities", storage, (settings, value) -> settings.blockEntitiesLightSource = value, settings -> settings.blockEntitiesLightSource))
+                .add(toggle("underwater", storage, (settings, value) -> settings.waterSensitiveCheck = value, settings -> settings.waterSensitiveCheck))
                 .build();
 
         OptionGroup scheduling = OptionGroup.createBuilder()
                 .setId(id("scheduling"))
+                .setName(TextComponent.translatable("options.actinium.group.scheduling"))
                 .add(toggle("adaptive_ticking", storage, (settings, value) -> settings.adaptiveTicking = value, settings -> settings.adaptiveTicking))
                 .add(slider("slow_distance", storage, 16, 64, 8, "blocks",
                         (settings, value) -> settings.slowDistance = value, settings -> settings.slowDistance))
@@ -74,9 +76,9 @@ public final class DynamicLightsOptionPage {
                         (settings, value) -> settings.slowerDistance = value, settings -> settings.slowerDistance))
                 .add(slider("background_distance", storage, 64, 256, 16, "blocks",
                         (settings, value) -> settings.backgroundDistance = value, settings -> settings.backgroundDistance))
-                .add(toggle("frustum_culling", storage, (settings, value) -> settings.frustumCulling = value, settings -> settings.frustumCulling))
                 .add(slider("max_wait_ticks", storage, 20, 200, 20, "ticks",
                         (settings, value) -> settings.maxWaitTicks = value, settings -> settings.maxWaitTicks))
+                .add(toggle("frustum_culling", storage, (settings, value) -> settings.frustumCulling = value, settings -> settings.frustumCulling))
                 .build();
 
         return new OptionPage(id("page"), TextComponent.translatable(PREFIX + "page"), ImmutableList.of(sources, scheduling));

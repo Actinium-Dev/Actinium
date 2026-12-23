@@ -16,6 +16,7 @@ import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.features.FeatureFlags;
+import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.ViewportData;
@@ -34,7 +35,6 @@ import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
-import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -51,7 +51,6 @@ import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
@@ -144,6 +143,7 @@ public class ShadowCompositeRenderer {
 
             GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
 
+            pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
             pass.drawBuffers = drawBuffers;
             pass.stageReadsFromAlt = flipped;
             pass.framebuffer = framebuffer;
@@ -180,112 +180,87 @@ public class ShadowCompositeRenderer {
         GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
     }
 
-    private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-        if (target == null) {
-            return;
-        }
-
-        int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
-
-        // TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-        // (since the last mipmap was generated)
-        //
-        // NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-        // behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-        // program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-        // sampling mode is always reset between frames, so this only persists after the first program to use
-        // mipmapping on this buffer.
-        //
-        // Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-        // unlikely that this issue occurs in practice with most shader packs.
-        RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
-        RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-    }
-
-    private static void resetRenderTarget(RenderTarget target) {
-        // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
-        // elsewhere.
-
-        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
-
-        RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-        RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-    }
-
     public IntSet getFlippedAtLeastOnceFinal() {
         return this.flippedAtLeastOnceFinal;
     }
 
     public void renderAll() {
+        BlendModeOverride.restore();
         GLStateManager.disableBlend();
 
-        FullScreenQuadRenderer.INSTANCE.begin();
+        FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+            for (Pass renderPass : passes) {
+                try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, "shadowcomp", false)) {
+                    boolean ranCompute = false;
+                    for (ComputeProgram computeProgram : renderPass.computes) {
+                        if (computeProgram != null) {
+                            ranCompute = true;
+                            final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+                            computeProgram.use();
+                            ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
+                            this.customUniforms.push(computeProgram);
+                            computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                        }
+                    }
 
-        for (Pass renderPass : passes) {
-            try (CaptureScope ignored = ShaderRenderCaptures.pass(renderPass.sourceName, "shadowcomp", false)) {
-                boolean ranCompute = false;
-                for (ComputeProgram computeProgram : renderPass.computes) {
-                    if (computeProgram != null) {
-                        ranCompute = true;
-                        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-                        computeProgram.use();
-                        ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
-                        this.customUniforms.push(computeProgram);
-                        computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                    if (ranCompute) {
+                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                    }
+
+                    Program.unbind();
+
+                    if (renderPass instanceof ComputeOnlyPass) {
+                        continue;
+                    }
+
+                    if (!renderPass.mipmappedBuffers.isEmpty()) {
+                        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+
+                        for (int index : renderPass.mipmappedBuffers) {
+                            renderTargets.generateColorMipmaps(index, renderPass.stageReadsFromAlt.contains(index));
+                        }
+                    }
+
+                    float scaledWidth = renderTargets.getResolution() * renderPass.viewportScale.scale();
+                    float scaledHeight = renderTargets.getResolution() * renderPass.viewportScale.scale();
+                    int beginWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportX());
+                    int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
+                    GLSMRasterizer.glViewport(beginWidth, beginHeight, (int) scaledWidth, (int) scaledHeight);
+
+                    if (renderPass.preRasterCompute != null) {
+                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
+                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
+                            (int) scaledWidth, (int) scaledHeight, customUniforms);
+                    }
+                    renderPass.framebuffer.bind();
+                    Throwable drawFailure = null;
+                    try {
+                        if (renderPass.blendModeOverride != null) {
+                            renderPass.blendModeOverride.apply();
+                        }
+                        renderPass.program.use();
+                        ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+                        this.customUniforms.push(renderPass.program);
+                        quad.renderQuad();
+                    } catch (RuntimeException | Error failure) {
+                        drawFailure = failure;
+                        throw failure;
+                    } finally {
+                        if (renderPass.blendModeOverride != null) {
+                            try {
+                                BlendModeOverride.restore();
+                            } catch (RuntimeException | Error cleanup) {
+                                if (drawFailure == null) throw cleanup;
+                                if (cleanup != drawFailure) drawFailure.addSuppressed(cleanup);
+                            }
+                        }
                     }
                 }
-
-                if (ranCompute) {
-                    RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-                }
-
-                Program.unbind();
-
-                if (renderPass instanceof ComputeOnlyPass) {
-                    continue;
-                }
-
-                if (!renderPass.mipmappedBuffers.isEmpty()) {
-                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-                    for (int index : renderPass.mipmappedBuffers) {
-                        setupMipmapping(renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
-                    }
-                }
-
-                float scaledWidth = renderTargets.getResolution() * renderPass.viewportScale.scale();
-                float scaledHeight = renderTargets.getResolution() * renderPass.viewportScale.scale();
-                int beginWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportX());
-                int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
-                GLSMRasterizer.glViewport(beginWidth, beginHeight, (int) scaledWidth, (int) scaledHeight);
-
-                if (renderPass.preRasterCompute != null) {
-                    renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                        renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                        (int) scaledWidth, (int) scaledHeight, customUniforms);
-                }
-                renderPass.framebuffer.bind();
-                renderPass.program.use();
-                ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-
-                this.customUniforms.push(renderPass.program);
-
-                FullScreenQuadRenderer.INSTANCE.renderQuad();
             }
-        }
-
-        FullScreenQuadRenderer.INSTANCE.end();
+        });
 
         ProgramUniforms.clearActiveUniforms();
         ProgramSamplers.clearActiveSamplers();
-
-        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            // Reset mipmapping states at the end of the frame.
-            if (renderTargets.get(i) != null) {
-                resetRenderTarget(renderTargets.get(i));
-            }
-        }
 
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
     }
@@ -432,6 +407,7 @@ public class ShadowCompositeRenderer {
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         ViewportData viewportScale;
+        @Nullable BlendModeOverride blendModeOverride;
         ComputeProgram[] computes;
         @Nullable ComputeProgram preRasterCompute;
         @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;

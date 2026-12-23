@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
@@ -23,7 +24,6 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
@@ -656,7 +656,7 @@ class NativeComputeImagesTest {
             resources.shutdown();
             device.shutdown();
         }
-        MemoryUtil.nmemFree(state.vboBindingsAddr);
+        MemoryUtilities.nmemFree(state.vboBindingsAddr);
         state.eboBinding.free();
         state.cachedViewport.free();
         state.cachedScissor.free();

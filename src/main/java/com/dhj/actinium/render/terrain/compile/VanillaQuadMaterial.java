@@ -64,6 +64,9 @@ final class VanillaQuadMaterial {
     }
 
     static Material selectFluid(Material material, RenderPassConfiguration<?> configuration, BlockRenderLayer layer) {
+        if (layer == BlockRenderLayer.SOLID && material == configuration.defaultSolidMaterial()) {
+            return configuration.namedMaterials().getOrDefault(VintageTranslucentMaterials.SOLID_FLUID, material);
+        }
         return layer == BlockRenderLayer.TRANSLUCENT ? configuration.defaultFluidMaterial() : material;
     }
 

@@ -1,14 +1,14 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
-import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -138,17 +138,7 @@ public final class PixelOps {
     }
 
     public static int glPixelSize(int format, int type) {
-        final int packed = GLTypes.packedTexelBytes(type);
-        if (packed != 0) return packed;
-        final int components = switch (format) {
-            case GL11.GL_RED, GL11.GL_GREEN, GL11.GL_BLUE, GL11.GL_ALPHA, GL11.GL_LUMINANCE,
-                 GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
-                 GL11.GL_DEPTH_COMPONENT, GL11.GL_STENCIL_INDEX -> 1;
-            case GL11.GL_LUMINANCE_ALPHA, GL30.GL_RG, GL30.GL_RG_INTEGER -> 2;
-            case GL11.GL_RGB, GL12.GL_BGR, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER -> 3;
-            default -> 4;
-        };
-        return components * GLTypes.sizeBytes(type);
+        return GLTypes.pixelBytes(format, type);
     }
 
     public static int alignedRowStride(int rowPixels, int pixelBytes, int alignment) {
@@ -221,14 +211,14 @@ public final class PixelOps {
         final int channels = format == GL11.GL_LUMINANCE_ALPHA ? 2 : 1;
         if ((format == GL11.GL_ALPHA || format == GL11.GL_LUMINANCE || format == GL11.GL_LUMINANCE_ALPHA)
             && rowBytes == width * channels) {
-            final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+            final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
             NumericKernels.pixels().expandRgba(src, base, stride, dst, 0, width, height, channels,
                 format == GL11.GL_ALPHA);
             return dst;
         }
         return switch (format) {
             case GL11.GL_ALPHA -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes, pixelCount - written);
                     final int source = base + row * stride;
@@ -241,7 +231,7 @@ public final class PixelOps {
                 yield dst;
             }
             case GL11.GL_LUMINANCE -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes, pixelCount - written);
                     final int source = base + row * stride;
@@ -255,7 +245,7 @@ public final class PixelOps {
                 yield dst;
             }
             case GL11.GL_LUMINANCE_ALPHA -> {
-                final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+                final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
                 for (int row = 0, written = 0; written < pixelCount; row++) {
                     final int count = Math.min(rowBytes / 2, pixelCount - written);
                     final int source = base + row * stride;
@@ -278,7 +268,7 @@ public final class PixelOps {
 
     private static ByteBuffer swapRedBlueCopy(ByteBuffer src, int width, int height, int base, int rowBytes, int stride) {
         final int pixelCount = width * height;
-        final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+        final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
         if (rowBytes == width * 4) {
             NumericKernels.pixels().swapRedBlue(src, base, stride, dst, 0, width, height);
             return dst;
@@ -315,8 +305,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src, int width, int height) {
         if (src == null) return null;
-        if (Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, null, null);
+        if (ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, null, null);
         if (dstSdlFormat == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) return prepareRgb10A2Upload(format, type, src, width, height);
         final boolean storageBgra = isBgraSdlFormat(dstSdlFormat);
         final ByteBuffer expanded = expandToRGBA(format, src, width, height);
@@ -330,8 +320,8 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src,
         int width, int height, ContextState.PixelStoreState ps) {
-        if (src != null && Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, ps, null);
+        if (src != null && ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, null);
         if (src == null || ps == null || ps.isDefault()) {
             return prepareUploadBuffer(format, type, dstSdlFormat, src, width, height);
         }
@@ -361,8 +351,8 @@ public final class PixelOps {
         int width, int height, ContextState.PixelStoreState ps, NumericBuffer inputView,
         IntFunction<NumericBuffer> destination) {
         if (src == null) return null;
-        if (Color16Upload.supports(dstSdlFormat))
-            return Color16Upload.convert(format, type, dstSdlFormat, false, src, width, height, 1, false, ps, destination);
+        if (ColorUpload.supports(dstSdlFormat))
+            return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, destination);
         final boolean unpack = ps != null && !ps.isDefault();
         final int channels;
         final boolean alphaOnly;
@@ -417,7 +407,7 @@ public final class PixelOps {
         int base, int stride) {
         if ((format == GL11.GL_RGBA || format == GL12.GL_BGRA) && type == GL11.GL_UNSIGNED_BYTE) {
             final int pixelCount = width * height;
-            final ByteBuffer dst = MemoryUtil.memAlloc(pixelCount * 4);
+            final ByteBuffer dst = MemoryUtilities.memAlloc(pixelCount * 4);
             NumericKernels.pixels().packRgb10A2(src, base, stride, dst, 0, width, height, format == GL12.GL_BGRA);
             return dst;
         }
@@ -431,7 +421,7 @@ public final class PixelOps {
         final int srcStride = alignedRowStride(ps.unpackRowLength > 0 ? ps.unpackRowLength : width, pixelBytes, ps.unpackAlignment);
         final int dstStride = width * pixelBytes;
         final int totalDst = dstStride * height;
-        final ByteBuffer dst = MemoryUtil.memAlloc(totalDst);
+        final ByteBuffer dst = MemoryUtilities.memAlloc(totalDst);
         final int basePos = src.position()
             + ps.unpackSkipRows * srcStride
             + ps.unpackSkipPixels * pixelBytes;

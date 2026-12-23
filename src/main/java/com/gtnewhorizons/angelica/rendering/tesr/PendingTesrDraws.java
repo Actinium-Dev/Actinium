@@ -37,6 +37,11 @@ public final class PendingTesrDraws {
         flush();
     }
 
+    static void discardPass() {
+        inPass = false;
+        pending = null;
+    }
+
     public static void flush() {
         final Pending owner = pending;
         if (owner == null) return;

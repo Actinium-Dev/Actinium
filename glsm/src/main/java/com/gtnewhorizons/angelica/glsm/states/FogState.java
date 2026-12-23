@@ -1,11 +1,13 @@
 package com.gtnewhorizons.angelica.glsm.states;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.joml.Vector3d;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
+import java.util.Objects;
 
 @Getter @Setter
 public class FogState implements ISettableState<FogState> {
@@ -16,12 +18,45 @@ public class FogState implements ISettableState<FogState> {
     protected float density = 1.0F;
     protected float start;
     protected float end = 1.0F;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private Range savedRange;
+    private boolean blindnessFog;
     public static final int DISTANCE_EYE_RADIAL = 0;
     public static final int DISTANCE_EYE_PLANE = 1;
     public static final int DISTANCE_EYE_PLANE_ABS = 2;
 
     /** Fog distance computation mode: one of the DISTANCE_* constants. */
     protected int fogDistanceMode = DISTANCE_EYE_PLANE_ABS;
+
+    public boolean hasTemporaryRange() {
+        return savedRange != null;
+    }
+
+    public boolean shouldPreserveCloudRange() {
+        return blindnessFog || hasTemporaryRange();
+    }
+
+    public float getBaseEnd() {
+        return savedRange == null ? end : savedRange.end();
+    }
+
+    public void setTemporaryLinearRange(float fogStart, float fogEnd) {
+        savedRange = new Range(fogMode, start, end);
+        fogMode = GL11.GL_LINEAR;
+        start = fogStart;
+        end = fogEnd;
+    }
+
+    public void restoreRange() {
+        fogMode = savedRange.mode();
+        start = savedRange.start();
+        end = savedRange.end();
+        savedRange = null;
+    }
+
+    private record Range(int mode, float start, float end) {
+    }
 
     @Override
     public FogState set(FogState state) {
@@ -35,6 +70,8 @@ public class FogState implements ISettableState<FogState> {
         this.density = state.density;
         this.start = state.start;
         this.end = state.end;
+        this.savedRange = state.savedRange;
+        this.blindnessFog = state.blindnessFog;
         this.fogDistanceMode = state.fogDistanceMode;
         return this;
     }
@@ -42,7 +79,15 @@ public class FogState implements ISettableState<FogState> {
     public boolean sameAs(Object state) {
         if (this == state) return true;
         if (!(state instanceof FogState fogState)) return false;
-        return fogMode == fogState.fogMode && fogDistanceMode == fogState.fogDistanceMode && Float.compare(fogState.fogAlpha, fogAlpha) == 0 && Float.compare(fogState.density, density) == 0 && Float.compare(fogState.start, start) == 0 && Float.compare(fogState.end, end) == 0 && fogColor.equals(fogState.fogColor);
+        return fogMode == fogState.fogMode
+            && fogDistanceMode == fogState.fogDistanceMode
+            && Float.compare(fogState.fogAlpha, fogAlpha) == 0
+            && Float.compare(fogState.density, density) == 0
+            && Float.compare(fogState.start, start) == 0
+            && Float.compare(fogState.end, end) == 0
+            && fogColor.equals(fogState.fogColor)
+            && Objects.equals(savedRange, fogState.savedRange)
+            && blindnessFog == fogState.blindnessFog;
     }
 
     @Override

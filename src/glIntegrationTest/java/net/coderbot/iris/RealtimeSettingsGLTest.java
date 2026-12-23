@@ -1,10 +1,12 @@
 package net.coderbot.iris;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import net.coderbot.iris.gl.program.ProgramUniforms;
+import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
@@ -15,7 +17,9 @@ import net.coderbot.iris.shaderpack.include.IncludeProcessor;
 import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
+import net.coderbot.iris.uniforms.custom.CustomUniformFixedInputUniformsHolder;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.coderbot.iris.uniforms.custom.cached.FloatCachedUniform;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
@@ -123,6 +127,97 @@ class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             GLSMPrograms.glUseProgram(0);
             GLSMPrograms.glDeleteProgram(setupProgram);
+        }
+    }
+
+    @Test
+    void keepsUploadsSeparateAcrossProgramsAndRetriesFailedPushes() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        class Gain extends FloatCachedUniform {
+            int uploads;
+            boolean fail;
+
+            Gain(float[] input) {
+                super("gain", UniformUpdateFrequency.CUSTOM, () -> input[0]);
+            }
+
+            @Override
+            public void push(int location) {
+                if (fail) throw new IllegalStateException("upload interrupted");
+                uploads++;
+                super.push(location);
+            }
+        }
+        float[] input = {0.25f};
+        Gain gain = new Gain(input);
+        CustomUniforms uniforms = new CustomUniforms.Builder().build(
+            new CustomUniformFixedInputUniformsHolder(ImmutableMap.of("gain", gain)));
+        String shader = "#version 120\nuniform float gain;\nvoid main() { gl_FragColor = vec4(gain); }\n";
+        int base = link(shader);
+        int variant = 0;
+        try {
+            var holder = ProgramUniforms.builder("base", base);
+            Object pass = new Object();
+            Object shared = new Object();
+            uniforms.assignTo(holder);
+            uniforms.mapholderToPass(holder, pass);
+            uniforms.mapPassLike(pass, shared);
+            uniforms.optimise();
+            uniforms.update();
+            GLSMPrograms.glUseProgram(base);
+            uniforms.pushForProgram(pass);
+            uniforms.pushForProgram(shared);
+            assertEquals(1, gain.uploads);
+            assertEquals(0.25f, GL20.glGetUniformf(base, location(base, "gain")));
+
+            // An instanced variant can be linked after the base program has already drawn.
+            variant = link(shader);
+            var late = ProgramUniforms.builder("variant", variant);
+            uniforms.assignTo(late);
+            GLSMPrograms.glUseProgram(variant);
+            gain.fail = true;
+            assertThrows(IllegalStateException.class, () -> uniforms.pushForProgram(late));
+            gain.fail = false;
+            uniforms.pushForProgram(late);
+            assertEquals(0.25f, GL20.glGetUniformf(variant, location(variant, "gain")));
+            GLSMPrograms.glUseProgram(base);
+            uniforms.pushForProgram(pass);
+            assertEquals(2, gain.uploads);
+
+            input[0] = 0.75f;
+            uniforms.update();
+            uniforms.pushForProgram(shared);
+            GLSMPrograms.glUseProgram(variant);
+            uniforms.pushForProgram(late);
+            assertEquals(4, gain.uploads);
+            assertEquals(0.75f, GL20.glGetUniformf(base, location(base, "gain")));
+            assertEquals(0.75f, GL20.glGetUniformf(variant, location(variant, "gain")));
+
+            GLStateManager.beginForeignDraw();
+            try {
+                GL20.glUniform1f(location(variant, "gain"), 0.0f);
+            } finally {
+                GLStateManager.endForeignDraw();
+            }
+            uniforms.pushForProgram(late);
+            assertEquals(0.75f, GL20.glGetUniformf(variant, location(variant, "gain")));
+            GL20.glUniform1f(location(variant, "gain"), 0.0f);
+            uniforms.invalidateProgramUploads();
+            uniforms.pushForProgram(late);
+            assertEquals(0.75f, GL20.glGetUniformf(variant, location(variant, "gain")));
+            input[0] = 1.0f;
+            uniforms.initializeSetupInputs(late, RealtimeSettings.NONE);
+            uniforms.pushForProgram(late);
+            assertEquals(1.0f, GL20.glGetUniformf(variant, location(variant, "gain")));
+            uniforms.push(late);
+            uniforms.push(late);
+            assertEquals(9, gain.uploads);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            if (variant != 0) GLSMPrograms.glDeleteProgram(variant);
+            GLSMPrograms.glDeleteProgram(base);
         }
     }
 

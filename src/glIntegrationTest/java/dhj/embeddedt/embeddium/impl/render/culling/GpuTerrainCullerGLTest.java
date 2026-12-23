@@ -54,6 +54,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -160,23 +161,30 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     private Target gpuTarget;
     private int commandSlots;
     private MultiDrawMode previousMultiDrawMode;
-    @TempDir Path captureDirectory;
-    private CaptureSession captureSession;
+    @TempDir static Path captureDirectory;
+    private static CaptureSession captureSession;
 
     @BeforeAll
     static void requireComputeContext() {
         assumeTrue(GL.getCapabilities().OpenGL43, "compute-driven culling needs a GL 4.3 context");
         assumeTrue(RenderSystem.supportsCompute(), "context reports no compute shader support");
         assumeTrue(MultiDrawModeResolver.supportsMultiDrawIndirect(), "context reports no multi-draw-indirect support");
+        captureSession = CaptureSession.create(captureDirectory);
+        RenderCaptures.install(captureSession);
+        captureSession.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.ANY, ""),
+            EnumSet.of(CaptureEvidence.RESOURCES)));
+    }
+
+    @AfterAll
+    static void closeCapture() {
+        if (captureSession != null) {
+            captureSession.close();
+        }
     }
 
     @BeforeEach
     void buildScene() {
         DebugCapabilities.install(true);
-        captureSession = CaptureSession.create(captureDirectory);
-        RenderCaptures.install(captureSession);
-        captureSession.configure(new CaptureOptions(true, CaptureFilter.parse(RenderSubject.Kind.ANY, ""),
-            EnumSet.of(CaptureEvidence.RESOURCES)));
         // The compute path only publishes sections to the section mirror while it is both selected and available, and
         // availability needs the indirect multidraw mode the compute batches are drawn with.
         this.previousMultiDrawMode = EmbeddiumRuntimeOptions.chunkMultiDrawMode();
@@ -226,7 +234,6 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
-        captureSession.close();
         DebugCapabilities.install(false);
         try {
             if (this.culler != null) {
@@ -300,6 +307,25 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
             drawGpuPass(matrices, entry.getKey(), entry.getValue());
             assertDepthParity(entry.getKey().name());
         }
+    }
+
+    @Test
+    void frustumModeSwitchRebuildsPreparedCommandsForTheSameRenderLists() throws IOException {
+        final Matrix4f shortProjection = new Matrix4f().perspective((float) Math.toRadians(30.0), 1.0f, 0.1f, 1.0f);
+        final ChunkRenderMatrices bounded = new ChunkRenderMatrices(shortProjection, this.modelView);
+        final ChunkRenderMatrices unbounded = new ChunkRenderMatrices(shortProjection, this.modelView, true);
+        var solid = this.passScenes.entrySet().stream().filter(entry -> !entry.getKey().isSorted()).findFirst().orElseThrow();
+
+        this.gpuTarget.clear();
+        this.gpuTarget.bind();
+        GLSMPrograms.glUseProgram(this.program.handle());
+
+        this.culler.prepareAllPasses(unbounded, this.renderLists, this.camera, this.camera, false);
+        drawGpuPass(unbounded, solid.getKey(), solid.getValue());
+        this.culler.prepareAllPasses(unbounded, this.renderLists, this.camera, this.camera, false);
+        drawGpuPass(bounded, solid.getKey(), solid.getValue());
+        this.culler.prepareAllPasses(bounded, this.renderLists, this.camera, this.camera, false);
+        drawGpuPass(unbounded, solid.getKey(), solid.getValue());
     }
 
     private void assertCpuMembershipPaths(TerrainRenderPass pass, PassScene scene) {
@@ -382,7 +408,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
                 captureSession.endFrame(true);
             }
             assertCapturedCommands(batch);
-            assertIndirectCommandsMatchTheFrustum(pass, scene);
+            assertIndirectCommandsMatchTheFrustum(matrices, pass, scene);
         } finally {
             this.culler.endPass();
         }
@@ -494,12 +520,12 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     /**
      * Compares the commands the dispatch wrote for every section against the padded frustum test the plane equations
      * implement: a section the compute path keeps must carry one instance per facing run and its whole element count,
-     * and a section outside the padded frustum must carry none.
+     * and with frustum culling enabled a section outside the padded frustum must carry none.
      *
      * <p>The commands are matched by their base vertex, which falls inside the section's own vertex range, so the check
      * does not depend on the order the pass appended its entries in and covers every run of a section.
      */
-    private void assertIndirectCommandsMatchTheFrustum(TerrainRenderPass pass, PassScene scene) {
+    private void assertIndirectCommandsMatchTheFrustum(ChunkRenderMatrices matrices, TerrainRenderPass pass, PassScene scene) {
         final int indirectBuffer = GL11.glGetInteger(GL40.GL_DRAW_INDIRECT_BUFFER_BINDING);
         assertNotEquals(0, indirectBuffer, "the compute draw of " + pass.name() + " must bind its indirect buffer");
 
@@ -508,7 +534,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, indirectBuffer);
         GLSMBuffers.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, commands);
 
-        final Matrix4f mvp = this.projection.mul(this.modelView, new Matrix4f());
+        final Matrix4f mvp = matrices.projection().mul(matrices.modelView(), new Matrix4f());
         final FrustumIntersection reference = new FrustumIntersection().set(mvp);
         final ByteBuffer mirror = this.meta.getMirrorForReadOnly();
         assertNotNull(mirror, "the section mirror must hold the fixture's sections");
@@ -526,7 +552,8 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(originY, mirror.getInt(mirrored + 4), "the mirror row of section index " + sectionIndex + " holds another section's y");
             assertEquals(originZ, mirror.getInt(mirrored + 8), "the mirror row of section index " + sectionIndex + " holds another section's z");
 
-            final boolean visible = visible(reference, originX, originY, originZ, FrustumExtractor.SECTION_PADDING - 1e-3);
+            final boolean visible = matrices.bypassFrustumCulling()
+                || visible(reference, originX, originY, originZ, FrustumExtractor.SECTION_PADDING - 1e-3);
             assertTrue(scene.vertexOffsets.containsKey(sectionIndex), "missing section vertex offset");
             final int vertexOffset = scene.vertexOffsets.get(sectionIndex);
             // A run of the section names a base vertex inside the section's own vertex range, which is what identifies
@@ -556,7 +583,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
 
             assertEquals(visible ? scene.runsPerSection : 0, keptCommands,
                 "section (" + originX + ", " + originY + ", " + originZ + ") of " + pass.name() + " has "
-                    + keptCommands + " live commands but the padded frustum test says " + (visible ? "visible" : "culled"));
+                    + keptCommands + " live commands with frustum culling " + (matrices.bypassFrustumCulling() ? "off" : "on"));
             if (visible) {
                 assertEquals(scene.elementsPerSection, keptElements,
                     "section (" + originX + ", " + originY + ", " + originZ + ") of " + pass.name()

@@ -28,6 +28,12 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     private ChunkVertexType pulledVertexType = new QuadRelativeIrisVertexType(this.vertexFormatRequirements);
     private RenderPassConfiguration<?> renderPassConfiguration;
 
+    /** Reports the global terrain filtering policy using the standard solid atlas pass. */
+    public int getTerrainQualityAnisotropy() {
+        return this.renderPassConfiguration == null ? 1
+                : this.renderPassConfiguration.defaultSolidMaterial().pass.atlasAnisotropy();
+    }
+
     @Override
     public boolean isShadersEnabled() {
         return Iris.getCurrentPack().isPresent();

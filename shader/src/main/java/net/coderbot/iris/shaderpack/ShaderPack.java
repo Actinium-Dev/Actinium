@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.stream.JsonReader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -19,7 +20,10 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
@@ -38,6 +42,8 @@ import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.uniforms.VanillaBiomeList;
+import net.coderbot.iris.uniforms.VanillaBiomeList.MacroUsage;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.jetbrains.annotations.Nullable;
 
@@ -108,6 +114,7 @@ public class ShaderPack {
 	private final CustomTextureData customNoiseTexture;
 	@Getter private final Object2ObjectMap<String, ImageInformation> customImages;
 	@Getter private final Int2ObjectMap<ShaderStorageInfo> bufferObjects;
+	@Getter private @Nullable Path shaderStorageDirectory;
 	@Getter private final ShaderPackOptions shaderPackOptions;
 	private final ProfileSet profiles;
 	private OptionMenuContainer menuContainer;
@@ -121,9 +128,7 @@ public class ShaderPack {
 	/**
 	 * Reads a shader pack from the disk.
 	 *
-	 * @param root The path to the "shaders" directory within the shader pack. The created ShaderPack will not retain
-	 *             this path in any form; once the constructor exits, all disk I/O needed to load this shader pack will
-	 *             have completed, and there is no need to hold on to the path for that reason.
+	 * @param root The pack's "shaders" directory. File-backed shader storage uses this directory when a pipeline allocates its buffers.
 	 * @throws IOException if there are any IO errors during shader pack loading.
 	 */
 	public ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines) throws IOException, IllegalStateException {
@@ -233,13 +238,15 @@ public class ShaderPack {
 		}
 
 		final String shaderPropertiesSource = readProperties(root, "shaders.properties");
+		final boolean hasLegacySection = IdMap.detectLegacySection(root);
+		final boolean legacyBiomeMacros = !hasLegacySection && usesLegacyBiomeMacros(graph, shaderPropertiesSource);
 		final Properties realtimeProperties = loadPreprocessedPropertiesFile(root, RealtimeSettings.FILE_NAME, environmentDefines);
 		final Map<String, String> propertiesSources = new Object2ObjectLinkedOpenHashMap<>();
 		if (shaderPropertiesSource != null) {
 			propertiesSources.put("shaders.properties", shaderPropertiesSource);
 		}
 		if (!realtimeProperties.isEmpty()) {
-			for (String name : List.of("block.properties", "item.properties", "entity.properties")) {
+			for (String name : List.of("block.properties", "item.properties", "entity.properties", "particle.properties")) {
 				final String source = readProperties(root, name);
 				if (source != null) {
 					propertiesSources.put(name, source);
@@ -340,11 +347,8 @@ public class ShaderPack {
 
 		this.base = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), preprocessInParallel(AbsolutePackPath.fromAbsolutePath("/")), shaderProperties, this);
 
-		// Reading block.properties for the legacy-section verdict happens on the client thread; the map itself
-		// preprocesses three more files, so it is built on a worker and awaited once the pack is otherwise ready.
-		final boolean hasLegacySection = IdMap.detectLegacySection(root);
 		final CompletableFuture<IdMap> idMapFuture = AngelicaWorkers.submit(
-			() -> new IdMap(root, hasLegacySection, shaderPackOptions, environmentDefines));
+			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, environmentDefines));
 
 		customNoiseTexture = shaderProperties.getNoiseTexturePath().map(path -> {
 			try {
@@ -383,9 +387,36 @@ public class ShaderPack {
 		SamplerToStorageImageRewriter.setActiveCandidates(SamplerToStorageImageRewriter.buildCandidates(this.customImages.values()));
 		RwImageStoreExtractor.setActiveCustomImages(this.customImages);
 		this.bufferObjects = shaderProperties.getBufferObjects();
+		for (ShaderStorageInfo info : bufferObjects.values()) {
+			if (info.initializerPath() != null) {
+				shaderStorageDirectory = root;
+				break;
+			}
+		}
 
 		this.idMap = await(idMapFuture);
 		this.languageMap = await(languageMapFuture);
+	}
+
+	static boolean usesLegacyBiomeMacros(IncludeGraph graph, @Nullable String shaderPropertiesSource) {
+		boolean foundLegacyVariant = false;
+		if (shaderPropertiesSource != null && shaderPropertiesSource.contains("BIOME_")) {
+			MacroUsage usage = VanillaBiomeList.scanMacroUsage(() -> PropertiesPreprocessor.cleanLines(shaderPropertiesSource).lines()
+				.filter(line -> !line.startsWith("!"))
+				.iterator());
+			if (usage == MacroUsage.MODERN) {
+				return false;
+			}
+			foundLegacyVariant = usage == MacroUsage.LEGACY_VARIANT;
+		}
+		for (var node : graph.getNodes().values()) {
+			MacroUsage usage = VanillaBiomeList.scanMacroUsage(node.getLines());
+			if (usage == MacroUsage.MODERN) {
+				return false;
+			}
+			foundLegacyVariant |= usage == MacroUsage.LEGACY_VARIANT;
+		}
+		return foundLegacyVariant;
 	}
 
 	public OptionMenuContainer getMenuContainer() {
@@ -487,19 +518,20 @@ public class ShaderPack {
 	/**
 	 * Reads a texture from a TextureDefinition. Handles both PNG and raw texture types.
 	 */
+	public void useShaderStorageDirectory(Path directory) {
+		if (shaderStorageDirectory != null) shaderStorageDirectory = directory;
+	}
+
 	public CustomTextureData readTexture(Path root, TextureDefinition definition) throws IOException {
 		if (definition instanceof TextureDefinition.RawDefinition rawDef) {
 			return readRawTexture(root, rawDef);
 		} else {
-			// PNG definition - use the path-based method
 			return readTexture(root, definition.getName());
 		}
 	}
 
-	/**
-	 * Reads a raw texture from a RawDefinition.
-	 */
-	private CustomTextureData readRawTexture(Path root, TextureDefinition.RawDefinition rawDef) throws IOException {
+	static CustomTextureData readRawTexture(Path root, TextureDefinition.RawDefinition rawDef) throws IOException {
+		int required = rawTextureSize(rawDef);
 		String path = rawDef.getName();
 
 		if (path.startsWith("/")) {
@@ -531,6 +563,9 @@ public class ShaderPack {
 		}
 
 		byte[] content = Files.readAllBytes(root.resolve(path));
+		if (content.length < required) {
+			throw new IOException("Custom texture " + rawDef.getName() + " has " + content.length + " bytes, but its size and format need " + required);
+		}
 		TextureFilteringData filteringData = new TextureFilteringData(blur, clamp);
 
 		return switch (rawDef.getTarget()) {
@@ -547,6 +582,28 @@ public class ShaderPack {
 					rawDef.getInternalFormat(), rawDef.getFormat(), rawDef.getPixelType(),
 					rawDef.getSizeX(), rawDef.getSizeY());
 		};
+	}
+
+	private static int rawTextureSize(TextureDefinition.RawDefinition definition) throws IOException {
+		int width = definition.getSizeX();
+		int height = definition.getTarget() == TextureType.TEXTURE_1D ? 1 : definition.getSizeY();
+		int depth = definition.getTarget() == TextureType.TEXTURE_3D ? definition.getSizeZ() : 1;
+		if (width <= 0 || height <= 0 || depth <= 0) {
+			throw new IOException("Custom texture " + definition.getName() + " has invalid dimensions: " + width + "x" + height + "x" + depth);
+		}
+
+		PixelType type = definition.getPixelType();
+		PixelFormat format = definition.getFormat();
+		if ((type == PixelType.UNSIGNED_INT_10F_11F_11F_REV || type == PixelType.UNSIGNED_INT_5_9_9_9_REV) && format != PixelFormat.RGB) {
+			throw new IOException("Custom texture " + definition.getName() + " requires RGB for " + type);
+		}
+
+		long pixelsPerSlice = (long) width * height;
+		long bytesAcrossSlices = (long) depth * GLTypes.pixelBytes(format.getGlFormat(), type.getGlFormat());
+		if (pixelsPerSlice > Integer.MAX_VALUE / bytesAcrossSlices) {
+			throw new IOException("Custom texture " + definition.getName() + " exceeds the supported byte count");
+		}
+		return (int) (pixelsPerSlice * bytesAcrossSlices);
 	}
 
 	/**
@@ -602,7 +659,7 @@ public class ShaderPack {
 		return customTextureData;
 	}
 
-	private JsonObject loadMcMeta(Path mcMetaPath) throws IOException, JsonParseException {
+	private static JsonObject loadMcMeta(Path mcMetaPath) throws IOException, JsonParseException {
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(mcMetaPath), StandardCharsets.UTF_8))) {
 			JsonReader jsonReader = new JsonReader(reader);
 			return GSON.getAdapter(JsonObject.class).read(jsonReader);

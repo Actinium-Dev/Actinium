@@ -19,7 +19,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memUTF8;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memUTF8;
 
 public final class MslCrossCompile {
 
