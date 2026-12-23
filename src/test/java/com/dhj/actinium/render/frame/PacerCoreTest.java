@@ -24,6 +24,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PacerCoreTest {
 
     @Test
+    void renderAheadWaitJoinsTheSwapWaitAndStaysOutOfTheNextCpuSample() {
+        final Rig rig = new Rig(P60, false, 60);
+        rig.core.onGpuWait(2 * MS);
+        rig.core.beginFrame(() -> rig.time.now += 5 * MS, () -> rig.time.now += MS);
+        assertEquals(7 * MS, rig.core.lastGpuWaitNanos());
+
+        rig.time.now += 3 * MS;
+        rig.core.beforePresent(rig.time.now, 0L);
+        rig.core.beginFrame(null, () -> rig.time.now += MS);
+        assertEquals(3 * MS, rig.core.highCpuNanos());
+        assertEquals(0L, rig.core.lastGpuWaitNanos());
+    }
+
+    @Test
     void aStallIsWalkedOffAtOneEighthOfAPeriodPerFrameInsteadOfBunching() {
         final Rig rig = new Rig(P60, false, 60);
         final long cadence = 1_000_000_000L / 60;
