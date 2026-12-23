@@ -59,14 +59,16 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 public final class MissingSpriteMeshProbe {
-    private static final TextureAtlasSprite SOURCE = new Sprite("source", 0);
-    private static final TextureAtlasSprite REPLACEMENT = new Sprite("replacement", 16);
+    private static final TextureAtlasSprite SOURCE = new Sprite("test:blocks/source", 0);
+    private static final TextureAtlasSprite REPLACEMENT = new Sprite("test:blocks/replacement", 16);
+    private static final TextureAtlasSprite STONE = new Sprite("minecraft:blocks/stone", 32);
 
     private static TextureMap atlas() {
         return new TextureMap("textures") {
             @Override public TextureAtlasSprite getAtlasSprite(String name) {
                 if (name.equals(SOURCE.getIconName())) return SOURCE;
                 if (name.equals(REPLACEMENT.getIconName())) return REPLACEMENT;
+                if (name.equals(STONE.getIconName())) return STONE;
                 return super.getAtlasSprite(name);
             }
         };
@@ -103,6 +105,9 @@ public final class MissingSpriteMeshProbe {
         Files.writeString(textures.resolve("source.png.mcmeta"), """
                 {"ctm":{"proxy":"test:blocks/replacement"}}
                 """);
+        var optifine = Files.createDirectories(Path.of("assets/minecraft/optifine"));
+        Files.writeString(optifine.resolve("natural.properties"), "stone=F");
+        ActiniumRuntime.options().resourcePacks.naturalTextures = true;
         ActiniumRuntime.options().resourcePacks.ctmModTextures = true;
         TerrainPackRules.register();
         ResourcePackReload.install();
@@ -127,6 +132,14 @@ public final class MissingSpriteMeshProbe {
                 SOURCE, EnumFacing.SOUTH, ModelRotation.X0_Y0, null, false, true);
         var expected = bakery.makeBakedQuad(part.positionFrom, part.positionTo, part.mapFaces.get(EnumFacing.SOUTH),
                 REPLACEMENT, EnumFacing.SOUTH, ModelRotation.X0_Y0, null, false, true);
+        // Check that the loaded rule actually flips a stone face before exercising the mixed model.
+        var stone = bakery.makeBakedQuad(part.positionFrom, part.positionTo, part.mapFaces.get(EnumFacing.NORTH),
+                STONE, EnumFacing.NORTH, ModelRotation.X0_Y0, null, false, true);
+        var flipped = TerrainPackRules.transformQuads(TerrainPackRules.snapshot(), Blocks.STONE.getDefaultState(),
+                null, BlockPos.ORIGIN, BlockRenderLayer.SOLID, 0, List.of(stone));
+        assertNotNull(flipped);
+        assertEquals(Vertex.from(stone, 3).u, Vertex.from(flipped.getFirst().quad(), 0).u);
+
         var missing = new BakedQuad(north.getVertexData().clone(), -1, north.getFace(), null, true, north.getFormat());
         var baked = new SimpleBakedModel.Builder(model, ItemOverrideList.NONE).setTexture(SOURCE)
                 .addGeneralQuad(missing).addGeneralQuad(south).makeBakedModel();
@@ -191,7 +204,7 @@ public final class MissingSpriteMeshProbe {
 
     private static final class Sprite extends TextureAtlasSprite {
         Sprite(String name, int x) {
-            super("test:blocks/" + name);
+            super(name);
             setIconWidth(16);
             setIconHeight(16);
             initSprite(64, 64, x, 0, false);

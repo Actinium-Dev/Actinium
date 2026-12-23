@@ -120,6 +120,13 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 `VintageBlockRenderer.renderModel`。测试比较编码器收到的北面位置和 UV、南面的替换 UV、两个面的顶点数、
 区块动画列表和物品模型查询结果。
 
+资源包只要有一条生效的自然纹理规则，未被 CTM 替换的原面就可能在写入网格前进入
+[自然纹理处理](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java)。
+开发环境中，JDK 的 `Map.copyOf` 返回的规则表在查询空键时抛出空指针异常。
+缺少贴图时直接返回原面，让其他面继续执行自然纹理或 CTM 规则。
+区块测试同时加载 `optifine/natural.properties` 中的 `stone=F`，先检查石头面的 UV 确实翻转，
+再验证缺图面和 CTM 替换面的输出。
+
 2026-12-23，在 Minecraft 1.12.2、Outlands 2026.12.11-2 的开发环境和重映射发行包上完成离屏回归。
 测试用 IndustrialCraft 2 2.8.188-ex112 的 `BasicBakedItemModel.createQuad` 生成北面的空贴图面，
 南面使用 Modernity Adjunct f3-1.3 的天根木书架纹理、代理和横向连接规则。在内存区块中通过
