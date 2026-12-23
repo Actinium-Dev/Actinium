@@ -225,6 +225,7 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         /** Uses camera-radial distance for vanilla fog instead of distance along the view plane. */
         public boolean circularFog = false;
+        public boolean modernLavaFog = false;
 
         // Vanilla widens the field of view while sprinting/flying and narrows it while drawing a bow.
         // That factor only reaches the projection matrix when getFOVModifier is called with

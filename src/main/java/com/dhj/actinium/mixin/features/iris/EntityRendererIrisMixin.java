@@ -17,6 +17,7 @@ import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -853,7 +854,8 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;setupFog(IF)V", shift = At.Shift.AFTER)
     )
     private void actinium$disableFogForClouds(CallbackInfo ci) {
-        if (this.mc.gameSettings.renderDistanceChunks < SkyRenderDistance.MINIMUM_RENDER_DISTANCE_CHUNKS) {
+        if (this.mc.gameSettings.renderDistanceChunks < SkyRenderDistance.MINIMUM_RENDER_DISTANCE_CHUNKS
+                && !GLSMFog.getFogState().shouldPreserveCloudRange()) {
             GLStateManager.disableFog();
         }
     }

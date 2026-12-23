@@ -137,6 +137,44 @@ public final class GLSMFog {
         }
     }
 
+    /**
+     * Applies a linear range for the current view while retaining its ordinary fog distances and density.
+     */
+    public static void setTemporaryLinearRange(float start, float end) {
+        if (!isCachingEnabled()) return;
+        beforeUncapturedStateChange();
+        final var context = ctx();
+        mod(context.fogState).setTemporaryLinearRange(start, end);
+        context.fragmentGeneration++;
+        if (GLSMHooks.FOG_STATE_CHANGE.hasListeners()) {
+            GLSMHooks.FOG_STATE_CHANGE.post(GLSMHooks.fogStateChangeEvent);
+        }
+    }
+
+    public static void markBlindnessFog() {
+        if (isCachingEnabled()) {
+            mod(ctx().fogState).setBlindnessFog(true);
+        }
+    }
+
+    /**
+     * Clears the previous view's fog before vanilla or Forge configures the next one.
+     */
+    public static void clearViewFog() {
+        final var context = ctx();
+        final var fog = context.fogState;
+        if (fog.isBlindnessFog()) {
+            mod(fog).setBlindnessFog(false);
+        }
+        if (!fog.hasTemporaryRange()) return;
+        beforeUncapturedStateChange();
+        mod(fog).restoreRange();
+        context.fragmentGeneration++;
+        if (GLSMHooks.FOG_STATE_CHANGE.hasListeners()) {
+            GLSMHooks.FOG_STATE_CHANGE.post(GLSMHooks.fogStateChangeEvent);
+        }
+    }
+
     public static void enableFog() {
             final RecordMode mode = DisplayListManager.getRecordMode();
             if (mode != RecordMode.NONE) {

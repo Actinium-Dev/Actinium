@@ -53,7 +53,7 @@ class NativeCloudFacesTest {
     private final boolean previousPrecision = BackendOptions.precisePosition();
     private final boolean previousPresenter = GLSMConfig.sdlGpuPresenterThread;
     private SDLGPURenderBackend backend;
-    private int framebuffer, color, white, vao, instances, indices;
+    private int framebuffer, color, depth, white, vao, instances, indices;
 
     @BeforeAll
     void startDevice() {
@@ -81,6 +81,10 @@ class NativeCloudFacesTest {
             backend.bindTexture(TARGET, color);
             backend.texStorage2D(TARGET, 1, GL11.GL_RGBA8, SIZE, SIZE);
             backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, TARGET, color, 0);
+            depth = backend.genTextures();
+            backend.bindTexture(TARGET, depth);
+            backend.texStorage2D(TARGET, 1, GL30.GL_DEPTH_COMPONENT32F, SIZE, SIZE);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, TARGET, depth, 0);
             backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
             assertEquals(GL30.GL_FRAMEBUFFER_COMPLETE, backend.checkFramebufferStatus(GL30.GL_FRAMEBUFFER));
 
@@ -124,6 +128,7 @@ class NativeCloudFacesTest {
                 backend.deleteFramebuffers(framebuffer);
                 backend.deleteTextures(white);
                 backend.deleteTextures(color);
+                backend.deleteTextures(depth);
                 backend.shutdown();
             }
         } finally {
@@ -152,13 +157,14 @@ class NativeCloudFacesTest {
             final var key = prewarm ? ShaderManager.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null)
                 : ShaderManager.transformDiskKey(vertex, GL20.GL_VERTEX_SHADER, null, null);
             assertNull(ShaderDiskCache.get(key));
-            final ByteBuffer cold = draw(vertex, fragment, textured, prewarm);
+            final ByteBuffer cold = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(cold, label + "_cold");
             checkVertexCache(key, prewarm);
             ShaderManager.clearPrewarmCache();
-            final ByteBuffer warm = draw(vertex, fragment, textured, prewarm);
+            final ByteBuffer warm = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(warm, label + "_warm");
             assertEquals(-1, cold.mismatch(warm), "First differing RGBA byte after cache reload");
+            draw(vertex, fragment, textured, prewarm, true);
         } finally {
             ShaderManager.clearPrewarmCache();
             ShaderDiskCache.resetForTesting();
@@ -196,7 +202,7 @@ class NativeCloudFacesTest {
         }
     }
 
-    private ByteBuffer draw(String vertex, String fragment, boolean textured, boolean prewarm) {
+    private ByteBuffer draw(String vertex, String fragment, boolean textured, boolean prewarm, boolean fogCutoff) {
         backend.onFrameBegin();
         final int program = backend.createProgram();
         try {
@@ -210,7 +216,9 @@ class NativeCloudFacesTest {
             backend.uniformMatrix4(backend.getUniformLocation(program, "u_MVMatrix"), false, view.get(BufferUtils.createFloatBuffer(16)));
             backend.uniform1f(backend.getUniformLocation(program, "u_CellHeight"), CELL_HEIGHT);
             backend.uniform4f(backend.getUniformLocation(program, "u_ColorMult"), 1, 1, 1, 1);
-            backend.uniform1i(backend.getUniformLocation(program, "u_FogEnabled"), 0);
+            backend.uniform1i(backend.getUniformLocation(program, "u_FogEnabled"), fogCutoff ? 1 : 0);
+            backend.uniform1f(backend.getUniformLocation(program, "u_FogCutoff"), fogCutoff ? 1.0f : 0.0f);
+            backend.uniform4f(backend.getUniformLocation(program, "u_FogParams"), -1, 1, 0, 0);
             if (textured) {
                 backend.uniform4f(backend.getUniformLocation(program, "u_Scroll"), 0, 0, 1, 1);
                 backend.bindTexture(TARGET, white);
@@ -219,9 +227,19 @@ class NativeCloudFacesTest {
             backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
             backend.viewport(0, 0, SIZE, SIZE);
             backend.clearColor(0, 0, 0, 0);
-            backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+            backend.enable(GL11.GL_DEPTH_TEST);
+            backend.depthMask(true);
+            backend.clearDepth(1.0);
+            backend.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
             backend.bindVertexArray(vao);
             backend.drawElementsInstanced(GL11.GL_TRIANGLES, 6, GL11.GL_UNSIGNED_INT, 0L, 6);
+            final var centerDepth = BufferUtils.createFloatBuffer(1);
+            backend.readPixels(SIZE / 2, SIZE / 2, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, centerDepth);
+            if (fogCutoff) {
+                assertEquals(1.0f, centerDepth.get(0), "Fully fogged cloud must leave depth at the clear value");
+            } else {
+                assertTrue(centerDepth.get(0) < 1.0f, "Visible cloud must write depth");
+            }
             final ByteBuffer pixels = BufferUtils.createByteBuffer(SIZE * SIZE * 4);
             backend.readPixels(0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
             return pixels.rewind();
