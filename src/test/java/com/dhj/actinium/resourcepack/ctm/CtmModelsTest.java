@@ -709,6 +709,39 @@ class CtmModelsTest {
     }
 
     @Test
+    void missingQuadSpriteKeepsUnmatchedFacesInTheOriginalList() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"sctm\"}", sprites);
+        var missing = new BakedQuad(new int[4 * DefaultVertexFormats.BLOCK.getIntegerSize()], 3, EnumFacing.NORTH,
+                null, true, DefaultVertexFormats.BLOCK);
+        var plain = new SimpleBakedModel.Builder(sourceModel(), ItemOverrideList.NONE)
+                .setTexture(sprites.get(SOURCE)).addGeneralQuad(missing).makeBakedModel();
+        var local = new CtmBakedModel(plain, Map.of(3, snapshot.itemRules));
+        var state = Blocks.STONE.getDefaultState();
+        assertSame(plain.getQuads(state, null, 0), local.getQuads(state, null, 0));
+        assertSame(plain.getQuads(null, null, 0), snapshot.itemModel(local).getQuads(null, null, 0));
+    }
+
+    @Test
+    void missingQuadSpriteDoesNotInterruptItemOverridesOrChangeFaceOrder() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"sctm\"}", sprites);
+        var faces = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.ITEM, sprites::get)
+                .getQuads(null, null, 0);
+        var missing = new BakedQuad(new int[4 * DefaultVertexFormats.ITEM.getIntegerSize()], 3, EnumFacing.UP,
+                null, true, DefaultVertexFormats.ITEM);
+        var plain = new SimpleBakedModel.Builder(sourceModel(), ItemOverrideList.NONE).setTexture(sprites.get(SOURCE))
+                .addGeneralQuad(faces.getFirst()).addGeneralQuad(missing).addGeneralQuad(faces.getLast()).makeBakedModel();
+        var item = snapshot.itemModel(plain);
+        var result = item.getQuads(null, null, 0);
+        assertEquals(3, result.size());
+        assertUvBounds(result.getFirst(), 0, 8, 0, 8);
+        assertSame(missing, result.get(1));
+        assertUvBounds(result.getLast(), 0, 8, 0, 8);
+        assertSame(result.getLast(), item.getQuads(null, null, 0).getLast());
+    }
+
+    @Test
     void missingParticleSpriteKeepsVanillaFallbackWithCtmRulesLoaded() throws Exception {
         var sprites = sprites();
         var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"ctm:optifine_full\"}", sprites,

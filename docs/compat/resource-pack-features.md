@@ -105,6 +105,15 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
 
+### 缺少贴图的模型面
+
+第三方模型可以返回没有贴图的 `BakedQuad`。连接纹理按染色索引匹配局部规则或查询物品贴图规则时，
+直接读取空贴图的名称会抛出空指针异常。`CtmBakedModel` 保留这种面和原有顺序，继续为其他面匹配规则。
+
+[模型回归测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)覆盖仅有一个缺图面的模型，
+以及两个有效面之间夹着缺图面的物品。前者沿用原列表，后者检查两个有效面的纹理坐标、缺图面的位置和再次绘制的结果。
+完整客户端中的第三方模型待实机复验。
+
 ### 缺少粒子贴图的方块模型
 
 Avaritiaddons 1.12.2-1.9 的无限箱使用 `builtin/entity` 模型，没有声明粒子贴图。
