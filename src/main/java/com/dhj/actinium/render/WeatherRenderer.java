@@ -76,6 +76,10 @@ public final class WeatherRenderer {
         if (Mods.isModPresent("dsurround")) {
             return useOriginalRenderer(Path.DYNAMIC_SURROUNDINGS);
         }
+        // Serene Seasons applies seasonal precipitation and temperature in renderRainSnow.
+        if (Mods.isModPresent("sereneseasons")) {
+            return useOriginalRenderer(Path.SERENE_SEASONS);
+        }
         if (!BackendManager.RENDER_BACKEND.supportsInstancedDrawing()) {
             return useOriginalRenderer(Path.UNSUPPORTED_BACKEND);
         }

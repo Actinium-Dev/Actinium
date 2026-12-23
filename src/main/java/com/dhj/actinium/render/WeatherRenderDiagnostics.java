@@ -29,6 +29,7 @@ final class WeatherRenderDiagnostics {
         OPTION_DISABLED,
         NESTED_WORLD,
         DYNAMIC_SURROUNDINGS,
+        SERENE_SEASONS,
         UNSUPPORTED_BACKEND,
         FORGE_HANDLER,
         IRIS_VARIANT_UNAVAILABLE,
