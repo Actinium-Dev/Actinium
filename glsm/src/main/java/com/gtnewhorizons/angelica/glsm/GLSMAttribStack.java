@@ -137,12 +137,14 @@ public final class GLSMAttribStack {
             final int[] ids = glCtx.modifiedIds[depth];
             final CowStateStack<?>[] stackById = glCtx.stackById;
             out.ensureCapacity(count);
+            int retainedCount = 0;
             for (int i = 0; i < count; i++) {
                 final int id = ids[i];
+                if (GLStateManager.isIndexedBlendHeld(glCtx, stackById[id])) continue;
                 stackById[id].captureSlot(RETAINED_SLOT);
-                out.ids[i] = id;
+                out.ids[retainedCount++] = id;
             }
-            out.count = count;
+            out.count = retainedCount;
             out.program = glCtx.activeProgram;
             out.programGen = programLifetimeGeneration;
         }
@@ -185,6 +187,8 @@ public final class GLSMAttribStack {
             RENDER_BACKEND.clearDepth(glCtx.depthState.getClearValue());
 
             GLStateManager.issueBlendFunc(glCtx.blendState);
+            GLSMBlend.replayBufferBlendFuncs(glCtx);
+            GLSMEnable.replayBufferBlendEnables(glCtx);
             RENDER_BACKEND.blendEquationSeparate(glCtx.blendState.getEquationRgb(), glCtx.blendState.getEquationAlpha());
             RENDER_BACKEND.blendColor(glCtx.blendState.getBlendColorR(), glCtx.blendState.getBlendColorG(), glCtx.blendState.getBlendColorB(), glCtx.blendState.getBlendColorA());
             RENDER_BACKEND.colorMask(glCtx.colorMask.red, glCtx.colorMask.green, glCtx.colorMask.blue, glCtx.colorMask.alpha);
