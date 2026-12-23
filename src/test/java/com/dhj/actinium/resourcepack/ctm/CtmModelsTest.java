@@ -709,6 +709,17 @@ class CtmModelsTest {
     }
 
     @Test
+    void missingParticleSpriteKeepsVanillaFallbackWithCtmRulesLoaded() throws Exception {
+        var sprites = sprites();
+        var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"ctm:optifine_full\"}", sprites,
+                TerrainCtmModule.loadLogics(index()));
+
+        assertNull(snapshot.particleSprite(null));
+        assertNotSame(sprites.get(SOURCE), snapshot.particleSprite(sprites.get(SOURCE)));
+        assertSame(sprites.get(REPLACEMENT), snapshot.particleSprite(sprites.get(REPLACEMENT)));
+    }
+
+    @Test
     void particleJitterSamplesOnlyTheCustomFallbackTileAfterReload() throws Exception {
         var sprites = sprites();
         var snapshot = globalMetadata("{\"ctm_version\":1,\"type\":\"ctm:optifine_full\"}", sprites,
