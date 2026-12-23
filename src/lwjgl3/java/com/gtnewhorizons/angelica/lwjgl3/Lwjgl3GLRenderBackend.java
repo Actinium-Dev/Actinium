@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvShaderTranslator;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GlSharedCubeInstancesImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
@@ -360,7 +361,37 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void clear(int mask) {
+        if (gles != null && (mask & GL11C.GL_COLOR_BUFFER_BIT) != 0 && GLStateManager.isCachingEnabled()
+            && clearUnclampedColor(GLStateManager.ctx().clearColor)) {
+            mask &= ~GL11C.GL_COLOR_BUFFER_BIT;
+            if (mask == 0) return;
+        }
         GL11C.glClear(mask);
+    }
+
+    private static boolean clearUnclampedColor(Color4 color) {
+        float red = color.getRed(), green = color.getGreen(), blue = color.getBlue(), alpha = color.getAlpha();
+        if (red == Color4.clamp01(red) && green == Color4.clamp01(green)
+            && blue == Color4.clamp01(blue) && alpha == Color4.clamp01(alpha)) return false;
+        int target = GL30C.GL_DRAW_FRAMEBUFFER;
+        if (GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == 0
+            || GL30C.glCheckFramebufferStatus(target) != GL30C.GL_FRAMEBUFFER_COMPLETE) return false;
+
+        // ES clamps glClearColor at assignment, even for floating-point attachments.
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer value = stack.floats(red, green, blue, alpha);
+            int count = GL11C.glGetInteger(GL20C.GL_MAX_DRAW_BUFFERS);
+            for (int slot = 0; slot < count; slot++) {
+                int attachment = GL11C.glGetInteger(GL20C.GL_DRAW_BUFFER0 + slot);
+                if (attachment == GL11C.GL_NONE || GL30C.glGetFramebufferAttachmentParameteri(target, attachment,
+                    GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL11C.GL_NONE) continue;
+                int type = GL30C.glGetFramebufferAttachmentParameteri(target, attachment, GL30C.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+                if (type != GL11C.GL_INT && type != GL11C.GL_UNSIGNED_INT) {
+                    GL30C.glClearBufferfv(GL11C.GL_COLOR, slot, value);
+                }
+            }
+        }
+        return true;
     }
 
     @Override

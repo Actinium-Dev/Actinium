@@ -45,6 +45,7 @@ import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.PixelType;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
@@ -57,6 +58,7 @@ import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.minecraftforge.common.ForgeEarlyConfig;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterAll;
@@ -594,6 +596,49 @@ class GlesIntegrationTest {
     }
 
     @Test
+    void firstShadowDepthSnapshotCopiesOutsideTheActiveScissor() {
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var shadows = new ShadowRenderTargets(pipeline, SIZE, PackDirectivesFixtures.colortex0().getShadowDirectives());
+        var destination = new GlFramebuffer();
+        var program = ProgramBuilder.begin("shadow_depth_probe", FULLSCREEN_VERTEX, null, """
+            #version 330 core
+            uniform sampler2D snapshot;
+            out vec4 color;
+            void main() {
+                color = texelFetch(snapshot, ivec2(0), 0);
+            }
+            """, IntSets.EMPTY_SET).build();
+        try {
+            destination.addDepthAttachment(shadows.getDepthTextureNoTranslucents().getTextureId());
+            destination.noDrawBuffers();
+            destination.bind();
+            GLSMDepthStencilAlpha.glClearDepth(0.75);
+            GLSMFramebuffer.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
+            shadows.getDepthSourceFb().bind();
+            GLSMDepthStencilAlpha.glClearDepth(0.25);
+            GLSMFramebuffer.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
+
+            GLSMRasterizer.glScissor(1, 1, 1, 1);
+            GLSMEnable.glEnable(GL11C.GL_SCISSOR_TEST);
+            shadows.copyPreTranslucentDepth();
+            assertTrue(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST));
+            GLSMEnable.glDisable(GL11C.GL_SCISSOR_TEST);
+
+            clearTarget();
+            program.use();
+            assertDepth(program, shadows.getDepthTextureNoTranslucents(), 0.25);
+        } finally {
+            Program.unbind();
+            program.destroy();
+            GLSMEnable.glDisable(GL11C.GL_SCISSOR_TEST);
+            GLSMDepthStencilAlpha.glClearDepth(1.0);
+            GLSMFramebuffer.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+            destination.destroy();
+            shadows.destroy();
+        }
+    }
+
+    @Test
     void irisFollowsMinecraftSwitchingFromPackedStencilToFloatDepth() {
         var directives = PackDirectivesFixtures.colortex0();
         var format = DepthBufferFormat.DEPTH24_STENCIL8;
@@ -856,6 +901,45 @@ class GlesIntegrationTest {
             }
         } finally {
             image.delete();
+        }
+    }
+
+    @Test
+    void floatingPointColorClearsPreserveUnclampedValuesAndScissor() {
+        var format = InternalTextureFormat.RGBA32F;
+        var floating = new GlImage("floating", null, TextureType.TEXTURE_2D, format.getPixelFormat(), format,
+            PixelType.FLOAT, false, 2, 1, 1);
+        int normalized = createTexture(2, 1, null);
+        var attachments = new GlFramebuffer();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            attachments.addColorAttachment(0, floating.getId());
+            attachments.addColorAttachment(1, normalized);
+            attachments.drawBuffers(new int[] {0, 1});
+            attachments.bind();
+            GLSMBlend.glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
+            GLSMFramebuffer.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+            GLSMRasterizer.glScissor(0, 0, 1, 1);
+            GLSMEnable.glEnable(GL11C.GL_SCISSOR_TEST);
+            GLSMBlend.glClearColor(-7.0f, 3.0f, 0.0f, 1.0f);
+            GLSMFramebuffer.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+
+            GLSMFramebuffer.glReadBuffer(GL30C.GL_COLOR_ATTACHMENT0);
+            var values = stack.mallocFloat(8);
+            GLSMFramebuffer.glReadPixels(0, 0, 2, 1, GL11C.GL_RGBA, GL11C.GL_FLOAT, values);
+            assertEquals(-7.0f, values.get(0));
+            assertEquals(3.0f, values.get(1));
+            assertEquals(0.25f, values.get(4));
+            assertEquals(0.5f, values.get(5));
+            GLSMFramebuffer.glReadBuffer(GL30C.GL_COLOR_ATTACHMENT1);
+            assertEquals(0x00ff00ff, readPixel(0, 0));
+            assertNoDriverError();
+        } finally {
+            GLSMEnable.glDisable(GL11C.GL_SCISSOR_TEST);
+            GLSMBlend.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            GLSMFramebuffer.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+            attachments.destroy();
+            GLSMTextures.glDeleteTextures(normalized);
+            floating.delete();
         }
     }
 

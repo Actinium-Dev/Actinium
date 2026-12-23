@@ -75,7 +75,7 @@ public class ShadowRenderTargets {
 		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
 		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
 
-		this.translucentDepthDirty = true;
+		this.translucentDepthDirty = !RenderSystem.isGLES();
 	}
 
 	private void create(int index) {
