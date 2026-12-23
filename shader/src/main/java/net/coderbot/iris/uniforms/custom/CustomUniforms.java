@@ -242,6 +242,10 @@ public class CustomUniforms implements FunctionContext {
 		locationMap.put(pass, locationMap.remove(holder));
 	}
 
+	public void removePass(Object pass) {
+		locationMap.remove(pass);
+	}
+
 	public void mapPassLike(Object existingPass, Object pass) {
 		final ProgramBindings uniforms = locationMap.get(existingPass);
 		if (uniforms != null) locationMap.put(pass, uniforms);

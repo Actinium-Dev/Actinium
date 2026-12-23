@@ -104,11 +104,15 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.hasOverrides = bufferBlendOverrides != null && !bufferBlendOverrides.isEmpty();
         this.customUniforms = customUniforms;
 
-        final ProgramUniforms.Builder builder = pipeline.initUniforms(handle);
-        customUniforms.mapholderToPass(builder, this);
-        this.irisProgramUniforms = builder.buildUniforms();
         this.irisProgramSamplers = isShadowPass ? pipeline.initShadowSamplers(handle) : pipeline.initTerrainSamplers(handle);
         this.irisProgramImages = isShadowPass ? pipeline.initShadowImages(handle) : pipeline.initTerrainImages(handle);
+        final ProgramUniforms.Builder builder = pipeline.initUniforms(handle);
+        this.irisProgramUniforms = builder.buildUniforms();
+        customUniforms.mapholderToPass(builder, this);
+    }
+
+    void deleteUniformBindings() {
+        customUniforms.removePass(this);
     }
 
     @Override
