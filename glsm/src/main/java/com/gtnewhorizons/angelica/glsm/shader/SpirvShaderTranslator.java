@@ -80,7 +80,7 @@ public final class SpirvShaderTranslator {
             return null;
         }
 
-        final SpirvCompiler.Options options = SpirvCompiler.Options.openGL();
+        final SpirvCompiler.Options options = SpirvCompiler.Options.forGlesTranslation();
         try {
             final Layout layout = new Layout();
             final String prepared = layout.prepare(source, shaderKind, debugName, options);
