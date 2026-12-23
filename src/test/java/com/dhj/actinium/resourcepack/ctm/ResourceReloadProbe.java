@@ -19,6 +19,7 @@ import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.client.model.ModelLoader;
 import net.minecraftforge.client.model.ModelLoaderRegistry;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Proxy;
@@ -34,17 +35,21 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 public final class ResourceReloadProbe {
-    public static void main(String[] args) throws Exception {
-        Bootstrap.register();
-        var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
-        var folder = Path.of(".").toAbsolutePath().toFile();
-        new Minecraft(new GameConfiguration(
+    static GameConfiguration configuration(File folder) {
+        return new GameConfiguration(
                 new GameConfiguration.UserInformation(new Session("Test", "0", "", "legacy"),
                         new PropertyMap(), new PropertyMap(), Proxy.NO_PROXY),
                 new GameConfiguration.DisplayInformation(64, 64, false, false),
                 new GameConfiguration.FolderInformation(folder, folder, folder, null),
                 new GameConfiguration.GameInformation(false, "1.12.2", "release"),
-                new GameConfiguration.ServerInformation(null, 0))) {
+                new GameConfiguration.ServerInformation(null, 0));
+    }
+
+    public static void main(String[] args) throws Exception {
+        Bootstrap.register();
+        var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
+        var folder = Path.of(".").toAbsolutePath().toFile();
+        new Minecraft(configuration(folder)) {
             @Override public IResourceManager getResourceManager() { return resources; }
         };
         Path models = Files.createDirectories(Path.of("assets/test/models/block"));

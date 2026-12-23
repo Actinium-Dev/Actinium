@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.dhj.actinium.test.ctm.fixture",
+  "mixins": ["MeshModPresence"],
+  "injectors": {"defaultRequire": 1}
+}

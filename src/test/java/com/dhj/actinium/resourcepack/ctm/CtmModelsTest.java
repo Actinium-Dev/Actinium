@@ -735,8 +735,12 @@ class CtmModelsTest {
         var item = snapshot.itemModel(plain);
         var result = item.getQuads(null, null, 0);
         assertEquals(3, result.size());
+        assertEquals(faces.getFirst().getFace(), result.getFirst().getFace());
+        assertEquals(faces.getFirst().getTintIndex(), result.getFirst().getTintIndex());
         assertUvBounds(result.getFirst(), 0, 8, 0, 8);
         assertSame(missing, result.get(1));
+        assertEquals(faces.getLast().getFace(), result.getLast().getFace());
+        assertEquals(faces.getLast().getTintIndex(), result.getLast().getTintIndex());
         assertUvBounds(result.getLast(), 0, 8, 0, 8);
         assertSame(result.getLast(), item.getQuads(null, null, 0).getLast());
     }
