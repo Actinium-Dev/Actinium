@@ -32,6 +32,8 @@
     "features.iris.ModelRendererIrisMixin",
     "features.iris.ParticleItemPickupIrisMixin",
     "features.iris.ParticleManagerCullingMixin",
+    "features.iris.ParticleIdMixin",
+    "features.iris.ParticleDiggingIdMixin",
     "features.iris.ParticleManagerIrisMixin",
     "features.iris.RenderDragonIrisMixin",
     "features.iris.RenderGlobalIrisMixin",

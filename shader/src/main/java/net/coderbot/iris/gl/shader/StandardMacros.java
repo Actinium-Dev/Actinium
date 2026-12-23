@@ -120,6 +120,7 @@ public class StandardMacros {
 			define(standardDefines, "IRIS_VERSION", "11004");
 		}
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
+		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");

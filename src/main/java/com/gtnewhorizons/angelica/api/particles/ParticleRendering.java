@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.api.particles;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.rendering.particles.ParticleIds;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
@@ -14,7 +15,9 @@ import java.util.Objects;
 /** Particle billboard scaling and shader pack draws outside the particle manager. */
 public final class ParticleRendering {
     private static volatile RenderScale[] sources = new RenderScale[0];
-    private static final ObjectArrayList<PassOverride> draws = new ObjectArrayList<>();
+    private static final ObjectArrayList<DrawScope> draws = new ObjectArrayList<>();
+
+    private record DrawScope(PassOverride pass, boolean savedMaterial) {}
 
     private ParticleRendering() {}
 
@@ -89,8 +92,23 @@ public final class ParticleRendering {
     static int beginParticleDraw(boolean shaderPackInUse) {
         final PassOverride pass = shaderPackInUse
             ? PassOverride.of(null, Boolean.FALSE, WorldRenderingPhase.PARTICLES) : null;
-        if (pass != null) pass.apply();
-        draws.add(pass);
+        final boolean savedMaterial = pass != null && ParticleIds.push();
+        boolean applied = false;
+        try {
+            if (pass != null) {
+                pass.apply();
+                applied = true;
+                if (savedMaterial) ParticleIds.bind(0);
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (applied) pass.clear();
+            } finally {
+                ParticleIds.pop(savedMaterial);
+            }
+            throw failure;
+        }
+        draws.add(new DrawScope(pass, savedMaterial));
         return draws.size() - 1;
     }
 
@@ -100,8 +118,14 @@ public final class ParticleRendering {
         if (token < 0 || token != draws.size() - 1) {
             throw new IllegalStateException("Expected the innermost particle draw, got token " + token);
         }
-        final PassOverride pass = draws.pop();
-        if (pass != null) pass.clear();
+        final DrawScope scope = draws.pop();
+        if (scope.pass() != null) {
+            try {
+                scope.pass().clear();
+            } finally {
+                ParticleIds.pop(scope.savedMaterial());
+            }
+        }
     }
 
     private static void requireRenderThread() {
