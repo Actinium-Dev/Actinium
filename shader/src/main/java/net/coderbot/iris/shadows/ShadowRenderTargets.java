@@ -1,6 +1,8 @@
 package net.coderbot.iris.shadows;
 
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
@@ -86,6 +88,7 @@ public class ShadowRenderTargets {
 		targets[index] = RenderTarget.builder()
 			.setDimensions(resolution, resolution)
 			.setInternalFormat(settings.getFormat())
+			.setNearestFiltering(settings.getNearest())
 			.setPixelFormat(settings.getFormat().getPixelFormat()).build();
 		formats[index] = settings.getFormat();
 
@@ -105,6 +108,33 @@ public class ShadowRenderTargets {
 	public RenderTarget getOrCreate(int index) {
 		createIfEmpty(index);
 		return targets[index];
+	}
+
+	public void generateMainColorMipmaps() {
+		for (int index = 0; index < targets.length; index++) {
+			if (shadowDirectives.getColorSamplingSettings().get(index).getMipmap()) {
+				generateColorMipmaps(index, false);
+			}
+		}
+	}
+
+	void generateColorMipmaps(int index, boolean readFromAlt) {
+		RenderTarget target = targets[index];
+		if (target == null || target.getInternalFormat().getPixelFormat().isInteger()) {
+			return;
+		}
+
+		int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
+		int minFilter = shadowDirectives.getColorSamplingSettings().get(index).getNearest()
+			? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_LINEAR;
+		DeferredTextureBinding.consume();
+		int previousTexture = GLSMTextures.getBoundTextureForServerState();
+		try {
+			RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
+			RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
+		} finally {
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+		}
 	}
 
 	// TODO: Actually flip. This is required for shadow composites!

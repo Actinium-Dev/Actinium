@@ -52,9 +52,9 @@ public class RenderTarget {
             this.altTexture = textures.get(1);
         }
 
-		boolean isPixelFormatInteger = builder.internalFormat.getPixelFormat().isInteger();
-		setupTexture(mainTexture, builder.width, builder.height, !isPixelFormatInteger);
-		setupTexture(altTexture, builder.width, builder.height, !isPixelFormatInteger);
+		boolean allowsLinear = !builder.nearestFiltering && !internalFormat.getPixelFormat().isInteger();
+		setupTexture(mainTexture, builder.width, builder.height, allowsLinear);
+		setupTexture(altTexture, builder.width, builder.height, allowsLinear);
 
 		// Clean up after ourselves
 		// This is strictly defensive to ensure that other buggy code doesn't tamper with our textures
@@ -127,6 +127,7 @@ public class RenderTarget {
 		private int height = 0;
 		private PixelFormat format = PixelFormat.RGBA;
 		private PixelType type = PixelType.UNSIGNED_BYTE;
+		private boolean nearestFiltering;
 
 		private Builder() {
 			// No-op
@@ -162,6 +163,11 @@ public class RenderTarget {
 		public Builder setPixelType(PixelType pixelType) {
 			this.type = pixelType;
 
+			return this;
+		}
+
+		public Builder setNearestFiltering(boolean nearestFiltering) {
+			this.nearestFiltering = nearestFiltering;
 			return this;
 		}
 

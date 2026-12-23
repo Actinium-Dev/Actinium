@@ -35,7 +35,6 @@ import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
-import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -51,7 +50,6 @@ import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
@@ -177,41 +175,6 @@ public class ShadowCompositeRenderer {
         GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
     }
 
-    private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-        if (target == null) {
-            return;
-        }
-
-        int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
-
-        // TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-        // (since the last mipmap was generated)
-        //
-        // NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-        // behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-        // program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-        // sampling mode is always reset between frames, so this only persists after the first program to use
-        // mipmapping on this buffer.
-        //
-        // Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-        // unlikely that this issue occurs in practice with most shader packs.
-        RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-        RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, target.getInternalFormat().getPixelFormat().isInteger() ? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_LINEAR);
-    }
-
-    private static void resetRenderTarget(RenderTarget target) {
-        // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
-        // elsewhere.
-
-        int filter = GL11.GL_LINEAR;
-        if (target.getInternalFormat().getPixelFormat().isInteger()) {
-            filter = GL11.GL_NEAREST;
-        }
-
-        RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-        RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-    }
-
     public IntSet getFlippedAtLeastOnceFinal() {
         return this.flippedAtLeastOnceFinal;
     }
@@ -249,7 +212,7 @@ public class ShadowCompositeRenderer {
                         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
                         for (int index : renderPass.mipmappedBuffers) {
-                            setupMipmapping(renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                            renderTargets.generateColorMipmaps(index, renderPass.stageReadsFromAlt.contains(index));
                         }
                     }
 
@@ -293,13 +256,6 @@ public class ShadowCompositeRenderer {
 
         ProgramUniforms.clearActiveUniforms();
         ProgramSamplers.clearActiveSamplers();
-
-        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            // Reset mipmapping states at the end of the frame.
-            if (renderTargets.get(i) != null) {
-                resetRenderTarget(renderTargets.get(i));
-            }
-        }
 
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
     }
