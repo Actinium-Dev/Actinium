@@ -154,7 +154,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
     public BufferBuilder getBufferForLayer(BlockRenderLayer layer) {
         var builder = this.worldRenderers[layer.ordinal()];
         if (builder == null) {
-            builder = new ChunkBufferBuilder(131072, this, layer);
+            builder = new ChunkBufferBuilder(this, layer);
             this.worldRenderers[layer.ordinal()] = builder;
         }
         if (!this.usedWorldRenderers[layer.ordinal()]) {
