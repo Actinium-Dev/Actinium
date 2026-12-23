@@ -7,6 +7,7 @@ import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import org.joml.Vector4f;
 
 import java.util.Optional;
+import java.util.Set;
 
 public class PackShadowDirectives {
 	public static final int MAX_SHADOW_COLOR_BUFFERS_IRIS = 8;
@@ -205,6 +206,12 @@ public class PackShadowDirectives {
 		return colorSamplingSettings;
 	}
 
+	void setGlesImageTargets(Set<String> imageNames) {
+		for (int i = 0; i < colorSamplingSettings.size(); i++) {
+			colorSamplingSettings.get(i).glesStorageImage = imageNames.contains("shadowcolorimg" + i);
+		}
+	}
+
 	public void acceptDirectives(DirectiveHolder directives) {
 		directives.acceptCommentIntDirective("SHADOWRES", resolution -> this.resolution = resolution);
 		directives.acceptConstIntDirective("shadowMapResolution", resolution -> this.resolution = resolution);
@@ -395,6 +402,7 @@ public class PackShadowDirectives {
 		 * The internal format to use for the color buffer.
 		 */
 		private InternalTextureFormat format;
+		private boolean glesStorageImage;
 
 		public SamplingSettings() {
 			mipmap = false;
@@ -429,7 +437,11 @@ public class PackShadowDirectives {
 		}
 
 		public boolean getNearest() {
-			return this.nearest;
+			return nearest || (glesStorageImage && !format.getGlesImageFormat().allowsLinearFiltering());
+		}
+
+		public boolean isGlesStorageImage() {
+			return glesStorageImage;
 		}
 
 		public boolean getClear() {

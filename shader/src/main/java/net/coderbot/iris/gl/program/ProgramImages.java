@@ -4,12 +4,17 @@ import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageBinding;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import org.lwjgl.opengl.ARBShaderImageLoadStore;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.system.MemoryStack;
 
+import java.nio.IntBuffer;
 import java.util.function.IntSupplier;
 
 public class ProgramImages {
@@ -49,6 +54,8 @@ public class ProgramImages {
 	public static final class Builder implements ImageHolder {
 		private final int program;
 		private final ImmutableList.Builder<ImageBinding> images;
+		private final boolean gles;
+		private Int2ObjectOpenHashMap<InternalTextureFormat> linkedImageFormats;
         private final ObjectArrayList<GlUniform1iCall> calls;
 		private int nextImageUnit;
 		private final int maxImageUnits;
@@ -56,6 +63,7 @@ public class ProgramImages {
 		private Builder(int program) {
 			this.program = program;
 			this.images = ImmutableList.builder();
+			this.gles = RenderSystem.isGLES();
             this.calls = new ObjectArrayList<>();
 			this.nextImageUnit = 0;
 			this.maxImageUnits = ImageLimits.get().getMaxImageUnits();
@@ -63,19 +71,26 @@ public class ProgramImages {
 
 		@Override
 		public boolean hasImage(String name) {
-			return GLSMPrograms.glGetUniformLocation(program, name) != -1;
+			return getImageLocation(name) != -1;
+		}
+
+		private int getImageLocation(String name) {
+			int location = GLSMPrograms.glGetUniformLocation(program, name);
+			if (location == -1 && gles) {
+				return GLSMPrograms.glGetUniformLocation(program, ImageBinding.readAlias(name));
+			}
+			return location;
 		}
 
 		@Override
 		public void addTextureImage(IntSupplier textureID, InternalTextureFormat internalFormat, String name) {
-			int location = GLSMPrograms.glGetUniformLocation(program, name);
-
+			int location = getImageLocation(name);
 			if (location == -1) {
 				return;
 			}
 
 			// ESSL image units are fixed at link time. glUniform1i rejects image uniforms.
-			int unit = RenderSystem.isGLES() ? GLStateManager.glGetUniformi(program, location) : nextImageUnit;
+			int unit = gles ? GLStateManager.glGetUniformi(program, location) : nextImageUnit;
 			if (unit >= maxImageUnits) {
 				if (maxImageUnits == 0) {
 					throw new IllegalStateException("Image units are not supported on this platform, but a shader" +
@@ -90,10 +105,47 @@ public class ProgramImages {
 				internalFormat = InternalTextureFormat.RGBA8;
 			}
 
+			// GLES immutable image formats are compatible by texel size.
+			if (gles && (internalFormat == InternalTextureFormat.R32F
+					|| internalFormat == InternalTextureFormat.R32I || internalFormat == InternalTextureFormat.R32UI)) {
+				if (linkedImageFormats == null) {
+					linkedImageFormats = readLinkedImageFormats();
+				}
+				internalFormat = linkedImageFormats.getOrDefault(location, internalFormat);
+			}
+
 			images.add(new ImageBinding(unit, internalFormat.getGlFormat(), textureID));
-			if (!RenderSystem.isGLES()) {
+			if (!gles) {
 				calls.add(new GlUniform1iCall(location, nextImageUnit++));
 			}
+		}
+
+		private Int2ObjectOpenHashMap<InternalTextureFormat> readLinkedImageFormats() {
+			int count = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
+			int maxLength = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
+			var formats = new Int2ObjectOpenHashMap<InternalTextureFormat>();
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				IntBuffer sizeType = stack.mallocInt(2);
+				for (int index = 0; index < count; index++) {
+					String name = RenderSystem.getActiveUniform(program, index, maxLength, sizeType);
+					InternalTextureFormat format = switch (sizeType.get(1)) {
+						case ARBShaderImageLoadStore.GL_IMAGE_2D, ARBShaderImageLoadStore.GL_IMAGE_3D -> InternalTextureFormat.R32F;
+						case ARBShaderImageLoadStore.GL_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_INT_IMAGE_3D -> InternalTextureFormat.R32I;
+						case ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_3D -> InternalTextureFormat.R32UI;
+						default -> null;
+					};
+					if (format == null) continue;
+
+					String arrayName = name.endsWith("[0]") ? name.substring(0, name.length() - 3) : name;
+					int size = sizeType.get(0);
+					for (int element = 0; element < size; element++) {
+						String elementName = element == 0 ? name : arrayName + "[" + element + "]";
+						int location = GLSMPrograms.glGetUniformLocation(program, elementName);
+						if (location != -1) formats.put(location, format);
+					}
+				}
+			}
+			return formats;
 		}
 
 		public ProgramImages build() {

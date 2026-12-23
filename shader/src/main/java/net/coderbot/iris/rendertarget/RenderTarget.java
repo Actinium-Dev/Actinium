@@ -21,6 +21,7 @@ public class RenderTarget {
 	@Getter
     private final InternalTextureFormat internalFormat;
 	private final PixelFormat format;
+	private final PixelFormat glesImageSampleFormat;
 	private final PixelType type;
 	@Getter
     private int width;
@@ -38,6 +39,7 @@ public class RenderTarget {
 
 		this.internalFormat = builder.internalFormat;
 		this.format = builder.format;
+		this.glesImageSampleFormat = builder.glesImageSampleFormat;
 		this.type = builder.type;
 
 		createTextures(builder.width, builder.height);
@@ -47,7 +49,7 @@ public class RenderTarget {
 		try (MemoryStack stack = stackPush()) {
 			IntBuffer textures = stack.mallocInt(2);
 			GLSMTextures.glGenTextures(textures);
-			boolean allowsLinear = !internalFormat.getPixelFormat().isInteger();
+			boolean allowsLinear = internalFormat.allowsLinearFiltering();
 			try {
 				setupTexture(textures.get(0), width, height, allowsLinear);
 				setupTexture(textures.get(1), width, height, allowsLinear);
@@ -66,9 +68,11 @@ public class RenderTarget {
 
 	private void setupTexture(int texture, int width, int height, boolean allowsLinear) {
 		if (RenderSystem.isGLES()) {
-			// A pack may use either side as a storage image and generate mipmaps after a flip.
 			int levels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
 			RenderSystem.textureStorage2D(texture, GL11.GL_TEXTURE_2D, levels, internalFormat.getGlFormat(), width, height);
+			if (glesImageSampleFormat != null) {
+				glesImageSampleFormat.swizzleWidenedTexture(texture, GL11.GL_TEXTURE_2D, internalFormat.getPixelFormat());
+			}
 		} else {
 			resizeTexture(texture, width, height);
 		}
@@ -140,6 +144,7 @@ public class RenderTarget {
 		private int width = 0;
 		private int height = 0;
 		private PixelFormat format = PixelFormat.RGBA;
+		private PixelFormat glesImageSampleFormat;
 		private PixelType type = PixelType.UNSIGNED_BYTE;
 
 		private Builder() {}
@@ -147,6 +152,13 @@ public class RenderTarget {
 		public Builder setInternalFormat(InternalTextureFormat format) {
 			this.internalFormat = format;
 
+			return this;
+		}
+
+		public Builder setGlesImageFormat(InternalTextureFormat requestedFormat) {
+			this.internalFormat = requestedFormat.getGlesImageFormat();
+			this.format = internalFormat.getPixelFormat();
+			this.glesImageSampleFormat = requestedFormat.getPixelFormat();
 			return this;
 		}
 

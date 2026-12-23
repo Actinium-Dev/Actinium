@@ -14,6 +14,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
@@ -21,6 +22,7 @@ import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.util.ReadOnlyIntMaps;
 import org.joml.Vector2i;
 
+import java.util.Map;
 import java.util.Optional;
 
 public class PackDirectives {
@@ -61,6 +63,7 @@ public class PackDirectives {
 
 	@Getter private final PackRenderTargetDirectives renderTargetDirectives;
 	@Getter private final PackShadowDirectives shadowDirectives;
+	@Getter private Map<String, InternalTextureFormat> glesImageFormats = Map.of();
 
     private PackDirectives(IntSet supportedRenderTargets, PackShadowDirectives packShadowDirectives) {
 		noiseTextureResolution = 256;
@@ -123,6 +126,12 @@ public class PackDirectives {
 		particleRenderingSettings = directives.particleRenderingSettings;
 		textureMap = directives.textureMap;
 		bufferObjects = directives.bufferObjects;
+		glesImageFormats = directives.glesImageFormats;
+	}
+
+	void setGlesImageFormats(Map<String, InternalTextureFormat> formats) {
+		glesImageFormats = Map.copyOf(formats);
+		shadowDirectives.setGlesImageTargets(glesImageFormats.keySet());
 	}
 
     public boolean underwaterOverlay() {

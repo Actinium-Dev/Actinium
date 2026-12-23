@@ -64,6 +64,11 @@ public class ShadowRenderTargets {
 		fullClearRequired = true;
 
 		createIfEmpty(0);
+		if (RenderSystem.isGLES()) {
+			for (int i = 1; i < targets.length; i++) {
+				if (shadowDirectives.getColorSamplingSettings().get(i).isGlesStorageImage()) createIfEmpty(i);
+			}
+		}
 
 		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
 
@@ -80,12 +85,15 @@ public class ShadowRenderTargets {
 
 		PackShadowDirectives.SamplingSettings settings = shadowDirectives.getColorSamplingSettings().get(index);
 		InternalTextureFormat format = settings.getFormat();
-		if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
-		targets[index] = RenderTarget.builder()
-			.setDimensions(resolution, resolution)
-			.setInternalFormat(format)
-			.setPixelFormat(format.getPixelFormat()).build();
-		formats[index] = format;
+		var target = RenderTarget.builder().setDimensions(resolution, resolution);
+		if (RenderSystem.isGLES() && settings.isGlesStorageImage()) {
+			target.setGlesImageFormat(format);
+		} else {
+			if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
+			target.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
+		}
+		targets[index] = target.build();
+		formats[index] = targets[index].getInternalFormat();
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);

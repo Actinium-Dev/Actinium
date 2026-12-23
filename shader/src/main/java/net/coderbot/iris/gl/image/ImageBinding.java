@@ -6,6 +6,11 @@ import org.lwjgl.opengl.GL15;
 import java.util.function.IntSupplier;
 
 public class ImageBinding {
+	/** ESSL read alias of a storage image with separate read and write declarations. */
+	public static String readAlias(String name) {
+		return "iris_read_" + name;
+	}
+
 	private final int imageUnit;
 	private final int internalFormat;
 	private final IntSupplier textureID;

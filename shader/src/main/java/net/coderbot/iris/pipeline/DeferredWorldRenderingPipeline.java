@@ -567,6 +567,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
                 programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
+                renderTargets, this::getFlippedDuringShadow,
                 ssboHolder,
                 customTextureManager.getNoiseTexture(), updateNotifier,
                 customTextureManager.getCustomTextureIdMap(TextureStage.SHADOWCOMP),
@@ -786,7 +787,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private static Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>
     submitAttributeTransforms(ProgramFallbackResolver resolver, ProgramId[] ids, Instancing instancing, Map<String, Boolean> mvBuiltinsMemo) {
-        final boolean instanced = instancing != Instancing.NONE;
         final boolean matrixInstanced = instancing.hasInstanceHead();
         final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> futures = new Object2ObjectOpenHashMap<>();
         final Set<String> processedSourceNames = new ObjectOpenHashSet<>();
@@ -800,7 +800,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 Iris.logger.info("Projected shadow variant: {} uses geometry or tessellation stages", source.getName());
                 continue;
             }
-            final String vertexSource = source.getVertexSource().orElse(null);
             for (InputAvailability avail : id.getGroup() == ProgramGroup.Shadow ? SHADOW_INPUTS_ONLY : INPUT_AVAILABILITIES) {
                 Pair<String, InputAvailability> key = Pair.of(source.getName(), avail);
                 futures.put(key, Iris.ShaderTransformExecutor.submitTracked(() -> {
@@ -815,13 +814,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     })) {
                         return null;
                     }
-                    final String geometry = source.getGeometrySource().orElse(null);
-                    final String tessControl = source.getTessControlSource().orElse(null);
-                    final String tessEval = source.getTessEvalSource().orElse(null);
-                    final String fragment = source.getFragmentSource().orElse(null);
-                    return instanced
-                        ? TransformPatcher.patchAttributesInstanced(vertexSource, geometry, tessControl, tessEval, fragment, avail, instancing)
-                        : TransformPatcher.patchAttributes(vertexSource, geometry, tessControl, tessEval, fragment, avail);
+                    return TransformPatcher.patchAttributes(source, avail, instancing, false);
                 }));
             }
         }
@@ -878,14 +871,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private static CompletableFuture<Map<PatchShaderType, String>> submitCompositeTransform(ProgramSource source, TextureStage stage,
                                                                                             Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
-        return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchComposite(
-            source.getVertexSource().orElse(null),
-            source.getGeometrySource().orElse(null),
-            source.getTessControlSource().orElse(null),
-            source.getTessEvalSource().orElse(null),
-            source.getFragmentSource().orElse(null),
-            stage,
-            textureMap));
+        return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchComposite(source, stage, textureMap));
     }
 
     private RenderTargets getRenderTargets() {
@@ -1250,13 +1236,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 
 		if (transformed == null) {
-			transformed = TransformPatcher.patchAttributes(
-				source.getVertexSource().orElseThrow(NullPointerException::new),
-				source.getGeometrySource().orElse(null),
-				source.getTessControlSource().orElse(null),
-				source.getTessEvalSource().orElse(null),
-				source.getFragmentSource().orElseThrow(NullPointerException::new),
-				transformAvailability);
+			transformed = TransformPatcher.patchAttributes(source, transformAvailability, Instancing.NONE, false);
 		}
 
 		String vertex = transformed.get(PatchShaderType.VERTEX);
@@ -1609,9 +1589,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 		final String name = source.getName() + key.kind().variantSuffix + "_clipped";
 		try {
-			final Map<PatchShaderType, String> transformed = TransformPatcher.patchAttributesInstanced(
-				source.getVertexSource().orElseThrow(), null, null, null, source.getFragmentSource().orElseThrow(),
-				key.transformAvailability(), key.kind(), true);
+			final Map<PatchShaderType, String> transformed = TransformPatcher.patchAttributes(
+				source, key.transformAvailability(), key.kind(), true);
 			return linkVariant(name, transformed, key.availability(), key.shadow());
 		} catch (RuntimeException e) {
 			Iris.logger.warn("Clip plane variant failed for {}; using the unclipped program", name, e);
@@ -1718,11 +1697,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		forEachInstancingTarget(table, (pass, kind) -> pass.instancedVariant(kind));
     }
 
+    private IntSet getFlippedDuringShadow() {
+        return (shouldRenderPrepareBeforeShadow || hasRenderedPreparePass) ? flippedAfterPrepare : flippedBeforeShadow;
+    }
+
     private void wireGbufferResources(SamplerHolder samplers, ImageHolder images, InputAvailability availability, boolean shadow) {
         final Supplier<IntSet> flipped;
 
         if (shadow) {
-            flipped = () -> ((shouldRenderPrepareBeforeShadow || hasRenderedPreparePass) ? flippedAfterPrepare : flippedBeforeShadow);
+            flipped = this::getFlippedDuringShadow;
         } else {
             flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
         }
@@ -1759,8 +1742,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             if (shadowRenderTargets != null) {
                 IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-                IrisImages.addShadowColorImages(images, shadowRenderTargets, null);
             }
+        }
+        if (IrisImages.hasShadowImages(images)) {
+            IrisImages.addShadowColorImages(images, shadowTargetsSupplier.get(), null);
         }
     }
 
@@ -2480,7 +2465,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 ProgramBuilder builder;
 
                 try {
-                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+                    String transformed = TransformPatcher.patchCompute(source,
                         TextureStage.GBUFFERS_AND_SHADOW, getTextureMap(), renderTargets);
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
@@ -2514,8 +2499,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
                     if (shadowRenderTargets != null) {
                         IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-                        IrisImages.addShadowColorImages(builder, shadowRenderTargets, null);
                     }
+                }
+                if (IrisImages.hasShadowImages(builder)) {
+                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
                 }
 
                 IrisImages.addCustomImages(builder, customImages);
@@ -2542,7 +2529,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 ProgramBuilder builder;
 
                 try {
-                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+                    String transformed = TransformPatcher.patchCompute(source,
                         TextureStage.SETUP, getTextureMap(), renderTargets);
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
@@ -2572,8 +2559,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
                     if (shadowRenderTargets != null) {
                         IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-                        IrisImages.addShadowColorImages(builder, shadowRenderTargets, null);
                     }
+                }
+                if (IrisImages.hasShadowImages(builder)) {
+                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
                 }
 
                 programs[i] = builder.buildCompute();
@@ -2895,7 +2884,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	}
 
 	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source) {
-		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), source.getFragmentSource().orElse(null)));
+		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source));
 	}
 
 	@SafeVarargs

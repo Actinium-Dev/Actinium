@@ -268,7 +268,7 @@ public class CompositeRenderer {
             }
         }
 
-        return TransformPatcher.patchComposite(source.getVertexSource().orElseThrow(NullPointerException::new), source.getGeometrySource().orElse(null), source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElseThrow(NullPointerException::new), this.textureStage, pipeline != null ? pipeline.getTextureMap() : null);
+        return TransformPatcher.patchComposite(source, textureStage, pipeline != null ? pipeline.getTextureMap() : null);
     }
 
     // TODO: Don't just copy this from DeferredWorldRenderingPipeline
@@ -310,6 +310,8 @@ public class CompositeRenderer {
 
         if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
             IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+        }
+        if (IrisImages.hasShadowImages(builder)) {
             IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
         }
 
@@ -454,10 +456,7 @@ public class CompositeRenderer {
 		// unlikely that this issue occurs in practice with most shader packs.
 		RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
 
-		int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
-		if (target.getInternalFormat().getPixelFormat().isInteger()) {
-			filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
-		}
+		int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
 
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
@@ -487,6 +486,8 @@ public class CompositeRenderer {
 
 		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
 			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+		}
+		if (IrisImages.hasShadowImages(builder)) {
 			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 		}
 
@@ -508,7 +509,7 @@ public class CompositeRenderer {
 				ProgramBuilder builder;
 
 				try {
-					String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+					String transformed = TransformPatcher.patchCompute(source,
 						this.textureStage, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
 					PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
 					builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
@@ -535,6 +536,8 @@ public class CompositeRenderer {
 
 				if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
 					IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+				}
+				if (IrisImages.hasShadowImages(builder)) {
 					IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 				}
 

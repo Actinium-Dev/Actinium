@@ -34,6 +34,7 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.image.GlImage;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
@@ -45,11 +46,16 @@ import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
+import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.shaderpack.PackDirectivesFixtures;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.minecraftforge.common.ForgeEarlyConfig;
 import org.joml.Matrix4f;
@@ -79,10 +85,12 @@ import org.lwjgl.opengl.SharedDrawable;
 import org.lwjgl.sdl.SDLVideo;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
+import org.mockito.MockMakers;
 
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -95,6 +103,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.system.MemoryUtil.memAddress;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class GlesIntegrationTest {
     private static final int SIZE = 64;
@@ -650,7 +660,29 @@ class GlesIntegrationTest {
 
     @Test
     void computeWritesFollowRenderTargetFlipsAndResizedFramebufferAttachments() {
-        var directives = PackDirectivesFixtures.colortex0();
+        var sources = Map.of(
+            "/composite.vsh", FULLSCREEN_VERTEX,
+            "/composite.fsh", """
+                #version 430 core
+                const int colortex0Format = RG16F;
+                void main() {}
+                """,
+            "/setup.csh", """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                coherent uniform image2D colorimg0;
+                layout(rgba8) writeonly uniform image2D sourceImage;
+                void main() {
+                    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                    imageStore(colorimg0, p, vec4(0.0, 1.0, 1.0, 0.0));
+                    memoryBarrierImage();
+                    imageStore(sourceImage, p, imageLoad(colorimg0, p));
+                }
+                """);
+        var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> sources.get(path.getPathString()),
+            ShaderProperties.empty(), pack);
+        var directives = programs.getPackDirectives();
         var format = DepthBufferFormat.DEPTH24_STENCIL8;
         var depth = new DepthTexture(SIZE, SIZE, format);
         var resizedDepth = new DepthTexture(SIZE + 3, SIZE - 5, format);
@@ -662,17 +694,7 @@ class GlesIntegrationTest {
         var flipped = new IntOpenHashSet();
         var input = new GlImage.Relative("sourceImage", null, InternalTextureFormat.RGBA8.getPixelFormat(),
             InternalTextureFormat.RGBA8, PixelType.UNSIGNED_BYTE, true, 1.0f, 1.0f, SIZE, SIZE);
-        var source = TransformPatcher.patchCompute("color_write", """
-            #version 430 core
-            layout(local_size_x = 1) in;
-            writeonly uniform image2D colorimg0;
-            layout(rgba8) writeonly uniform image2D sourceImage;
-            void main() {
-                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-                imageStore(colorimg0, p, vec4(0.0, 1.0, 1.0, 1.0));
-                imageStore(sourceImage, p, vec4(1.0, 0.0, 0.0, 1.0));
-            }
-            """, TextureStage.COMPOSITE_AND_FINAL, null, targets);
+        var source = TransformPatcher.patchCompute(programs.getSetup()[0], TextureStage.SETUP, null, targets);
         var builder = ProgramBuilder.beginCompute("color_write", source, IntSets.EMPTY_SET);
         builder.addTextureImage(input::getId, input.getInternalFormat(), input.getName());
         IrisImages.addRenderTargetImages(builder, () -> flipped, targets);
@@ -701,9 +723,9 @@ class GlesIntegrationTest {
                     assertNoDriverError();
                     RenderSystem.dispatchCompute(width, height, 1);
                     RenderSystem.memoryBarrier(GL42C.GL_FRAMEBUFFER_BARRIER_BIT | GL42C.GL_TEXTURE_UPDATE_BARRIER_BIT);
-                    assertEquals(0x00ffffff, readPixel(width - 1, height - 1));
+                    assertEquals(0x00ffff00, readPixel(width - 1, height - 1));
                     inputRead.bindAsReadBuffer();
-                    assertEquals(0xff0000ff, readPixel(width - 1, height - 1));
+                    assertEquals(0x00ff00ff, readPixel(width - 1, height - 1));
                     RenderSystem.generateMipmaps(destination.getColorAttachment(0), GL11C.GL_TEXTURE_2D);
                     GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, destination.getColorAttachment(0));
                     assertEquals(width, GLSMTextures.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_TEXTURE_WIDTH));
@@ -720,6 +742,120 @@ class GlesIntegrationTest {
             input.delete();
             resizedDepth.destroy();
             depth.destroy();
+        }
+    }
+
+    @Test
+    void storageImagesPreserveValuesThroughGlesFormatConversion() {
+        var tableFormat = InternalTextureFormat.RG32UI;
+        var voxelFormat = InternalTextureFormat.RG16F;
+        var table = new GlImage("table", null, TextureType.TEXTURE_1D, tableFormat.getPixelFormat(), tableFormat,
+            PixelType.UNSIGNED_INT, true, 4, 1, 1);
+        var voxels = new GlImage("voxels", null, TextureType.TEXTURE_3D, voxelFormat.getPixelFormat(), voxelFormat,
+            PixelType.FLOAT, true, 2, 2, 2);
+        var result = new GlImage("result", null, TextureType.TEXTURE_2D, InternalTextureFormat.RGBA8.getPixelFormat(),
+            InternalTextureFormat.RGBA8, PixelType.UNSIGNED_BYTE, true, 1, 1, 1);
+        var scalar = new GlImage("scalar", null, TextureType.TEXTURE_2D, InternalTextureFormat.R32F.getPixelFormat(),
+            InternalTextureFormat.R32F, PixelType.FLOAT, true, 1, 1, 1);
+        RwImageStoreExtractor.setActiveCustomImages(Map.of(voxels.getName(), new ImageInformation(voxels.getName(), null,
+            voxels.getTarget(), voxelFormat.getPixelFormat(), voxelFormat, PixelType.FLOAT, 2, 2, 2, true, false, 1, 1)));
+        try {
+            String source = TransformPatcher.patchCompute("image_formats", """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                layout(rg32ui, binding = 2) coherent restrict uniform uimage1D table;
+                layout(binding = 2) coherent uniform image3D voxels;
+                layout(r32ui) uniform uimage2D scalar;
+                layout(rgba8) writeonly uniform image2D result;
+                void main() {
+                    imageStore(table, 3, uvec4(4u, 7u, 14u, 0u));
+                    imageStore(voxels, ivec3(1), vec4(0.25, 0.5, 0.75, 0.0));
+                    memoryBarrierImage();
+                    bool tableOk = all(equal(imageLoad(table, 3), uvec4(4u, 7u, 0u, 1u)));
+                    bool voxelsOk = all(equal(imageLoad(voxels, ivec3(1)), vec4(0.25, 0.5, 0.0, 1.0)));
+                    imageAtomicMax(scalar, ivec2(0), floatBitsToUint(0.75));
+                    imageStore(result, ivec2(0), vec4(float(tableOk), float(voxelsOk), 0.0, 1.0));
+                }
+                """, TextureStage.SHADOWCOMP, null);
+            var builder = ProgramBuilder.beginCompute("image_formats", source, IntSets.EMPTY_SET);
+            IrisImages.addCustomImages(builder, Set.of(result, voxels, table, scalar));
+            var program = builder.buildCompute();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                program.use();
+                assertNoDriverError();
+                RenderSystem.dispatchCompute(1, 1, 1);
+                RenderSystem.memoryBarrier(GL42C.GL_FRAMEBUFFER_BARRIER_BIT);
+                GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, result.getId());
+                ByteBuffer pixels = stack.malloc(4);
+                GLSMTextures.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+                assertEquals(255, Byte.toUnsignedInt(pixels.get(0)), "1D integer image");
+                assertEquals(255, Byte.toUnsignedInt(pixels.get(1)), "3D floating-point image");
+                GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, scalar.getId());
+                GLSMTextures.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RED, GL11C.GL_FLOAT, pixels);
+                assertEquals(0.75f, pixels.getFloat(0), "atomic write through an unsigned view of a float image");
+            } finally {
+                ComputeProgram.unbind();
+                program.destroy();
+            }
+        } finally {
+            RwImageStoreExtractor.setActiveCustomImages(Map.of());
+            scalar.delete();
+            result.delete();
+            voxels.delete();
+            table.delete();
+        }
+    }
+
+    @Test
+    void readWriteImageAliasesLinkAcrossGraphicsStages() {
+        var format = InternalTextureFormat.RGBA8;
+        var image = new GlImage("joinedImage", null, TextureType.TEXTURE_2D, format.getPixelFormat(), format,
+            PixelType.UNSIGNED_BYTE, true, 2, 1, 1);
+        try {
+            GlesTextureClearFixture.clearThroughFramebuffer(image.getId());
+            var stages = TransformPatcher.patchComposite("""
+                #version 430 core
+                layout(rgba8, binding = 2) coherent readonly uniform image2D joinedImage;
+                out vec4 fromVertex;
+                void main() {
+                    fromVertex = imageLoad((joinedImage), ivec2(0));
+                    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+                }
+                """, null, """
+                #version 430 core
+                layout(rgba8) coherent uniform image2D joinedImage;
+                in vec4 fromVertex;
+                out vec4 color;
+                void main() {
+                    color = fromVertex + imageLoad(joinedImage, ivec2(0)) + vec4(1.0, 0.0, 0.0, 1.0);
+                    if (all(equal(ivec2(gl_FragCoord.xy), ivec2(0)))) {
+                        imageStore(joinedImage, ivec2(1, 0), color);
+                    }
+                }
+                """);
+            var builder = ProgramBuilder.begin("joined_image", stages.get(PatchShaderType.VERTEX), null,
+                stages.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET);
+            IrisImages.addCustomImages(builder, Set.of(image));
+            var program = builder.build();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                clearTarget();
+                program.use();
+                GLSMDraws.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
+                assertEquals(0xff0000ff, readPixel(SIZE / 2, SIZE / 2));
+                RenderSystem.memoryBarrier(GL42C.GL_FRAMEBUFFER_BARRIER_BIT);
+                GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, image.getId());
+                ByteBuffer pixels = stack.malloc(8);
+                GLSMTextures.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+                assertEquals(0xff, Byte.toUnsignedInt(pixels.get(4)));
+                assertEquals(0xff, Byte.toUnsignedInt(pixels.get(7)));
+                assertNoDriverError();
+            } finally {
+                Program.unbind();
+                program.destroy();
+            }
+        } finally {
+            image.delete();
         }
     }
 

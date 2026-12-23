@@ -360,7 +360,7 @@ public final class RwImageStoreExtractor {
         return out;
     }
 
-    private static String extractLayoutFormat(GLSLParser.Fully_specified_typeContext fst) {
+    static String extractLayoutFormat(GLSLParser.Fully_specified_typeContext fst) {
         if (fst.type_qualifier() == null) return null;
         for (var sq : fst.type_qualifier().single_type_qualifier()) {
             final var lq = sq.layout_qualifier();

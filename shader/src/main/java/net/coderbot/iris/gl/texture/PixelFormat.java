@@ -1,9 +1,11 @@
 package net.coderbot.iris.gl.texture;
 
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.GlVersion;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 
 import java.util.Optional;
 
@@ -49,5 +51,17 @@ public enum PixelFormat {
 
 	public boolean isInteger() {
 		return isInteger;
+	}
+
+	/** Restores the sampled values of channels added during storage allocation. */
+	public void swizzleWidenedTexture(int texture, int target, PixelFormat storage) {
+		if (this == storage) return;
+		if (this == RED || this == RED_INTEGER) {
+			RenderSystem.texParameteri(texture, target, GL33.GL_TEXTURE_SWIZZLE_G, GL11.GL_ZERO);
+		}
+		if (this != RGB && this != RGB_INTEGER) {
+			RenderSystem.texParameteri(texture, target, GL33.GL_TEXTURE_SWIZZLE_B, GL11.GL_ZERO);
+		}
+		RenderSystem.texParameteri(texture, target, GL33.GL_TEXTURE_SWIZZLE_A, GL11.GL_ONE);
 	}
 }

@@ -50,6 +50,7 @@ public class RenderSystem {
     private static boolean supportsClearTexture;
     private static boolean supportsStencilTexturing;
     private static boolean supportsTextureStorage;
+    private static boolean supportsFloat32LinearFiltering;
     private static boolean supportsTesselation;
     private static boolean supportsSamplerObjects;
     private static boolean supportsProgramBinary;
@@ -153,6 +154,7 @@ public class RenderSystem {
         supportsStencilTexturing = glesVersion >= 310 || GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_stencil_texturing;
         supportsTextureStorage = isGLES ? glesVersion >= 300
             : GLStateManager.capabilities.OpenGL42 || GLStateManager.capabilities.GL_ARB_texture_storage;
+        supportsFloat32LinearFiltering = !isGLES || hasExtension("GL_OES_texture_float_linear");
         hasClipCullDistance();
 
         maxImageUnits = supportsImageLoadStore ? RENDER_BACKEND.getInteger(GL42.GL_MAX_IMAGE_UNITS) : 0;
@@ -487,6 +489,10 @@ public class RenderSystem {
     public static boolean isGLES() {
         if (!versionDetected) detectVersion();
         return isGLES;
+    }
+
+    public static boolean supportsFloat32LinearFiltering() {
+        return !isGLES() || supportsFloat32LinearFiltering;
     }
 
     public static boolean isLTW() {

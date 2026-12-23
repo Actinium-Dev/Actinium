@@ -1,16 +1,28 @@
 package net.coderbot.iris.shaderpack;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
+import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.Token;
+import org.taumc.glsl.grammar.GLSLLexer;
+import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 public class ProgramSet {
@@ -73,6 +85,15 @@ public class ProgramSet {
 					  ShaderProperties shaderProperties, ShaderPack pack) {
 		this.packDirectives = new PackDirectives(PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS, shaderProperties);
 		this.pack = pack;
+		Set<String> imageUniforms = new HashSet<>();
+		if (RenderSystem.isGLES()) {
+			var preprocessedSources = sourceProvider;
+			sourceProvider = path -> {
+				String source = preprocessedSources.apply(path);
+				collectImageUniforms(source, imageUniforms);
+				return source;
+			};
+		}
 
 		// Note: Ensure that blending is properly overridden during the shadow pass. By default, blending is disabled
 		//       in the shadow pass. Shader packs expect this for colored shadows from stained glass and nether portals
@@ -159,6 +180,7 @@ public class ProgramSet {
 		this.finalCompute = readComputeArray(directory, sourceProvider, "final");
 
 		locateDirectives();
+		locateGlesImageFormats(imageUniforms);
 
 		if (!gbuffersDamagedBlock.isValid()) {
 			// Special behavior inherited by OptiFine & Iris from old ShadersMod
@@ -169,6 +191,47 @@ public class ProgramSet {
 				this.gbuffersDamagedBlock = src.withDirectiveOverride(overrideDirectives);
 			});
 		}
+	}
+
+	private static void collectImageUniforms(String source, Set<String> imageUniforms) {
+		if (source == null || !source.contains("colorimg") || !source.contains("image2D")) return;
+
+		var tokens = new CommonTokenStream(GlslTransformUtils.quietLexer(source));
+		var parser = new GLSLParser(tokens);
+		boolean uniform = false;
+		while (tokens.LA(1) != Token.EOF) {
+			switch (tokens.LA(1)) {
+				case GLSLLexer.UNIFORM -> uniform = true;
+				case GLSLLexer.SEMICOLON, GLSLLexer.LEFT_BRACE, GLSLLexer.RIGHT_BRACE -> uniform = false;
+				case GLSLLexer.IMAGE2D, GLSLLexer.IIMAGE2D, GLSLLexer.UIMAGE2D -> {
+					if (uniform) {
+						for (var declarator : ShaderIndex.declarators(parser.init_declarator_list())) {
+							if (declarator.IDENTIFIER() != null) imageUniforms.add(declarator.IDENTIFIER().getText());
+						}
+						continue;
+					}
+				}
+			}
+			tokens.consume();
+		}
+	}
+
+	private void locateGlesImageFormats(Set<String> imageUniforms) {
+		if (imageUniforms.isEmpty()) return;
+
+		Map<String, InternalTextureFormat> formats = new HashMap<>();
+		for (var entry : packDirectives.getRenderTargetDirectives().getRenderTargetSettings().int2ObjectEntrySet()) {
+			String name = "colorimg" + entry.getIntKey();
+			if (imageUniforms.contains(name)) formats.put(name, entry.getValue().getInternalFormat());
+		}
+		var shadowSettings = packDirectives.getShadowDirectives().getColorSamplingSettings();
+		int shadowBufferCount = pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
+			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
+		for (int i = 0; i < shadowBufferCount; i++) {
+			String name = "shadowcolorimg" + i;
+			if (imageUniforms.contains(name)) formats.put(name, shadowSettings.get(i).getFormat());
+		}
+		packDirectives.setGlesImageFormats(formats);
 	}
 
 	@SafeVarargs

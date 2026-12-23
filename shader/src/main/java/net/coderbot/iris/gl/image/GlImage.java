@@ -17,6 +17,7 @@ public class GlImage extends GlObject {
 	protected final String samplerName;
 	protected final TextureType target;
 	protected final PixelFormat format;
+	private final PixelFormat sampleFormat;
 	protected final InternalTextureFormat internalTextureFormat;
 	protected final PixelType pixelType;
 	private final boolean clear;
@@ -26,7 +27,8 @@ public class GlImage extends GlObject {
 		this.samplerName = samplerName;
 		this.target = target;
 		this.format = format;
-		this.internalTextureFormat = internalFormat;
+		this.sampleFormat = internalFormat.getPixelFormat();
+		this.internalTextureFormat = RenderSystem.isGLES() ? internalFormat.getGlesImageFormat() : internalFormat;
 		this.pixelType = pixelType;
 		this.clear = clear;
 
@@ -52,7 +54,6 @@ public class GlImage extends GlObject {
 			int storage = internalTextureFormat.getGlFormat();
 			if (RenderSystem.isGLES()) {
 				// ES image load/store requires immutable texture storage.
-				if (storage == GL11.GL_RGBA) storage = GL11.GL_RGBA8;
 				switch (target) {
 					case TEXTURE_1D -> RenderSystem.textureStorage1D(texture, glTarget, 1, storage, width);
 					case TEXTURE_2D, TEXTURE_RECTANGLE -> RenderSystem.textureStorage2D(texture, glTarget, 1, storage, width, height);
@@ -78,9 +79,9 @@ public class GlImage extends GlObject {
 	}
 
 	protected void setup(int texture, int width, int height, int depth) {
-		final boolean isInteger = internalTextureFormat.getPixelFormat().isInteger();
-		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MIN_FILTER, isInteger ? GL11.GL_NEAREST : GL11.GL_LINEAR);
-		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MAG_FILTER, isInteger ? GL11.GL_NEAREST : GL11.GL_LINEAR);
+		final int filter = internalTextureFormat.allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MIN_FILTER, filter);
+		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MAG_FILTER, filter);
 		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
 
 		if (height > 0) {
@@ -95,6 +96,8 @@ public class GlImage extends GlObject {
 		RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_MIN_LOD, 0);
 		RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_MAX_LOD, 0);
 		RenderSystem.texParameterf(texture, target.getGlType(), GL14.GL_TEXTURE_LOD_BIAS, 0.0F);
+
+		if (RenderSystem.isGLES()) sampleFormat.swizzleWidenedTexture(texture, target.getGlType(), internalTextureFormat.getPixelFormat());
 
 		RenderSystem.clearTexImage(texture, target.getGlType(), 0, format.getGlFormat(), pixelType.getGlFormat());
 	}
