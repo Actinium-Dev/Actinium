@@ -2,8 +2,9 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -20,9 +21,7 @@ public final class PixelOps {
     private PixelOps() {}
 
     public static int mipLevelSize(int base, int level) {
-        if (base <= 0 || level < 0) return 0;
-        if (level >= Integer.SIZE - 1) return 1;
-        return Math.max(1, base >> level);
+        return ProxyTexture.mipLevelSize(base, level);
     }
 
     public static int defaultMipLevels(int width, int height) {

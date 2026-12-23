@@ -44,6 +44,11 @@ public final class SpirvCompiler {
 
     public record Options(int targetEnv, int envVersion, boolean vulkanRulesRelaxed, boolean autoBindUniforms, boolean autoMapLocations, boolean autoCombinedImageSampler, int forcedVersion, int forcedProfile) {
 
+        /** OpenGL SPIR-V preserves loose uniforms, boolean arrays and native vertex/instance IDs. */
+        static Options forGlesTranslation() {
+            return new Options(Shaderc.shaderc_target_env_opengl, Shaderc.shaderc_env_version_opengl_4_5, false, true, true, false, 0, 0);
+        }
+
         public static Options vulkanRelaxed() {
             return new Options(Shaderc.shaderc_target_env_vulkan, Shaderc.shaderc_env_version_vulkan_1_0, true, true, true, true, 0, 0);
         }
@@ -54,6 +59,11 @@ public final class SpirvCompiler {
 
         private Options withEnvVersion(int version) {
             return new Options(targetEnv, version, vulkanRulesRelaxed, autoBindUniforms, autoMapLocations, autoCombinedImageSampler, forcedVersion, forcedProfile);
+        }
+
+        private int targetSpirvVersion() {
+            // Subgroup operations require SPIR-V 1.3 in the intermediate module consumed by SPIRV-Cross.
+            return targetEnv == Shaderc.shaderc_target_env_opengl ? Shaderc.shaderc_spirv_version_1_3 : 0;
         }
     }
 
@@ -142,7 +152,9 @@ public final class SpirvCompiler {
     }
 
     static ShaderDiskCache.Key diskKey(String cleanSrc, int shaderKind, Options opts) {
-        return ShaderDiskCache.key("spirv").str(toolchainId()).str(cleanSrc).i(shaderKind).str(opts.toString());
+        final ShaderDiskCache.Key key = ShaderDiskCache.key("spirv").str(toolchainId()).str(cleanSrc).i(shaderKind).str(opts.toString());
+        final int version = opts.targetSpirvVersion();
+        return version == 0 ? key : key.i(version);
     }
 
     private static Result compileUncached(String cleanSrc, int shaderKind, String debugName, Options opts) {
@@ -223,6 +235,8 @@ public final class SpirvCompiler {
 
     private static void configureOptions(long h, Options o) {
         Shaderc.shaderc_compile_options_set_target_env(h, o.targetEnv(), o.envVersion());
+        final int version = o.targetSpirvVersion();
+        if (version != 0) Shaderc.shaderc_compile_options_set_target_spirv(h, version);
         Shaderc.shaderc_compile_options_set_source_language(h, Shaderc.shaderc_source_language_glsl);
         if (o.vulkanRulesRelaxed()) Shaderc.shaderc_compile_options_set_vulkan_rules_relaxed(h, true);
         if (o.autoBindUniforms()) Shaderc.shaderc_compile_options_set_auto_bind_uniforms(h, true);

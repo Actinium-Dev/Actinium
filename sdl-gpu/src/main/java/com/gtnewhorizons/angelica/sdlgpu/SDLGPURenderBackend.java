@@ -18,6 +18,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
@@ -1988,52 +1989,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         return TextureInfoCache.isProxyTarget(target);
     }
 
-    private static boolean proxyLayersInHeight(int target) {
-        return target == GL30.GL_PROXY_TEXTURE_1D_ARRAY;
-    }
-
-    private static boolean proxyLayersInDepth(int target) {
-        return isProxyArrayTarget(target) && !proxyLayersInHeight(target);
-    }
-
-    private static boolean isProxyArrayTarget(int target) {
-        return target == GL30.GL_PROXY_TEXTURE_1D_ARRAY || target == GL30.GL_PROXY_TEXTURE_2D_ARRAY || target == GL32.GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY || target == GL40.GL_PROXY_TEXTURE_CUBE_MAP_ARRAY;
+    public static ProxyTexture createProxyTexture() {
+        return new ProxyTexture(MAX_TEXTURE_SIZE, MAX_3D_TEXTURE_SIZE, MAX_CUBE_MAP_TEXTURE_SIZE, MAX_ARRAY_TEXTURE_LAYERS);
     }
 
     public static int proxyLevelSize(int base, int level) {
-        return PixelOps.mipLevelSize(base, level);
-    }
-
-    static int proxyDimensionLimit(int target) {
-        return switch (target) {
-            case GL12.GL_PROXY_TEXTURE_3D -> MAX_3D_TEXTURE_SIZE;
-            case GL13.GL_PROXY_TEXTURE_CUBE_MAP, GL40.GL_PROXY_TEXTURE_CUBE_MAP_ARRAY -> MAX_CUBE_MAP_TEXTURE_SIZE;
-            default -> MAX_TEXTURE_SIZE;
-        };
-    }
-
-    static int levelZeroEquivalentSize(int size, int level) {
-        if (size <= 0 || level < 0 || level >= Integer.SIZE - 1) return 0;
-        final long scaled = (long) size << level;
-        return scaled > Integer.MAX_VALUE ? 0 : (int) scaled;
+        return ProxyTexture.mipLevelSize(base, level);
     }
 
     private void recordProxyTexImage(ContextState st, int target, int level, int internalFormat, int width, int height, int depth) {
-        final boolean layersInHeight = proxyLayersInHeight(target);
-        final boolean layersInDepth = proxyLayersInDepth(target);
-        final int dimLimit = proxyDimensionLimit(target);
-        final int w = levelZeroEquivalentSize(width, level);
-        final int h = layersInHeight ? height : levelZeroEquivalentSize(height, level);
-        final int d = layersInDepth ? depth : levelZeroEquivalentSize(depth, level);
-        final int hLimit = layersInHeight ? MAX_ARRAY_TEXTURE_LAYERS : dimLimit;
-        final int dLimit = layersInDepth ? MAX_ARRAY_TEXTURE_LAYERS : dimLimit;
-        final boolean fits = w >= 1 && w <= dimLimit && h >= 1 && h <= hLimit && d >= 1 && d <= dLimit
-            && resourceManager.isMappableTextureFormat(internalFormat);
-        if (fits) {
-            st.proxyTexture.accept(target, w, h, d, internalFormat);
-        } else {
-            st.proxyTexture.reject(target);
-        }
+        st.proxyTexture.record(target, level, internalFormat, width, height, depth, resourceManager.isMappableTextureFormat(internalFormat));
     }
 
     private static boolean isCubeFace(int target) {
@@ -2072,9 +2037,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         int storageTarget = face ? GL13.GL_TEXTURE_CUBE_MAP : target;
         long previous = resourceManager.getTextureHandle(texture);
         if (level == 0 || previous == 0) {
-            int w = levelZeroEquivalentSize(width, level);
-            int h = target == GL11.GL_TEXTURE_1D || target == GL30.GL_TEXTURE_1D_ARRAY ? height : levelZeroEquivalentSize(height, level);
-            int d = target == GL12.GL_TEXTURE_3D ? levelZeroEquivalentSize(depth, level) : face ? 6 : depth;
+            int w = ProxyTexture.levelZeroEquivalentSize(width, level);
+            int h = target == GL11.GL_TEXTURE_1D || target == GL30.GL_TEXTURE_1D_ARRAY ? height : ProxyTexture.levelZeroEquivalentSize(height, level);
+            int d = target == GL12.GL_TEXTURE_3D ? ProxyTexture.levelZeroEquivalentSize(depth, level) : face ? 6 : depth;
             if (w == 0 || h == 0 || d == 0) return false;
             ensureLevel0Storage(st, texture, storageTarget, internalFormat, w, h, d, format, mipmapped);
         }
@@ -2367,17 +2332,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public int getTexLevelParameteri(int target, int level, int pname) {
         final ContextState cs = s();
         if (isProxyTarget(target)) {
-            final ContextState.ProxyTextureState proxy = cs.proxyTexture;
-            if (proxy.target != target) return 0;
-            return switch (pname) {
-                case GL11.GL_TEXTURE_WIDTH -> proxyLevelSize(proxy.width, level);
-                case GL11.GL_TEXTURE_HEIGHT ->
-                    proxyLayersInHeight(target) ? proxy.height : proxyLevelSize(proxy.height, level);
-                case GL12.GL_TEXTURE_DEPTH ->
-                    proxyLayersInDepth(target) ? proxy.depth : proxyLevelSize(proxy.depth, level);
-                case GL11.GL_TEXTURE_INTERNAL_FORMAT -> proxy.internalFormat;
-                default -> 0;
-            };
+            return cs.proxyTexture.levelParameter(target, level, pname);
         }
         return getTextureLevelParameteri(cs.boundTextures[cs.activeTextureUnit], level, pname);
     }

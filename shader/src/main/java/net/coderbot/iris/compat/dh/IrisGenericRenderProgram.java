@@ -168,14 +168,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     }
 
     public static IrisGenericRenderProgram createProgram(String name, boolean isShadowPass, boolean translucent, ProgramSource source, CustomUniforms uniforms, DeferredWorldRenderingPipeline pipeline) {
-        Map<PatchShaderType, String> transformed = TransformPatcher.patchDHGeneric(
-            name,
-            source.getVertexSource().orElseThrow(RuntimeException::new),
-            source.getTessControlSource().orElse(null),
-            source.getTessEvalSource().orElse(null),
-            source.getGeometrySource().orElse(null),
-            source.getFragmentSource().orElseThrow(RuntimeException::new),
-            pipeline.getTextureMap());
+        Map<PatchShaderType, String> transformed = TransformPatcher.patchDHGeneric(source, pipeline.getTextureMap());
         String vertex = transformed.get(PatchShaderType.VERTEX);
         String tessControl = transformed.get(PatchShaderType.TESS_CONTROL);
         String tessEval = transformed.get(PatchShaderType.TESS_EVAL);

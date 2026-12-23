@@ -37,6 +37,45 @@ public final class GLTypes {
         };
     }
 
+    public static int packedBits(int type, int i) {
+        return switch (type) {
+            case GL12.GL_UNSIGNED_BYTE_3_3_2, GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i == 2 ? 2 : 3;
+            case GL12.GL_UNSIGNED_SHORT_5_6_5, GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 1 ? 6 : 5;
+            case GL12.GL_UNSIGNED_SHORT_4_4_4_4, GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4;
+            case GL12.GL_UNSIGNED_SHORT_5_5_5_1, GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> i == 3 ? 1 : 5;
+            case GL12.GL_UNSIGNED_INT_8_8_8_8, GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8;
+            case GL12.GL_UNSIGNED_INT_10_10_10_2, GL12.GL_UNSIGNED_INT_2_10_10_10_REV -> i == 3 ? 2 : 10;
+            default -> throw new IllegalArgumentException("Unknown packed color type 0x" + Integer.toHexString(type));
+        };
+    }
+
+    public static int packedShift(int type, int i) {
+        return switch (type) {
+            case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 0 ? 5 : (i == 1 ? 2 : 0);
+            case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i * 3;
+            case GL12.GL_UNSIGNED_SHORT_5_6_5 -> i == 0 ? 11 : (i == 1 ? 5 : 0);
+            case GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 0 ? 0 : (i == 1 ? 5 : 11);
+            case GL12.GL_UNSIGNED_SHORT_4_4_4_4 -> 12 - 4 * i;
+            case GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4 * i;
+            case GL12.GL_UNSIGNED_SHORT_5_5_5_1 -> i == 3 ? 0 : 11 - 5 * i;
+            case GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> 5 * i;
+            case GL12.GL_UNSIGNED_INT_8_8_8_8 -> 24 - 8 * i;
+            case GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8 * i;
+            case GL12.GL_UNSIGNED_INT_10_10_10_2 -> i == 3 ? 0 : 22 - 10 * i;
+            case GL12.GL_UNSIGNED_INT_2_10_10_10_REV -> 10 * i;
+            default -> throw new IllegalArgumentException("Unknown packed color type 0x" + Integer.toHexString(type));
+        };
+    }
+
+    public static boolean isIntegerFormat(int format) {
+        return switch (format) {
+            case GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
+                 GL30.GL_RG_INTEGER, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER, GL30.GL_RGBA_INTEGER,
+                 GL30.GL_BGRA_INTEGER -> true;
+            default -> false;
+        };
+    }
+
     public static int pixelBytes(int format, int type) {
         final int packed = packedTexelBytes(type);
         if (packed != 0) return packed;

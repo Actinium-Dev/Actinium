@@ -8,18 +8,25 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FrameNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.List;
 
-/** Extends the legacy OpenGL 4 context attribute version check to include 4.6. */
+/** Extends legacy context attribute validation for desktop GL 4.6 and OpenGL ES 3.2. */
 public final class LwjglContextVersionTransformer implements ExplicitClassTransformer {
     private static final Logger LOGGER = LogManager.getLogger("Actinium");
     private static final String CONTEXT_ATTRIBS = "org.lwjgl.opengl.ContextAttribs";
     private static final String CONTEXT_ATTRIBS_INTERNAL = "org/lwjgl/opengl/ContextAttribs";
+    private static final String ES2_ONLY = "The OpenGL ES profile is only supported on OpenGL version 2.0.";
     private static final int GL45 = 5;
     private static final int GL46 = 6;
 
@@ -52,7 +59,9 @@ public final class LwjglContextVersionTransformer implements ExplicitClassTransf
             if (!CONTEXT_ATTRIBS_INTERNAL.equals(classNode.name)) {
                 throw transformationFailure("unexpected class node " + classNode.name);
             }
-            if (!extendVersionCheck(classNode)) {
+            final boolean desktopChanged = extendVersionCheck(classNode);
+            final boolean esChanged = extendEsProfileCheck(classNode);
+            if (!desktopChanged && !esChanged) {
                 return basicClass;
             }
             final ClassWriter writer = new ClassWriter(reader, 0);
@@ -62,6 +71,40 @@ public final class LwjglContextVersionTransformer implements ExplicitClassTransf
             LOGGER.error("Failed to extend LWJGL context attribute version validation", failure);
             throw failure;
         }
+    }
+
+    private static boolean extendEsProfileCheck(ClassNode classNode) {
+        for (MethodNode method : classNode.methods) {
+            if (!"withProfileES".equals(method.name) || !("(Z)L" + CONTEXT_ATTRIBS_INTERNAL + ";").equals(method.desc)) {
+                continue;
+            }
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (!(instruction instanceof JumpInsnNode acceptEs2) || instruction.getOpcode() != Opcodes.IFEQ) {
+                    continue;
+                }
+                final AbstractInsnNode reject = nextInstruction(acceptEs2);
+                final AbstractInsnNode message = nextInstruction(nextInstruction(reject));
+                if (!(message instanceof LdcInsnNode constant) || !ES2_ONLY.equals(constant.cst)) continue;
+
+                // Both failed version comparisons enter the same exception block with an empty stack.
+                final LabelNode invalid = new LabelNode();
+                final InsnList check = new InsnList();
+                check.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                check.add(new FieldInsnNode(Opcodes.GETFIELD, classNode.name, "majorVersion", "I"));
+                check.add(new InsnNode(Opcodes.ICONST_3));
+                check.add(new JumpInsnNode(Opcodes.IF_ICMPNE, invalid));
+                check.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                check.add(new FieldInsnNode(Opcodes.GETFIELD, classNode.name, "minorVersion", "I"));
+                check.add(new InsnNode(Opcodes.ICONST_2));
+                check.add(new JumpInsnNode(Opcodes.IF_ICMPEQ, acceptEs2.label));
+                check.add(invalid);
+                check.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insertBefore(reject, check);
+                constant.cst = "The OpenGL ES profile requires version 2.0 or 3.2.";
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean extendVersionCheck(ClassNode classNode) {

@@ -35,6 +35,7 @@ import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
+import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -58,10 +59,13 @@ import org.lwjgl.opengl.GL43;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public class ShadowCompositeRenderer {
 
     private final ShadowRenderTargets renderTargets;
+    private final RenderTargets mainRenderTargets;
+    private final Supplier<IntSet> mainFlipped;
 
     private final ImmutableList<Pass> passes;
     private final TextureAccess noiseTexture;
@@ -76,13 +80,16 @@ public class ShadowCompositeRenderer {
     private final ShaderStorageBufferHolder ssboHolder;
 
     public ShadowCompositeRenderer(WorldRenderingPipeline pipeline, PackDirectives packDirectives, ProgramSource[] sources, ComputeSource[][] computes,
-            ShadowRenderTargets renderTargets, @Nullable ShaderStorageBufferHolder ssboHolder, TextureAccess noiseTexture, FrameUpdateNotifier updateNotifier,
+            ShadowRenderTargets renderTargets, RenderTargets mainRenderTargets, Supplier<IntSet> mainFlipped,
+            @Nullable ShaderStorageBufferHolder ssboHolder, TextureAccess noiseTexture, FrameUpdateNotifier updateNotifier,
                                    Object2ObjectMap<String, TextureAccess> customTextureIds, Set<GlImage> customImages, Int2BooleanMap explicitPreFlips,
             Object2ObjectMap<String, TextureAccess> irisCustomTextures, CustomUniforms customUniforms) {
         this.pipeline = pipeline;
         this.noiseTexture = noiseTexture;
         this.updateNotifier = updateNotifier;
         this.renderTargets = renderTargets;
+        this.mainRenderTargets = mainRenderTargets;
+        this.mainFlipped = mainFlipped;
         this.ssboHolder = ssboHolder;
         this.customTextureIds = customTextureIds;
         this.irisCustomTextures = irisCustomTextures;
@@ -123,9 +130,7 @@ public class ShadowCompositeRenderer {
             ProgramDirectives directives = source.getDirectives();
 
             final Map<PatchShaderType, String> transformed = TransformPatcher.patchComposite(
-                source.getVertexSource().orElseThrow(), source.getGeometrySource().orElse(null),
-                source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null),
-                source.getFragmentSource().orElseThrow(), TextureStage.SHADOWCOMP, pipeline.getTextureMap());
+                source, TextureStage.SHADOWCOMP, pipeline.getTextureMap());
             pass.program = createProgram(source, transformed, flipped, flippedAtLeastOnceSnapshot, renderTargets);
             final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
             pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
@@ -293,6 +298,9 @@ public class ShadowCompositeRenderer {
 
         IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
         IrisImages.addShadowColorImages(builder, targets, flipped);
+        if (RenderSystem.isGLES()) {
+            IrisImages.addRenderTargetImages(builder, mainFlipped, mainRenderTargets);
+        }
         IrisImages.addCustomImages(builder, irisCustomImages);
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);
         Program build = builder.build();
@@ -343,8 +351,7 @@ public class ShadowCompositeRenderer {
                 ProgramBuilder builder;
 
                 try {
-                    String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
-                        TextureStage.SHADOWCOMP, pipeline.getTextureMap());
+                    String transformed = TransformPatcher.patchCompute(source, TextureStage.SHADOWCOMP, pipeline.getTextureMap(), null);
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
                 } catch (RuntimeException e) {
@@ -364,6 +371,9 @@ public class ShadowCompositeRenderer {
 
                 IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
                 IrisImages.addShadowColorImages(builder, targets, flipped);
+                if (RenderSystem.isGLES()) {
+                    IrisImages.addRenderTargetImages(builder, mainFlipped, mainRenderTargets);
+                }
 
                 IrisImages.addCustomImages(builder, irisCustomImages);
                 IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);

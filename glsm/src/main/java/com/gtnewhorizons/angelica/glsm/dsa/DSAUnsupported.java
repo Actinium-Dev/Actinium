@@ -29,8 +29,11 @@ public class DSAUnsupported implements DSAAccess {
         final int bindingTarget = TextureTargets.bindingTarget(target);
         final int previous = previousBinding(bindingTarget);
         RENDER_BACKEND.bindTexture(bindingTarget, texture);
-        RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
-        RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        try {
+            RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+        } finally {
+            RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        }
     }
 
     @Override
@@ -38,8 +41,11 @@ public class DSAUnsupported implements DSAAccess {
         final int bindingTarget = TextureTargets.bindingTarget(target);
         final int previous = previousBinding(bindingTarget);
         RENDER_BACKEND.bindTexture(bindingTarget, texture);
-        RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
-        RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        try {
+            RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+        } finally {
+            RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        }
     }
 
     @Override
@@ -47,8 +53,11 @@ public class DSAUnsupported implements DSAAccess {
         final int bindingTarget = TextureTargets.bindingTarget(target);
         final int previous = previousBinding(bindingTarget);
         RENDER_BACKEND.bindTexture(bindingTarget, texture);
-        RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
-        RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        try {
+            RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        } finally {
+            RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        }
     }
 
     @Override
@@ -56,29 +65,41 @@ public class DSAUnsupported implements DSAAccess {
         final int bindingTarget = TextureTargets.bindingTarget(target);
         final int previous = previousBinding(bindingTarget);
         RENDER_BACKEND.bindTexture(bindingTarget, texture);
-        RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
-        RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        try {
+            RENDER_BACKEND.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+        } finally {
+            RENDER_BACKEND.bindTexture(bindingTarget, previous);
+        }
     }
 
     @Override
     public void texParameteri(int texture, int target, int pname, int param) {
         final int previous = bindForEdit(target, texture);
-        GLSMTextures.glTexParameteri(target, pname, param);
-        restoreBinding(target, previous);
+        try {
+            GLSMTextures.glTexParameteri(target, pname, param);
+        } finally {
+            restoreBinding(target, previous);
+        }
     }
 
     @Override
     public void texParameterf(int texture, int target, int pname, float param) {
         final int previous = bindForEdit(target, texture);
-        GLSMTextures.glTexParameterf(target, pname, param);
-        restoreBinding(target, previous);
+        try {
+            GLSMTextures.glTexParameterf(target, pname, param);
+        } finally {
+            restoreBinding(target, previous);
+        }
     }
 
     @Override
     public void texParameteriv(int texture, int target, int pname, IntBuffer params) {
         final int previous = bindForEdit(target, texture);
-        GLSMTextures.glTexParameter(target, pname, params);
-        restoreBinding(target, previous);
+        try {
+            GLSMTextures.glTexParameter(target, pname, params);
+        } finally {
+            restoreBinding(target, previous);
+        }
     }
 
     @Override
@@ -96,26 +117,33 @@ public class DSAUnsupported implements DSAAccess {
     @Override
     public int getTexParameteri(int texture, int target, int pname) {
         final int previous = bindForEdit(target, texture);
-        final int result = GLSMTextures.glGetTexParameteri(target, pname);
-        restoreBinding(target, previous);
-        return result;
+        try {
+            return GLSMTextures.glGetTexParameteri(target, pname);
+        } finally {
+            restoreBinding(target, previous);
+        }
     }
 
     @Override
     public int getTexLevelParameteri(int texture, int level, int pname) {
         final int previous = previous2D();
         RENDER_BACKEND.bindTexture(GL11.GL_TEXTURE_2D, texture);
-        final int result = RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, level, pname);
-        RENDER_BACKEND.bindTexture(GL11.GL_TEXTURE_2D, previous);
-        return result;
+        try {
+            return RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, level, pname);
+        } finally {
+            RENDER_BACKEND.bindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
     }
 
     @Override
     public void copyTexSubImage2D(int destTexture, int target, int i, int i1, int i2, int i3, int i4, int width, int height) {
         final int previous = previous2D();
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, destTexture);
-        RENDER_BACKEND.copyTexSubImage2D(target, i, i1, i2, i3, i4, width, height);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        try {
+            RENDER_BACKEND.copyTexSubImage2D(target, i, i1, i2, i3, i4, width, height);
+        } finally {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
     }
 
     @Override
@@ -172,24 +200,33 @@ public class DSAUnsupported implements DSAAccess {
     public void textureStorage1D(int texture, int target, int levels, int internalFormat, int width) {
         final int previous = previousBinding(target);
         RENDER_BACKEND.bindTexture(target, texture);
-        RENDER_BACKEND.texStorage1D(target, levels, internalFormat, width);
-        RENDER_BACKEND.bindTexture(target, previous);
+        try {
+            RENDER_BACKEND.texStorage1D(target, levels, internalFormat, width);
+        } finally {
+            RENDER_BACKEND.bindTexture(target, previous);
+        }
     }
 
     @Override
     public void textureStorage2D(int texture, int target, int levels, int internalFormat, int width, int height) {
         final int previous = previousBinding(target);
         RENDER_BACKEND.bindTexture(target, texture);
-        RENDER_BACKEND.texStorage2D(target, levels, internalFormat, width, height);
-        RENDER_BACKEND.bindTexture(target, previous);
+        try {
+            RENDER_BACKEND.texStorage2D(target, levels, internalFormat, width, height);
+        } finally {
+            RENDER_BACKEND.bindTexture(target, previous);
+        }
     }
 
     @Override
     public void textureStorage3D(int texture, int target, int levels, int internalFormat, int width, int height, int depth) {
         final int previous = previousBinding(target);
         RENDER_BACKEND.bindTexture(target, texture);
-        RENDER_BACKEND.texStorage3D(target, levels, internalFormat, width, height, depth);
-        RENDER_BACKEND.bindTexture(target, previous);
+        try {
+            RENDER_BACKEND.texStorage3D(target, levels, internalFormat, width, height, depth);
+        } finally {
+            RENDER_BACKEND.bindTexture(target, previous);
+        }
     }
 
     private static int previousBinding(int target) {

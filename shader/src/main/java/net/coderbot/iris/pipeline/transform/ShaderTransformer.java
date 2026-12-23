@@ -19,6 +19,7 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
@@ -51,7 +52,7 @@ public class ShaderTransformer {
     private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
 
     static boolean canEmitImageOps() {
-        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxGlslVersion() >= 420;
+        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxShaderSourceVersion() >= 420;
     }
 
     static void clearSessionState() {
@@ -69,11 +70,11 @@ public class ShaderTransformer {
         new VersionRequirement("imageLoad", 420, RenderSystem::supportsImageLoadStore),
         new VersionRequirement("imageStore", 420, RenderSystem::supportsImageLoadStore),
 
-        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
+        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
     };
 
 
@@ -99,7 +100,7 @@ public class ShaderTransformer {
     }
 
     static NegotiationResult negotiateVersion(int effectiveVersion, PatchShaderType stage) {
-        final int maxGlsl = RenderSystem.getMaxGlslVersion();
+        final int maxGlsl = RenderSystem.getMaxShaderSourceVersion();
 
         if (effectiveVersion <= maxGlsl) {
             return NegotiationResult.noop(effectiveVersion, effectiveVersion >= 150 ? "core" : "");
@@ -158,7 +159,9 @@ public class ShaderTransformer {
         return required;
     }
 
-    public static <P extends Parameters> Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval, String fragment, P parameters) {
+    static <P extends Parameters> Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl,
+                                                                         String tessEval, String fragment, P parameters,
+                                                                         Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
             return null;
         }
@@ -170,7 +173,7 @@ public class ShaderTransformer {
         inputs.put(PatchShaderType.TESS_EVAL, tessEval);
         inputs.put(PatchShaderType.FRAGMENT, fragment);
         try {
-            return transformInternal(inputs, parameters.patch, parameters);
+            return transformInternal(inputs, parameters.patch, parameters, glesImageFormats);
         } finally {
             parameters.type = null;
         }
@@ -241,7 +244,11 @@ public class ShaderTransformer {
             SamplerToStorageImageRewriter.transformGrouped(computeTypes, parameters);
         }
         if (parameters instanceof ComputeParameters computeParameters) {
-            SdlComputeImageFormats.transform(transformer, computeParameters.getColorImageFormats());
+            if (RenderSystem.isGLES()) {
+                StorageImageLayouts.prepareGlesImages(computeTypes.values(), computeParameters.getColorImageFormats());
+            } else {
+                StorageImageLayouts.addFormats(transformer, computeParameters.getColorImageFormats());
+            }
         }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);
@@ -266,7 +273,9 @@ public class ShaderTransformer {
         return result;
     }
 
-    private static <P extends Parameters> Map<PatchShaderType, String> transformInternal(EnumMap<PatchShaderType, String> inputs, Patch patchType, P parameters) {
+    private static <P extends Parameters> Map<PatchShaderType, String> transformInternal(EnumMap<PatchShaderType, String> inputs,
+                                                                                          Patch patchType, P parameters,
+                                                                                          Map<String, InternalTextureFormat> glesImageFormats) {
          final EnumMap<PatchShaderType, String> result = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, Transformer> types = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, String> prepatched = new EnumMap<>(PatchShaderType.class);
@@ -355,6 +364,7 @@ public class ShaderTransformer {
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
         }
+        if (RenderSystem.isGLES()) StorageImageLayouts.prepareGlesImages(types.values(), glesImageFormats);
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(types);
         }

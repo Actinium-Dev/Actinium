@@ -58,8 +58,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		}
 		if (retained != 0) {
 			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-				initializeFallbackUniforms(retained);
-				return new ProgramBuilder(name, retained, reservedTextureUnits).retainAs(sources);
+				return initialize(name, retained, reservedTextureUnits, sources);
 			}
 			GLSMPrograms.glDeleteProgram(retained);
 		}
@@ -67,34 +66,22 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		if (cacheKey != null) {
 			final int saved = ProgramCreator.load(name, cacheKey);
 			if (saved != 0) {
-				initializeFallbackUniforms(saved);
-				return new ProgramBuilder(name, saved, reservedTextureUnits).retainAs(sources);
+				return initialize(name, saved, reservedTextureUnits, sources);
 			}
 		}
 
-		GlShader vertex = buildShader(ShaderType.VERTEX, name + ".vsh", vertexSource);
-		GlShader geometry = geometrySource != null ? buildShader(ShaderType.GEOMETRY, name + ".gsh", geometrySource) : null;
-		GlShader tessControl = tessControlSource != null ? buildShader(ShaderType.TESSELATION_CONTROL, name + ".tcs", tessControlSource) : null;
-		GlShader tessEval = tessEvalSource != null ? buildShader(ShaderType.TESSELATION_EVAL, name + ".tes", tessEvalSource) : null;
-		GlShader fragment = buildShader(ShaderType.FRAGMENT, name + ".fsh", fragmentSource);
-
-        ObjectArrayList<GlShader> shaders = new ObjectArrayList<>();
-		shaders.add(vertex);
-		if (geometry != null) shaders.add(geometry);
-		if (tessControl != null) shaders.add(tessControl);
-		if (tessEval != null) shaders.add(tessEval);
-		shaders.add(fragment);
-
-		int programId = ProgramCreator.create(name, cacheKey, shaders.toArray(new GlShader[0]));
-		initializeFallbackUniforms(programId);
-        final var shadersSize = shaders.size();
-        final Object[] shadersArray = shaders.elements();
-        for (int shaderIndex = 0; shaderIndex < shadersSize; shaderIndex++) {
-            GlShader shader = (GlShader) shadersArray[shaderIndex];
-			shader.destroy();
+		final ObjectArrayList<GlShader> shaders = new ObjectArrayList<>(5);
+		try {
+			shaders.add(buildShader(ShaderType.VERTEX, name + ".vsh", vertexSource));
+			if (geometrySource != null) shaders.add(buildShader(ShaderType.GEOMETRY, name + ".gsh", geometrySource));
+			if (tessControlSource != null) shaders.add(buildShader(ShaderType.TESSELATION_CONTROL, name + ".tcs", tessControlSource));
+			if (tessEvalSource != null) shaders.add(buildShader(ShaderType.TESSELATION_EVAL, name + ".tes", tessEvalSource));
+			shaders.add(buildShader(ShaderType.FRAGMENT, name + ".fsh", fragmentSource));
+			final int program = ProgramCreator.create(name, cacheKey, shaders.toArray(new GlShader[0]));
+			return initialize(name, program, reservedTextureUnits, sources);
+		} finally {
+			shaders.forEach(GlShader::destroy);
 		}
-
-		return new ProgramBuilder(name, programId, reservedTextureUnits).retainAs(sources);
 	}
 
     public static ProgramBuilder beginCompute(String name, @Nullable String source, IntSet reservedTextureUnits) {
@@ -110,8 +97,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		}
 		if (retained != 0) {
 			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-				initializeFallbackUniforms(retained);
-				return new ProgramBuilder(name, retained, reservedTextureUnits).retainAs(sources);
+				return initialize(name, retained, reservedTextureUnits, sources);
 			}
 			GLSMPrograms.glDeleteProgram(retained);
 		}
@@ -119,24 +105,29 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		if (cacheKey != null) {
 			final int saved = ProgramCreator.load(name, cacheKey);
 			if (saved != 0) {
-				initializeFallbackUniforms(saved);
-				return new ProgramBuilder(name, saved, reservedTextureUnits).retainAs(sources);
+				return initialize(name, saved, reservedTextureUnits, sources);
 			}
 		}
 
-		GlShader compute = buildShader(ShaderType.COMPUTE, name + ".csh", source);
-
-		int programId = ProgramCreator.create(name, cacheKey, compute);
-		initializeFallbackUniforms(programId);
-
-		compute.destroy();
-
-		return new ProgramBuilder(name, programId, reservedTextureUnits).retainAs(sources);
+		final GlShader compute = buildShader(ShaderType.COMPUTE, name + ".csh", source);
+		try {
+			final int program = ProgramCreator.create(name, cacheKey, compute);
+			return initialize(name, program, reservedTextureUnits, sources);
+		} finally {
+			compute.destroy();
+		}
 	}
 
-	private ProgramBuilder retainAs(RetainedPrograms.Sources sources) {
-		this.sources = sources;
-		return this;
+	private static ProgramBuilder initialize(String name, int program, IntSet reservedTextureUnits, RetainedPrograms.Sources sources) {
+		try {
+			initializeFallbackUniforms(program);
+			final var builder = new ProgramBuilder(name, program, reservedTextureUnits);
+			builder.sources = sources;
+			return builder;
+		} catch (RuntimeException | Error failure) {
+			GLSMPrograms.glDeleteProgram(program);
+			throw failure;
+		}
 	}
 
 	/**

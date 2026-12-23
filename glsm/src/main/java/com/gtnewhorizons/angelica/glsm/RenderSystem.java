@@ -19,10 +19,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Vector3i;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.ARBShaderImageLoadStore;
-import org.lwjgl.opengl.ARBShaderStorageBufferObject;
 import org.lwjgl.opengl.ContextCapabilities;
-import org.lwjgl.opengl.EXTShaderImageLoadStore;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
@@ -53,6 +50,7 @@ public class RenderSystem {
     private static boolean supportsClearTexture;
     private static boolean supportsStencilTexturing;
     private static boolean supportsTextureStorage;
+    private static boolean supportsFloat32LinearFiltering;
     private static boolean supportsTesselation;
     private static boolean supportsSamplerObjects;
     private static boolean supportsProgramBinary;
@@ -63,11 +61,10 @@ public class RenderSystem {
 
     private static volatile boolean isGLES;
     private static volatile int glesVersion;
-    private static volatile boolean glesDetected;
+    private static volatile boolean versionDetected;
     private static volatile int headlessClipDistanceLimitForTesting;
 
     private static volatile boolean isLTW;
-    private static volatile boolean ltwDetected;
 
     private static volatile Boolean snormFormatsForTesting;
     private static volatile Boolean packedFloatRenderableForTesting;
@@ -75,7 +72,7 @@ public class RenderSystem {
     // Sampler object state tracking (null if unsupported)
     private static int[] samplers;
 
-    private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
+    private static final Pattern SEMVER_PATTERN = Pattern.compile("(\\d+)\\.(\\d{1,2}).*");
 
     private RenderSystem() {}
 
@@ -138,8 +135,7 @@ public class RenderSystem {
         if (rendererInitialized) return;
         rendererInitialized = true;
 
-        final boolean wasDetected = glesDetected;
-        if (isGLES() && !wasDetected) {
+        if (isGLES()) {
             GLStateManager.LOGGER.info("OpenGL ES {}.{} detected", glesVersion / 100, (glesVersion / 10) % 10);
         }
 
@@ -147,42 +143,24 @@ public class RenderSystem {
         BackendManager.init();
 
         supportsCompute = supportsCompute();
-        supportsTesselation = GLStateManager.capabilities.GL_ARB_tessellation_shader || GLStateManager.capabilities.OpenGL40;
+        supportsTesselation = glesVersion >= 320 || GLStateManager.capabilities.GL_ARB_tessellation_shader || GLStateManager.capabilities.OpenGL40;
 
-        supportsImageLoadStore = GLStateManager.capabilities.OpenGL42
+        supportsImageLoadStore = glesVersion >= 310 || GLStateManager.capabilities.OpenGL42
                 || GLStateManager.capabilities.GL_ARB_shader_image_load_store
                 || GLStateManager.capabilities.GL_EXT_shader_image_load_store;
-        supportsSSBO = GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_shader_storage_buffer_object;
+        supportsSSBO = glesVersion >= 310 || GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_shader_storage_buffer_object;
         supportsBufferStorage = !isGLES && (GLStateManager.capabilities.OpenGL44 || GLStateManager.capabilities.GL_ARB_buffer_storage);
-        supportsClearTexture = GLStateManager.capabilities.OpenGL44 || GLStateManager.capabilities.GL_ARB_clear_texture;
-        supportsStencilTexturing = GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_stencil_texturing;
+        supportsClearTexture = isGLES || GLStateManager.capabilities.OpenGL44 || GLStateManager.capabilities.GL_ARB_clear_texture;
+        supportsStencilTexturing = glesVersion >= 310 || GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_stencil_texturing;
         supportsTextureStorage = isGLES ? glesVersion >= 300
             : GLStateManager.capabilities.OpenGL42 || GLStateManager.capabilities.GL_ARB_texture_storage;
+        supportsFloat32LinearFiltering = !isGLES || hasExtension("GL_OES_texture_float_linear");
         hasClipCullDistance();
 
-        if (supportsImageLoadStore) {
-            if (GLStateManager.capabilities.OpenGL42) {
-                maxImageUnits = RENDER_BACKEND.getInteger(GL42.GL_MAX_IMAGE_UNITS);
-            } else if (GLStateManager.capabilities.GL_ARB_shader_image_load_store) {
-                maxImageUnits = RENDER_BACKEND.getInteger(ARBShaderImageLoadStore.GL_MAX_IMAGE_UNITS);
-            } else {
-                maxImageUnits = RENDER_BACKEND.getInteger(EXTShaderImageLoadStore.GL_MAX_IMAGE_UNITS_EXT);
-            }
-        } else {
-            maxImageUnits = 0;
-        }
+        maxImageUnits = supportsImageLoadStore ? RENDER_BACKEND.getInteger(GL42.GL_MAX_IMAGE_UNITS) : 0;
+        maxSSBOBindings = supportsSSBO ? RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) : 0;
 
-        if (supportsSSBO) {
-            if (GLStateManager.capabilities.OpenGL43) {
-                maxSSBOBindings = RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
-            } else {
-                maxSSBOBindings = RENDER_BACKEND.getInteger(ARBShaderStorageBufferObject.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
-            }
-        } else {
-            maxSSBOBindings = 0;
-        }
-
-        supportsSamplerObjects = GLStateManager.capabilities.OpenGL33 || GLStateManager.capabilities.GL_ARB_sampler_objects;
+        supportsSamplerObjects = glesVersion >= 300 || GLStateManager.capabilities.OpenGL33 || GLStateManager.capabilities.GL_ARB_sampler_objects;
         if (supportsSamplerObjects) {
             samplers = new int[RENDER_BACKEND.getInteger(GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)];
         }
@@ -231,15 +209,16 @@ public class RenderSystem {
     public static void texImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, @Nullable ByteBuffer pixels) {
         DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
-        final GLStateManager.GLESTexImageRemap remap = GLStateManager.remapTexImageForGLES(internalformat, format, type);
-        internalformat = remap.internalFormat();
-        format = remap.format();
-        type = remap.type();
+        internalformat = GLStateManager.changeFormatIfDeprecated(internalformat, type);
+        type = GLStateManager.remapPixelTypeForGLES(format, type);
         GLSMTextures.glBindTexture(target, texture);
         GLStateManager.suspendPixelUnpackBuffer();
-        RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
-        TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
-        GLStateManager.restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.texImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+            TextureAllocations.boundImage("tex_image_2d", target, level, internalformat, width, height, 1);
+        } finally {
+            GLStateManager.restorePixelUnpackBuffer();
+        }
         if (target == GL11.GL_TEXTURE_2D && level == 0) {
             TextureInfoCache.INSTANCE.onTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
         }
@@ -354,11 +333,14 @@ public class RenderSystem {
     public static void texImage1D(int texture, int target, int level, int internalformat, int width, int border, int format, int type, ByteBuffer pixels) {
         DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
+        internalformat = GLStateManager.changeFormatIfDeprecated(internalformat, type);
+        type = GLStateManager.remapPixelTypeForGLES(format, type);
         GLStateManager.glBindTexture(target, texture);
         GLStateManager.suspendPixelUnpackBuffer();
         try {
             RENDER_BACKEND.texImage1D(target, level, internalformat, width, border, format, type, pixels);
             TextureAllocations.boundImage("tex_image_1d", target, level, internalformat, width, 1, 1);
+            if (level == 0) TextureInfoCache.INSTANCE.onTextureStorage(texture, target, internalformat, width, 1);
         } finally {
             GLStateManager.restorePixelUnpackBuffer();
         }
@@ -367,12 +349,15 @@ public class RenderSystem {
     public static void texImage3D(int texture, int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
         DeferredTextureBinding.consume();
         GLStateManager.rejectExitCapture();
+        internalformat = GLStateManager.changeFormatIfDeprecated(internalformat, type);
+        type = GLStateManager.remapPixelTypeForGLES(format, type);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         GLStateManager.glBindTexture(target, texture);
         GLStateManager.suspendPixelUnpackBuffer();
         try {
             RENDER_BACKEND.texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
             TextureAllocations.boundImage("tex_image_3d", target, level, internalformat, width, height, depth);
+            if (level == 0) TextureInfoCache.INSTANCE.onTextureStorage(texture, target, internalformat, width, height);
         } finally {
             GLStateManager.restorePixelUnpackBuffer();
         }
@@ -450,8 +435,7 @@ public class RenderSystem {
     }
 
     public static void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        DeferredTextureBinding.consume();
-        RENDER_BACKEND.bindImageTexture(unit, texture, level, layered, layer, access, format);
+        GLSMTextures.glBindImageTexture(unit, texture, level, layered, layer, access, format);
     }
 
     public static int getMaxImageUnits() {
@@ -495,7 +479,7 @@ public class RenderSystem {
         return frontendHasExtension || (!isGLES && !isMobileGlues);
     }
 
-    private static boolean hasExtension(String name) {
+    public static boolean hasExtension(String name) {
         final int count = GLSMQueries.glGetInteger(GL30.GL_NUM_EXTENSIONS);
         for (int i = 0; i < count; i++) {
             if (name.equals(GLSMQueries.glGetStringi(GL11.GL_EXTENSIONS, i))) return true;
@@ -504,50 +488,31 @@ public class RenderSystem {
     }
 
     public static boolean isGLES() {
-        if (!glesDetected) detectGLES();
+        if (!versionDetected) detectVersion();
         return isGLES;
     }
 
-    private static synchronized void detectGLES() {
-        if (glesDetected) return;
-        try {
-            final String v = RENDER_BACKEND.getString(GL11.GL_VERSION);
-            if (v != null && v.startsWith("OpenGL ES ")) {
-                isGLES = true;
-                glesVersion = Integer.parseInt(parseGlVersionString(v));
-            }
-            glesDetected = true;
-        } catch (Throwable t) {
-            // No GL context on this thread yet (splash); retry on next call.
-            GLStateManager.LOGGER.debug("GLES detection deferred (no GL context yet): {}", t.toString());
-        }
+    public static boolean supportsFloat32LinearFiltering() {
+        return !isGLES() || supportsFloat32LinearFiltering;
     }
 
     public static boolean isLTW() {
-        if (Boolean.getBoolean("angelica.disableLtwWorkaround")) {
-            return false;
-        }
-        if (!ltwDetected) detectLTW();
+        if (Boolean.getBoolean("angelica.disableLtwWorkaround")) return false;
+        if (!versionDetected) detectVersion();
         return HardwareDiscoveryBridge.isQuirkEnabled(HardwareQuirk.LTW_BGRA_TEXIMAGE_WORKAROUND, isLTW);
     }
 
-    private static synchronized void detectLTW() {
-        if (ltwDetected) return;
-        // Ported strip: Angelica holds this flag in its config.SystemProperties class, which
-        // Actinium does not carry; the property is read inline here instead.
-        if (Boolean.getBoolean("angelica.disableLtwWorkaround")) {
-            ltwDetected = true;
-            return;
+    private static synchronized void detectVersion() {
+        // A shader worker may run before the first context. LWJGL aborts on a missing glGetString pointer.
+        if (versionDetected || !RENDER_BACKEND.hasContextOnThread()) return;
+        final String version = RENDER_BACKEND.getString(GL11.GL_VERSION);
+        if (version == null) return;
+        if (version.startsWith("OpenGL ES ")) {
+            glesVersion = Integer.parseInt(parseGlVersionString(version));
+            isGLES = true;
         }
-        try {
-            final String v = RENDER_BACKEND.getString(GL11.GL_VERSION);
-            if (v == null) return;
-            isLTW = LTWWorkaround.isLtwVersionString(v);
-            ltwDetected = true;
-        } catch (Throwable t) {
-            // No GL context on this thread yet; retry on next call.
-            GLStateManager.LOGGER.debug("LTW detection deferred (no GL context yet): {}", t.toString());
-        }
+        isLTW = LTWWorkaround.isLtwVersionString(version);
+        versionDetected = true;
     }
 
     public static boolean supportsSSBO() {
@@ -609,7 +574,7 @@ public class RenderSystem {
     }
 
     public static boolean supportsBufferBlending() {
-        return GLStateManager.capabilities.GL_ARB_draw_buffers_blend || GLStateManager.capabilities.OpenGL40;
+        return glesVersion >= 320 || GLStateManager.capabilities.GL_ARB_draw_buffers_blend || GLStateManager.capabilities.OpenGL40;
     }
 
     public static void disableBufferBlend(int buffer) {
@@ -674,10 +639,8 @@ public class RenderSystem {
         return dsaState.createTexture(target);
     }
 
-    /**
-     * {@return whether the context provides compute shaders through GL 4.3 or ARB_compute_shader}
-     */
     public static boolean supportsCompute() {
+        if (glesVersion >= 310) return true;
         final ContextCapabilities capabilities = GLStateManager.capabilities;
         if (capabilities != null) {
             return capabilities.OpenGL43 || capabilities.GL_ARB_compute_shader;
@@ -727,21 +690,27 @@ public class RenderSystem {
     }
 
     public static void textureStorage1D(int texture, int target, int levels, int internalFormat, int width) {
+        if (isGLES()) internalFormat = GLESFormatRemap.remapInternalFormat(internalFormat);
         dsaState.textureStorage1D(texture, target, levels, internalFormat, width);
+        TextureInfoCache.INSTANCE.onTextureStorage(texture, target, internalFormat, width, 1);
         TextureAllocations.storage("texture_storage_1d", texture, target, levels, internalFormat, width, 1, 1);
     }
 
     public static void textureStorage2D(int texture, int target, int levels, int internalFormat, int width, int height) {
+        if (isGLES()) internalFormat = GLESFormatRemap.remapInternalFormat(internalFormat);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         dsaState.textureStorage2D(texture, target, levels, internalFormat, width, height);
+        TextureInfoCache.INSTANCE.onTextureStorage(texture, target, internalFormat, width, height);
         TextureAllocations.storage("texture_storage_2d", texture, target, levels, internalFormat, width, height, 1);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         GLStateManager.gpuCheckpoint(GpuCommandType.TEX_STORAGE_2D);
     }
 
     public static void textureStorage3D(int texture, int target, int levels, int internalFormat, int width, int height, int depth) {
+        if (isGLES()) internalFormat = GLESFormatRemap.remapInternalFormat(internalFormat);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         dsaState.textureStorage3D(texture, target, levels, internalFormat, width, height, depth);
+        TextureInfoCache.INSTANCE.onTextureStorage(texture, target, internalFormat, width, height);
         TextureAllocations.storage("texture_storage_3d", texture, target, levels, internalFormat, width, height, depth);
         GLStateManager.recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         GLStateManager.gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
@@ -749,6 +718,11 @@ public class RenderSystem {
 
     private static int packDimensions(int width, int height) {
         return (width & 0xFFFF) << 16 | height & 0xFFFF;
+    }
+
+    /** On ES, shaderc accepts desktop GLSL before SPIRV-Cross emits the driver's ESSL dialect. */
+    public static int getMaxShaderSourceVersion() {
+        return isGLES ? 460 : maxGlslVersion;
     }
 
     public static int getMaxGlslVersion() {
@@ -848,6 +822,9 @@ public class RenderSystem {
     public static void destroySampler(int sampler) {
         if (!supportsSamplerObjects || sampler == 0) return;
         RENDER_BACKEND.deleteSamplers(sampler);
+        for (int unit = 0; unit < samplers.length; unit++) {
+            if (samplers[unit] == sampler) samplers[unit] = 0;
+        }
     }
 
     public static void samplerParameteri(int sampler, int pname, int param) {
@@ -891,8 +868,7 @@ public class RenderSystem {
         return false;
     }
 
-    /** Parse a GL version string (e.g. "4.6.0 NVIDIA ...") into concatenated digits "460". Strips
-     *  "OpenGL ES " / "OpenGL ES GLSL ES " prefixes so ES contexts parse too. */
+    /** GL reports 3.2 and GLSL reports 3.20. Both denote version 320, regardless of the driver build. */
     public static String parseGlVersionString(String info) {
         Objects.requireNonNull(info);
         String stripped = info;
@@ -905,11 +881,8 @@ public class RenderSystem {
         if (!matcher.matches()) {
             throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
         }
-        final String major = matcher.group("major");
-        final String minor = matcher.group("minor");
-        String bugfix = matcher.group("bugfix");
-        if (bugfix == null || bugfix.isEmpty()) bugfix = "0";
-        return major + minor + bugfix;
+        final String minor = matcher.group(2);
+        return matcher.group(1) + (minor.length() == 1 ? minor + "0" : minor);
     }
 
     /** Lowest core profile version Actinium can run on, packed as {@code major * 10 + minor}. */

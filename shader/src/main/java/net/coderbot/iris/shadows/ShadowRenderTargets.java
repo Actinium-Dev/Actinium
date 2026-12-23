@@ -58,25 +58,26 @@ public class ShadowRenderTargets {
 
         this.ownedFramebuffers = new ObjectArrayList<>();
 
-		// Populate hardware/linear filtering settings from depth sampling settings
 		for (int i = 0; i < shadowDirectives.getDepthSamplingSettings().size(); i++) {
 			this.hardwareFiltered[i] = shadowDirectives.getDepthSamplingSettings().get(i).getHardwareFiltering();
 			this.linearFiltered[i] = !shadowDirectives.getDepthSamplingSettings().get(i).getNearest();
 		}
 
-		// NB: Make sure all buffers are cleared so that they don't contain undefined
-		// data. Otherwise very weird things can happen.
 		fullClearRequired = true;
 
-		// Create target 0 eagerly - it's needed for framebuffer creation and almost always used
 		createIfEmpty(0);
+		if (RenderSystem.isGLES()) {
+			for (int i = 1; i < targets.length; i++) {
+				if (shadowDirectives.getColorSamplingSettings().get(i).isGlesStorageImage()) createIfEmpty(i);
+			}
+		}
 
 		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
 
 		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
 		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
 
-		this.translucentDepthDirty = true;
+		this.translucentDepthDirty = !RenderSystem.isGLES();
 	}
 
 	private void create(int index) {
@@ -85,12 +86,18 @@ public class ShadowRenderTargets {
 		}
 
 		PackShadowDirectives.SamplingSettings settings = shadowDirectives.getColorSamplingSettings().get(index);
-		targets[index] = RenderTarget.builder()
+		InternalTextureFormat format = settings.getFormat();
+		var target = RenderTarget.builder()
 			.setDimensions(resolution, resolution)
-			.setInternalFormat(settings.getFormat())
-			.setNearestFiltering(settings.getNearest())
-			.setPixelFormat(settings.getFormat().getPixelFormat()).build();
-		formats[index] = settings.getFormat();
+			.setNearestFiltering(settings.getNearest());
+		if (RenderSystem.isGLES() && settings.isGlesStorageImage()) {
+			target.setGlesImageFormat(format);
+		} else {
+			if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
+			target.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
+		}
+		targets[index] = target.build();
+		formats[index] = targets[index].getInternalFormat();
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);
@@ -120,7 +127,8 @@ public class ShadowRenderTargets {
 
 	void generateColorMipmaps(int index, boolean readFromAlt) {
 		RenderTarget target = targets[index];
-		if (target == null || target.getInternalFormat().getPixelFormat().isInteger()) {
+		// GLES requires a filterable format even when mip levels are sampled with nearest filtering.
+		if (target == null || !target.getInternalFormat().allowsLinearFiltering()) {
 			return;
 		}
 
