@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.sampler.GlSampler;
@@ -91,8 +92,7 @@ public class IrisSamplers {
 			}
 		}
 
-		// Expose DH depth samplers using the same semantics as Angelica/Iris.
-		if (pipeline != null) {
+		if (pipeline != null && DHCompat.isDistantHorizonsLoaded()) {
 			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTex(), (GlSampler) null, "dhDepthTex", "dhDepthTex0");
 			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTexNoTranslucent(), (GlSampler) null, "dhDepthTex1");
 		}

@@ -2,6 +2,7 @@ package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizon.gtnhlib.compat.Mods;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
@@ -101,15 +102,19 @@ public class DHCompat {
     }
 
     public int getDepthTex() {
-        if (compatInternalInstance == null) return -1;
-
-        return compatInternalInstance.getStoredDepthTex();
+        return resolveDepthTexture(compatInternalInstance, (IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer(), false);
     }
 
     public int getDepthTexNoTranslucent() {
-        if (compatInternalInstance == null) return -1;
+        return resolveDepthTexture(compatInternalInstance, (IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer(), true);
+    }
 
-        return compatInternalInstance.getDepthTexNoTranslucent();
+    static int resolveDepthTexture(DHCompatInternal compat, IRenderTargetExt framebuffer, boolean opaqueOnly) {
+        if (compat != null && compat.shouldOverride && compat.getCachedDepthBufferVersion() == framebuffer.iris$getDepthBufferVersion()) {
+            int texture = opaqueOnly ? compat.getDepthTexNoTranslucent() : compat.getStoredDepthTex();
+            if (texture > 0) return texture;
+        }
+        return framebuffer.iris$getDepthTextureId();
     }
 
     public DHCompatInternal getInstance() {

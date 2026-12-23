@@ -2104,6 +2104,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         MinecraftFramebufferHelper.restoreMainFramebuffer(true);
     }
 
+    public int getWhitePixelTextureId() {
+        return whitePixel.getGlTextureId();
+    }
+
     public IntSet getFlippedBeforeShadow() {
         return flippedBeforeShadow;
 	}

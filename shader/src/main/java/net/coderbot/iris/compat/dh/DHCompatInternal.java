@@ -38,6 +38,7 @@ public class DHCompatInternal {
     private DhFrameBufferWrapper dhShadowFramebufferWrapper;
     private DepthTexture depthTexNoTranslucent;
     private boolean translucentDepthDirty;
+    private boolean opaqueDepthCopied;
     private int storedDepthTex = -1;
     private boolean incompatible = false;
     private int cachedVersion;
@@ -152,6 +153,7 @@ public class DHCompatInternal {
             storedDepthTex = -1;
         }
         if (storedDepthTex != depthTex && dhTerrainFramebuffer != null) {
+            opaqueDepthCopied = false;
             storedDepthTex = depthTex;
             dhTerrainFramebuffer.addDepthAttachmentBypass(depthTex);
             if (dhWaterFramebuffer != null) {
@@ -170,6 +172,7 @@ public class DHCompatInternal {
         }
 
         translucentDepthDirty = !RenderSystem.isGLES();
+        opaqueDepthCopied = false;
 
         depthTexNoTranslucent = new DepthTexture(width, height, DepthBufferFormat.DEPTH32F);
     }
@@ -207,6 +210,7 @@ public class DHCompatInternal {
         dhShadowFramebuffer = null;
         storedDepthTex = -1;
         translucentDepthDirty = true;
+        opaqueDepthCopied = false;
 
         dhTerrainFramebufferWrapper = null;
         dhShadowFramebufferWrapper = null;
@@ -263,13 +267,14 @@ public class DHCompatInternal {
 
     public void copyTranslucents(int width, int height) {
         if (translucentDepthDirty) {
-            translucentDepthDirty = false;
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, depthTexNoTranslucent.getTextureId());
             dhTerrainFramebuffer.bindAsReadBuffer();
             GLSMTextures.glCopyTexImage2D(GL11.GL_TEXTURE_2D, 0, DepthBufferFormat.DEPTH32F.getGlInternalFormat(), 0, 0, width, height, 0);
+            translucentDepthDirty = false;
         } else {
             DepthCopyStrategy.fastest(false).copy(dhTerrainFramebuffer, storedDepthTex, null, depthTexNoTranslucent.getTextureId(), width, height);
         }
+        opaqueDepthCopied = true;
     }
 
     public GlFramebuffer getTranslucentFB() {
@@ -281,7 +286,7 @@ public class DHCompatInternal {
     }
 
     public int getDepthTexNoTranslucent() {
-        if (depthTexNoTranslucent == null) return 0;
+        if (!opaqueDepthCopied) return 0;
 
         return depthTexNoTranslucent.getTextureId();
     }
