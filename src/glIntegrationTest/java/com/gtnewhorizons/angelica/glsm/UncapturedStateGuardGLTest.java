@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 
+import java.nio.FloatBuffer;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -37,6 +38,7 @@ class UncapturedStateGuardGLTest extends GLStateManagerIntegrationFixture {
         WindowBackends.useSdl();
         GLStateManager.bindDisplayContext(new Object(), context);
         installDefaultGlsmConfig();
+        GLStateManager.HAS_MULTIPLE_SET.addFeature(GL11.GL_FOG_COLOR);
         GLStateManager.markSplashComplete("UncapturedStateGuardGLTest");
     }
 
@@ -67,6 +69,22 @@ class UncapturedStateGuardGLTest extends GLStateManagerIntegrationFixture {
 
         assertEquals(1, flushes.get(), "a fog colour change is not part of the captured draw state");
         assertEquals(previousGeneration + 1, GLStateManager.ctx().batchStateGeneration);
+    }
+
+    @Test
+    void fogVectorUsesTheCurrentSliceAndOnlyFlushesOnChange() {
+        FloatBuffer rgba = FloatBuffer.wrap(new float[] {-1, 0.75f, 0.25f, 0.5f, 0.125f, -1});
+        rgba.position(1);
+        GLSMFog.glFog(GL11.GL_FOG_COLOR, rgba);
+        assertEquals(1, rgba.position());
+        assertEquals(0.75f, GLSMFog.getFogColor().x);
+        assertEquals(0.125f, GLSMFog.getFogAlpha());
+        GLSMFog.glFog(GL11.GL_FOG_COLOR, rgba);
+        assertEquals(1, flushes.get());
+        rgba.put(4, 0.5f);
+        GLSMFog.glFog(GL11.GL_FOG_COLOR, rgba);
+        assertEquals(2, flushes.get());
+        assertEquals(0.5f, GLSMFog.getFogState().getFogColorBuffer().get(3));
     }
 
     @Test
