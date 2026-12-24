@@ -160,7 +160,8 @@ public final class ParticleInstancer {
             && runBuffer.getDrawMode() == GL11.GL_QUADS
             && runBuffer.getVertexFormat() == DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP
             && GLSMTextures.getActiveTextureUnit() == 0
-            && (deferred != null || GLSMPrograms.getActiveProgram() == 0);
+            && (deferred != null || GLSMPrograms.getActiveProgram() == 0)
+            && layerMatches();
         final ParticleDescriptor descriptor = eligible
             ? ParticleDescriptorRegistry.forParticle(particle) : ParticleDescriptorRegistry.CAPTURE;
         final int ids = ParticleIds.of(particle);
@@ -211,7 +212,7 @@ public final class ParticleInstancer {
         }
         if (!(runBuffer instanceof ParticleVertexRange range) || !range.actinium$canRewindParticleVertices()
             || GLSMTextures.getActiveTextureUnit() != 0 || (deferred == null && GLSMPrograms.getActiveProgram() != 0)
-            || !LAYER_MODELVIEW.equals(GLSMMatrices.getModelViewMatrix()) || !LAYER_TARGET.matches()
+            || !layerMatches()
             || !captureQuads(runBuffer.getByteBuffer(), added)) {
             undecodable++;
             return true;
@@ -243,39 +244,49 @@ public final class ParticleInstancer {
         return true;
     }
 
+    private static boolean layerMatches() {
+        return LAYER_TARGET.matches() && LAYER_MODELVIEW.equals(GLSMMatrices.getModelViewMatrix());
+    }
+
     static void beforeCustomDraw() {
         DeferredDrawBatcher.exitAndFlush();
-        if (groupCount == 0) {
-            endLayer();
+        endLayer(true);
+    }
+
+    /** Submits each group under its own material, including passes without an instanced variant. */
+    public static void endLayer() {
+        endLayer(false);
+    }
+
+    private static void endLayer(boolean beforeCustomDraw) {
+        if (!layerActive) return;
+
+        // Independent buffers were submitted before the still-open shared draw.
+        DeferredDrawBatcher.flush();
+        if (groupCount == 0 || (!beforeCustomDraw && layerMatches())) {
+            submitLayer();
             return;
         }
-        // A self-drawing particle may already have applied its local transform and material.
+
         final int vao = GLStateManager.getBoundVAO();
         final int vbo = GLStateManager.getBoundVBO();
         CUSTOM_TARGET.save();
-        final boolean changedMatrix = !LAYER_MODELVIEW.equals(GLSMMatrices.getModelViewMatrix());
-        if (changedMatrix) {
-            CUSTOM_MODELVIEW.set(GLSMMatrices.getModelViewMatrix());
-            GLSMMatrices.setModelViewMatrix(LAYER_MODELVIEW);
-        }
+        CUSTOM_MODELVIEW.set(GLSMMatrices.getModelViewMatrix());
         try {
             LAYER_TARGET.apply();
-            endLayer();
+            if (!LAYER_MODELVIEW.equals(CUSTOM_MODELVIEW)) GLSMMatrices.setModelViewMatrix(LAYER_MODELVIEW);
+            submitLayer();
         } finally {
             CUSTOM_TARGET.apply();
-            if (changedMatrix) GLSMMatrices.setModelViewMatrix(CUSTOM_MODELVIEW);
+            if (!CUSTOM_MODELVIEW.equals(GLSMMatrices.getModelViewMatrix())) {
+                GLSMMatrices.setModelViewMatrix(CUSTOM_MODELVIEW);
+            }
             GLSMVertexInput.glBindVertexArray(vao);
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
         }
     }
 
-    /** Submits each group under its own material, including passes without an instanced variant. */
-    public static void endLayer() {
-        if (!layerActive) {
-            return;
-        }
-        // Independent buffers were submitted before the still-open shared draw.
-        DeferredDrawBatcher.flush();
+    private static void submitLayer() {
         layerActive = false;
         Throwable failure = null;
         try {
@@ -421,7 +432,8 @@ public final class ParticleInstancer {
 
         boolean matches() {
             final ViewportState current = GLSMRasterizer.getViewportState();
-            return drawFramebuffer == GLSMFramebuffer.getDrawFramebuffer() && program == GLSMPrograms.getActiveProgram()
+            return drawFramebuffer == GLSMFramebuffer.getDrawFramebuffer()
+                && readFramebuffer == GLSMFramebuffer.getReadFramebuffer() && program == GLSMPrograms.getActiveProgram()
                 && viewport.x == current.x && viewport.y == current.y
                 && viewport.width == current.width && viewport.height == current.height;
         }
