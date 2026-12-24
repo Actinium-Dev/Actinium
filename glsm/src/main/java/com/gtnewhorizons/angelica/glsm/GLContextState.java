@@ -115,6 +115,9 @@ public class GLContextState {
     public int clipPlaneEnabledMask;
     public int programGeneration;
     public int drawFramebufferGeneration;
+    /** Clears, blits and texture transfers can change an attached image without issuing a draw. */
+    public long colorTransferGeneration;
+    GLSMFramebuffer.DrawTargetWatch drawTargetWatch;
     public float overlayR;
     public float overlayG;
     public float overlayB;

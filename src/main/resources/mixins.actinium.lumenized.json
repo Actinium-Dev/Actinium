@@ -13,7 +13,6 @@
     "MixinBloomEffectUtilStateGuard",
     "MixinShadersDepthTest",
     "MixinDepthTextureUtil",
-    "BloomEffectUtilInvoker",
     "MixinBloomEmptyGroupPostProcess"
   ],
   "injectors": {

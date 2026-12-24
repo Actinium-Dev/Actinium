@@ -34,6 +34,24 @@ public final class GLSMFramebuffer {
 
     private GLSMFramebuffer() {}
 
+    /** A short, one-shot watch for a known draw target during foreign rendering. */
+    public static final class DrawTargetWatch {
+        private int target;
+
+        /** Replacing a watch invalidates the outer observation, including for a nested view of the same FBO. */
+        public void begin(int framebuffer) {
+            target = framebuffer;
+            ctx().drawTargetWatch = ctx().drawFramebuffer == framebuffer ? null : this;
+        }
+
+        /** Returns true if neither a draw binding nor a texture transfer could have modified the image. */
+        public boolean end() {
+            if (ctx().drawTargetWatch != this) return false;
+            ctx().drawTargetWatch = null;
+            return true;
+        }
+    }
+
     private static long firstClearBlockNanos;
     private static boolean firstClearPending;
 
@@ -71,6 +89,7 @@ public final class GLSMFramebuffer {
             if (mask == 0) return;
         }
         BatchStateGuard.beforeTextureOrFramebufferAccess();
+        if ((mask & GL11.GL_COLOR_BUFFER_BIT) != 0) ctx().colorTransferGeneration++;
         recordGpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.BEGIN, mask, 0);
         if (firstClearPending && GLStateManager.isMainThread() && getDrawFramebuffer() == 0) {
             firstClearPending = false;
@@ -161,6 +180,10 @@ public final class GLSMFramebuffer {
         } else if (target == GL30.GL_READ_FRAMEBUFFER) {
             if (ctx().readFramebuffer == framebuffer) return;
             ctx().readFramebuffer = framebuffer;
+        }
+        final DrawTargetWatch watch = ctx().drawTargetWatch;
+        if (watch != null && target != GL30.GL_READ_FRAMEBUFFER && framebuffer == watch.target) {
+            ctx().drawTargetWatch = null;
         }
         recordGpuCommand(GpuCommandType.FRAMEBUFFER_BIND, target, framebuffer);
         RENDER_BACKEND.bindFramebuffer(target, framebuffer);
@@ -430,24 +453,25 @@ public final class GLSMFramebuffer {
             mask &= ~GL11.GL_DEPTH_BUFFER_BIT;
             if (mask == 0) return;
         }
-            final boolean cacheTrusted = isGpuDiagnosticCacheTrusted();
-            final int diagnosticReadFramebuffer = GpuCommandDiagnostics.trustedValue(cacheTrusted, ctx().readFramebuffer);
-            final int diagnosticDrawFramebuffer = GpuCommandDiagnostics.trustedValue(cacheTrusted, ctx().drawFramebuffer);
-            recordGpuCommand(
-                GpuCommandType.BLIT_FRAMEBUFFER,
-                GpuCommandPhase.BEGIN,
-                diagnosticReadFramebuffer,
-                diagnosticDrawFramebuffer
-            );
-            RENDER_BACKEND.blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
-            recordGpuCommand(
-                GpuCommandType.BLIT_FRAMEBUFFER,
-                GpuCommandPhase.END,
-                diagnosticReadFramebuffer,
-                diagnosticDrawFramebuffer
-            );
-            gpuCheckpoint(GpuCommandType.BLIT_FRAMEBUFFER);
-        }
+        if ((mask & GL11.GL_COLOR_BUFFER_BIT) != 0) ctx().colorTransferGeneration++;
+        final boolean cacheTrusted = isGpuDiagnosticCacheTrusted();
+        final int diagnosticReadFramebuffer = GpuCommandDiagnostics.trustedValue(cacheTrusted, ctx().readFramebuffer);
+        final int diagnosticDrawFramebuffer = GpuCommandDiagnostics.trustedValue(cacheTrusted, ctx().drawFramebuffer);
+        recordGpuCommand(
+            GpuCommandType.BLIT_FRAMEBUFFER,
+            GpuCommandPhase.BEGIN,
+            diagnosticReadFramebuffer,
+            diagnosticDrawFramebuffer
+        );
+        RENDER_BACKEND.blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+        recordGpuCommand(
+            GpuCommandType.BLIT_FRAMEBUFFER,
+            GpuCommandPhase.END,
+            diagnosticReadFramebuffer,
+            diagnosticDrawFramebuffer
+        );
+        gpuCheckpoint(GpuCommandType.BLIT_FRAMEBUFFER);
+    }
 
     public static boolean isFramebufferEnabled() {
             return initConfig != null && initConfig.isFramebufferSupported() && initConfig.isFboEnabled();

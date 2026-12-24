@@ -1,36 +1,31 @@
 package com.dhj.actinium.compat.lumenized;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL30;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
+import com.gtnewhorizons.angelica.glsm.states.Color4;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
 
-/**
- * Save/restore of the GLSM-tracked GL state around the GTCEu/Lumenized bloom pass.
- *
- * <p>The bloom pass re-binds framebuffers, runs external CCL shader programs and re-points
- * texture units at its own FBO textures. Its Unreal pipeline enables {@code GL_TEXTURE_2D} on
- * units 0..nMips-1 and only unbinds the textures afterwards, never disabling the units. Vanilla
- * code never touches units above 1, so the leaked enables on units 2/3/4 (bound to texture 0)
- * enter GLSM's fixed-function shader key: texture 0 samples as black and the first-person hand
- * and held item render fully black. Snapshot the tracked state of all texture units on entry and
- * restore it on exit; the first restore logs the diverged fields to identify the leak source.
- */
+import java.util.ArrayList;
+
+/** Unreal enables units above the lightmap. Leaking those units darkens the hand and held items. */
 public final class BloomStateGuard {
 
     private static final Logger LOGGER = LogManager.getLogger("ActiniumBloomStateGuard");
 
-    private static final Saved SAVED = new Saved();
-    private static boolean occupied;
+    private static final ArrayList<Saved> VIEWS = new ArrayList<>(2);
+    private static int depth;
     private static boolean divergenceLogged;
 
     private BloomStateGuard() {
@@ -38,63 +33,75 @@ public final class BloomStateGuard {
 
     /** Snapshots the GLSM-tracked state that the bloom pass is allowed to disturb. */
     public static void push() {
-        if (occupied) {
-            LOGGER.warn("Bloom GL state push while a snapshot is already held; discarding the older one");
-        }
-        SAVED.drawFramebuffer = GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        SAVED.readFramebuffer = GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        SAVED.activeUnit = GLStateManager.getActiveTextureUnit();
+        if (VIEWS.size() == depth) VIEWS.add(new Saved());
+        final Saved saved = VIEWS.get(depth);
+        saved.drawFramebuffer = GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        saved.readFramebuffer = GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        saved.activeUnit = GLStateManager.getActiveTextureUnit();
+        var viewport = GLSMRasterizer.getViewportState();
+        saved.x = viewport.x;
+        saved.y = viewport.y;
+        saved.width = viewport.width;
+        saved.height = viewport.height;
+        saved.clear.set(GLSMBlend.getClearColor());
         for (int unit = 0; unit < GLStateManager.MAX_TEXTURE_UNITS; unit++) {
-            SAVED.bindings[unit] = GLStateManager.getBoundTextureForServerState(unit);
-            SAVED.textures[unit] = textureEnabled(unit);
+            saved.bindings[unit] = GLStateManager.getBoundTextureForServerState(unit);
+            saved.textures[unit] = textureEnabled(unit);
         }
         final BlendStateStack blend = GLStateManager.getBlendState();
-        SAVED.blend = blend.isEnabled();
-        SAVED.blendSrcRgb = blend.getSrcRgb();
-        SAVED.blendDstRgb = blend.getDstRgb();
-        SAVED.blendSrcAlpha = blend.getSrcAlpha();
-        SAVED.blendDstAlpha = blend.getDstAlpha();
-        SAVED.depthTest = GLStateManager.getDepthTest().isEnabled();
-        SAVED.depthMask = GLStateManager.getDepthState().isMaskEnabled();
-        SAVED.cull = GLStateManager.getCullState().isEnabled();
-        occupied = true;
+        saved.blend = blend.isEnabled();
+        saved.blendSrcRgb = blend.getSrcRgb();
+        saved.blendDstRgb = blend.getDstRgb();
+        saved.blendSrcAlpha = blend.getSrcAlpha();
+        saved.blendDstAlpha = blend.getDstAlpha();
+        saved.depthTest = GLStateManager.getDepthTest().isEnabled();
+        saved.depthMask = GLStateManager.getDepthState().isMaskEnabled();
+        saved.cull = GLStateManager.getCullState().isEnabled();
+        saved.pass.reset();
+        depth++;
     }
 
     /** Restores the snapshot taken by {@link #push()}. */
     public static void pop() {
-        if (!occupied) {
+        if (depth == 0) {
             LOGGER.error("Bloom GL state pop without a matching push; skipping restore");
             return;
         }
-        occupied = false;
-        logDivergenceOnce();
+        final Saved saved = VIEWS.get(--depth);
+        saved.pass.reset();
+        logDivergenceOnce(saved);
         // The bloom pass must run with program 0 afterwards; CCL releases its programs
         // but force it in case an early return skipped a release.
         GLSMPrograms.glUseProgram(0);
         // A combined bind also changes the read source, which may differ after a blit.
-        if (SAVED.drawFramebuffer == SAVED.readFramebuffer) {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, SAVED.drawFramebuffer);
+        if (saved.drawFramebuffer == saved.readFramebuffer) {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, saved.drawFramebuffer);
         } else {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, SAVED.drawFramebuffer);
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, SAVED.readFramebuffer);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, saved.drawFramebuffer);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, saved.readFramebuffer);
         }
+        var viewport = GLSMRasterizer.getViewportState();
+        if (viewport.x != saved.x || viewport.y != saved.y || viewport.width != saved.width || viewport.height != saved.height) {
+            GLSMRasterizer.glViewport(saved.x, saved.y, saved.width, saved.height);
+        }
+        GLSMBlend.glClearColor(saved.clear.getRed(), saved.clear.getGreen(), saved.clear.getBlue(), saved.clear.getAlpha());
         for (int unit = GLStateManager.MAX_TEXTURE_UNITS - 1; unit >= 0; unit--) {
-            restoreUnit(unit, SAVED.bindings[unit], SAVED.textures[unit]);
+            restoreUnit(unit, saved.bindings[unit], saved.textures[unit]);
         }
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + SAVED.activeUnit);
-        if (SAVED.blend) {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + saved.activeUnit);
+        if (saved.blend) {
             GLStateManager.enableBlend();
         } else {
             GLStateManager.disableBlend();
         }
-        GLStateManager.tryBlendFuncSeparate(SAVED.blendSrcRgb, SAVED.blendDstRgb, SAVED.blendSrcAlpha, SAVED.blendDstAlpha);
-        if (SAVED.depthTest) {
+        GLStateManager.tryBlendFuncSeparate(saved.blendSrcRgb, saved.blendDstRgb, saved.blendSrcAlpha, saved.blendDstAlpha);
+        if (saved.depthTest) {
             GLStateManager.enableDepthTest();
         } else {
             GLStateManager.disableDepthTest();
         }
-        GLSMDepthStencilAlpha.glDepthMask(SAVED.depthMask);
-        if (SAVED.cull) {
+        GLSMDepthStencilAlpha.glDepthMask(saved.depthMask);
+        if (saved.cull) {
             GLStateManager.enableCull();
         } else {
             GLStateManager.disableCull();
@@ -102,6 +109,7 @@ public final class BloomStateGuard {
     }
 
     private static boolean textureEnabled(int unit) {
+        if (!GLStateManager.shouldBypassCache()) return GLStateManager.ctx().textures.getTextureUnitStates(unit).isEnabled();
         final int previous = GLStateManager.getActiveTextureUnit();
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
         final boolean enabled = GLSMEnable.glIsEnabled(GL11.GL_TEXTURE_2D);
@@ -110,6 +118,8 @@ public final class BloomStateGuard {
     }
 
     private static void restoreUnit(int unit, int binding, boolean enabled) {
+        if (!GLStateManager.shouldBypassCache() && textureEnabled(unit) == enabled
+                && GLStateManager.getBoundTextureForServerState(unit) == binding) return;
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
         GLStateManager.bindTexture(binding);
         if (enabled) {
@@ -120,24 +130,24 @@ public final class BloomStateGuard {
     }
 
     /** Logs the state fields the bloom pass actually disturbed, on the first restore only. */
-    private static void logDivergenceOnce() {
+    private static void logDivergenceOnce(Saved saved) {
         if (divergenceLogged) {
             return;
         }
         divergenceLogged = true;
         final StringBuilder report = new StringBuilder("Bloom pass GL state divergence on first frame:");
-        appendDiff(report, "drawFramebuffer", SAVED.drawFramebuffer, GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
-        appendDiff(report, "readFramebuffer", SAVED.readFramebuffer, GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
-        appendDiff(report, "activeTextureUnit", SAVED.activeUnit, GLStateManager.getActiveTextureUnit());
+        appendDiff(report, "drawFramebuffer", saved.drawFramebuffer, GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+        appendDiff(report, "readFramebuffer", saved.readFramebuffer, GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+        appendDiff(report, "activeTextureUnit", saved.activeUnit, GLStateManager.getActiveTextureUnit());
         for (int unit = 0; unit < GLStateManager.MAX_TEXTURE_UNITS; unit++) {
-            appendDiff(report, "textureBinding[" + unit + "]", SAVED.bindings[unit], GLStateManager.getBoundTextureForServerState(unit));
-            appendDiff(report, "texture2D[" + unit + "]", SAVED.textures[unit], textureEnabled(unit));
+            appendDiff(report, "textureBinding[" + unit + "]", saved.bindings[unit], GLStateManager.getBoundTextureForServerState(unit));
+            appendDiff(report, "texture2D[" + unit + "]", saved.textures[unit], textureEnabled(unit));
         }
         final BlendStateStack blend = GLStateManager.getBlendState();
-        appendDiff(report, "blend", SAVED.blend, blend.isEnabled());
-        appendDiff(report, "depthTest", SAVED.depthTest, GLStateManager.getDepthTest().isEnabled());
-        appendDiff(report, "depthMask", SAVED.depthMask, GLStateManager.getDepthState().isMaskEnabled());
-        appendDiff(report, "cull", SAVED.cull, GLStateManager.getCullState().isEnabled());
+        appendDiff(report, "blend", saved.blend, blend.isEnabled());
+        appendDiff(report, "depthTest", saved.depthTest, GLStateManager.getDepthTest().isEnabled());
+        appendDiff(report, "depthMask", saved.depthMask, GLStateManager.getDepthState().isMaskEnabled());
+        appendDiff(report, "cull", saved.cull, GLStateManager.getCullState().isEnabled());
         LOGGER.info(report.toString());
     }
 
@@ -147,7 +157,15 @@ public final class BloomStateGuard {
         }
     }
 
+    /** Returns the state belonging to the current renderBloomBlockLayer invocation. */
+    public static BloomPass current() {
+        return VIEWS.get(depth - 1).pass;
+    }
+
     private static final class Saved {
+        final BloomPass pass = new BloomPass();
+        final Color4 clear = new Color4();
+        int x, y, width, height;
         int drawFramebuffer;
         int readFramebuffer;
         int activeUnit;

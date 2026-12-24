@@ -1,8 +1,7 @@
 package com.dhj.actinium.mixin.mod.lumenized;
 
 import com.dhj.actinium.compat.lumenized.BloomDepthAttachment;
-import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.dhj.actinium.compat.lumenized.BloomStateGuard;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.sugar.Local;
 import gregtech.client.utils.BloomEffectUtil;
@@ -11,135 +10,32 @@ import net.minecraft.client.renderer.RenderGlobal;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.BlockRenderLayer;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL30;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
-/**
- * Lumenized creates its bloom FBO without clearing it, so the first frames show whatever GPU
- * memory the texture happened to reuse (often the previous main-framebuffer frame) as glow
- * that ignores depth (visible through walls). Clear right after the bloom FBO is bound so
- * only content actually rendered in this pass contributes to the bloom.
- */
+/** The shared pass is inline in Lumenized and inside renderBloomInternal in GTCEu. */
 @Mixin(value = BloomEffectUtil.class, remap = false)
 public abstract class MixinBloomEffectUtilClear {
-    private static int actinium$mainDepthBuffer;
-    private static int actinium$mainDepthType;
-
-    // Creation and resize happen before the per-pass depth copy below. Other compatibility
-    // layers may already have replaced the renderbuffer call with a texture attachment.
-    @WrapWithCondition(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
+    @WrapWithCondition(method = {"renderBloomBlockLayer", "renderBloomInternal"},
         at = @At(value = "INVOKE", target = "Lgregtech/client/utils/RenderUtil;hookDepthBuffer(Lnet/minecraft/client/shader/Framebuffer;I)V", remap = false),
-        remap = false,
-        require = 0,
-        allow = 1
-    )
+        remap = false, require = 0, allow = 1)
     private static boolean actinium$useBloomRenderbuffer(Framebuffer bloom, int depthBuffer, @Local Framebuffer main) {
         return !BloomDepthAttachment.attachTexture(main, bloom, depthBuffer, RenderUtil::hookDepthTexture);
     }
 
-    // GregTech CEu 2.8 splits the pass into the renderBloomBlockLayer wrapper and
-    // renderBloomInternal (which holds the framebuffer calls); Lumenized keeps everything
-    // inline in renderBloomBlockLayer. Target both and tolerate whichever is empty.
-    @Inject(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebuffer(Z)V",
-            ordinal = 0,
-            shift = At.Shift.AFTER,
-            remap = true
-        ),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$captureMainDepthBuffer(
-        RenderGlobal renderGlobal,
-        BlockRenderLayer layer,
-        double partialTicks,
-        int pass,
-        Entity entity,
-        CallbackInfoReturnable<Integer> cir
-    ) {
-        // Main framebuffer is bound here; remember its depth attachment so the bloom FBO
-        // can share it (the bloom FBO is created without a depth attachment).
-        actinium$mainDepthType = GL30.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER,
-            GL30.GL_DEPTH_ATTACHMENT,
-            GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
-        );
-        actinium$mainDepthBuffer = GL30.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER,
-            GL30.GL_DEPTH_ATTACHMENT,
-            GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
-        );
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;framebufferClear()V", remap = true),
+        remap = false, require = 2, allow = 2)
+    private static void actinium$scheduleClear(Framebuffer target) {
+        BloomStateGuard.current().scheduleClear(target);
     }
 
-    @Inject(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebuffer(Z)V",
-            ordinal = 1,
-            shift = At.Shift.AFTER,
-            remap = true
-        ),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$clearBloomFbo(
-        RenderGlobal renderGlobal,
-        BlockRenderLayer layer,
-        double partialTicks,
-        int pass,
-        Entity entity,
-        CallbackInfoReturnable<Integer> cir
-    ) {
-        // The bloom FBO shares the main framebuffer's depth buffer, so only the color
-        // attachment may be cleared — clearing depth would wipe the world depth and let
-        // the glow pass through everything.
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-        // The bloom FBO is created without a depth attachment; share the main framebuffer's
-        // depth buffer so bloom content is occluded by world geometry, and never write depth
-        // (writing would corrupt the main depth used by the composite).
-        if (actinium$mainDepthBuffer != 0) {
-            if (actinium$mainDepthType == GL30.GL_RENDERBUFFER) {
-                GL30.glFramebufferRenderbuffer(
-                    GL30.GL_FRAMEBUFFER,
-                    GL30.GL_DEPTH_ATTACHMENT,
-                    GL30.GL_RENDERBUFFER,
-                    actinium$mainDepthBuffer
-                );
-            } else if (actinium$mainDepthType == GL30.GL_TEXTURE) {
-                GL30.glFramebufferTexture2D(
-                    GL30.GL_FRAMEBUFFER,
-                    GL30.GL_DEPTH_ATTACHMENT,
-                    GL30.GL_TEXTURE_2D,
-                    actinium$mainDepthBuffer,
-                    0
-                );
-            }
-        }
-        GLStateManager.enableDepthTest();
-        GLSMDepthStencilAlpha.glDepthMask(false);
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebuffer(Z)V", remap = true),
+        remap = false, require = 3, allow = 3)
+    private static void actinium$bindTarget(Framebuffer target, boolean viewport, RenderGlobal renderer,
+                                             BlockRenderLayer layer, double partialTicks, int pass, Entity entity) {
+        BloomStateGuard.current().bind(target, viewport, renderer, BloomEffectUtil.getBloomLayer());
     }
 }

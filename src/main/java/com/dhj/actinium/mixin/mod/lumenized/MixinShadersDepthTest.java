@@ -1,12 +1,14 @@
 package com.dhj.actinium.mixin.mod.lumenized;
 
 import codechicken.lib.render.shader.ShaderObject;
+import com.dhj.actinium.compat.lumenized.BloomAlpha;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import gregtech.client.shader.Shaders;
 import net.minecraft.client.shader.Framebuffer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.function.Consumer;
@@ -20,6 +22,11 @@ import java.util.function.Consumer;
  */
 @Mixin(value = Shaders.class, remap = false)
 public abstract class MixinShadersDepthTest {
+    @Inject(method = "initShaders()V", at = @At("HEAD"), remap = false)
+    private static void actinium$releaseAlphaShader(CallbackInfo ci) {
+        BloomAlpha.release();
+    }
+
     @Inject(
         method = "renderFullImageInFBO(Lnet/minecraft/client/shader/Framebuffer;"
             + "Lcodechicken/lib/render/shader/ShaderObject;Ljava/util/function/Consumer;)"

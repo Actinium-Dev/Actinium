@@ -77,10 +77,18 @@ public final class GLSMTextures {
     private GLSMTextures() {}
 
     /** A queued stream may still sample a texture that has since been unbound. */
-    private static void beforeTextureTransfer() {
+    private static void beforeTextureAccess() {
         DeferredTextureBinding.consume();
         rejectExitCapture();
         BatchStateGuard.beforeTextureOrFramebufferAccess();
+    }
+
+    private static void beforeTextureTransfer() {
+        beforeTextureAccess();
+        // A copy or upload can change a framebuffer's color without binding the framebuffer for drawing.
+        final GLContextState state = ctx();
+        state.colorTransferGeneration++;
+        state.drawTargetWatch = null;
     }
 
     public static void glActiveTexture(int texture) {
@@ -493,7 +501,7 @@ public final class GLSMTextures {
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
-        beforeTextureTransfer();
+        beforeTextureAccess();
         suspendPixelPackBuffer();
         try {
             RENDER_BACKEND.getTexImage(target, level, format, type, pixels);
@@ -503,7 +511,7 @@ public final class GLSMTextures {
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, IntBuffer pixels) {
-        beforeTextureTransfer();
+        beforeTextureAccess();
         suspendPixelPackBuffer();
         try {
             RENDER_BACKEND.getTexImage(target, level, format, type, pixels);
@@ -718,7 +726,7 @@ public final class GLSMTextures {
      * overloads, this must preserve the PBO binding so that offset zero is not a null CPU pointer.
      */
     public static void glGetTexImage(int target, int level, int format, int type, long pixelBufferOffset) {
-        beforeTextureTransfer();
+        beforeTextureAccess();
         RENDER_BACKEND.getTexImage(target, level, format, type, pixelBufferOffset);
     }
 
