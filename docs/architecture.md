@@ -282,6 +282,8 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 
 粒子自行提交共享缓冲区时，`ParticleDrawBoundary` 先绘制已积累的实例。粒子继续执行自己的
 `draw()` 和 `begin()`，返回后恢复收集。独立缓冲区的提交排在尚未提交的共享缓冲区之前。
+自定义粒子切换帧缓冲、视口、着色程序或模型视图矩阵后，后续顶点留在共享缓冲区。
+提交此前的实例时临时恢复该层的绘制环境，结束后恢复自定义粒子的状态。
 第 3 层（`renderLitParticles`）继续由粒子自行管理缓冲区。禁止在回调前对共享缓冲区执行 `begin()`，
 否则原版大爆炸等自绘粒子会抛出 `Already building!`。
 
@@ -311,7 +313,8 @@ GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部
 世界实体的最外层 `Render.doRender` 及其附加层可直接调用 `RenderItem.renderItem(stack, transform)`
 或带实体参数的重载，使用 `GROUND`、`NONE`、`FIXED`、`HEAD`。Actinium 在 Forge 返回视角变换后的模型时
 检查物品图集、颜色、法线变换、光源、程序、绘制目标和材质。通过检查的物品沿用手持物附魔效果，
-只对掉落物应用 `glintWorld`。首轮观察执行原绘制，后续同一渲染器可提交实例。
+只对掉落物应用 `glintWorld`。首次观察执行原绘制，后续同一实体使用同一渲染器时可提交实例。
+更换渲染器后重新观察。共享渲染器的不同实体分别记录资格。
 GUI、第一人称、轮廓、阴影、递归绘制、嵌套 TESR、自定义物品绘制和资源包专用效果沿原路径执行。
 展示框重新设置灯光后若与实体阶段不符，或头部透明物品关闭深度写入时，也执行原绘制。
 启用光影时，新接入的四种变换仅接受正交且单位长度的模型基向量。
@@ -434,9 +437,10 @@ GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配
 - **`compat/ichunutil/`**：`PortalViewportFactory` / `PortalViewportProvider` /
   `PortalChunkRenderMatrices` / `PortalRenderState` / `WorldBoxVisibility`
   —— 传送门视口与渲染状态管理。
-- **`compat/lumenized/`**：`BloomStateGuard` —— GTCEu/Lumenized bloom 流程前后的 GLSM
-  状态快照/恢复（配 `mixin/mod/lumenized`，同一实现同时覆盖两家内嵌的
-  `gregtech.client` bloom 代码）。
+- **`compat/lumenized/`**：GTCEu 和 Lumenized 共用 `BloomPass`。场景尺寸、颜色与 FBO 编号取自
+  `TranslucencyLayers.worldFramebuffer()`。首次清颜色前，`BloomDepthAttachment` 按本视图实际的深度和模板
+  更新附件并检查完整性。`BloomStateGuard` 退出时解除借用，恢复读写目标、着色程序、视口、纹理和绘制状态。
+  嵌套调用使用独立泛光目标。空组判定和遮挡测试见 [Bloom 兼容说明](compat/lumenized.md)。
 - **`compat/modernui/`**：`MuiGuiScaleHook` —— ModernUI 界面缩放钩子。
 - **`compat/neofontrender/`**：`NeoFontRenderCompat` —— NeoFontRender 初始化兼容。
 - **`compat/rfp2/`**：空目录（规划占位）。
@@ -894,7 +898,7 @@ LWJGL 后端（并入本子项目）：
 | `mixins.actinium.hbm.early.json` | early（MixinEarly） | `MixinTileEntityRendererDispatcherLightmap` —— 原版 TE dispatcher 的世界 lightmap 同步（必须 early：目标类会被核心 mod 的 ASM 变压器在 late 窗口前拉起，late 配置会以 `MixinTargetAlreadyLoadedException` 中止启动；注入体按 `isHbmInstalled()` 门控） |
 | `mixins.actinium.gibbed.json` | late/conditional（gibbed） | `BasicGibMixin` |
 | `mixins.actinium.ichunutil.json` | late/conditional（ichunutil） | `mixin/mod/ichunutil` 3 类 |
-| `mixins.actinium.lumenized.json` | late/conditional（class:gregtech.client.utils.BloomEffectUtil） | `mixin/mod/lumenized` 7 类（bloom 兼容层 5 类 + 空 ticket 组跳过后处理 2 类） |
+| `mixins.actinium.lumenized.json` | late/conditional（class:gregtech.client.utils.BloomEffectUtil） | `mixin/mod/lumenized` 6 类，负责场景与附件选择、GL 状态恢复和空组处理 |
 | `mixins.actinium.revoui.json` | late/conditional（neofontrender_ui_enhancements） | `mixin/mod/revoui` 3 类 |
 | `mixins.actinium.betterfoliage.json` | late/conditional（betterfoliage） | `MixinChunkBuilderMeshingTaskBetterFoliage` |
 | `mixins.actinium.ccl.json` | late/conditional（codechickenlib） | `MixinGlStateTracker` |
